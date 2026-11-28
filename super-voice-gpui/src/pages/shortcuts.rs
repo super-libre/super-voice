@@ -5,10 +5,10 @@
 //! COSMIC's own settings: each shortcut's row says where it stands, adds it,
 //! removes it where the desktop lets the daemon, and says where else to bind
 //! it. On macOS the desktop binds nothing: the app bundle's listener
-//! (`voice hotkey`) listens for the keys the daemon keeps, and the page
-//! shows them, records new ones, goes back to the default, and says whether
-//! the listener's background service is set to run. The logic is the core's
-//! (`pages::shortcuts`).
+//! (`voice hotkey`) listens for the keys the daemon keeps for Dictate and
+//! Read aloud, and the page shows each shortcut's keys, records new ones,
+//! goes back to its default, and says whether the listener's background
+//! service is set to run. The logic is the core's (`pages::shortcuts`).
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -51,9 +51,9 @@ pub struct ShortcutsPage {
     /// Whether this is the Mac's page: the listener's keys, not the
     /// desktop's shortcuts.
     mac: bool,
-    /// Recording the next key press as the listener's keys: what the row
-    /// says meanwhile.
-    recording: Option<SharedString>,
+    /// Recording the next key press as a shortcut's keys: which shortcut,
+    /// and what its row says meanwhile.
+    recording: Option<(ShortcutId, SharedString)>,
     /// Takes the key presses while recording.
     recorder: FocusHandle,
 }
@@ -97,18 +97,22 @@ impl PageView for ShortcutsPage {
     }
 
     fn commands(&self, _: &App) -> Vec<PaletteCommand> {
-        if !self.mac || self.state.hotkey.is_none() {
+        if !self.mac {
             return Vec::new();
         }
-        vec![
-            PaletteCommand::new("change-keys", t("shortcut-change-keys"), Lucide::Keyboard)
-                .detail(t("shortcut-dictate")),
-        ]
+        ShortcutId::ALL
+            .into_iter()
+            .filter(|id| self.state.hotkey_of(*id).is_some())
+            .map(|id| {
+                PaletteCommand::new(command_id(id), t("shortcut-change-keys"), Lucide::Keyboard)
+                    .detail(names(id).0)
+            })
+            .collect()
     }
 
     fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if id == "change-keys" {
-            self.start_recording(window, cx);
+        if let Some(shortcut) = ShortcutId::ALL.into_iter().find(|s| command_id(*s) == id) {
+            self.start_recording(shortcut, window, cx);
         }
     }
 
@@ -124,13 +128,20 @@ impl PageView for ShortcutsPage {
         }
         if self.mac {
             self.state.hotkey = Some("ctrl+alt+Space".into());
+            self.state.read_aloud_hotkey = Some(if scenes.contains(&"read-aloud-changed") {
+                "shift+cmd+KeyE".into()
+            } else {
+                "ctrl+alt+shift+Space".into()
+            });
             self.state.listener = Some(if scenes.contains(&"listener-off") {
                 AgentStatus::RequiresApproval
             } else {
                 AgentStatus::Enabled
             });
             if scenes.contains(&"recording") {
-                self.start_recording(window, cx);
+                self.start_recording(ShortcutId::Dictate, window, cx);
+            } else if scenes.contains(&"recording-read-aloud") {
+                self.start_recording(ShortcutId::ReadAloud, window, cx);
             }
             return;
         }
@@ -182,6 +193,12 @@ impl CorePage for ShortcutsPage {
                     Notice::CouldNotLoad(e) => ("shortcuts-load-failed", e),
                     Notice::CouldNotChange(e) => ("shortcut-change-failed", e),
                     Notice::HotkeyRefused(e) => ("shortcut-refused", e),
+                    Notice::HotkeyHeldBy(other) => {
+                        return Toast::error(t_with(
+                            "shortcut-keys-held",
+                            &[("shortcut", &names(other).0)],
+                        ));
+                    }
                     Notice::CouldNotRegister(e) => ("shortcut-listener-register-failed", e),
                 };
                 Toast::error(t_with(key, &[("error", &error)]))
@@ -200,9 +217,9 @@ impl CorePage for ShortcutsPage {
             Effect::List => runner(page::run_list()),
             Effect::Add(id) => runner(page::run_add(id)),
             Effect::Remove(id) => runner(page::run_remove(id)),
-            Effect::ReadHotkey => runner(page::run_read_hotkey()),
-            Effect::SaveHotkey(binding) => runner(page::run_save_hotkey(binding)),
-            Effect::ResetHotkey => runner(page::run_reset_hotkey()),
+            Effect::ReadHotkey(id) => runner(page::run_read_hotkey(id)),
+            Effect::SaveHotkey(id, binding) => runner(page::run_save_hotkey(id, binding)),
+            Effect::ResetHotkey(id) => runner(page::run_reset_hotkey(id)),
             // Blocking: `ServiceManagement` answers over XPC.
             Effect::ReadListener => runner(async {
                 tokio::task::spawn_blocking(page::read_listener)
@@ -234,9 +251,14 @@ impl ShortcutsPage {
         self.send(input, window, cx);
     }
 
-    /// Record the next key press as the listener's keys.
-    fn start_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.recording = Some(t("shortcut-press-keys"));
+    /// Record the next key press as `shortcut`'s keys.
+    fn start_recording(
+        &mut self,
+        shortcut: ShortcutId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.recording = Some((shortcut, t("shortcut-press-keys")));
         self.recorder.focus(window, cx);
         cx.notify();
     }
@@ -248,9 +270,9 @@ impl ShortcutsPage {
 
     /// A key press while recording.
     fn record(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.recording.is_none() {
+        let Some((shortcut, _)) = self.recording else {
             return;
-        }
+        };
         // Swallowed: a key pressed to record is not typed, nor a shortcut of
         // the app's.
         cx.stop_propagation();
@@ -264,14 +286,14 @@ impl ShortcutsPage {
         match page::key_press_named(listener_modifiers(*modifiers), key) {
             KeyPress::Keys { binding, .. } => {
                 self.stop_recording(cx);
-                self.send(Input::SetHotkey(binding), window, cx);
+                self.send(Input::SetHotkey(shortcut, binding), window, cx);
             }
             KeyPress::NeedsModifier => {
-                self.recording = Some(t("shortcut-needs-modifier"));
+                self.recording = Some((shortcut, t("shortcut-needs-modifier")));
                 cx.notify();
             }
             KeyPress::Unusable => {
-                self.recording = Some(t("shortcut-key-unusable"));
+                self.recording = Some((shortcut, t("shortcut-key-unusable")));
                 cx.notify();
             }
         }
@@ -377,22 +399,24 @@ impl ShortcutsPage {
         }
     }
 
-    /// Dictate, on a Mac: its keys, Change, which records the next key press,
-    /// and Reset, back to ⌃⌥Space.
+    /// One of the listener's shortcuts, on a Mac: its keys, Change, which
+    /// records the next key press, and Reset, back to its default (⌃⌥Space
+    /// for Dictate, ⌃⌥⇧Space for Read aloud).
     fn hotkey_row(
         &self,
+        id: ShortcutId,
         keys: &HotkeyKeys,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> SettingsRow {
-        let row =
-            SettingsRow::new(t("shortcut-dictate")).description(t("shortcut-dictate-description"));
+        let (title, does) = names(id);
+        let row = SettingsRow::new(title).description(does);
         let recording = self
             .recording
             .clone()
-            .filter(|_| self.recorder.is_focused(window));
+            .filter(|(shortcut, _)| *shortcut == id && self.recorder.is_focused(window));
         let control = match recording {
-            Some(hint) => h_flex()
+            Some((_, hint)) => h_flex()
                 .id("recorder")
                 .track_focus(&self.recorder)
                 .on_key_down(cx.listener(Self::record))
@@ -420,24 +444,21 @@ impl ShortcutsPage {
             None => h_flex()
                 .gap_2()
                 .items_center()
-                // The handle stays in the tree, so a press of Change can
-                // focus it before the row redraws.
-                .child(div().track_focus(&self.recorder))
                 .child(key_caps_mac(&keys.symbols))
                 .child(
-                    Button::new("change-keys")
+                    Button::new(element_id("change-keys", shortcut_key(id)))
                         .label(t("shortcut-change"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.start_recording(window, cx);
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_recording(id, window, cx);
                         })),
                 )
                 .child(
-                    Button::new("reset-keys")
+                    Button::new(element_id("reset-keys", shortcut_key(id)))
                         .ghost()
                         .label(t("reset"))
                         .disabled(keys.is_default)
-                        .tooltip(default_symbols())
-                        .on_click(Self::press(Input::ResetHotkey, cx)),
+                        .tooltip(page::default_symbols(id))
+                        .on_click(Self::press(Input::ResetHotkey(id), cx)),
                 )
                 .into_any_element(),
         };
@@ -495,18 +516,35 @@ impl ShortcutsPage {
     fn body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let card = Card::new().title(t("keyboard-shortcuts"));
         if self.mac {
-            let Some(keys) = page::hotkey_keys(&self.state) else {
+            let rows: Vec<AnyElement> = ShortcutId::ALL
+                .into_iter()
+                .filter_map(|id| Some((id, page::hotkey_keys(&self.state, id)?)))
+                .enumerate()
+                .flat_map(|(ix, (id, keys))| {
+                    let separator = (ix > 0).then(|| Separator::horizontal().into_any_element());
+                    separator
+                        .into_iter()
+                        .chain([self.hotkey_row(id, &keys, window, cx).into_any_element()])
+                })
+                .collect();
+            if rows.is_empty() {
                 return reading(card, cx);
-            };
-            let hotkey = self.hotkey_row(&keys, window, cx);
+            }
+            // A row records only while the recorder has focus.
+            let shown = self.recording.is_some() && self.recorder.is_focused(window);
             return card
-                .child(v_flex().child(hotkey).when_some(
-                    page::listener_fix(&self.state),
-                    |rows, fix| {
-                        rows.child(Separator::horizontal())
-                            .child(Self::listener_row(fix, cx))
-                    },
-                ))
+                .child(
+                    v_flex()
+                        // While no row records, the handle stays in the tree,
+                        // so a press of Change can focus it before the rows
+                        // redraw.
+                        .when(!shown, |rows| rows.child(div().track_focus(&self.recorder)))
+                        .children(rows)
+                        .when_some(page::listener_fix(&self.state), |rows, fix| {
+                            rows.child(Separator::horizontal())
+                                .child(Self::listener_row(fix, cx))
+                        }),
+                )
                 .into_any_element();
         }
         let Some(list) = self.state.list.clone() else {
@@ -551,6 +589,14 @@ fn names(id: ShortcutId) -> (SharedString, SharedString) {
             t("shortcut-read-aloud"),
             t("shortcut-read-aloud-description"),
         ),
+    }
+}
+
+/// The palette command that changes a shortcut's keys, on a Mac.
+const fn command_id(id: ShortcutId) -> &'static str {
+    match id {
+        ShortcutId::Dictate => "change-keys",
+        ShortcutId::ReadAloud => "change-read-aloud-keys",
     }
 }
 
@@ -616,11 +662,6 @@ fn key_caps_mac(symbols: &str) -> impl IntoElement {
         .when(!key.is_empty(), |caps| caps.child(key_cap(key)))
 }
 
-/// The default keys, as a Mac shows them: what Reset goes back to.
-fn default_symbols() -> String {
-    hotkey::Binding::default_binding().symbols()
-}
-
 /// The modifiers a key press holds, as the listener names them.
 fn listener_modifiers(modifiers: Modifiers) -> hotkey::Modifiers {
     let mut held = hotkey::Modifiers::NONE;
@@ -673,6 +714,7 @@ mod tests {
             "shortcut-dictate",
             "shortcut-dictate-description",
             "shortcut-elsewhere",
+            "shortcut-keys-held",
             "shortcut-key-unusable",
             "shortcut-listener-not-in-bundle",
             "shortcut-listener-not-registered",

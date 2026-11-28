@@ -1118,3 +1118,6 @@ microphone-not-allowed = Super Voice can't hear you until macOS lets it use the 
 microphone-allowed = Super Voice can use the microphone.
 allow-microphone = Allow microphone
 microphone-said-no = Said no before? Then the button opens Microphone in Privacy & Security. Switch on Super Voice there.
+
+# Shortcuts on macOS: Dictate and Read aloud keep keys of their own
+shortcut-keys-held = { $shortcut } already uses these keys.

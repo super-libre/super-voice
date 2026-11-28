@@ -1118,3 +1118,6 @@ microphone-not-allowed = Super Voice ne vous entend pas tant que macOS ne lui pe
 microphone-allowed = Super Voice peut utiliser le micro.
 allow-microphone = Autoriser le micro
 microphone-said-no = Vous avez refusé avant ? Le bouton ouvre alors Micro dans Confidentialité et sécurité. Activez-y Super Voice.
+
+# Shortcuts on macOS: Dictate and Read aloud keep keys of their own
+shortcut-keys-held = Ces touches servent déjà au raccourci « { $shortcut } ».
