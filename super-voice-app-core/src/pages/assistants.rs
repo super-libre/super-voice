@@ -387,7 +387,21 @@ pub const fn flag_on(
     }
 }
 
-/// The last part of a session's folder, which names it.
+/// What names a session: the name its assistant shows it by, like a Claude
+/// Code session's title, else the last part of its folder. `None` when the
+/// assistant says neither.
+#[must_use]
+pub fn session_name(
+    session: &super_voice_shared::models::assistants::AssistantSession,
+) -> Option<String> {
+    session
+        .name
+        .clone()
+        .or_else(|| session.folder.as_deref().map(folder_name))
+}
+
+/// The last part of a session's folder, which names it when it has no name
+/// of its own.
 #[must_use]
 pub fn folder_name(folder: &str) -> String {
     std::path::Path::new(folder).file_name().map_or_else(

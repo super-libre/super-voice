@@ -5,9 +5,11 @@
 //! A call that says nothing is named by its connection instead
 //! ([`crate::assistants::sessions::Sessions::resolve`]):
 //!
-//! 1. The argument `session`, `{ "id", "agent", "folder" }`, which Super
-//!    Voice's plugins add to their own calls, and some to the model's. No
-//!    tool declares it.
+//! 1. The argument `session`, `{ "id", "agent", "folder", "name" }`, which
+//!    Super Voice's plugins add to their own calls, and some to the model's.
+//!    No tool declares it. `name` is the session's own, as its assistant
+//!    shows it, like a Claude Code session's title. Only this source says
+//!    one.
 //! 2. Claude Code's `claudecode/sessionId` and `claudecode/agentId`.
 //! 3. Codex's `sessionId`, the conversation's root thread, and `threadId`,
 //!    an agent's own thread within it; the folder is the first git root in
@@ -20,8 +22,8 @@
 use crate::assistants::sessions::Named;
 use serde_json::Value;
 
-/// The longest id, agent or folder kept. Longer is cut, so a client cannot
-/// fill the daemon's memory with one name.
+/// The longest id, agent, folder or name kept. Longer is cut, so a client
+/// cannot fill the daemon's memory with one name.
 const MAX_LEN: usize = 512;
 
 /// What `params`, a request's, say of the session it comes from.
@@ -34,6 +36,7 @@ pub(crate) fn identity(params: &Value) -> Named {
         text(&given["agent"]),
         text(&given["folder"]),
     );
+    named.name = text(&given["name"]);
 
     let meta = &params["_meta"];
     fill(
@@ -108,7 +111,30 @@ mod tests {
             id: id.map(str::to_string),
             agent: agent.map(str::to_string),
             folder: folder.map(str::to_string),
+            name: None,
         }
+    }
+
+    /// Our plugins may name the session too, as its assistant shows it. An
+    /// older plugin's says none.
+    #[test]
+    fn our_plugins_session_argument_may_name_the_session() {
+        let params = json!({
+            "name": "listen",
+            "arguments": {
+                "session": { "id": "cc-1", "folder": "/home/me/app", "name": " Super Voice macOS " },
+            },
+        });
+        assert_eq!(
+            identity(&params),
+            Named {
+                name: Some("Super Voice macOS".to_string()),
+                ..named(Some("cc-1"), None, Some("/home/me/app"))
+            }
+        );
+        let older =
+            json!({ "arguments": { "session": { "id": "cc-1", "folder": "/home/me/app" } } });
+        assert_eq!(identity(&older).name, None);
     }
 
     /// What our plugins add comes first, over what the client says itself.

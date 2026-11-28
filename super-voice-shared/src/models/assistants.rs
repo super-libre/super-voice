@@ -113,6 +113,12 @@ pub struct AssistantSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(example = "/home/me/super-voice"))]
     pub folder: Option<String>,
+    /// Its name, as the assistant shows it, like the title of a Claude Code
+    /// session, when its plugin says. A list names the session by it, and by
+    /// its folder's last part when it is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(example = "Super Voice macOS"))]
+    pub name: Option<String>,
     /// How many agents besides the session's own, like subagents, have made
     /// requests.
     pub agents: usize,
