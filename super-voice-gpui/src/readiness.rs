@@ -75,17 +75,31 @@ impl Readiness {
         self.state.can_type.filter(|_| self.state.connected)
     }
 
+    /// Whether the daemon may record from the microphone: `None` while that
+    /// isn't known (the daemon can't tell, can't be reached, or hasn't said).
+    #[must_use]
+    pub fn can_record(&self) -> Option<bool> {
+        self.state.can_record.filter(|_| self.state.connected)
+    }
+
     /// Whether the daemon said it may not type.
     #[must_use]
     pub fn typing_blocked(&self) -> bool {
         page::typing_blocked(&self.state)
     }
 
-    /// Ask the daemon again whether it may type. A screenshot's readiness
-    /// asks nothing.
-    pub fn check_typing(&mut self, cx: &mut Context<Self>) {
+    /// Whether macOS has yet to allow the microphone or typing: what keeps
+    /// Finish setup in the sidebar.
+    #[must_use]
+    pub fn setup_needed(&self) -> bool {
+        page::setup_needed(&self.state)
+    }
+
+    /// Ask the daemon again whether it may record and type. A screenshot's
+    /// readiness asks nothing.
+    pub fn check_permissions(&mut self, cx: &mut Context<Self>) {
         if !self.fixed {
-            self.send(Input::CheckTyping, cx);
+            self.send(Input::CheckPermissions, cx);
         }
     }
 
@@ -106,8 +120,8 @@ impl Readiness {
                 Effect::ReadGpus => {
                     effects::spawn(page::run_read_gpus(), cx, Self::send).detach();
                 }
-                Effect::ReadTyping => {
-                    effects::spawn(page::run_read_typing(), cx, Self::send).detach();
+                Effect::ReadPermissions => {
+                    effects::spawn(page::run_read_permissions(), cx, Self::send).detach();
                 }
             }
         }

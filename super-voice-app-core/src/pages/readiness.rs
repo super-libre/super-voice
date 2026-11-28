@@ -9,10 +9,12 @@
 //! download or load in flight reads as [`Readiness::Loading`] from the
 //! daemon's events, which a read of the stage can't show.
 //!
-//! Speech to text also needs the daemon to be allowed to type: on macOS,
-//! Device Control (Accessibility before macOS 27). While the daemon says it
-//! may not ([`ReadinessState::can_type`]), speech to text needs setup,
-//! whatever its model; a dictation then goes to the clipboard.
+//! Speech to text also needs the daemon to be allowed to record and to type:
+//! on macOS, the microphone, and Device Control (Accessibility before macOS
+//! 27). While the daemon says it may not do either
+//! ([`ReadinessState::can_record`], [`ReadinessState::can_type`]), speech to
+//! text needs setup, whatever its model. A dictation it may not type goes to
+//! the clipboard; one it may not record hears nothing.
 //!
 //! The Models page holds more (each backend's secrets, the voice a synthesis
 //! model speaks in) and says more on its cards; this is the summary the
@@ -22,7 +24,7 @@ use std::collections::HashMap;
 
 use super_voice_shared::models::protocol::{GpuInfo, NotificationEvent};
 
-use crate::daemon::client::{self, StageState};
+use crate::daemon::client::{self, Permissions, StageState};
 use crate::pages::models;
 use crate::rules::status::{Dot, ModelStatus, stage_block_status};
 use crate::state::Stage;
@@ -131,6 +133,9 @@ pub struct ReadinessState {
     /// Whether the daemon may type into other apps, as its status last said:
     /// `None` when it can't tell (Linux) or hasn't said.
     pub can_type: Option<bool>,
+    /// Whether the daemon may record from the microphone, as its status last
+    /// said: `None` when it can't tell (Linux) or hasn't said.
+    pub can_record: Option<bool>,
 }
 
 /// What happened.
@@ -147,11 +152,12 @@ pub enum Input {
     Viewed(Stage, Result<StageState, String>),
     /// The GPUs were read.
     GpusRead(Vec<GpuInfo>),
-    /// Ask again whether the daemon may type: the app shows how to let it,
-    /// and asks every 2 s until it may.
-    CheckTyping,
-    /// The daemon said whether it may type, or why it couldn't be asked.
-    TypingRead(Result<Option<bool>, String>),
+    /// Ask again whether the daemon may record and type: the app shows how
+    /// to let it, and asks every 2 s until it may.
+    CheckPermissions,
+    /// The daemon said whether it may record and type, or why it couldn't
+    /// be asked.
+    PermissionsRead(Result<Permissions, String>),
     /// The daemon said something about a model.
     Heard(NotificationEvent),
 }
@@ -163,8 +169,9 @@ pub enum Effect {
     ReadStage(Stage),
     /// Read the GPUs ([`run_read_gpus`]).
     ReadGpus,
-    /// Read whether the daemon may type ([`run_read_typing`]).
-    ReadTyping,
+    /// Read whether the daemon may record and type
+    /// ([`run_read_permissions`]).
+    ReadPermissions,
 }
 
 /// What an input came to.
@@ -203,8 +210,8 @@ fn decide(known: &mut ReadinessState, input: Input) -> Outcome {
             Vec::new()
         }
         Input::Tick if known.connected => vec![Effect::ReadGpus],
-        Input::CheckTyping if known.connected => vec![Effect::ReadTyping],
-        Input::Tick | Input::CheckTyping => Vec::new(),
+        Input::CheckPermissions if known.connected => vec![Effect::ReadPermissions],
+        Input::Tick | Input::CheckPermissions => Vec::new(),
         Input::Viewed(stage, Ok(view)) => {
             known.views.insert(stage, view);
             Vec::new()
@@ -217,13 +224,14 @@ fn decide(known: &mut ReadinessState, input: Input) -> Outcome {
             known.gpus = gpus;
             Vec::new()
         }
-        Input::TypingRead(Ok(can_type)) => {
-            known.can_type = can_type;
+        Input::PermissionsRead(Ok(permissions)) => {
+            known.can_type = permissions.can_type;
+            known.can_record = permissions.can_record;
             Vec::new()
         }
-        // Left as it was: one failed read says nothing about the permission.
-        Input::TypingRead(Err(e)) => {
-            log::debug!("couldn't ask whether the daemon may type: {e}");
+        // Left as they were: one failed read says nothing about them.
+        Input::PermissionsRead(Err(e)) => {
+            log::debug!("couldn't ask whether the daemon may record and type: {e}");
             Vec::new()
         }
         Input::Heard(event) => heard(known, &event),
@@ -235,7 +243,7 @@ fn read_all() -> Vec<Effect> {
     Feature::ALL
         .map(|feature| Effect::ReadStage(feature.stage()))
         .into_iter()
-        .chain([Effect::ReadGpus, Effect::ReadTyping])
+        .chain([Effect::ReadGpus, Effect::ReadPermissions])
         .collect()
 }
 
@@ -279,13 +287,14 @@ fn heard(known: &mut ReadinessState, event: &NotificationEvent) -> Vec<Effect> {
 }
 
 /// How ready `feature` is. Speech to text needs setup while the daemon may
-/// not type, unless its model is on its way or failed, which say more.
+/// not record or type, unless its model is on its way or failed, which say
+/// more.
 #[must_use]
 pub fn readiness(known: &ReadinessState, feature: Feature) -> Readiness {
     let model = model_readiness(known, feature);
     match model {
         Readiness::Ready | Readiness::Idle | Readiness::NotLoaded | Readiness::NoBackend
-            if feature == Feature::SpeechToText && typing_blocked(known) =>
+            if feature == Feature::SpeechToText && setup_needed(known) =>
         {
             Readiness::NeedsSetup
         }
@@ -298,6 +307,20 @@ pub fn readiness(known: &ReadinessState, feature: Feature) -> Readiness {
 #[must_use]
 pub fn typing_blocked(known: &ReadinessState) -> bool {
     known.connected && known.can_type == Some(false)
+}
+
+/// Whether the daemon said it may not record from the microphone. Not known
+/// is not blocked, as for typing.
+#[must_use]
+pub fn recording_blocked(known: &ReadinessState) -> bool {
+    known.connected && known.can_record == Some(false)
+}
+
+/// Whether macOS has yet to allow something speech to text needs: the
+/// microphone or typing. What keeps Finish setup in the sidebar.
+#[must_use]
+pub fn setup_needed(known: &ReadinessState) -> bool {
+    typing_blocked(known) || recording_blocked(known)
 }
 
 /// How ready `feature`'s model is, typing aside: whether a recording that
@@ -372,12 +395,12 @@ pub async fn run_read_stage(stage: Stage) -> Input {
     )
 }
 
-/// Ask the daemon whether it may type.
+/// Ask the daemon whether it may record and type.
 ///
 /// Said at trace, as the app asks every 2 s while it may not.
-pub async fn run_read_typing() -> Input {
-    Input::TypingRead(
-        client::quietly(client::get_can_type())
+pub async fn run_read_permissions() -> Input {
+    Input::PermissionsRead(
+        client::quietly(client::get_permissions())
             .await
             .map_err(|e| e.to_string()),
     )
@@ -448,7 +471,7 @@ mod tests {
                 Effect::ReadStage(Stage::Transcription),
                 Effect::ReadStage(Stage::Synthesis),
                 Effect::ReadGpus,
-                Effect::ReadTyping,
+                Effect::ReadPermissions,
             ]
         );
         // Read, but no answer yet.
@@ -574,10 +597,22 @@ mod tests {
                 Input::Viewed(stage, Ok(view(Some("w"), true, ModelState::Loaded))),
             );
         }
-        update(&mut state, Input::TypingRead(Ok(None)));
+        update(
+            &mut state,
+            Input::PermissionsRead(Ok(Permissions {
+                can_type: None,
+                can_record: None,
+            })),
+        );
         assert_eq!(readiness(&state, Feature::SpeechToText), Readiness::Ready);
 
-        update(&mut state, Input::TypingRead(Ok(Some(false))));
+        update(
+            &mut state,
+            Input::PermissionsRead(Ok(Permissions {
+                can_type: Some(false),
+                can_record: None,
+            })),
+        );
         assert!(typing_blocked(&state));
         assert_eq!(
             readiness(&state, Feature::SpeechToText),
@@ -586,7 +621,7 @@ mod tests {
         assert_eq!(readiness(&state, Feature::TextToSpeech), Readiness::Ready);
 
         // A read that fails changes nothing.
-        update(&mut state, Input::TypingRead(Err("busy".into())));
+        update(&mut state, Input::PermissionsRead(Err("busy".into())));
         assert!(typing_blocked(&state));
 
         state.operations.start(
@@ -600,7 +635,13 @@ mod tests {
         assert_eq!(readiness(&state, Feature::SpeechToText), Readiness::Loading);
         state.operations.set_ready(Stage::Transcription);
 
-        update(&mut state, Input::TypingRead(Ok(Some(true))));
+        update(
+            &mut state,
+            Input::PermissionsRead(Ok(Permissions {
+                can_type: Some(true),
+                can_record: None,
+            })),
+        );
         assert_eq!(readiness(&state, Feature::SpeechToText), Readiness::Ready);
     }
 
@@ -610,13 +651,23 @@ mod tests {
     fn typing_is_checked_only_while_the_daemon_answers() {
         let mut state = reached();
         assert_eq!(
-            update(&mut state, Input::CheckTyping).effects,
-            [Effect::ReadTyping]
+            update(&mut state, Input::CheckPermissions).effects,
+            [Effect::ReadPermissions]
         );
-        update(&mut state, Input::TypingRead(Ok(Some(false))));
+        update(
+            &mut state,
+            Input::PermissionsRead(Ok(Permissions {
+                can_type: Some(false),
+                can_record: None,
+            })),
+        );
         update(&mut state, Input::Lost);
         assert!(!typing_blocked(&state));
-        assert!(update(&mut state, Input::CheckTyping).effects.is_empty());
+        assert!(
+            update(&mut state, Input::CheckPermissions)
+                .effects
+                .is_empty()
+        );
     }
 
     /// A model not loaded can still be loaded from the palette while typing
@@ -631,7 +682,13 @@ mod tests {
                 Ok(view(Some("w"), false, ModelState::NotLoaded)),
             ),
         );
-        update(&mut state, Input::TypingRead(Ok(Some(false))));
+        update(
+            &mut state,
+            Input::PermissionsRead(Ok(Permissions {
+                can_type: Some(false),
+                can_record: None,
+            })),
+        );
         assert_eq!(
             model_to_load(&state, Feature::SpeechToText),
             Some("large-v3-turbo")
@@ -717,5 +774,41 @@ mod tests {
         assert_eq!(R::Failed.dot(), Dot::Red);
         assert_eq!(R::NoBackend.dot(), Dot::Grey);
         assert_eq!(ModelStatus::Blocked.dot(), Dot::Yellow);
+    }
+
+    /// Speech to text needs setup while the daemon may not record, as while
+    /// it may not type; not knowing changes nothing.
+    #[test]
+    fn a_microphone_not_allowed_needs_setup() {
+        let mut known = reached();
+        update(
+            &mut known,
+            Input::Viewed(
+                Stage::Transcription,
+                Ok(view(Some("w"), true, ModelState::Loaded)),
+            ),
+        );
+        update(
+            &mut known,
+            Input::PermissionsRead(Ok(Permissions {
+                can_type: None,
+                can_record: Some(false),
+            })),
+        );
+        assert!(recording_blocked(&known));
+        assert!(setup_needed(&known));
+        assert_eq!(
+            readiness(&known, Feature::SpeechToText),
+            Readiness::NeedsSetup
+        );
+        update(
+            &mut known,
+            Input::PermissionsRead(Ok(Permissions {
+                can_type: None,
+                can_record: None,
+            })),
+        );
+        assert!(!setup_needed(&known));
+        assert_eq!(readiness(&known, Feature::SpeechToText), Readiness::Ready);
     }
 }

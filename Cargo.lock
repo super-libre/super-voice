@@ -10388,6 +10388,7 @@ dependencies = [
  "libc",
  "log",
  "mockito",
+ "objc2 0.6.5",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "parking_lot",

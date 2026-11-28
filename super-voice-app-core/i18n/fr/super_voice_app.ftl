@@ -1108,6 +1108,13 @@ open-notifications = Ouvrir Notifications
 status-on = Activé
 status-off = Désactivé
 finish-setup = Terminer la configuration
-finish-setup-description = Super Voice a besoin de votre autorisation dans macOS pour écrire dans les autres apps. Cette page quitte la barre latérale dès qu'il l'a.
-finish-setup-done-description = L'écriture est activée. Les notifications sont à votre choix. Cette page quitte la barre latérale quand vous allez sur une autre page.
+finish-setup-description = Super Voice a besoin de votre autorisation dans macOS pour utiliser le micro et écrire dans les autres apps. Cette page quitte la barre latérale dès qu'il a les deux.
+finish-setup-done-description = Le micro et l'écriture sont activés. Les notifications sont à votre choix. Cette page quitte la barre latérale quand vous allez sur une autre page.
 type-into-other-apps = Écrire dans les autres apps
+
+# Finish setup and Models: the microphone
+use-the-microphone = Utiliser le micro
+microphone-not-allowed = Super Voice ne vous entend pas tant que macOS ne lui permet pas d'utiliser le micro.
+microphone-allowed = Super Voice peut utiliser le micro.
+allow-microphone = Autoriser le micro
+microphone-said-no = Vous avez refusé avant ? Le bouton ouvre alors Micro dans Confidentialité et sécurité. Activez-y Super Voice.

@@ -136,6 +136,9 @@
     # features and version enigo itself builds.
     objc2-core-graphics.version = "0.3"
     objc2-core-graphics.features = ["CGEventTypes", "CGRemoteOperation"]
+    # One AVFoundation call, the Microphone permission (input::microphone):
+    # its class and message, at the version the crates above build.
+    objc2 = "0.6"
     # Finding the app bundle's executable, which posts notifications for the
     # daemon (output::notification_center).
     objc2-foundation = {

@@ -1108,6 +1108,13 @@ open-notifications = Open Notifications
 status-on = On
 status-off = Off
 finish-setup = Finish setup
-finish-setup-description = Super Voice needs your permission in macOS to type into other apps. This page leaves the sidebar once it has it.
-finish-setup-done-description = Typing is on. Notifications are up to you. This page leaves the sidebar when you go to another page.
+finish-setup-description = Super Voice needs your permission in macOS to use the microphone and to type into other apps. This page leaves the sidebar once it has both.
+finish-setup-done-description = The microphone and typing are on. Notifications are up to you. This page leaves the sidebar when you go to another page.
 type-into-other-apps = Type into other apps
+
+# Finish setup and Models: the microphone
+use-the-microphone = Use the microphone
+microphone-not-allowed = Super Voice can't hear you until macOS lets it use the microphone.
+microphone-allowed = Super Voice can use the microphone.
+allow-microphone = Allow microphone
+microphone-said-no = Said no before? Then the button opens Microphone in Privacy & Security. Switch on Super Voice there.

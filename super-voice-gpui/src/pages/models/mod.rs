@@ -60,8 +60,8 @@ use crate::ui::card::Card;
 use crate::ui::page_header::PageHeader;
 use crate::ui::status::{Dot, StatusPill};
 use crate::ui::toast::{self, Toast};
-use crate::ui::typing;
 use crate::ui::width::{self, WindowSize};
+use crate::ui::{microphone, typing};
 use crate::{t, t_with};
 
 /// How often the page checks for a download or load the daemon stopped
@@ -753,6 +753,31 @@ impl ModelsPage {
             .child(typing::footer(typed, cx))
             .into_any_element()
     }
+
+    /// The Microphone step as a card: Needs setup with Allow microphone, or
+    /// Ready for a moment once the daemon may record.
+    fn microphone_card(&self, card: TypedCard, narrow: bool, cx: &App) -> AnyElement {
+        if card == TypedCard::Ready {
+            return Card::new()
+                .title(t("microphone"))
+                .status(StatusPill::new(Dot::Green, t("ready")))
+                .child(microphone::allowed(cx))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t("typing-allowed-folds")),
+                )
+                .into_any_element();
+        }
+        Card::new()
+            .title(t("microphone"))
+            .status(StatusPill::new(Dot::Yellow, t("status-needs-setup")))
+            .child(microphone::why(cx))
+            .child(microphone::allow(&self.shared.setup, narrow))
+            .child(microphone::footer(card, cx))
+            .into_any_element()
+    }
 }
 
 /// The step an effect reads for, when it only reads: the other feature's are
@@ -812,7 +837,19 @@ impl Render for ModelsPage {
                 (Icon::from(Lucide::Speaker), t("speakers"), t("read-aloud")),
             ),
         };
-        let mut steps: Vec<AnyElement> = vec![rail.edge(source.0, source.1, source.2, false, cx)];
+        // Speech to text's Microphone step says what's wrong while the
+        // daemon may not record, and folds back by itself once it may.
+        let heard = match self.feature {
+            Feature::SpeechToText => setup::microphone_card(&self.shared.setup.read(cx).state),
+            Feature::TextToSpeech => TypedCard::Plain,
+        };
+        let first = if heard == TypedCard::Plain {
+            rail.edge(source.0, source.1, source.2, false, cx)
+        } else {
+            let body = self.microphone_card(heard, narrow, cx);
+            rail.edge_card(source.0, heard != TypedCard::Ready, false, body, cx)
+        };
+        let mut steps: Vec<AnyElement> = vec![first];
         for stage in self.stages() {
             let filled = self.models.view(stage).source.is_some();
             let body = self.step_card(stage, card_width, window, cx);
@@ -828,7 +865,7 @@ impl Render for ModelsPage {
             steps.push(rail.edge(sink.0, sink.1, sink.2, true, cx));
         } else {
             let body = self.typed_card(typed, narrow, cx);
-            steps.push(rail.last_card(sink.0, typed != TypedCard::Ready, body, cx));
+            steps.push(rail.edge_card(sink.0, typed != TypedCard::Ready, true, body, cx));
         }
         v_flex()
             .size_full()

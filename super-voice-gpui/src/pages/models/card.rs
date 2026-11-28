@@ -165,10 +165,17 @@ impl Rail {
         self.row(self.mark(icon, filled, cx), false, card, cx)
     }
 
-    /// The last step as a card: the Typed step when it says something. Its
-    /// mark's ring is yellow while it needs setup (`warning`), the text's
-    /// colour otherwise.
-    pub fn last_card(self, icon: Icon, warning: bool, card: AnyElement, cx: &App) -> AnyElement {
+    /// The first or the last step as a card: the Microphone or the Typed
+    /// step when it says something. Its mark's ring is yellow while it needs
+    /// setup (`warning`), the text's colour otherwise.
+    pub fn edge_card(
+        self,
+        icon: Icon,
+        warning: bool,
+        last: bool,
+        card: AnyElement,
+        cx: &App,
+    ) -> AnyElement {
         let mark = if warning {
             self.mark(icon, true, cx)
                 .border_color(cx.theme().warning)
@@ -176,7 +183,7 @@ impl Rail {
         } else {
             self.mark(icon, true, cx).into_any_element()
         };
-        self.row(mark, true, card, cx)
+        self.row(mark, last, card, cx)
     }
 }
 

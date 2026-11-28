@@ -2,7 +2,8 @@
 //! What the app does as the executable of `Super Voice.app`: post the
 //! daemon's banners ([`notifier`]), when it opens, register the bundle's
 //! `LaunchAgent`s and ask to show notifications, and ask macOS to let it
-//! type into other apps for the daemon ([`ask_to_type`]).
+//! type into other apps ([`ask_to_type`]) and use the microphone
+//! ([`ask_to_record`]) for the daemon.
 //!
 //! None of it applies to a bare binary in `target/` (`just run-app`). That
 //! has no bundle for `ServiceManagement` to find the agents in, and none for
@@ -13,7 +14,8 @@ pub mod notifier;
 
 use block2::RcBlock;
 use objc2::runtime::Bool;
-use objc2_foundation::{NSBundle, NSError};
+use objc2::{class, msg_send};
+use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNUserNotificationCenter,
 };
@@ -157,4 +159,57 @@ pub fn ask_to_type() {
         trusted
     };
     log::debug!("asked macOS whether Super Voice may type: {trusted}");
+}
+
+#[link(name = "AVFoundation", kind = "framework")]
+unsafe extern "C" {
+    /// `AVMediaTypeAudio`, a constant string AVFoundation defines.
+    static AVMediaTypeAudio: &'static NSString;
+}
+
+/// Whether macOS lets this app use the microphone, as
+/// `AVCaptureDevice authorizationStatusForMediaType:` answers for audio: 0
+/// not determined, 1 restricted, 2 denied, 3 authorized. Never prompts.
+/// `None` from a bare binary, which macOS would answer for the terminal.
+///
+/// macOS keeps the permission for the bundle, so this is the daemon's
+/// answer too.
+#[must_use]
+pub fn microphone_status() -> Option<isize> {
+    if !in_bundle() {
+        return None;
+    }
+    // SAFETY: a class method that takes a media type and returns an
+    // `NSInteger`; `AVMediaTypeAudio` is a live constant of the linked
+    // framework, which also loads the class.
+    let status: isize = unsafe {
+        msg_send![
+            class!(AVCaptureDevice),
+            authorizationStatusForMediaType: AVMediaTypeAudio
+        ]
+    };
+    Some(status)
+}
+
+/// Ask macOS to let this app use the microphone for the daemon, which can't
+/// ask: macOS puts up its prompt while it hasn't asked the user, and answers
+/// at once after. The answer is logged; the daemon's status says it at the
+/// app's next read. Not from a bare binary.
+pub fn ask_to_record() {
+    if !in_bundle() {
+        return;
+    }
+    let block = RcBlock::new(|granted: Bool| {
+        log::info!("microphone allowed: {}", granted.as_bool());
+    });
+    // SAFETY: a class method that takes a media type and a block of
+    // `void (^)(BOOL)`, which it copies; the block lives until the call
+    // returns.
+    let () = unsafe {
+        msg_send![
+            class!(AVCaptureDevice),
+            requestAccessForMediaType: AVMediaTypeAudio,
+            completionHandler: &*block
+        ]
+    };
 }

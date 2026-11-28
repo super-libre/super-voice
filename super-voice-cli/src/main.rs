@@ -617,6 +617,7 @@ mod tests {
             model_state,
             busy: false,
             can_type: None,
+            can_record: None,
         }
     }
 

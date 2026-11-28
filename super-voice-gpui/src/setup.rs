@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What macOS has to allow, as a GPUI model: the core's `pages::setup` run
-//! for the window. The Typed card on Speech to text › Models, the Finish
-//! setup page and the Settings page's notifications row read it; the shell
-//! tells it whether the daemon may type, and asks it what toast a dictation
-//! that went to the clipboard shows.
+//! for the window. The Microphone and Typed cards on Speech to text ›
+//! Models, the Finish setup page and the Settings page's notifications row
+//! read it; the shell tells it whether the daemon may record and type, and
+//! asks it what toast a dictation that went to the clipboard shows.
 
 use gpui_kit::{Context, Task};
 use super_voice_app_core::pages::setup::{
-    self as page, Effect, Input, Pane, READY_FOR, SetupState,
+    self as page, Effect, Input, MicrophoneAccess, Pane, READY_FOR, SetupState,
 };
 
 use crate::effects;
@@ -86,6 +86,19 @@ impl Setup {
                     .detach(),
                 None => cx.open_url(&url),
             },
+            Effect::ReadMicrophone => {
+                cx.spawn(async move |this, cx| {
+                    let access = cx
+                        .background_executor()
+                        .spawn(async { microphone_access() })
+                        .await;
+                    _ = this.update(cx, |setup, cx| {
+                        setup.send(Input::MicrophoneRead(access), cx);
+                    });
+                })
+                .detach();
+            }
+            Effect::AskToRecord => ask_to_record(),
             Effect::FoldLater => self.fold = Some(Self::later(READY_FOR, Input::Folded, cx)),
             Effect::ReadNotifications => {
                 cx.spawn(async move |this, cx| {
@@ -125,6 +138,26 @@ impl Setup {
 fn ask_to_type() {
     #[cfg(target_os = "macos")]
     crate::macos::ask_to_type();
+}
+
+/// Whether macOS lets this app use the microphone, which counts for the
+/// daemon too: `None` where the app can't tell.
+fn microphone_access() -> Option<MicrophoneAccess> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::microphone_status().and_then(MicrophoneAccess::from_status)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// Ask macOS to let this app use the microphone, which puts up its prompt
+/// while it hasn't asked. Nothing to ask elsewhere.
+fn ask_to_record() {
+    #[cfg(target_os = "macos")]
+    crate::macos::ask_to_record();
 }
 
 /// Whether macOS shows this app's notifications, which are the daemon's

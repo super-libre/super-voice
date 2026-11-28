@@ -33,7 +33,7 @@ pub use internal::transport::quietly;
 pub use v1::contexts::backend::{BackendContext, ContextMode};
 pub use v1::gpu_info::get_gpu_info;
 pub use v1::ping::{ping_daemon, test_daemon_connection};
-pub use v1::status::{get_can_type, get_status};
+pub use v1::status::{Permissions, get_permissions, get_status};
 pub use v1::transcribe::{RecordEvent, record_command_stream, stop_record_command};
 
 pub use v1::pipeline::backend::list_stage_backends;

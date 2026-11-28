@@ -78,4 +78,12 @@ pub struct FeatureStatus {
     /// clipboard instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_type: Option<bool>,
+    /// Speech to text only: whether the daemon may record from the
+    /// microphone. On macOS, whether macOS lets it (`AVCaptureDevice`'s
+    /// authorization for audio): `false` while the user said no, something
+    /// else restricts it, or macOS hasn't asked yet. Absent where the daemon
+    /// can't tell (Linux), from `tts`, and from a daemon older than the
+    /// field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_record: Option<bool>,
 }

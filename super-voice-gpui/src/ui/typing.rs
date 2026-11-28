@@ -86,8 +86,14 @@ fn step(number: u8, body: impl IntoElement, cx: &App) -> AnyElement {
 /// and nothing types, or, after Open Device Control, that the app is
 /// checking.
 pub fn footer(card: TypedCard, cx: &App) -> AnyElement {
+    rule_line(card == TypedCard::Checking, t("typing-readd"), cx)
+}
+
+/// A muted line behind a rule: `hint` with an info sign, or, while
+/// `checking`, that the app is checking, with a spinner.
+pub fn rule_line(checking: bool, hint: gpui_kit::SharedString, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let (sign, words) = if card == TypedCard::Checking {
+    let (sign, words) = if checking {
         (
             Spinner::new()
                 .small()
@@ -101,7 +107,7 @@ pub fn footer(card: TypedCard, cx: &App) -> AnyElement {
                 .size_3p5()
                 .flex_shrink_0()
                 .into_any_element(),
-            t("typing-readd"),
+            hint,
         )
     };
     h_flex()
