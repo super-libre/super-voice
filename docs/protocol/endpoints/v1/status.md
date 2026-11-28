@@ -46,9 +46,14 @@ Content-Type: application/json
     "selected_model": "kokoro-82m",
     "model_state":    "idle",
     "busy":           false
-  }
+  },
+  "commit": "463baaf27f0c3d9e1b2a4c5d6e7f8091a2b3c4d5"
 }
 ```
+
+| Field    | Type    | Notes |
+|----------|---------|-------|
+| `commit` | string? | The git commit the daemon was built from, in full. Absent when its build didn't know it, and from a daemon older than the field. The macOS app compares it with its own to tell a daemon that launchd started from a bundle since replaced, and restarts it. |
 
 `stt` is speech to text's part and `tts` text to speech's. Both are always
 present, with the same fields (`can_type` is speech to text's alone):

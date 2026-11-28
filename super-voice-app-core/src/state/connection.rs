@@ -67,6 +67,11 @@ pub struct ConnectionState {
     /// again doesn't clear it, so the window doesn't flicker back to a page
     /// on every try.
     pub failure: Option<DaemonStatus>,
+    /// The git commit the app was built from, empty when its build didn't
+    /// know it: compared with the daemon's the first time it answers.
+    pub app_commit: String,
+    /// The daemon's build was asked for, which happens once per launch.
+    pub build_compared: bool,
 }
 
 impl Default for ConnectionState {
@@ -76,6 +81,8 @@ impl Default for ConnectionState {
             agent: None,
             retry: RetryStrategy::for_initial_connection(),
             failure: None,
+            app_commit: String::new(),
+            build_compared: false,
         }
     }
 }

@@ -23,6 +23,18 @@ pub struct VoiceStatus {
     /// Text to speech. `busy` while an utterance is being synthesized or
     /// played.
     pub tts: FeatureStatus,
+    /// The git commit the daemon was built from, in full. Absent when the
+    /// build didn't know it, and from a daemon older than the field.
+    ///
+    /// The macOS app compares it with its own: a daemon launchd started from
+    /// the bundle before it was replaced still runs the old binary, and the
+    /// app restarts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "463baaf27f0c3d9e1b2a4c5d6e7f8091a2b3c4d5")
+    )]
+    pub commit: Option<String>,
 }
 
 /// One feature's part of a [`VoiceStatus`].
