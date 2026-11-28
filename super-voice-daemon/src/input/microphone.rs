@@ -35,7 +35,7 @@ mod macos {
 
     #[link(name = "AVFoundation", kind = "framework")]
     unsafe extern "C" {
-        /// `AVMediaTypeAudio`, a constant string AVFoundation defines.
+        /// `AVMediaTypeAudio`, a constant string `AVFoundation` defines.
         static AVMediaTypeAudio: &'static NSString;
     }
 

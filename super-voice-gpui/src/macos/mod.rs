@@ -163,7 +163,7 @@ pub fn ask_to_type() {
 
 #[link(name = "AVFoundation", kind = "framework")]
 unsafe extern "C" {
-    /// `AVMediaTypeAudio`, a constant string AVFoundation defines.
+    /// `AVMediaTypeAudio`, a constant string `AVFoundation` defines.
     static AVMediaTypeAudio: &'static NSString;
 }
 
@@ -205,11 +205,11 @@ pub fn ask_to_record() {
     // SAFETY: a class method that takes a media type and a block of
     // `void (^)(BOOL)`, which it copies; the block lives until the call
     // returns.
-    let () = unsafe {
-        msg_send![
+    unsafe {
+        let () = msg_send![
             class!(AVCaptureDevice),
             requestAccessForMediaType: AVMediaTypeAudio,
             completionHandler: &*block
-        ]
-    };
+        ];
+    }
 }
