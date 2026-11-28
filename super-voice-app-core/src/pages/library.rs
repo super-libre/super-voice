@@ -839,6 +839,27 @@ pub fn clear_filters(registry: &mut RegistryState) {
     };
 }
 
+/// Make the table show `source`'s row, for a page that opens the Library on
+/// it (a Models card's Show in Library): the search and the filters are
+/// cleared when they hide it, and incompatible backends are shown when
+/// that is what hides it. Filters that leave it shown are kept. Returns
+/// whether anything changed, so the toolbar's fields are set again.
+pub fn reveal(registry: &mut RegistryState, library: &LibraryState, source: &str) -> bool {
+    let shown = |registry: &RegistryState| {
+        rows(registry, library)
+            .iter()
+            .any(|row| row.source == source)
+    };
+    if shown(registry) {
+        return false;
+    }
+    clear_filters(registry);
+    if !shown(registry) {
+        registry.filters.include_incompatible = true;
+    }
+    true
+}
+
 /// When the catalog was made, as the app says it: local time, to the minute.
 /// What the daemon wrote, when it isn't a time.
 #[must_use]
@@ -1262,6 +1283,27 @@ mod tests {
             ..LibraryState::default()
         };
         (registry, library)
+    }
+
+    /// Show in Library clears a search and filters that hide the backend,
+    /// and keeps those that show it.
+    #[test]
+    fn revealing_a_backend_clears_only_what_hides_it() {
+        let (mut registry, library) = library();
+        registry.filters.search = "kokoro".into();
+        registry.filters.feature = FeatureFilter::TextToSpeech;
+        assert!(reveal(&mut registry, &library, "github.com/x/whisper"));
+        assert!(registry.filters.search.is_empty());
+        assert_eq!(registry.filters.feature, FeatureFilter::All);
+        assert!(
+            rows(&registry, &library)
+                .iter()
+                .any(|row| row.source == "github.com/x/whisper")
+        );
+
+        registry.filters.search = "whisper".into();
+        assert!(!reveal(&mut registry, &library, "github.com/x/whisper"));
+        assert_eq!(registry.filters.search, "whisper", "it shows already");
     }
 
     fn names(rows: &[Row]) -> Vec<&str> {

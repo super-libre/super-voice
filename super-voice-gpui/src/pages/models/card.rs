@@ -456,6 +456,7 @@ impl ModelsPage {
             && !card.busy
             && !card.operation.is_pending();
         let free = !card.busy && !card.operation.is_pending();
+        let source = card.source.clone();
         let others: Vec<(String, String, bool)> = page::switch_targets(&self.models, stage)
             .into_iter()
             .map(|b| (b.source.clone(), b.name.clone(), backend_is_online(b)))
@@ -519,12 +520,7 @@ impl ModelsPage {
                         },
                     );
                 }
-                let nav = nav.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(t("show-in-library"))
-                        .icon(Lucide::LibraryBig)
-                        .on_click(move |_, window, cx| nav.go(Page::Library, window, cx)),
-                );
+                menu = menu.item(show_in_library(nav.clone(), source.clone()));
                 let page = page.clone();
                 menu.separator().item(
                     PopupMenuItem::new(t("deselect-this-backend"))
@@ -701,6 +697,17 @@ struct Details<'a> {
     languages: &'a ModelLanguages,
     focus: &'a Focus,
     voice: &'a VoiceState,
+}
+
+/// Show in Library, on a step's "…" menu: the Library opens on the step's
+/// backend, picked.
+fn show_in_library(nav: crate::shared::Navigator, source: Option<String>) -> PopupMenuItem {
+    PopupMenuItem::new(t("show-in-library"))
+        .icon(Lucide::LibraryBig)
+        .on_click(move |_, window, cx| match &source {
+            Some(source) => nav.go_and_run(Page::Library, format!("select:{source}"), window, cx),
+            None => nav.go(Page::Library, window, cx),
+        })
 }
 
 /// The card's fields: its model, where it runs, its language, and for

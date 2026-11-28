@@ -128,9 +128,15 @@ pub struct LibraryPage {
     asking: bool,
     /// The daemon has answered: what the page shows came from it.
     reached: bool,
-    /// The row the page itself selected in the table, whose selection
-    /// event is not a pick.
-    quiet_select: Option<usize>,
+    /// The selections the page itself made in the table to match the core,
+    /// oldest first (`None` for a selection cleared), whose events are not
+    /// the user's. One for each: two in one update send two events, and the
+    /// first, taken for a click, would select its row again, and so on for
+    /// ever; a clear taken for Escape would drop the core's pick.
+    quiet_select: std::collections::VecDeque<Option<usize>>,
+    /// The backend another page opened the Library on (Show in Library):
+    /// its row is made to show and scrolled to once the backends are read.
+    revealing: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -268,7 +274,8 @@ impl PageView for LibraryPage {
             sheet: None,
             asking: false,
             reached: false,
-            quiet_select: None,
+            quiet_select: std::collections::VecDeque::new(),
+            revealing: None,
             _subscriptions: subscriptions,
         }
     }
@@ -373,6 +380,7 @@ impl PageView for LibraryPage {
                 self.send(Msg::Library(Input::Install(source.into())), window, cx);
             }
             Some(("configure", source)) => self.configure(source, window, cx),
+            Some(("select", source)) => self.show(source, window, cx),
             _ => {}
         }
     }
@@ -551,8 +559,35 @@ impl LibraryPage {
         }
     }
 
+    /// Open the page on `source`, as a Models card's Show in Library does:
+    /// the row is picked, and [`Self::sync`] clears the search and filters
+    /// that hide it and scrolls the table to it, once the backends are read.
+    fn show(&mut self, source: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.revealing = Some(source.to_string());
+        self.pick(source, window, cx);
+    }
+
+    /// The backend [`Self::show`] opened the page on: its row shown, and
+    /// where it is in `rows`. Tried once the backends are read, then
+    /// forgotten, so the filters are the user's again.
+    fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
+        if self.library.backends.is_empty() {
+            return None;
+        }
+        let source = self.revealing.take()?;
+        if page::reveal(&mut self.registry, &self.library, &source) {
+            self.search
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            self.sync_selects(window, cx);
+        }
+        page::rows(&self.registry, &self.library)
+            .iter()
+            .position(|row| row.source == source)
+    }
+
     /// The table's rows, and its selection, as the core has them now.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let scroll_to = self.reveal(window, cx);
         let rows = page::rows(&self.registry, &self.library);
         let selected = self
             .library
@@ -570,13 +605,15 @@ impl LibraryPage {
                 table.refresh(cx);
             }
             if table.selected_row() != selected {
-                match selected {
-                    Some(ix) => {
-                        *quiet = Some(ix);
-                        table.set_selected_row(ix, cx);
-                    }
-                    None => table.clear_selection(cx),
+                quiet.push_back(selected);
+                if let Some(ix) = selected {
+                    table.set_selected_row(ix, cx);
+                } else {
+                    table.clear_selection(cx);
                 }
+            }
+            if let Some(ix) = scroll_to {
+                table.scroll_to_row(ix, cx);
             }
             cx.notify();
         });
@@ -620,8 +657,10 @@ impl LibraryPage {
         match event {
             TableEvent::SelectRow(ix) | TableEvent::DoubleClickedRow(ix) => {
                 // The page selected it to match the core: not a pick.
-                if matches!(event, TableEvent::SelectRow(_)) && self.quiet_select == Some(*ix) {
-                    self.quiet_select = None;
+                if matches!(event, TableEvent::SelectRow(_))
+                    && self.quiet_select.front() == Some(&Some(*ix))
+                {
+                    self.quiet_select.pop_front();
                     return;
                 }
                 let Some(source) = table
@@ -645,6 +684,10 @@ impl LibraryPage {
             // Escape in the table: nothing picked. A selection cleared
             // because its row was filtered out keeps its inspector.
             TableEvent::ClearSelection => {
+                if self.quiet_select.front() == Some(&None) {
+                    self.quiet_select.pop_front();
+                    return;
+                }
                 let shown = self.library.selected.as_ref().is_some_and(|source| {
                     table
                         .read(cx)
