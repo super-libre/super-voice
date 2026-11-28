@@ -3676,17 +3676,22 @@ async fn a_recording_keeps_post_processing_loaded() {
     drop(recording);
 }
 
-/// With models unloaded on idle, a start loads no stage: post-processing is
-/// left to the first transcript, as transcription is to the first request.
+/// With models unloaded on idle, a start still loads each stage's selected
+/// model once, so the first dictation finds it in memory; the idle timer puts
+/// it to sleep later. A load that fails leaves the daemon running, and the
+/// stage says it holds nothing.
 #[tokio::test]
-async fn a_start_loads_no_stage_when_models_unload_on_idle() {
+async fn a_start_loads_every_stage_when_models_unload_on_idle() {
     use crate::daemon::events::Topic;
     let daemon = daemon_with_post_processing_on_demand().await;
     let mut rx = daemon.events.subscribe(Topic::DaemonStatusChanged);
 
-    daemon.all_stages().load_at_startup().await;
+    daemon.load_at_startup().await.await.expect("the loads end");
 
-    assert!(statuses_after(&mut rx).await.is_empty());
+    assert_eq!(
+        statuses_after(&mut rx).await,
+        [("loading_model".to_string(), 2), ("ready".to_string(), 2)]
+    );
 }
 
 /// A transcript loads post-processing on demand when it is unloaded on idle.

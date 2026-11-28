@@ -172,16 +172,6 @@ impl SuperSTTDaemon {
         // once.
         self.refresh_backends().await;
 
-        // Every stage of both features loads its selected model in the
-        // **background**, so the HTTP listener comes up at once: a load may
-        // download gigabytes and bind a GPU, and blocking startup on it would
-        // leave clients unable to connect (or to pick a lighter model) until
-        // it finishes. Clients watch `daemon_status_changed` for each stage's
-        // `ready`. A stage with nothing selected stays empty — the daemon
-        // never pulls a model of its own — and one whose model is unloaded
-        // when idle is left to the first request that needs it. Each stage
-        // loads apart from the others, so one failing costs no other its
-        // model.
         let stages = self.all_stages();
         stages.spawn_idle_unload({
             let mut shutdown = self.shutdown_tx.subscribe();
@@ -198,7 +188,7 @@ impl SuperSTTDaemon {
                 let _ = shutdown.recv().await;
             }
         });
-        stages.load_at_startup().await;
+        drop(self.load_at_startup().await);
 
         // The shortcuts the user added through the portal are bound again: the
         // portal kept them only while the last daemon held them. In the
@@ -254,6 +244,52 @@ impl SuperSTTDaemon {
                 }
             });
         }
+    }
+
+    /// Load every stage's selected model, of both features, in the
+    /// **background**, and say which in the log. The returned task ends once
+    /// each load has ended; nothing needs to wait for it but a test.
+    ///
+    /// In the background so the HTTP listener comes up at once: a load may
+    /// download gigabytes and bind a GPU, and blocking startup on it would
+    /// leave clients unable to connect (or to pick a lighter model) until it
+    /// finishes. Clients watch `daemon_status_changed` for each stage's
+    /// `loading_model` and `ready`. A stage with nothing selected stays empty:
+    /// the daemon never pulls a model of its own. Each stage loads apart from
+    /// the others, so one failing costs no other its model, and the daemon
+    /// runs on: the stage says it failed, and a request that needs it tries
+    /// again.
+    ///
+    /// With sleep when idle on too: a model loads once at startup, so the
+    /// first dictation after a start finds it in memory, and the idle timer
+    /// puts it to sleep once it has gone unused for its time, as after any
+    /// use.
+    pub(crate) async fn load_at_startup(&self) -> tokio::task::JoinHandle<()> {
+        use super_engine_daemon::stage::Stage as _;
+        let mut selected = Vec::new();
+        for stage in crate::daemon::device_management::PipelineStage::ALL {
+            if let Ok(model) = self.stage(stage).selected().await {
+                selected.push(model.to_string());
+            }
+        }
+        if let Ok(model) = self.tts.stage().selected().await {
+            selected.push(model.to_string());
+        }
+        if selected.is_empty() {
+            info!("No model is selected: nothing to load at startup");
+        } else {
+            let idle = self.config.read().await.idle_unload.after();
+            match idle {
+                Some(after) => info!(
+                    "Loading at startup: {}; each sleeps after {}s unused",
+                    selected.join(", "),
+                    after.as_secs()
+                ),
+                None => info!("Loading at startup: {}", selected.join(", ")),
+            }
+        }
+        let stages = self.all_stages();
+        tokio::spawn(async move { stages.load_selected().await })
     }
 
     /// Move the backends Super STT and Super TTS installed, and the voices
