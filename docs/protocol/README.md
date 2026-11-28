@@ -236,6 +236,7 @@ path needs the `settings` scope:
 | `/v1/settings/language/list` | `GET` | `settings` | [settings/language/list.md](./endpoints/v1/settings/language/list.md) |
 | `/v1/settings/notification_method` | `GET`, `POST` | `settings` | [settings/notification_method.md](./endpoints/v1/settings/notification_method.md) |
 | `/v1/settings/preview_typing` | `GET`, `POST` | `settings` | [settings/preview_typing.md](./endpoints/v1/settings/preview_typing.md) |
+| `/v1/settings/read_aloud_hotkey` | `GET`, `POST`, `DELETE` | `settings` | [settings/read_aloud_hotkey.md](./endpoints/v1/settings/read_aloud_hotkey.md) |
 | `/v1/settings/read_method` | `GET`, `POST` | `settings` | [settings/read_method.md](./endpoints/v1/settings/read_method.md) |
 | `/v1/settings/recording_stop_mode` | `GET`, `POST` | `settings` | [settings/recording_stop_mode.md](./endpoints/v1/settings/recording_stop_mode.md) |
 | `/v1/settings/update_beta_optin` | `GET`, `POST` | `settings` | [settings/update_beta_optin.md](./endpoints/v1/settings/update_beta_optin.md) |

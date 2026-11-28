@@ -4,6 +4,7 @@ use super::request::DaemonRequest;
 use crate::models::contexts::{DictationContext, ExtraContext};
 use crate::models::read_method::ReadMethod;
 use crate::models::recording_stop_mode::RecordingStopMode;
+use crate::models::shortcuts::ShortcutId;
 use crate::models::write_method::WriteMethod;
 use crate::validation::{self, Validate};
 use serde::Deserialize;
@@ -49,9 +50,20 @@ impl TryFrom<DaemonRequest> for Command {
             "list_audio_themes" => Ok(Command::ListAudioThemes),
             "set_preview_typing" => cmd_set_preview_typing(&request),
             "get_preview_typing" => Ok(Command::GetPreviewTyping),
-            "set_hotkey" => cmd_set_hotkey(&request),
-            "get_hotkey" => Ok(Command::GetHotkey),
-            "clear_hotkey" => Ok(Command::ClearHotkey),
+            "set_hotkey" => cmd_set_hotkey(&request, ShortcutId::Dictate),
+            "get_hotkey" => Ok(Command::GetHotkey {
+                shortcut: ShortcutId::Dictate,
+            }),
+            "clear_hotkey" => Ok(Command::ClearHotkey {
+                shortcut: ShortcutId::Dictate,
+            }),
+            "set_read_aloud_hotkey" => cmd_set_hotkey(&request, ShortcutId::ReadAloud),
+            "get_read_aloud_hotkey" => Ok(Command::GetHotkey {
+                shortcut: ShortcutId::ReadAloud,
+            }),
+            "clear_read_aloud_hotkey" => Ok(Command::ClearHotkey {
+                shortcut: ShortcutId::ReadAloud,
+            }),
             "set_post_processor" => cmd_set_post_processor(&request),
             "get_post_processor" => Ok(Command::GetPostProcessor),
             "clear_post_processor" => Ok(Command::ClearPostProcessor),
@@ -374,15 +386,18 @@ fn cmd_set_preview_typing(request: &DaemonRequest) -> Result<Command, String> {
     Ok(Command::SetPreviewTyping { enabled })
 }
 
-fn cmd_set_hotkey(request: &DaemonRequest) -> Result<Command, String> {
+/// `set_hotkey` or `set_read_aloud_hotkey`: the binding is in the field
+/// named after the shortcut's setting.
+fn cmd_set_hotkey(request: &DaemonRequest, shortcut: ShortcutId) -> Result<Command, String> {
+    let field = crate::models::hotkey::setting_for(shortcut);
     let binding = request
         .data
         .as_ref()
-        .and_then(|data| data.get("hotkey"))
+        .and_then(|data| data.get(field))
         .and_then(|v| v.as_str())
-        .ok_or("Missing hotkey for set_hotkey command")?
+        .ok_or_else(|| format!("Missing {field} for set_{field} command"))?
         .to_string();
-    Ok(Command::SetHotkey { binding })
+    Ok(Command::SetHotkey { shortcut, binding })
 }
 
 fn cmd_set_recording_stop_mode(request: &DaemonRequest) -> Result<Command, String> {

@@ -120,14 +120,21 @@ pub enum Command {
         enabled: bool,
     },
     GetPreviewTyping,
-    /// Set the keys the macOS shortcut listener listens for. Checked with
-    /// [`crate::models::hotkey::validate`] before it is stored.
+    /// Set the keys the macOS shortcut listener listens for, for `shortcut`.
+    /// Checked with [`crate::models::hotkey::validate_for`] before it is
+    /// stored.
     SetHotkey {
+        shortcut: crate::models::shortcuts::ShortcutId,
         binding: String,
     },
-    GetHotkey,
-    /// Go back to [`crate::models::hotkey::DEFAULT_BINDING`].
-    ClearHotkey,
+    GetHotkey {
+        shortcut: crate::models::shortcuts::ShortcutId,
+    },
+    /// Go back to `shortcut`'s
+    /// [default](crate::models::hotkey::default_binding_for).
+    ClearHotkey {
+        shortcut: crate::models::shortcuts::ShortcutId,
+    },
     /// Run final transcripts through `model`. An empty `source` resolves to
     /// the selected post-processor backend, the way `SetModel` resolves against
     /// the active backend. The model must be one its backend declares with

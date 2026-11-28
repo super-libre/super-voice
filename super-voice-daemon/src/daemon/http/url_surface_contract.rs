@@ -82,6 +82,7 @@ const URL_SURFACE: &[(&str, &str)] = &[
     ("/v1/settings/language/list", "get"),
     ("/v1/settings/notification_method", "get,post"),
     ("/v1/settings/preview_typing", "get,post"),
+    ("/v1/settings/read_aloud_hotkey", "delete,get,post"),
     ("/v1/settings/read_method", "get,post"),
     ("/v1/settings/recording_stop_mode", "get,post"),
     ("/v1/settings/update_beta_optin", "get,post"),

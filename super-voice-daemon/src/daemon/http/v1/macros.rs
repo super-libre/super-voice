@@ -51,6 +51,42 @@ macro_rules! settings_dispatch {
             dispatch::narrowed(resp, <$resp>::from_daemon)
         }
     };
+    // The same, for a handler the daemon may refuse with `400`, for the
+    // reason `$refused` gives.
+    (
+        $fn:ident, $cmd:literal, $method:ident $path:literal, $resp:ty,
+        $summary:literal, $description:literal, refused = $refused:literal $(,)?
+    ) => {
+        #[utoipa::path(
+            $method,
+            path = $path,
+            tag = "settings",
+            summary = $summary,
+            description = $description,
+            security(("session_token" = ["settings"])),
+            responses(
+                (status = 200, description = "Done.", body = $resp),
+                (status = 400, description = $refused,
+                 body = $crate::daemon::http::wire::ErrorEnvelope),
+                (status = 401, description = "Token unknown, expired, or its binary changed.",
+                 body = $crate::daemon::http::wire::ReasonEnvelope),
+                (status = 403, description = "The token lacks the `settings` scope.",
+                 body = $crate::daemon::http::wire::ErrorEnvelope),
+                (status = 429, description = "Per-client rate limit hit; back off and retry.",
+                 body = $crate::daemon::http::wire::ErrorEnvelope),
+            ),
+        )]
+        pub(crate) async fn $fn(
+            ::axum::extract::State(s): ::axum::extract::State<
+                $crate::daemon::http::state::AppState,
+            >,
+        ) -> ::axum::response::Response {
+            use $crate::daemon::http::internal::helpers::dispatch;
+            use $crate::daemon::http::v1::wire::FromDaemon;
+            let resp = dispatch::dispatch(&s.daemon, dispatch::build_request($cmd, None)).await;
+            dispatch::narrowed(resp, <$resp>::from_daemon)
+        }
+    };
 }
 
 /// A single-field `POST`: deserialize `$body { $field: $ty }` and dispatch

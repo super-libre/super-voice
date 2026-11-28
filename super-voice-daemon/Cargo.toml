@@ -144,7 +144,14 @@
     objc2-foundation = {
         version = "0.3",
         default-features = false,
-        features = ["std", "NSBundle", "NSString"],
+        features = ["std", "NSArray", "NSBundle", "NSData", "NSString"],
+    }
+    # The clipboard the read-aloud shortcut reads, and saves and puts back
+    # around a copy of the selection (tts::input::mac_screen).
+    objc2-app-kit = {
+        version = "0.3",
+        default-features = false,
+        features = ["std", "NSPasteboard", "NSPasteboardItem"],
     }
 
 [dev-dependencies]

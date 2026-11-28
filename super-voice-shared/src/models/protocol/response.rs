@@ -141,9 +141,12 @@ pub struct DaemonResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview_typing_enabled: Option<bool>,
 
-    // The keys the macOS shortcut listener listens for
+    // The keys the macOS shortcut listener listens for: to dictate, and to
+    // read aloud
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_aloud_hotkey: Option<String>,
 
     // Recording stop mode
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -462,6 +465,33 @@ impl DaemonResponse {
     pub fn with_hotkey(mut self, binding: String) -> Self {
         self.hotkey = Some(binding);
         self
+    }
+
+    /// `shortcut`'s binding, in the field named after its setting:
+    /// [`hotkey`](Self::hotkey) or [`read_aloud_hotkey`](Self::read_aloud_hotkey).
+    #[must_use]
+    pub fn with_hotkey_for(
+        mut self,
+        shortcut: crate::models::shortcuts::ShortcutId,
+        binding: String,
+    ) -> Self {
+        use crate::models::shortcuts::ShortcutId;
+        match shortcut {
+            ShortcutId::Dictate => self.hotkey = Some(binding),
+            ShortcutId::ReadAloud => self.read_aloud_hotkey = Some(binding),
+        }
+        self
+    }
+
+    /// `shortcut`'s binding, as [`with_hotkey_for`](Self::with_hotkey_for)
+    /// put it.
+    #[must_use]
+    pub fn hotkey_for(&self, shortcut: crate::models::shortcuts::ShortcutId) -> Option<&str> {
+        use crate::models::shortcuts::ShortcutId;
+        match shortcut {
+            ShortcutId::Dictate => self.hotkey.as_deref(),
+            ShortcutId::ReadAloud => self.read_aloud_hotkey.as_deref(),
+        }
     }
 
     #[must_use]

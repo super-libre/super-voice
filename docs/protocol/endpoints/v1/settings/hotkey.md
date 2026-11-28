@@ -7,6 +7,10 @@ does. It reads this setting when it starts, and again whenever a
 `settings_changed` event names `hotkey` (see [`/events`](../events.md)), and
 swaps the shortcut it holds at once.
 
+The listener's other shortcut, Read aloud, has keys of its own:
+[`/settings/read_aloud_hotkey`](./read_aloud_hotkey.md). The two may not share
+keys.
+
 Linux has no listener: there the desktop binds the command, through
 [`/shortcuts`](../shortcuts.md). The setting is stored on every platform all
 the same.
@@ -29,6 +33,7 @@ could not register on a Mac, or should not:
 - a media key (`MediaPlayPause`), which needs Input Monitoring;
 - a key with no modifier, unless it is an F key: a bare letter would stop
   that letter being typed anywhere.
+- the keys Read aloud has, since the listener could not tell the two apart.
 
 The default is `ctrl+alt+space` (⌃⌥Space). A binding is stored written one
 way: modifiers in the Mac's order (`ctrl`, `alt`, `shift`, `cmd`), then the
@@ -89,13 +94,14 @@ Back to the default.
 { "status": "success", "hotkey": "ctrl+alt+space" }
 ```
 
-Announced as `POST` is.
+Announced as `POST` is. Refused with `400 invalid_value` while Read aloud has
+the default keys.
 
-**Errors (`POST`):**
+**Errors (`POST`, `DELETE`):**
 
-| HTTP | `error_code`    | Meaning                                                             |
-|------|-----------------|---------------------------------------------------------------------|
-| 400  | `invalid_value` | Not a binding, or one the listener could not use; `message` says why |
+| HTTP | `error_code`    | Meaning                                                                         |
+|------|-----------------|---------------------------------------------------------------------------------|
+| 400  | `invalid_value` | Not a binding, one the listener could not use, or Read aloud's; `message` says why |
 
 **Errors (all methods):**
 

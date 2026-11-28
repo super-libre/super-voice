@@ -218,6 +218,7 @@ async fn follow(socket_path: &Path, listener: &Arc<Listener>) {
             WidgetSubscriptionUpdate::Connected => true,
             WidgetSubscriptionUpdate::Event(event) => {
                 binding::changed_in(&event.name, &event.payload)
+                    == Some(super_voice_shared::models::shortcuts::ShortcutId::Dictate)
             }
             WidgetSubscriptionUpdate::Blocked { reason } => {
                 log::warn!(

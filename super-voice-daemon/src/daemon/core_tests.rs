@@ -5,6 +5,7 @@ use crate::daemon::types::test_daemon;
 use super_engine_daemon::stage::StageExt;
 use super_voice_shared::models::protocol::ErrorCode;
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
+use super_voice_shared::models::shortcuts::ShortcutId;
 use super_voice_shared::theme::AudioTheme;
 use tokio::time::{Duration, timeout};
 
@@ -3871,11 +3872,16 @@ async fn every_settings_write_announces_itself() {
         .await;
     let _ = daemon.handle_set_write_method(WriteMethod::Auto).await;
     let _ = daemon.handle_set_preview_typing(true).await;
-    let _ = daemon.handle_set_hotkey("cmd+shift+r").await;
+    let _ = daemon
+        .handle_set_hotkey(ShortcutId::Dictate, "cmd+shift+r")
+        .await;
     let _ = daemon
         .handle_set_recording_stop_mode(RecordingStopMode::ManualOnly)
         .await;
     let _ = daemon.handle_set_read_method(ReadMethod::Clipboard).await;
+    let _ = daemon
+        .handle_set_hotkey(ShortcutId::ReadAloud, "cmd+shift+e")
+        .await;
 
     let mut announced = Vec::new();
     for rx in [&mut rx, &mut tts_rx] {
@@ -3899,6 +3905,7 @@ async fn every_settings_write_announces_itself() {
         ("hotkey", Some("stt")),
         ("recording_stop_mode", Some("stt")),
         ("read_method", Some("tts")),
+        ("read_aloud_hotkey", Some("tts")),
     ]
     .into_iter()
     .map(|(setting, feature)| (setting.to_string(), feature.map(str::to_string)))
@@ -3910,9 +3917,13 @@ async fn every_settings_write_announces_itself() {
 /// them, stored the one way they are written, and the default stored as none.
 #[tokio::test]
 async fn the_hotkey_is_checked_and_stored_as_written() {
+    use ShortcutId::Dictate;
     let daemon = test_daemon().await;
     let read = |resp: DaemonResponse| resp.hotkey.expect("answers with the binding");
-    assert_eq!(read(daemon.handle_get_hotkey().await), "ctrl+alt+space");
+    assert_eq!(
+        read(daemon.handle_get_hotkey(Dictate).await),
+        "ctrl+alt+space"
+    );
 
     for refused in [
         "r",
@@ -3921,28 +3932,100 @@ async fn the_hotkey_is_checked_and_stored_as_written() {
         "ctrl+BrowserBack",
         "ctrl+banana",
     ] {
-        let resp = daemon.handle_set_hotkey(refused).await;
+        let resp = daemon.handle_set_hotkey(Dictate, refused).await;
         assert_eq!(resp.status, "error", "{refused}");
         assert_eq!(resp.error_code, Some(ErrorCode::InvalidValue), "{refused}");
     }
     assert_eq!(daemon.config.read().await.shortcuts.hotkey, None);
 
-    let resp = daemon.handle_set_hotkey("Cmd+Shift+r").await;
+    let resp = daemon.handle_set_hotkey(Dictate, "Cmd+Shift+r").await;
     assert_eq!(read(resp), "shift+cmd+KeyR");
     assert_eq!(
         daemon.config.read().await.shortcuts.hotkey.as_deref(),
         Some("shift+cmd+KeyR")
     );
-    assert_eq!(read(daemon.handle_get_hotkey().await), "shift+cmd+KeyR");
+    assert_eq!(
+        read(daemon.handle_get_hotkey(Dictate).await),
+        "shift+cmd+KeyR"
+    );
 
     // The default, however it is spelled, is no binding set.
-    let resp = daemon.handle_set_hotkey("option+control+SPACE").await;
+    let resp = daemon
+        .handle_set_hotkey(Dictate, "option+control+SPACE")
+        .await;
     assert_eq!(read(resp), "ctrl+alt+space");
     assert_eq!(daemon.config.read().await.shortcuts.hotkey, None);
 
-    let _ = daemon.handle_set_hotkey("ctrl+F5").await;
-    assert_eq!(read(daemon.handle_clear_hotkey().await), "ctrl+alt+space");
+    let _ = daemon.handle_set_hotkey(Dictate, "ctrl+F5").await;
+    assert_eq!(
+        read(daemon.handle_clear_hotkey(Dictate).await),
+        "ctrl+alt+space"
+    );
     assert_eq!(daemon.config.read().await.shortcuts.hotkey, None);
+}
+
+/// Read aloud's keys are kept apart from Dictate's: a default of their own,
+/// and neither shortcut may take the other's keys, by a change or a reset.
+#[tokio::test]
+async fn the_read_aloud_keys_are_their_own() {
+    use ShortcutId::{Dictate, ReadAloud};
+    let daemon = test_daemon().await;
+    let read = |resp: DaemonResponse| {
+        resp.read_aloud_hotkey
+            .expect("answers with the read-aloud binding")
+    };
+    let resp = daemon.handle_get_hotkey(ReadAloud).await;
+    assert_eq!(resp.hotkey, None, "Dictate's field stays empty");
+    assert_eq!(read(resp), "ctrl+alt+shift+space");
+
+    let resp = daemon.handle_set_hotkey(ReadAloud, "alt+ctrl+Space").await;
+    assert_eq!(resp.error_code, Some(ErrorCode::InvalidValue));
+    assert!(
+        resp.message
+            .as_deref()
+            .is_some_and(|m| m.contains("Dictate already uses these keys")),
+        "{:?}",
+        resp.message
+    );
+
+    let resp = daemon.handle_set_hotkey(ReadAloud, "cmd+shift+e").await;
+    assert_eq!(read(resp), "shift+cmd+KeyE");
+    assert_eq!(
+        daemon
+            .config
+            .read()
+            .await
+            .shortcuts
+            .read_aloud_hotkey
+            .as_deref(),
+        Some("shift+cmd+KeyE")
+    );
+    assert_eq!(daemon.config.read().await.shortcuts.hotkey, None);
+
+    // Dictate takes Read aloud's default; Read aloud cannot go back to it.
+    let _ = daemon
+        .handle_set_hotkey(Dictate, "ctrl+alt+shift+space")
+        .await;
+    let resp = daemon.handle_clear_hotkey(ReadAloud).await;
+    assert_eq!(resp.error_code, Some(ErrorCode::InvalidValue));
+    assert_eq!(
+        daemon
+            .config
+            .read()
+            .await
+            .shortcuts
+            .read_aloud_hotkey
+            .as_deref(),
+        Some("shift+cmd+KeyE"),
+        "a refused reset changes nothing"
+    );
+
+    let _ = daemon.handle_clear_hotkey(Dictate).await;
+    assert_eq!(
+        read(daemon.handle_clear_hotkey(ReadAloud).await),
+        "ctrl+alt+shift+space"
+    );
+    assert_eq!(daemon.config.read().await.shortcuts.read_aloud_hotkey, None);
 }
 
 /// When a recording ends every stage's idle time starts again, so a model

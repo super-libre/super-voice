@@ -284,8 +284,11 @@ response. Every refusal is also shown as a desktop notification, unless the \
 notification setting is `off`: nothing to read, too much to read, the text could not \
 be read, and every failure `POST /speak` itself notifies.
 
-The text is read through Wayland's data-control protocol, so the daemon's session \
-needs a compositor that offers it. Elsewhere every request fails with `500`.
+On Linux the text is read through Wayland's data-control protocol, so the daemon's \
+session needs a compositor that offers it. On a Mac the selection is asked of \
+Accessibility first; an app that does not answer is sent ⌘C, and the clipboard is put \
+back after. With secure keyboard entry on in another app, nothing is copied and the \
+request fails with `500` saying so. Elsewhere every request fails with `500`.
 
 It is not a toggle. Like `POST /speak`, it interrupts whatever is playing. A \
 shortcut that should stop the speech on a second press checks `GET /status` first \
