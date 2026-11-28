@@ -135,11 +135,16 @@ fn decide(state: &mut ConnectionState, input: Input) -> Outcome {
         }
         Input::DaemonBuild(daemon) => {
             if builds_differ(&state.app_commit, daemon.as_deref()) {
-                log::info!(
-                    "The daemon runs build {}, the app {}: restarting the daemon and the shortcut",
-                    daemon.as_deref().unwrap_or("(older than its commit field)"),
-                    state.app_commit
-                );
+                match daemon.as_deref() {
+                    Some(build) => log::info!(
+                        "The daemon runs build {build}, the app {}: restarting the daemon and the shortcut",
+                        state.app_commit
+                    ),
+                    None => log::info!(
+                        "The daemon doesn't say its build, so it's older than the app ({}): restarting the daemon and the shortcut",
+                        state.app_commit
+                    ),
+                }
                 Outcome::effects(vec![Effect::RestartAgents])
             } else {
                 log::debug!("The daemon runs the app's build");
