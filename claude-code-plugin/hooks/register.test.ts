@@ -4,6 +4,7 @@ import { expect, test } from 'claude-code/testing'
 import { NOT_SPOKEN_TO, SPOKEN_NOTE } from './voice'
 
 const SPEAK = 'mcp__plugin_super-voice_voice__speak'
+const LISTEN = 'mcp__plugin_super-voice_voice__listen'
 
 /** What a call the plugin refused tells Claude. */
 function refusal(result: { deny?: string; text?: string; isError?: boolean }) {
@@ -81,6 +82,36 @@ const MOVED =
   `MCP tool "plugin:super-voice:voice/listen" is still running after 120s. It was moved to the ` +
   `background as task ${TASK} and keeps running; you'll receive a notification with the result ` +
   `when it completes. You can keep working in the meantime.`
+
+test("Claude's listen that Claude Code moved to the background is not sent as the user's words", async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.call', (_, e) => {
+    const answer = e.tool === 'turn' ? { spoken: true } : {}
+    return { value: { content: [{ type: 'text', text: JSON.stringify(answer) }] } }
+  })
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  const sent: string[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+    return { text: e.text, context: e.context, origin: e.origin }
+  })
+  // As core answers: the result and its text.
+  on('tool.run', { tool: LISTEN }, () => ({ result: MOVED, text: MOVED }))
+
+  await $.prompt.submit({ text: 'Ask me something.', wait: false, origin: { kind: 'composer' } })
+  const result = await $.tool.call({ tool: LISTEN })
+
+  // Claude gets Claude Code's own notice back, and the box stays empty: the
+  // words come later, as the task's notification.
+  expect(refusal(result)).toBeUndefined()
+  expect(filled).toEqual([])
+  expect(sent).toEqual(['Ask me something.'])
+})
 
 test("Talk's recording that Claude Code moved to the background stops, and its end is kept from Claude", async ($, on) => {
   on('session.id', () => ({ value: 'session-1' }))

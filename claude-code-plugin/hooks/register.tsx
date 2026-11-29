@@ -698,6 +698,13 @@ export const register: Register = on => {
       return heard
     }
     const words = (heard.text ?? '').trim()
+    // Claude Code moved the call to the background: its answer is that
+    // notice, not what the user said. The recording goes on, and its words
+    // reach Claude as the task's notification when it ends, so nothing goes
+    // in the prompt box now.
+    if (movedToBackground(words) !== undefined) {
+      return heard
+    }
     if (!words || words === NO_SPEECH) {
       // Nothing was said: the user stopped the recording or stayed quiet. The
       // question is dismissed, so Claude's turn ends here, as the user's Esc
