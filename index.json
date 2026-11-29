@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-11-28T23:16:53Z",
+  "generated_at": "2026-11-29T05:12:55Z",
   "min_client": "0.1.0",
   "backends": [
     {
@@ -1051,8 +1051,8 @@
       "id": "whisper",
       "backend_id": "app.super-voice.whisper",
       "source": "github.com/jorge-menjivar/super-stt-whisper",
-      "version": "0.2.2",
-      "tag": "v0.2.2",
+      "version": "0.3.0",
+      "tag": "v0.3.0",
       "name": "Whisper",
       "description": "Local Whisper speech-to-text.",
       "license": "GPL-3.0-only",
@@ -1177,9 +1177,9 @@
           {
             "target": "x86_64-unknown-linux-gnu",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cpu.tar.gz",
-            "size": 3648386,
-            "sha256": "52c9128aa6aa10f5192484ab09b8b11472a5df132820303c1c11697f5f2d6179"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 3655506,
+            "sha256": "67f2d58f316677165b015db5bad82d49c571713ad9b3d155148637d11b59862d"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1189,9 +1189,9 @@
             ],
             "cuda_major": 12,
             "cuda_sm": 75,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda12-sm75.tar.gz",
-            "size": 14803630,
-            "sha256": "715120ef8e591ad0529285f8fc4dd3ccdaab74743db274d12a5c241940c01eaa"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda12-sm75.tar.gz",
+            "size": 14810069,
+            "sha256": "eb79d8ebd8d43007edfcbe9d270a874bbcbe5bc14f524fbe2037bd9fbec47f3c"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1201,9 +1201,9 @@
             ],
             "cuda_major": 12,
             "cuda_sm": 80,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda12-sm80.tar.gz",
-            "size": 14408794,
-            "sha256": "843920abb54accd14ae334409f6280178de0e4e103628da77845a8051b9dcc39"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda12-sm80.tar.gz",
+            "size": 14411484,
+            "sha256": "4a7282ce782da0087b17b371eafe61e4b3d361cd76138cb4fcb518f5305ea2d6"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1213,9 +1213,9 @@
             ],
             "cuda_major": 12,
             "cuda_sm": 86,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda12-sm86.tar.gz",
-            "size": 13817060,
-            "sha256": "b092b586e0b7f083dfaabb3a519614665173cf35be3e2689588c6dcb489f40e6"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda12-sm86.tar.gz",
+            "size": 13819784,
+            "sha256": "2891cfb618181b922372e8f317cc495f69a787f2e0b8fa21b1daa8e2fb9b2bf4"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1225,9 +1225,9 @@
             ],
             "cuda_major": 12,
             "cuda_sm": 89,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda12-sm89.tar.gz",
-            "size": 13802590,
-            "sha256": "577af4b2bd237a09c5966e4a2dd4010322495024182da557701bf5af785d97d0"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda12-sm89.tar.gz",
+            "size": 13805652,
+            "sha256": "8b001d877de53f3481d20921b65f86316dcf1a0830d7eaff0758caf52c1913f3"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1237,9 +1237,9 @@
             ],
             "cuda_major": 12,
             "cuda_sm": 90,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda12-sm90.tar.gz",
-            "size": 14312931,
-            "sha256": "987ef9dcbef2d25550b6ba84ff53e218baba4694c3cba999102046ab8edf3d01"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda12-sm90.tar.gz",
+            "size": 14318548,
+            "sha256": "27d1f448f3527c1557481d932d920f69f45dacebf7ee8fa2becd35c957db8a8e"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1249,9 +1249,9 @@
             ],
             "cuda_major": 13,
             "cuda_sm": 75,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda13-sm75.tar.gz",
-            "size": 14924726,
-            "sha256": "d50b8b45f41023a381e177f5d9418fdcacdf8d00943af8e36f150cf300eb94e1"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda13-sm75.tar.gz",
+            "size": 14929496,
+            "sha256": "ca14e706ce32dad83513eafb065ba6758fc0f1736147abae9d8f88ad2a0ce1cb"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1261,9 +1261,9 @@
             ],
             "cuda_major": 13,
             "cuda_sm": 80,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda13-sm80.tar.gz",
-            "size": 14530973,
-            "sha256": "3340e064eb591ff2b36d9f177716f2c47a8d32d5ee4ebb79c8152d1cd677246c"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda13-sm80.tar.gz",
+            "size": 14536237,
+            "sha256": "7435719d2449abc529c160c41c81a22151800aad3c838107269f8ba27e31cb80"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1273,9 +1273,9 @@
             ],
             "cuda_major": 13,
             "cuda_sm": 86,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda13-sm86.tar.gz",
-            "size": 13941764,
-            "sha256": "7c87b86fa593a629adfa7e61cdd657d5498b0d6e905d61b3448163d12f4ffc88"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda13-sm86.tar.gz",
+            "size": 13943107,
+            "sha256": "afda46b2fc95089a7037a2d7c846f3a19852450e70979f0905136cafa646831d"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1285,9 +1285,9 @@
             ],
             "cuda_major": 13,
             "cuda_sm": 89,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda13-sm89.tar.gz",
-            "size": 13919895,
-            "sha256": "6dc8d1ec7958d4b48b8c8beac13a08e6d521bf53fe8115487ea62de6fe48b239"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda13-sm89.tar.gz",
+            "size": 13924514,
+            "sha256": "e585518a0cd90248b08c3790d953024e89910e180c7d3f8a059949d9aadceaa9"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1297,9 +1297,9 @@
             ],
             "cuda_major": 13,
             "cuda_sm": 90,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda13-sm90.tar.gz",
-            "size": 14435860,
-            "sha256": "9e3283a212d0e1bbdcd9b36a57f76aa8087716e8575107bdcf3e8f8231186b1e"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda13-sm90.tar.gz",
+            "size": 14440146,
+            "sha256": "64cd8d52a8dc380a5721a00f72c6a7a237e41c451d5699d324401521ae3a0b34"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1309,9 +1309,9 @@
             ],
             "cuda_major": 13,
             "cuda_sm": 100,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda13-sm100.tar.gz",
-            "size": 16199238,
-            "sha256": "d0f0d4857f0e67fc03b1fda4039d35ea329ad264eb7decdb681ba3662549aee7"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda13-sm100.tar.gz",
+            "size": 16202520,
+            "sha256": "9b9b540908de1aa9d9d3e1bf79977ccdb50c13054207f462b99a46486c6182f5"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -1321,23 +1321,57 @@
             ],
             "cuda_major": 13,
             "cuda_sm": 120,
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-x86_64-unknown-linux-gnu-cuda13-sm120.tar.gz",
-            "size": 16156790,
-            "sha256": "8a9de69cc2582d47f717d39a40a29e59c486984c102f73d6e1829448421063af"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-unknown-linux-gnu-cuda13-sm120.tar.gz",
+            "size": 16159651,
+            "sha256": "486414eb21db0b607287695628b51c7af7af3bb612929d60e8fa5814519ab52c"
           },
           {
             "target": "aarch64-unknown-linux-gnu",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/whisper-aarch64-unknown-linux-gnu-cpu.tar.gz",
-            "size": 3158190,
-            "sha256": "64f2ccd10eec0ceef951b01d42a281bbaf63ba6f6965d0d0b629916cc35df015"
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-aarch64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 3159350,
+            "sha256": "3fb01d2f3a2034ff5ef86f880dc345062c08c2891288296b89a56cc7bfe3d324"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": [
+              "metal",
+              "cpu"
+            ],
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-aarch64-apple-darwin-metal.tar.gz",
+            "size": 2981702,
+            "sha256": "0b574c531610fb5bf7043cd6138975418e0e08245b80207837c8dd84ec093626"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-aarch64-apple-darwin-cpu.tar.gz",
+            "size": 2754793,
+            "sha256": "46116e7c476177a97f5fa07f5a35fc0a7e4dcf8b22d00c9141ff0a603c7d08ab"
+          },
+          {
+            "target": "x86_64-apple-darwin",
+            "accel": [
+              "metal",
+              "cpu"
+            ],
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-apple-darwin-metal.tar.gz",
+            "size": 3190175,
+            "sha256": "a0dc3648a8c7af1aa312677fafb3b90921c924cb68d209d34f3225bab594f3b7"
+          },
+          {
+            "target": "x86_64-apple-darwin",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/whisper-x86_64-apple-darwin-cpu.tar.gz",
+            "size": 2957040,
+            "sha256": "579358c351f5b657113e467b54be42223863030006af669ec6a70bae774e36e8"
           }
         ]
       },
       "manifest": {
-        "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.2.2/backend.toml",
-        "size": 16660,
-        "sha256": "7e15838270c154bfb729e68d75c5ec01addb62707572032c3c94728a092c62aa"
+        "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.3.0/backend.toml",
+        "size": 17424,
+        "sha256": "86f786c6fcd982d91cb36398e61c8975ca04b9231e013b0436b841c3a2435b68"
       }
     }
   ]
