@@ -47,6 +47,15 @@ pub enum ErrorCode {
     /// A recording is capturing, so nothing is spoken: the microphone would
     /// hear it. The request succeeds once the capture ends.
     RecordingInProgress,
+    /// `POST /tts/speak/read` on a Mac: the daemon may not read the
+    /// selection, since Device Control (Accessibility before macOS 27) is
+    /// switched off for it. The request succeeds once the user switches it on;
+    /// `message` says where.
+    NotAllowed,
+    /// `POST /tts/speak/read` on a Mac: another app has secure keyboard entry
+    /// on, so the selection could not be copied. The request succeeds once it
+    /// is off, or with the text copied and the read method `clipboard`.
+    SecureInput,
 
     // --- 400 Bad Request: the client gave the daemon something it couldn't
     // use. ---
@@ -98,7 +107,9 @@ impl ErrorCode {
             | Self::BuildNotInstalled
             | Self::NothingToRead
             | Self::VoiceRequired
-            | Self::RecordingInProgress => 409,
+            | Self::RecordingInProgress
+            | Self::NotAllowed
+            | Self::SecureInput => 409,
             Self::InvalidModel
             | Self::InvalidBackend
             | Self::CudaUnavailable
@@ -160,6 +171,20 @@ mod tests {
             serde_json::to_string(&ErrorCode::RecordingInProgress).unwrap(),
             r#""recording_in_progress""#
         );
+    }
+
+    /// A missing permission and another app's secure input are the user's to
+    /// change, and no fault of the request or the daemon: state conflicts,
+    /// apart from `403`, which says the token lacks a scope.
+    #[test]
+    fn what_the_user_switches_is_a_state_conflict() {
+        for (code, wire) in [
+            (ErrorCode::NotAllowed, r#""not_allowed""#),
+            (ErrorCode::SecureInput, r#""secure_input""#),
+        ] {
+            assert_eq!(code.http_status(), 409);
+            assert_eq!(serde_json::to_string(&code).unwrap(), wire);
+        }
     }
 
     #[test]

@@ -19,6 +19,30 @@
 
 use super_voice_shared::models::read_method::ReadMethod;
 
+/// Why the text could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadError {
+    /// The daemon may not read the selection: Device Control (Accessibility
+    /// before macOS 27) is switched off for it. The user switches it on.
+    NotAllowed,
+    /// Another app has secure keyboard entry on (a password field), so the
+    /// ⌘C that copies the selection would not reach the app.
+    SecureInput,
+    /// Anything else, and why.
+    Failed(String),
+}
+
+impl std::fmt::Display for ReadError {
+    /// What the user is told: for the two they can fix, how.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotAllowed => f.write_str(NOT_ALLOWED),
+            Self::SecureInput => f.write_str(SECURE_INPUT),
+            Self::Failed(detail) => f.write_str(detail),
+        }
+    }
+}
+
 /// Read the text `method` names, or `None` when there is none: nothing
 /// selected or copied, or only something that is not text, like an image.
 ///
@@ -31,7 +55,7 @@ use super_voice_shared::models::read_method::ReadMethod;
 /// When there is no Wayland session, the compositor offers no data-control
 /// protocol, or the transfer fails.
 #[cfg(target_os = "linux")]
-pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, String> {
+pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
     use std::io::Read;
     use wl_clipboard_rs::paste::{self, ClipboardType, MimeType, Seat};
 
@@ -42,12 +66,12 @@ pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, String
     let pipe = match paste::get_contents(clipboard, Seat::Unspecified, MimeType::Text) {
         Ok((pipe, _)) => pipe,
         Err(paste::Error::ClipboardEmpty | paste::Error::NoMimeType) => return Ok(None),
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(ReadError::Failed(e.to_string())),
     };
     let mut bytes = Vec::new();
     pipe.take(max_bytes)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| ReadError::Failed(e.to_string()))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     Ok((!text.trim().is_empty()).then_some(text))
 }
@@ -57,17 +81,17 @@ pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, String
 ///
 /// # Errors
 ///
-/// When another app has secure keyboard entry on and Accessibility had no
-/// selected text, since then no key reaches the app to copy it; or when the
-/// daemon lacks Device Control.
+/// [`ReadError::SecureInput`] when another app has secure keyboard entry on
+/// and Accessibility had no selected text, since then no key reaches the app
+/// to copy it; [`ReadError::NotAllowed`] when the daemon lacks Device Control.
 #[cfg(target_os = "macos")]
-pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, String> {
+pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
     let desktop = super::mac_screen::Desktop;
     let read = match method {
         // Without the permission Accessibility answers nothing and the key
         // press goes nowhere, which would read as nothing selected.
         ReadMethod::Selection if crate::output::keyboard::typing_allowed() == Some(false) => {
-            return Err(NOT_ALLOWED.to_string());
+            return Err(ReadError::NotAllowed);
         }
         ReadMethod::Selection => read_selection(&desktop, COPY_WAIT)?,
         ReadMethod::Clipboard => desktop.clipboard_text().map(|text| (text, Way::Clipboard)),
@@ -88,8 +112,10 @@ pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, String
 ///
 /// Always.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn read(_method: ReadMethod, _max_bytes: u64) -> Result<Option<String>, String> {
-    Err("reading the screen's text is not supported on this platform".to_string())
+pub fn read(_method: ReadMethod, _max_bytes: u64) -> Result<Option<String>, ReadError> {
+    Err(ReadError::Failed(
+        "reading the screen's text is not supported on this platform".to_string(),
+    ))
 }
 
 /// How long the frontmost app has to answer ⌘C: what a person waits for a
@@ -103,14 +129,14 @@ const COPY_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 const COPY_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// What the daemon says when it lacks the permission the selection needs.
-#[cfg(target_os = "macos")]
-const NOT_ALLOWED: &str = "Super Voice is not allowed to read the selected text. Switch on \
+/// No colon: an error's message is cut at the first one before it is sent.
+pub(crate) const NOT_ALLOWED: &str = "Super Voice is not allowed to read the selected text. Switch on \
      Super Voice under Device Control (called Accessibility before macOS 27), in System \
      Settings › Privacy & Security.";
 
-/// What the daemon says when it would have to copy but may not.
-#[cfg(any(target_os = "macos", test))]
-const SECURE_INPUT: &str = "Another app has secure keyboard entry on, so nothing was copied. \
+/// What the daemon says when it would have to copy but may not. No colon,
+/// as [`NOT_ALLOWED`].
+pub(crate) const SECURE_INPUT: &str = "Another app has secure keyboard entry on, so nothing was copied. \
      Select the text in an app without it, or copy it and read the clipboard.";
 
 /// What a Mac's selection is read through: Accessibility, the general
@@ -169,7 +195,7 @@ impl std::fmt::Display for Way {
 fn read_selection<S: Screen>(
     screen: &S,
     wait: std::time::Duration,
-) -> Result<Option<(String, Way)>, String> {
+) -> Result<Option<(String, Way)>, ReadError> {
     if let Some(text) = screen
         .selected_text()
         .filter(|text| !text.trim().is_empty())
@@ -177,9 +203,11 @@ fn read_selection<S: Screen>(
         return Ok(Some((text, Way::Accessibility)));
     }
     if screen.secure_input_on() {
-        return Err(SECURE_INPUT.to_string());
+        return Err(ReadError::SecureInput);
     }
-    Ok(copy_selection(screen, wait)?.map(|text| (text, Way::Copied)))
+    Ok(copy_selection(screen, wait)
+        .map_err(ReadError::Failed)?
+        .map(|text| (text, Way::Copied)))
 }
 
 /// Copy the selection with ⌘C and read it, then put back what the clipboard
@@ -348,7 +376,7 @@ mod tests {
             copies: Some(("secret".into(), 1)),
             ..FakeScreen::with_clipboard("before")
         };
-        assert_eq!(read_selection(&screen, WAIT), Err(SECURE_INPUT.to_string()));
+        assert_eq!(read_selection(&screen, WAIT), Err(ReadError::SecureInput));
         assert!(!screen.posted.get());
         assert!(!screen.restored.get());
         assert_eq!(screen.clipboard_text().as_deref(), Some("before"));
@@ -377,6 +405,22 @@ mod tests {
             Ok(Some("Copied.".to_string()))
         );
         assert_eq!(screen.clipboard_text(), None);
+    }
+
+    /// The two refusals the user can fix say how, in a message the daemon's
+    /// error path keeps whole: it cuts a message at its first colon.
+    #[test]
+    fn the_refusals_the_user_fixes_say_how() {
+        assert!(ReadError::NotAllowed.to_string().contains("Device Control"));
+        assert!(
+            ReadError::SecureInput
+                .to_string()
+                .contains("secure keyboard entry")
+        );
+        for message in [NOT_ALLOWED, SECURE_INPUT] {
+            assert!(!message.contains(':'), "{message}");
+        }
+        assert_eq!(ReadError::Failed("no bus".into()).to_string(), "no bus");
     }
 
     /// The log says which way the text came, in words.
