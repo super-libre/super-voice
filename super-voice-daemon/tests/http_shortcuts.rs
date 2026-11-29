@@ -168,3 +168,40 @@ async fn unknown_shortcuts_and_narrow_tokens_are_refused() {
     let (status, _) = call(&daemon, &status_only, Method::GET, "/shortcuts").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+/// `/shortcuts/pause` pauses the listener and ends the pause, every method
+/// answering where it stands. `pause` is no shortcut's id, so it reaches the
+/// pause, not `/shortcuts/{id}`. The route needs `settings`.
+#[tokio::test]
+async fn the_listener_is_paused_and_resumed() {
+    let (daemon, token) = start("shortcuts-pause", "Sway", None).await;
+
+    let (status, body) = call(&daemon, &token, Method::GET, "/shortcuts/pause").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["paused"], false, "{body}");
+    assert_eq!(body["seconds_left"], 0, "{body}");
+
+    let (status, body) = call(&daemon, &token, Method::POST, "/shortcuts/pause").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["paused"], true, "{body}");
+    assert_eq!(body["seconds_left"], 30, "{body}");
+    let (_, body) = call(&daemon, &token, Method::GET, "/shortcuts/pause").await;
+    assert_eq!(body["paused"], true, "{body}");
+
+    let (status, body) = call(&daemon, &token, Method::DELETE, "/shortcuts/pause").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["paused"], false, "{body}");
+    let (status, body) = call(&daemon, &token, Method::DELETE, "/shortcuts/pause").await;
+    assert_eq!(status, StatusCode::OK, "ending no pause succeeds: {body}");
+
+    let status_only = http_client::auth_request(
+        daemon.socket().to_path_buf(),
+        "shortcuts test, status only",
+        &["status"],
+    )
+    .await
+    .expect("auth_request")
+    .session_token;
+    let (status, _) = call(&daemon, &status_only, Method::POST, "/shortcuts/pause").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

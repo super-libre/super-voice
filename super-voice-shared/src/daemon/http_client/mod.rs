@@ -50,6 +50,19 @@ pub async fn hotkey(
         .ok_or_else(|| HttpError::Other(format!("the daemon answered without a {setting}")))
 }
 
+/// `GET /shortcuts/pause` — whether the macOS shortcut listener is paused,
+/// because a client is recording a shortcut's new keys. Needs the `settings`
+/// scope.
+///
+/// # Errors
+/// Returns an error if the daemon HTTP listener isn't reachable, refuses the
+/// token, or answers something else.
+pub async fn shortcuts_paused(socket_path: PathBuf, token: &str) -> HttpResult<bool> {
+    let pause: crate::models::shortcuts::ShortcutPause =
+        transport::get_json(socket_path, token, "/shortcuts/pause").await?;
+    Ok(pause.paused)
+}
+
 /// Public transport surface for downstream clients that compose their own
 /// per-scope endpoint wrappers (e.g. the app): the engine's, plus
 /// the `settings_*` calls that read Super STT's [`DaemonResponse`]. Returns

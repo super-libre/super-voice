@@ -74,7 +74,9 @@ fn speech_to_text(event: DaemonStatusEvent) -> Vec<Input> {
             Some(Input::Changed(Stage::Transcription))
         }
         DaemonStatusEvent::SettingsChanged { setting } => return setting_changed(&setting),
-        DaemonStatusEvent::UpdateAvailable { .. } => None,
+        DaemonStatusEvent::UpdateAvailable { .. }
+        | DaemonStatusEvent::ShortcutsPaused
+        | DaemonStatusEvent::ShortcutsResumed => None,
     };
     input.into_iter().collect()
 }

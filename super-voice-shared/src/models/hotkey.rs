@@ -647,6 +647,22 @@ pub fn changed_in(event_name: &str, payload: &serde_json::Value) -> Option<Short
         .and_then(shortcut_with_setting)
 }
 
+/// Whether a daemon event pauses the listener (`Some(true)`), resumes it
+/// (`Some(false)`), or says nothing about it: a `daemon_status_changed` of
+/// `shortcuts_paused` or `shortcuts_resumed`. While paused it holds no keys,
+/// so a client recording new ones gets every key press.
+#[must_use]
+pub fn paused_in(event_name: &str, payload: &serde_json::Value) -> Option<bool> {
+    if event_name != "daemon_status_changed" {
+        return None;
+    }
+    match payload.get("status").and_then(serde_json::Value::as_str) {
+        Some("shortcuts_paused") => Some(true),
+        Some("shortcuts_resumed") => Some(false),
+        _ => None,
+    }
+}
+
 fn modifier_named(part: &str) -> Option<Modifiers> {
     match part.to_uppercase().as_str() {
         "OPTION" | "ALT" => Some(Modifiers::OPTION),
@@ -856,6 +872,33 @@ mod tests {
         );
         let other = serde_json::json!({"status": "settings_changed", "setting": "volume"});
         assert_eq!(changed_in("daemon_status_changed", &other), None);
+    }
+
+    /// The daemon's own events pause and resume the listener, as it sends
+    /// them; nothing else does.
+    #[test]
+    fn only_the_pause_events_pause_the_listener() {
+        use crate::models::protocol::DaemonStatusEvent;
+        let wire = |event| serde_json::to_value(event).unwrap();
+        assert_eq!(
+            paused_in(
+                "daemon_status_changed",
+                &wire(DaemonStatusEvent::ShortcutsPaused)
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            paused_in(
+                "daemon_status_changed",
+                &wire(DaemonStatusEvent::ShortcutsResumed)
+            ),
+            Some(false)
+        );
+        let paused = wire(DaemonStatusEvent::ShortcutsPaused);
+        assert_eq!(paused_in("download_progress", &paused), None);
+        let changed = serde_json::json!({"status": "settings_changed", "setting": "hotkey"});
+        assert_eq!(paused_in("daemon_status_changed", &changed), None);
+        assert_eq!(changed_in("daemon_status_changed", &paused), None);
     }
 
     /// Read aloud's default is Dictate's with Shift, and the two differ, so

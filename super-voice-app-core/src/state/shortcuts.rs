@@ -22,6 +22,13 @@ pub struct ShortcutsState {
     /// The shortcut being added or removed, until the daemon answers: the
     /// desktop may be asking the user about it.
     pub changing: Option<ShortcutId>,
+    /// On macOS, the shortcut whose new keys the page is recording, while it
+    /// does. The listener is paused meanwhile, so every key press reaches the
+    /// app.
+    pub recording: Option<ShortcutId>,
+    /// Counts the recordings, so the renewal of an earlier one's pause does
+    /// not renew this one's twice.
+    pub recording_turn: u64,
 }
 
 impl ShortcutsState {

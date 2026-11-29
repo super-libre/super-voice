@@ -6,7 +6,11 @@
 use crate::daemon::types::SuperSTTDaemon;
 use crate::shortcuts::{self, Error};
 use log::{info, warn};
-use super_voice_shared::models::shortcuts::{ShortcutId, ShortcutList, ShortcutMethod};
+use std::sync::Arc;
+use super_voice_shared::models::protocol::DaemonStatusEvent;
+use super_voice_shared::models::shortcuts::{
+    ShortcutId, ShortcutList, ShortcutMethod, ShortcutPause,
+};
 
 impl SuperSTTDaemon {
     /// Every shortcut and where it stands.
@@ -195,5 +199,136 @@ impl SuperSTTDaemon {
         if let Err(e) = saved {
             warn!("Shortcut keys given back to GNOME but config save failed: {e}");
         }
+    }
+}
+
+/// The pause, as `/shortcuts/pause` answers it.
+fn pause_state(pause: &shortcuts::pause::Pause) -> ShortcutPause {
+    let left = pause.left(tokio::time::Instant::now());
+    ShortcutPause {
+        status: "success".to_string(),
+        paused: left.is_some(),
+        // Rounded up: a pause with half a second left is still on.
+        seconds_left: left.map_or(0, |left| {
+            left.as_secs() + u64::from(left.subsec_nanos() > 0)
+        }),
+    }
+}
+
+impl SuperSTTDaemon {
+    /// Whether the macOS shortcut listener is paused. See
+    /// [`shortcuts::pause`].
+    #[must_use]
+    pub fn shortcut_pause(&self) -> ShortcutPause {
+        pause_state(&self.shortcuts.pause)
+    }
+
+    /// Pause the macOS shortcut listener, or renew the pause, for
+    /// [`LEASE`](shortcuts::pause::LEASE). A pause that begins is announced,
+    /// `shortcuts_paused`, and so is its end when it is not renewed in time,
+    /// `shortcuts_resumed`.
+    pub fn pause_shortcuts(&self) {
+        let hold = self.shortcuts.pause.hold(tokio::time::Instant::now());
+        if hold.began {
+            info!("The shortcut listener is paused while keys are recorded");
+            self.events
+                .publish_shared_status(DaemonStatusEvent::ShortcutsPaused);
+        }
+        let (shortcuts, events) = (Arc::clone(&self.shortcuts), Arc::clone(&self.events));
+        tokio::spawn(async move {
+            tokio::time::sleep_until(hold.until).await;
+            if shortcuts.pause.expire(hold.turn) {
+                info!("The shortcut listener's pause was not renewed; it takes its keys again");
+                events.publish_shared_status(DaemonStatusEvent::ShortcutsResumed);
+            }
+        });
+    }
+
+    /// End the pause: the listener takes its keys again. Ending one that is
+    /// not on changes nothing.
+    pub fn resume_shortcuts(&self) {
+        if self.shortcuts.pause.release() {
+            info!("The shortcut listener takes its keys again");
+            self.events
+                .publish_shared_status(DaemonStatusEvent::ShortcutsResumed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::daemon::events::{AnyReceiver, Topic};
+    use crate::daemon::types::test_daemon;
+    use crate::shortcuts::pause::LEASE;
+    use std::time::Duration;
+
+    /// The `daemon_status_changed` statuses published so far.
+    async fn statuses(rx: &mut AnyReceiver) -> Vec<String> {
+        let mut out = Vec::new();
+        while let Ok(Ok((_, event))) =
+            tokio::time::timeout(Duration::from_millis(1), rx.recv_json()).await
+        {
+            out.push(event["status"].as_str().unwrap_or_default().to_string());
+        }
+        out
+    }
+
+    /// A pause is announced once, however often it is renewed, and its end
+    /// once, when it is released.
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_is_announced_once_and_its_release_once() {
+        let daemon = test_daemon().await;
+        let mut rx = daemon.events.subscribe(Topic::DaemonStatusChanged);
+        assert!(!daemon.shortcut_pause().paused);
+
+        daemon.pause_shortcuts();
+        let paused = daemon.shortcut_pause();
+        assert!(paused.paused);
+        assert_eq!(paused.seconds_left, LEASE.as_secs());
+        tokio::time::advance(Duration::from_secs(10)).await;
+        daemon.pause_shortcuts();
+        assert_eq!(daemon.shortcut_pause().seconds_left, LEASE.as_secs());
+        assert_eq!(statuses(&mut rx).await, ["shortcuts_paused"]);
+
+        daemon.resume_shortcuts();
+        let resumed = daemon.shortcut_pause();
+        assert!(!resumed.paused);
+        assert_eq!(resumed.seconds_left, 0);
+        daemon.resume_shortcuts();
+        assert_eq!(statuses(&mut rx).await, ["shortcuts_resumed"]);
+
+        // The leases end nothing once the pause was released.
+        tokio::time::sleep(LEASE * 2).await;
+        assert_eq!(statuses(&mut rx).await, Vec::<String>::new());
+    }
+
+    /// A client that stops renewing, as one that crashed, leaves the
+    /// shortcuts off for no longer than the lease: then the end is announced.
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_not_renewed_ends_on_its_own() {
+        let daemon = test_daemon().await;
+        let mut rx = daemon.events.subscribe(Topic::DaemonStatusChanged);
+        daemon.pause_shortcuts();
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        daemon.pause_shortcuts();
+        // The first lease ran out, but the renewal holds the pause.
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert!(daemon.shortcut_pause().paused);
+        assert_eq!(statuses(&mut rx).await, ["shortcuts_paused"]);
+
+        tokio::time::sleep(Duration::from_secs(16)).await;
+        assert!(!daemon.shortcut_pause().paused);
+        assert_eq!(statuses(&mut rx).await, ["shortcuts_resumed"]);
+    }
+
+    /// The pause names no feature: both features' clients hear it.
+    #[tokio::test(start_paused = true)]
+    async fn the_pause_names_no_feature() {
+        let daemon = test_daemon().await;
+        let mut rx = daemon.events.subscribe(Topic::DaemonStatusChanged);
+        daemon.pause_shortcuts();
+        let (_, event) = rx.recv_json().await.expect("shortcuts_paused");
+        assert_eq!(event["status"], "shortcuts_paused");
+        assert!(event.get("feature").is_none(), "{event}");
     }
 }

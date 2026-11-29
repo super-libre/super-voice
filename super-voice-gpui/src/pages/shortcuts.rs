@@ -8,7 +8,10 @@
 //! (`voice hotkey`) listens for the keys the daemon keeps for Dictate and
 //! Read aloud, and the page shows each shortcut's keys, records new ones,
 //! goes back to its default, and says whether the listener's background
-//! service is set to run. The logic is the core's (`pages::shortcuts`).
+//! service is set to run. While a row records, the listener is paused, so the
+//! keys it holds reach the page; the recording ends when the recorder loses
+//! focus, the window is left or the page is gone. The logic is the core's
+//! (`pages::shortcuts`).
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -51,9 +54,9 @@ pub struct ShortcutsPage {
     /// Whether this is the Mac's page: the listener's keys, not the
     /// desktop's shortcuts.
     mac: bool,
-    /// Recording the next key press as a shortcut's keys: which shortcut,
-    /// and what its row says meanwhile.
-    recording: Option<(ShortcutId, SharedString)>,
+    /// What the recording row says, while the core's `recording` names a
+    /// shortcut.
+    hint: SharedString,
     /// Takes the key presses while recording.
     recorder: FocusHandle,
 }
@@ -61,12 +64,30 @@ pub struct ShortcutsPage {
 impl PageView for ShortcutsPage {
     fn new(_: Page, _: &Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mac = cfg!(target_os = "macos");
-        // Back from System Settings, where the listener may have been
-        // switched on.
+        let recorder = cx.focus_handle();
         if mac {
             cx.observe_window_activation(window, |this, window, cx| {
+                // Back from System Settings, where the listener may have been
+                // switched on.
                 if window.is_window_active() && this.state.listener.is_some() {
                     this.send(Input::RefreshListener, window, cx);
+                }
+                // Keys pressed in another app are not for this page, and the
+                // listener should hear them.
+                if !window.is_window_active() {
+                    this.stop_recording(window, cx);
+                }
+            })
+            .detach();
+            cx.on_blur(&recorder, window, |this, window, cx| {
+                this.stop_recording(window, cx);
+            })
+            .detach();
+            // The window closed mid-recording: no page is left to end the
+            // pause, so it is ended here rather than left to run out.
+            cx.on_release(|this, _| {
+                if this.state.recording.is_some() {
+                    drop(crate::runtime::spawn(page::run_resume_shortcuts()));
                 }
             })
             .detach();
@@ -74,8 +95,8 @@ impl PageView for ShortcutsPage {
         Self {
             state: ShortcutsState::default(),
             mac,
-            recording: None,
-            recorder: cx.focus_handle(),
+            hint: SharedString::default(),
+            recorder,
         }
     }
 
@@ -138,10 +159,19 @@ impl PageView for ShortcutsPage {
             } else {
                 AgentStatus::Enabled
             });
-            if scenes.contains(&"recording") {
-                self.start_recording(ShortcutId::Dictate, window, cx);
+            // Set here rather than sent: the core would pause the listener,
+            // and a shot never reaches the daemon.
+            let recording = if scenes.contains(&"recording") {
+                Some(ShortcutId::Dictate)
             } else if scenes.contains(&"recording-read-aloud") {
-                self.start_recording(ShortcutId::ReadAloud, window, cx);
+                Some(ShortcutId::ReadAloud)
+            } else {
+                None
+            };
+            if let Some(shortcut) = recording {
+                self.state.recording = Some(shortcut);
+                self.hint = t("shortcut-press-keys");
+                self.recorder.focus(window, cx);
             }
             return;
         }
@@ -237,6 +267,8 @@ impl CorePage for ShortcutsPage {
                 page::open_login_items();
                 return None;
             }
+            Effect::PauseShortcuts(turn) => runner(page::run_pause_shortcuts(turn)),
+            Effect::ResumeShortcuts => runner(page::run_resume_shortcuts()),
         })
     }
 }
@@ -251,26 +283,29 @@ impl ShortcutsPage {
         self.send(input, window, cx);
     }
 
-    /// Record the next key press as `shortcut`'s keys.
+    /// Record the next key press as `shortcut`'s keys. The core pauses the
+    /// listener meanwhile.
     fn start_recording(
         &mut self,
         shortcut: ShortcutId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.recording = Some((shortcut, t("shortcut-press-keys")));
+        self.hint = t("shortcut-press-keys");
         self.recorder.focus(window, cx);
-        cx.notify();
+        self.send(Input::StartRecording(shortcut), window, cx);
     }
 
-    fn stop_recording(&mut self, cx: &mut Context<Self>) {
-        self.recording = None;
-        cx.notify();
+    /// End the recording, if one is on: the core ends the listener's pause.
+    fn stop_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.recording.is_some() {
+            self.send(Input::StopRecording, window, cx);
+        }
     }
 
     /// A key press while recording.
     fn record(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((shortcut, _)) = self.recording else {
+        let Some(shortcut) = self.state.recording else {
             return;
         };
         // Swallowed: a key pressed to record is not typed, nor a shortcut of
@@ -280,20 +315,20 @@ impl ShortcutsPage {
         let held = modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform;
         // Esc alone cancels; with a modifier it can be the shortcut.
         if key == "escape" && !held {
-            self.stop_recording(cx);
+            self.stop_recording(window, cx);
             return;
         }
         match page::key_press_named(listener_modifiers(*modifiers), key) {
             KeyPress::Keys { binding, .. } => {
-                self.stop_recording(cx);
+                self.stop_recording(window, cx);
                 self.send(Input::SetHotkey(shortcut, binding), window, cx);
             }
             KeyPress::NeedsModifier => {
-                self.recording = Some((shortcut, t("shortcut-needs-modifier")));
+                self.hint = t("shortcut-needs-modifier");
                 cx.notify();
             }
             KeyPress::Unusable => {
-                self.recording = Some((shortcut, t("shortcut-key-unusable")));
+                self.hint = t("shortcut-key-unusable");
                 cx.notify();
             }
         }
@@ -412,11 +447,12 @@ impl ShortcutsPage {
         let (title, does) = names(id);
         let row = SettingsRow::new(title).description(does);
         let recording = self
+            .state
             .recording
-            .clone()
-            .filter(|(shortcut, _)| *shortcut == id && self.recorder.is_focused(window));
+            .filter(|shortcut| *shortcut == id && self.recorder.is_focused(window))
+            .map(|_| self.hint.clone());
         let control = match recording {
-            Some((_, hint)) => h_flex()
+            Some(hint) => h_flex()
                 .id("recorder")
                 .track_focus(&self.recorder)
                 .on_key_down(cx.listener(Self::record))
@@ -438,7 +474,9 @@ impl ShortcutsPage {
                         .small()
                         .ghost()
                         .label(t("cancel"))
-                        .on_click(cx.listener(|this, _, _, cx| this.stop_recording(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.stop_recording(window, cx);
+                        })),
                 )
                 .into_any_element(),
             None => h_flex()
@@ -531,7 +569,7 @@ impl ShortcutsPage {
                 return reading(card, cx);
             }
             // A row records only while the recorder has focus.
-            let shown = self.recording.is_some() && self.recorder.is_focused(window);
+            let shown = self.state.recording.is_some() && self.recorder.is_focused(window);
             return card
                 .child(
                     v_flex()

@@ -87,6 +87,7 @@ scope and asked for `daemon_status_changed` or `download_progress`.
 | [`/gpu_info`](../endpoints/v1/gpu_info.md)                  | GET        | GPU / VRAM information                                                                                 |
 | [`/shortcuts`](../endpoints/v1/shortcuts.md)                | GET        | Super Voice's keyboard shortcuts on this desktop, and where each stands                                |
 | [`/shortcuts/{id}`](../endpoints/v1/shortcuts.md)           | POST, DELETE | Add or remove one shortcut                                                                           |
+| [`/shortcuts/pause`](../endpoints/v1/shortcuts.md#shortcutspause) | GET, POST, DELETE | Pause the macOS shortcut listener while an app records new keys, and end the pause |
 | [`/registry/backend/list`](../endpoints/v1/registry/backends.md) | GET      | List backends available in the registry                                                               |
 | [`/registry/backend/preview`](../endpoints/v1/registry/preview.md) | POST | Describe what a source would install, without installing it                                           |
 | [`/registry/backend/refresh`](../endpoints/v1/registry/refresh.md) | POST | Refresh the registry index                                                                            |

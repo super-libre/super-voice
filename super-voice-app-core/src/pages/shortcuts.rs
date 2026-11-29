@@ -7,7 +7,10 @@
 //! bundle's listener (`voice hotkey`), which listens for the keys the daemon
 //! keeps for each shortcut, its `hotkey` (Dictate) and `read_aloud_hotkey`
 //! (Read aloud) settings: the page reads, changes and resets them, and says
-//! whether the listener's agent is set to run.
+//! whether the listener's agent is set to run. While it records new keys it
+//! pauses the listener through the daemon (`/shortcuts/pause`), renewing the
+//! pause until the recording ends, so the keys the listener holds reach the
+//! app instead of dictating or reading aloud.
 
 use super_voice_shared::models::hotkey;
 use super_voice_shared::models::shortcuts::{
@@ -51,6 +54,16 @@ pub enum Input {
     ListenerRegistered(Result<(), String>),
     /// Open Login Items was pressed.
     OpenLoginItems,
+    /// Change was pressed: record the next key press as the shortcut's keys.
+    StartRecording(ShortcutId),
+    /// The recording ended: keys were pressed, it was cancelled, or the
+    /// recorder lost focus.
+    StopRecording,
+    /// The daemon's answer to pausing the listener for recording `turn`, once
+    /// the pause is due for renewal.
+    PauseHeld(u64, Result<(), String>),
+    /// The daemon's answer to ending the pause.
+    Resumed(Result<(), String>),
 }
 
 /// What the app should do.
@@ -71,6 +84,11 @@ pub enum Effect {
     RegisterListener,
     /// Open System Settings at Login Items ([`open_login_items`]).
     OpenLoginItems,
+    /// Pause the listener, or renew the pause, for recording `turn`
+    /// ([`run_pause_shortcuts`]).
+    PauseShortcuts(u64),
+    /// End the listener's pause ([`run_resume_shortcuts`]).
+    ResumeShortcuts,
 }
 
 /// Something to tell the user. The app says it in its own words.
@@ -240,12 +258,60 @@ fn update_listener(state: &mut ShortcutsState, input: Input) -> Outcome {
             notice: result.err().map(Notice::CouldNotRegister),
         },
         Input::OpenLoginItems => effects(vec![Effect::OpenLoginItems]),
+        input @ (Input::StartRecording(_)
+        | Input::StopRecording
+        | Input::PauseHeld(..)
+        | Input::Resumed(_)) => update_recording(state, input),
         // The daemon's shortcuts, which `update` takes.
         Input::Refresh
         | Input::Loaded(_)
         | Input::Add(_)
         | Input::Remove(_)
         | Input::Changed(_) => Outcome::default(),
+    }
+}
+
+/// Recording a shortcut's new keys, and the listener's pause around it.
+fn update_recording(state: &mut ShortcutsState, input: Input) -> Outcome {
+    let effects = |effects| Outcome {
+        effects,
+        ..Outcome::default()
+    };
+    match input {
+        // From one row to another, the pause goes on.
+        Input::StartRecording(id) if state.recording.is_some() => {
+            state.recording = Some(id);
+            Outcome::default()
+        }
+        Input::StartRecording(id) => {
+            state.recording = Some(id);
+            state.recording_turn += 1;
+            effects(vec![Effect::PauseShortcuts(state.recording_turn)])
+        }
+        Input::StopRecording => match state.recording.take() {
+            Some(_) => effects(vec![Effect::ResumeShortcuts]),
+            None => Outcome::default(),
+        },
+        // Renewed while this recording lasts. One that ended, or a later one
+        // with a pause of its own, renews nothing here.
+        Input::PauseHeld(turn, Ok(())) => {
+            if state.recording.is_some() && turn == state.recording_turn {
+                effects(vec![Effect::PauseShortcuts(turn)])
+            } else {
+                Outcome::default()
+            }
+        }
+        // Not renewed: a daemon without the pause would refuse it again. The
+        // recording goes on, and keys the listener holds may not reach it.
+        Input::PauseHeld(_, Err(e)) => {
+            log::warn!("Could not pause the shortcut listener while recording keys: {e}");
+            Outcome::default()
+        }
+        Input::Resumed(Err(e)) => {
+            log::warn!("Could not end the shortcut listener's pause: {e}");
+            Outcome::default()
+        }
+        _ => Outcome::default(),
     }
 }
 
@@ -410,6 +476,37 @@ pub async fn run_reset_hotkey(shortcut: ShortcutId) -> Input {
     )
 }
 
+/// Held around each pause and its end on their way to the daemon, so they
+/// reach it in the order the page asked: an end that overtook its pause would
+/// leave the shortcuts off until the pause ran out.
+static PAUSE_ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Pause the listener for recording `turn`, then wait until the pause is due
+/// for renewal. A refusal answers at once.
+pub async fn run_pause_shortcuts(turn: u64) -> Input {
+    use super_voice_shared::models::shortcuts::PAUSE_RENEW_SECONDS;
+    let paused = {
+        let _in_order = PAUSE_ORDER.lock().await;
+        client::pause_shortcuts().await
+    };
+    if let Err(e) = paused {
+        return Input::PauseHeld(turn, Err(e.to_string()));
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(PAUSE_RENEW_SECONDS)).await;
+    Input::PauseHeld(turn, Ok(()))
+}
+
+/// End the listener's pause: it takes its keys again.
+pub async fn run_resume_shortcuts() -> Input {
+    let _in_order = PAUSE_ORDER.lock().await;
+    Input::Resumed(
+        client::resume_shortcuts()
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+    )
+}
+
 /// Where the listener's agent stands. Blocking: `ServiceManagement` answers
 /// over XPC. Outside macOS there is no agent.
 #[must_use]
@@ -529,6 +626,108 @@ pub async fn run_remove(id: ShortcutId) -> Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Recording pauses the listener once, renews the pause while it lasts,
+    /// and ends it once, however it ends.
+    #[test]
+    fn recording_pauses_the_listener_until_it_ends() {
+        use ShortcutId::{Dictate, ReadAloud};
+        let mut state = ShortcutsState::default();
+        let started = update(&mut state, Input::StartRecording(Dictate));
+        assert_eq!(started.effects, [Effect::PauseShortcuts(1)]);
+        assert_eq!(state.recording, Some(Dictate));
+
+        // Change on the other row: the same recording, the same pause.
+        let moved = update(&mut state, Input::StartRecording(ReadAloud));
+        assert!(moved.effects.is_empty());
+        assert_eq!(state.recording, Some(ReadAloud));
+
+        let renewed = update(&mut state, Input::PauseHeld(1, Ok(())));
+        assert_eq!(renewed.effects, [Effect::PauseShortcuts(1)]);
+
+        let stopped = update(&mut state, Input::StopRecording);
+        assert_eq!(stopped.effects, [Effect::ResumeShortcuts]);
+        assert_eq!(state.recording, None);
+        // Ended once: a blur after the keys were taken ends nothing.
+        assert!(update(&mut state, Input::StopRecording).effects.is_empty());
+        // The pause of a recording that ended is not renewed.
+        assert!(
+            update(&mut state, Input::PauseHeld(1, Ok(())))
+                .effects
+                .is_empty()
+        );
+    }
+
+    /// A new recording's pause is its own: the renewal of the one before
+    /// does not renew it a second time.
+    #[test]
+    fn an_earlier_recordings_renewal_renews_nothing() {
+        use ShortcutId::Dictate;
+        let mut state = ShortcutsState::default();
+        update(&mut state, Input::StartRecording(Dictate));
+        update(&mut state, Input::StopRecording);
+        let again = update(&mut state, Input::StartRecording(Dictate));
+        assert_eq!(again.effects, [Effect::PauseShortcuts(2)]);
+        assert!(
+            update(&mut state, Input::PauseHeld(1, Ok(())))
+                .effects
+                .is_empty()
+        );
+        assert_eq!(
+            update(&mut state, Input::PauseHeld(2, Ok(()))).effects,
+            [Effect::PauseShortcuts(2)]
+        );
+    }
+
+    /// A daemon that refuses the pause is not asked again; the recording
+    /// goes on, and ending it still asks to end the pause.
+    #[test]
+    fn a_refused_pause_is_not_renewed() {
+        use ShortcutId::Dictate;
+        let mut state = ShortcutsState::default();
+        update(&mut state, Input::StartRecording(Dictate));
+        let refused = update(
+            &mut state,
+            Input::PauseHeld(1, Err("not_found (HTTP 404)".into())),
+        );
+        assert!(refused.effects.is_empty());
+        assert_eq!(refused.notice, None);
+        assert_eq!(state.recording, Some(Dictate));
+        assert_eq!(
+            update(&mut state, Input::StopRecording).effects,
+            [Effect::ResumeShortcuts]
+        );
+        assert_eq!(
+            update(&mut state, Input::Resumed(Err("down".into()))),
+            Outcome::default()
+        );
+    }
+
+    /// Keys pressed for a shortcut the other one has reach the check now that
+    /// the listener lets go of them, which names the other shortcut.
+    #[test]
+    fn keys_the_other_shortcut_has_are_refused_after_the_recording() {
+        use ShortcutId::{Dictate, ReadAloud};
+        let mut state = ShortcutsState::default();
+        update(
+            &mut state,
+            Input::HotkeyRead(ReadAloud, Ok("ctrl+alt+shift+Space".into())),
+        );
+        update(&mut state, Input::StartRecording(Dictate));
+        let KeyPress::Keys { binding, .. } = key_press_named(
+            hotkey::Modifiers::CONTROL | hotkey::Modifiers::OPTION | hotkey::Modifiers::SHIFT,
+            "space",
+        ) else {
+            panic!("⌃⌥⇧Space is a binding");
+        };
+        assert_eq!(
+            update(&mut state, Input::StopRecording).effects,
+            [Effect::ResumeShortcuts]
+        );
+        let taken = update(&mut state, Input::SetHotkey(Dictate, binding));
+        assert_eq!(taken.notice, Some(Notice::HotkeyHeldBy(ReadAloud)));
+        assert!(taken.effects.is_empty());
+    }
 
     /// Only the user saying no in the desktop's dialog goes without an error:
     /// every other failure is shown.
