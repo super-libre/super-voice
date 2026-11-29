@@ -423,7 +423,7 @@ fn retire_old_agents() {
         return;
     }
     for job in &old {
-        log::info!("stopping {job}, an agent an older Super Voice left running");
+        log::info!("stopping {job}, an agent an older Super Voice or Super STT left running");
         match Command::new("/bin/launchctl")
             .args(["bootout", job.as_str()])
             .output()
