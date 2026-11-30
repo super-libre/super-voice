@@ -198,8 +198,11 @@ pub(crate) async fn post(
         }
         Handled::Call { id, tool } => {
             let call = call_context(&state, &caller, assistant, &message["params"], &headers).await;
-            if matches!(tool, Tool::Listen { .. }) {
-                info!(
+            // The plugin's checks come every second or so, and a draft's at
+            // each pause in typing: not worth a line each. A `listen` has a
+            // line of its own, with the context it sent.
+            match tool {
+                Tool::Listen { .. } => info!(
                     "{}",
                     listen_log(
                         &assistant_of(&state, &caller, assistant),
@@ -207,7 +210,14 @@ pub(crate) async fn post(
                         &message["params"]["arguments"],
                         call.uses_context,
                     )
-                );
+                ),
+                Tool::Status | Tool::Turn(TurnEvent::Draft { .. }) => {}
+                _ => info!(
+                    "MCP {} from {}, {}",
+                    tool.name(),
+                    assistant_of(&state, &caller, assistant),
+                    session_of(&state, &call),
+                ),
             }
             let progress = progress_token(&message["params"]);
             stream_call(Arc::clone(&state.daemon), caller, call, id, tool, progress)
@@ -327,15 +337,6 @@ fn stream_call(
     progress: Option<Value>,
 ) -> Response {
     let name = tool.name();
-    // The plugin's checks come every second or so, and a draft's at each
-    // pause in typing: not worth a line each. A `listen` has its own line,
-    // with its context, as it arrives.
-    if !matches!(
-        tool,
-        Tool::Status | Tool::Listen { .. } | Tool::Turn(TurnEvent::Draft { .. })
-    ) {
-        info!("MCP {name} from {}", describe(&caller));
-    }
     let in_flight = daemon
         .assistants
         .calls
