@@ -134,8 +134,11 @@ itself, first match wins:
 
 1. The argument `session`, `{"id", "agent", "folder", "name"?}`. No tool
    declares it, and it is not a tool's own argument. `name` is the
-   session's name as its assistant shows it: Claude Code's plugin sends the
-   session's title. The daemon keeps the last one said, so the model's
+   session's name as its assistant shows it: the title of a Claude Code or
+   OpenCode session, or an Antigravity CLI conversation, which their plugins
+   send. Codex's hooks can't say a thread's name, so for a Codex call that
+   names none the daemon reads it from Codex's own `session_index.jsonl`, by
+   the session's id. The daemon keeps the last one said, so the model's
    calls, which send none, keep it. The session is named by it, or by its
    folder's last part when no call has said one, as with an older plugin.
    Super Voice's plugins add `session` to every call they make themselves.
