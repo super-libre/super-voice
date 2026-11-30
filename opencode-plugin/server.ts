@@ -29,6 +29,17 @@ function isSpoken(metadata: unknown): boolean {
   return voice?.spoken === true
 }
 
+/** The placeholder title of a session from before OpenCode 2, which named
+ * every new session by when it was made. */
+const PLACEHOLDER_TITLE = /^(New session|Child session) - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+
+/** A session's title as Super Voice lists it: none for a blank one or a
+ * placeholder, which say less than the session's folder. */
+function titleOf(title: unknown): string | undefined {
+  const name = typeof title === 'string' ? title.trim() : ''
+  return name && !PLACEHOLDER_TITLE.test(name) ? name : undefined
+}
+
 /** The text of a stored message, its text parts joined. */
 function textOf(message: unknown): string {
   const { text, content } = message as { text?: unknown; content?: unknown }
@@ -90,7 +101,18 @@ export default Plugin.define({
     /** Each session's turn under way: whether it was spoken. */
     const spoken = new Map<string, boolean>()
 
-    const session = (sessionID: string) => ({ id: sessionID, folder })
+    /** Each session's title, as OpenCode shows it, once it has one. */
+    const titles = new Map<string, string>()
+    const session = (sessionID: string) => {
+      const name = titles.get(sessionID)
+      return { id: sessionID, folder, ...(name ? { name } : {}) }
+    }
+    const learnTitle = (sessionID: string, title: unknown) => {
+      const name = titleOf(title)
+      if (name) {
+        titles.set(sessionID, name)
+      }
+    }
     const call = (tool: string, sessionID: string, args: Record<string, unknown> = {}, signal?: AbortSignal) =>
       voice.call(tool, { ...args, session: session(sessionID) }, signal)
 
@@ -134,6 +156,10 @@ export default Plugin.define({
     // Talk's words are spoken, and so are ones the user dictated into the
     // prompt with Super Voice's shortcut, which Super Voice recognizes.
     const prompted = await ctx.session.hook('prompt', async event => {
+      // Read again with each prompt: a session opened before this plugin
+      // started was named before it could hear of it.
+      const info = await ctx.session.get({ sessionID: event.sessionID }).catch(() => undefined)
+      learnTitle(event.sessionID, (info as { title?: unknown } | undefined)?.title)
       const isTalk = isSpoken(event.metadata)
       const answer = await call('turn', event.sessionID, {
         event: 'prompt',
@@ -222,7 +248,7 @@ export default Plugin.define({
     const events = new AbortController()
     void (async () => {
       const stream = ctx.event.subscribe({
-        types: ['session.created', 'session.deleted', 'permission.asked'],
+        types: ['session.created', 'session.renamed', 'session.deleted', 'permission.asked'],
         signal: events.signal,
       })
       for await (const event of stream) {
@@ -230,7 +256,7 @@ export default Plugin.define({
         if (here !== undefined && here !== folder) {
           continue
         }
-        const data = event.data as { sessionID?: string; message?: string }
+        const data = event.data as { sessionID?: string; message?: string; title?: unknown }
         if (!data.sessionID) {
           continue
         }
@@ -238,8 +264,13 @@ export default Plugin.define({
           // OpenCode keeps a session past the window it was opened in, so it
           // is listed while it is in use rather than while it is open.
           await call('session', data.sessionID, { event: 'seen' })
+        } else if (event.type === 'session.renamed') {
+          // OpenCode named it after its first prompt, or the user renamed it.
+          learnTitle(data.sessionID, data.title)
+          await call('session', data.sessionID, { event: 'seen' })
         } else if (event.type === 'session.deleted') {
           spoken.delete(data.sessionID)
+          titles.delete(data.sessionID)
           await call('session', data.sessionID, { event: 'end' })
         } else {
           await call('announce', data.sessionID, { text: data.message || 'OpenCode needs your permission.' })

@@ -41,7 +41,8 @@ pub struct Named {
     /// The folder the session works in.
     pub folder: Option<String>,
     /// The session's name, as its assistant shows it, like the title of a
-    /// Claude Code session. Only Super Voice's plugins say it.
+    /// Claude Code session. Super Voice's plugins say it; a Codex thread's
+    /// is read from Codex's own files ([`super::thread_names`]).
     pub name: Option<String>,
 }
 

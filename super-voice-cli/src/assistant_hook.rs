@@ -70,16 +70,56 @@ fn going_on(event: &str) -> Value {
 }
 
 /// The conversation an Antigravity CLI hook is for, as Super Voice names a
-/// session: its id, and the first folder it works in.
-fn antigravity_session(hook: &Value) -> Value {
+/// session: its id, the first folder it works in, and `title`, its own.
+fn antigravity_session(hook: &Value, title: Option<String>) -> Value {
     let folder = hook["workspacePaths"][0]
         .as_str()
         .or_else(|| hook["cwd"].as_str());
-    json!({ "id": hook["conversationId"], "folder": folder })
+    let mut session = json!({ "id": hook["conversationId"], "folder": folder });
+    if let Some(title) = title {
+        session["name"] = title.into();
+    }
+    session
+}
+
+/// Where the Antigravity CLI keeps a summary of each conversation, its title
+/// among them.
+fn antigravity_summaries() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".gemini/antigravity-cli/conversation_summaries.db"))
+}
+
+/// The title of conversation `id`, from agy's summaries in `db`: the one agy
+/// makes after its first answer, or the one `/rename` gives. agy's hooks
+/// don't pass it. `None` until it has one, or when there is nothing to read.
+fn antigravity_title(db: &Path, id: &str) -> Option<String> {
+    use rusqlite::{Connection, OpenFlags, OptionalExtension};
+    let db = Connection::open_with_flags(
+        db,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    // agy may be writing it: wait a moment, never long, as a hook must answer.
+    db.busy_timeout(std::time::Duration::from_millis(250))
+        .ok()?;
+    let title: String = db
+        .query_row(
+            "SELECT title FROM conversation_summaries WHERE conversation_id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()??;
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.to_string())
 }
 
 async fn antigravity(address: &str, key: &str, event: &str, hook: &Value) -> Option<Value> {
-    let session = antigravity_session(hook);
+    // Read again with each hook, so a `/rename` shows by the next.
+    let title = hook["conversationId"]
+        .as_str()
+        .zip(antigravity_summaries())
+        .and_then(|(id, db)| antigravity_title(&db, id));
+    let session = antigravity_session(hook, title);
     let call = |tool: &str, mut arguments: Value| {
         arguments["session"] = session.clone();
         let tool = tool.to_string();
@@ -341,8 +381,43 @@ mod tests {
         assert_eq!(going_on("stop"), json!({ "decision": "stop" }));
         assert_eq!(going_on("session-start"), json!({}));
         assert_eq!(
-            antigravity_session(&json!({ "conversationId": "c1", "workspacePaths": ["/w"] })),
+            antigravity_session(
+                &json!({ "conversationId": "c1", "workspacePaths": ["/w"] }),
+                None
+            ),
             json!({ "id": "c1", "folder": "/w" })
+        );
+    }
+
+    #[test]
+    fn a_conversation_is_named_by_its_title_once_it_has_one() {
+        let hook = json!({ "conversationId": "c1", "workspacePaths": ["/w"] });
+        assert_eq!(
+            antigravity_session(&hook, Some("Kilima agy test".to_string())),
+            json!({ "id": "c1", "folder": "/w", "name": "Kilima agy test" })
+        );
+    }
+
+    #[test]
+    fn a_title_is_read_from_agys_summaries() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let db = folder.path().join("conversation_summaries.db");
+        let summaries = rusqlite::Connection::open(&db).expect("a database");
+        summaries
+            .execute_batch(
+                "CREATE TABLE conversation_summaries (conversation_id text, title text NOT NULL DEFAULT '', PRIMARY KEY (conversation_id));
+                 INSERT INTO conversation_summaries VALUES ('named', ' Kilima agy test '), ('new', '');",
+            )
+            .expect("summaries");
+        assert_eq!(
+            antigravity_title(&db, "named").as_deref(),
+            Some("Kilima agy test")
+        );
+        assert_eq!(antigravity_title(&db, "new"), None, "not titled yet");
+        assert_eq!(antigravity_title(&db, "other"), None, "not summarized yet");
+        assert_eq!(
+            antigravity_title(&folder.path().join("none.db"), "named"),
+            None
         );
     }
 }

@@ -14,6 +14,10 @@
 [dependencies]
     anyhow.workspace = true
     clap.workspace = true
+    dirs.workspace = true
+    # Reads the Antigravity CLI's conversation titles, which it keeps in
+    # SQLite and its hooks don't pass (src/assistant_hook.rs).
+    rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
     serde_json.workspace = true
     super-voice-shared = { path = "../super-voice-shared" }
     tokio = {

@@ -137,7 +137,7 @@ others keep it on and make nothing of it. On until the user turns it off.
 conversation each, as [the MCP server tells them apart](../../mcp.md#sessions).
 `id` is absent when the client names none; `folder` when it doesn't say;
 `name`, the session's own as its assistant shows it, like a Claude Code
-session's title, when its plugin doesn't say: the app then names it by its
+session's title, when nothing says it yet: the app then names it by its
 folder's last part;
 `agents` counts the agents besides the session's own that have made calls;
 `speaking` is whether speech it started is playing. `last_used_at` is when it

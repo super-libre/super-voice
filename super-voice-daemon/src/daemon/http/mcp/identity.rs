@@ -9,7 +9,8 @@
 //!    Super Voice's plugins add to their own calls, and some to the model's.
 //!    No tool declares it. `name` is the session's own, as its assistant
 //!    shows it, like a Claude Code session's title. Only this source says
-//!    one.
+//!    one; for a Codex call the handler reads it from Codex's own files
+//!    ([`crate::assistants::thread_names`]).
 //! 2. Claude Code's `claudecode/sessionId` and `claudecode/agentId`.
 //! 3. Codex's `sessionId`, the conversation's root thread, and `threadId`,
 //!    an agent's own thread within it; the folder is the first git root in
@@ -89,12 +90,18 @@ fn codex_folder(meta: &Value) -> Option<String> {
     codex_turn(meta)?["workspaces"]
         .as_object()?
         .keys()
-        .find_map(|root| text(&Value::from(root.as_str())))
+        .find_map(|root| kept(root))
 }
 
 /// A non-blank string, cut to [`MAX_LEN`] characters.
 fn text(value: &Value) -> Option<String> {
-    let text = value.as_str()?.trim();
+    kept(value.as_str()?)
+}
+
+/// `text` trimmed and cut to [`MAX_LEN`], as an id, agent, folder or name is
+/// kept. `None` when it is blank.
+pub(crate) fn kept(text: &str) -> Option<String> {
+    let text = text.trim();
     if text.is_empty() {
         return None;
     }

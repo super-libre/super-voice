@@ -25,6 +25,7 @@ pub mod calls;
 pub mod configs;
 pub mod dictation;
 pub mod sessions;
+pub mod thread_names;
 
 use log::{info, warn};
 use std::ffi::OsString;
@@ -286,7 +287,7 @@ fn claude_dir() -> Option<PathBuf> {
 fn config_dir(id: AssistantId) -> Option<PathBuf> {
     match id {
         AssistantId::ClaudeCode => claude_dir(),
-        AssistantId::Codex => configs::codex_file()?.parent().map(Path::to_path_buf),
+        AssistantId::Codex => configs::codex_home(),
         AssistantId::OpenCode => configs::opencode_dir(),
         // Its own: `~/.gemini` is the Gemini CLI's too, and the config's
         // folder the Antigravity App's.

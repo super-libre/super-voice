@@ -13,7 +13,7 @@ Connect OpenCode on the Assistants page of the Super Voice app. Super Voice adds
 2. After a spoken prompt, OpenCode is told to answer briefly, and its answer is read aloud. Then the microphone opens by itself, unless you've started typing. A prompt is spoken when Talk heard it, or when you dictated it into OpenCode with Super Voice's shortcut and sent it within 90 seconds, even with a word or two fixed by hand.
 3. A prompt you typed is answered in writing: the model's calls to `speak` and `listen` are refused in it.
 4. **/read** reads the last reply aloud again, and **/read 1** the one before it, up to **/read 9**. **/read** while Super Voice reads stops it. It's also in the command palette, as **Read a reply aloud**, and it's there with Talk turned off too. OpenCode has no place under a reply for a button, as Claude Code has.
-5. Super Voice lists each session with its folder, and says aloud when OpenCode asks for your permission, unless you turned off **Announce when it needs you** for OpenCode.
+5. Super Voice lists each session by its title, the one OpenCode gives it after your first prompt or `/rename` gives it, and by its folder until it has one. It says aloud when OpenCode asks for your permission, unless you turned off **Announce when it needs you** for OpenCode.
 
 ## Files
 
