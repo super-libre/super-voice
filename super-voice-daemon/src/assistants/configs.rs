@@ -90,15 +90,19 @@ const CODEX_STALE_KEYS: [&str; 10] = [
     "enabled",
 ];
 
-/// Codex's config file: `config.toml` in `$CODEX_HOME`, or in `~/.codex`
-/// when it is not set.
+/// Codex's own folder: `$CODEX_HOME`, or `~/.codex` when it is not set.
 #[must_use]
-pub fn codex_file() -> Option<PathBuf> {
-    let home = std::env::var_os("CODEX_HOME")
+pub fn codex_home() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))?;
-    Some(home.join("config.toml"))
+        .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))
+}
+
+/// Codex's config file: `config.toml` in [`codex_home`].
+#[must_use]
+pub fn codex_file() -> Option<PathBuf> {
+    Some(codex_home()?.join("config.toml"))
 }
 
 /// `word` as `sh` reads it back: as it is when it is plain, in single quotes

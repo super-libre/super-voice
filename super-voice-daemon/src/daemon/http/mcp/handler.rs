@@ -19,11 +19,12 @@
 //! body that is not JSON is answered as MCP says, not as the rest of the
 //! daemon answers one.
 
-use super::identity::identity;
+use super::identity::{identity, kept};
 use super::protocol::{self, Access, Handled, Plugin, Tool, TurnEvent};
 use super::tools;
 use crate::assistants::calls::Caller;
 use crate::assistants::sessions::Who;
+use crate::assistants::{configs, thread_names};
 use crate::daemon::assistant_handlers::key_assistant;
 use crate::daemon::http::state::AppState;
 use crate::daemon::types::SuperSTTDaemon;
@@ -96,7 +97,17 @@ async fn call_context(
 ) -> tools::CallContext {
     let sessions = &state.daemon.assistants.sessions;
     let connection = connection_of(headers);
-    let named = sessions.resolve(caller, identity(params), connection);
+    let mut said = identity(params);
+    // Codex's hooks cannot say the session's name: Codex keeps it in a file
+    // of its own. A small one, read again with each call, so a `/rename`
+    // shows by the next.
+    if assistant == Some(AssistantId::Codex)
+        && said.name.is_none()
+        && let (Some(id), Some(home)) = (said.id.as_deref(), configs::codex_home())
+    {
+        said.name = thread_names::codex(&home, id).as_deref().and_then(kept);
+    }
+    let named = sessions.resolve(caller, said, connection);
     let who = Who {
         caller: caller.clone(),
         named,
