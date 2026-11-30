@@ -14,7 +14,8 @@
 //!    cards that say what is wrong and how to fix it ([`microphone_card`],
 //!    [`typed_card`]), and fold back by themselves once allowed.
 //! 2. A Finish setup page, first in the sidebar while the microphone or
-//!    typing is not allowed ([`setup_row_shown`]). The app opens on it at
+//!    typing is not allowed, or macOS shows none of the notifications the
+//!    user asked for ([`setup_row_shown`]). The app opens on it at
 //!    first launch if either is not allowed ([`opens_on_setup`]).
 //! 3. Settings › Notifications says whether macOS shows Super Voice's
 //!    notifications.
@@ -420,12 +421,27 @@ pub const fn microphone_card(state: &SetupState) -> TypedCard {
 }
 
 /// Whether the Finish setup row is in the sidebar: while the microphone or
-/// typing is not allowed (`blocked`), and while its page is shown, so that
-/// it doesn't vanish under the user the moment both are allowed.
-/// Notifications alone never keep it.
+/// typing is not allowed (`blocked`), while macOS shows none of the
+/// notifications the user asked for (`notifications_wanted`, see
+/// [`notifications_wanted`]), and while its page is shown, so that it
+/// doesn't vanish under the user the moment all three are fixed.
 #[must_use]
-pub const fn setup_row_shown(blocked: bool, setup_shown: bool) -> bool {
-    blocked || setup_shown
+pub const fn setup_row_shown(blocked: bool, notifications_wanted: bool, setup_shown: bool) -> bool {
+    blocked || notifications_wanted || setup_shown
+}
+
+/// Whether notifications want switching on: macOS shows none of Super
+/// Voice's, while Failure notices are set to come as desktop notifications.
+/// macOS may have them off without the user ever seeing its prompt. Off with
+/// failures typed, or not reported, is the user's own choice, and asks
+/// nothing.
+#[must_use]
+pub const fn notifications_wanted(state: &SetupState) -> bool {
+    matches!(state.notifications, Some(false))
+        && matches!(
+            state.notification_method,
+            Some(NotificationMethod::Auto | NotificationMethod::Desktop)
+        )
 }
 
 /// Whether the app asks the daemon every [`CHECK_EVERY`] whether it may
@@ -671,19 +687,39 @@ mod tests {
         assert_eq!(typed_card(&state), TypedCard::NeedsSetup);
     }
 
-    /// The row appears while typing is blocked, stays while its page is shown
-    /// after typing is allowed, and leaves once another page is. Notifications
-    /// off never keep it.
+    /// The row appears while typing is blocked or notifications want
+    /// switching on, stays while its page is shown after they're fixed, and
+    /// leaves once another page is.
     #[test]
     fn the_finish_setup_row_comes_and_goes() {
-        assert!(setup_row_shown(true, false));
-        assert!(setup_row_shown(true, true));
-        assert!(setup_row_shown(false, true));
-        assert!(!setup_row_shown(false, false));
+        assert!(setup_row_shown(true, false, false));
+        assert!(setup_row_shown(false, true, false));
+        assert!(setup_row_shown(true, false, true));
+        assert!(setup_row_shown(false, false, true));
+        assert!(!setup_row_shown(false, false, false));
+    }
 
+    /// Notifications want switching on only while macOS shows none and
+    /// Failure notices are set to come as notifications.
+    #[test]
+    fn notifications_off_ask_only_when_failures_come_as_notifications() {
         let mut state = SetupState::default();
         update(&mut state, Input::NotificationsRead(Some(false)));
-        assert!(!setup_row_shown(false, false), "{state:?}");
+        assert!(!notifications_wanted(&state), "the method not read yet");
+        for (method, wanted) in [
+            (NotificationMethod::Auto, true),
+            (NotificationMethod::Desktop, true),
+            (NotificationMethod::Typed, false),
+            (NotificationMethod::Off, false),
+        ] {
+            update(&mut state, Input::MethodRead(method));
+            assert_eq!(notifications_wanted(&state), wanted, "{method:?}");
+        }
+        update(&mut state, Input::MethodRead(NotificationMethod::Auto));
+        update(&mut state, Input::NotificationsRead(Some(true)));
+        assert!(!notifications_wanted(&state), "switched on");
+        update(&mut state, Input::NotificationsRead(None));
+        assert!(!notifications_wanted(&state), "where the app can't tell");
     }
 
     #[test]

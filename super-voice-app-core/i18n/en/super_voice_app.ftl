@@ -1103,6 +1103,7 @@ typing-failed-not-copied = Your words couldn't be put on the clipboard either.
 allow-typing = Allow typing
 macos-notifications = macOS notifications
 macos-notifications-off = macOS doesn't show notifications from Super Voice. Failures show only in this app.
+macos-notifications-wanted = Failure notices are set to come as notifications, but macOS doesn't show Super Voice's.
 macos-notifications-on = macOS shows notifications from Super Voice.
 open-notifications = Open Notifications
 status-on = On
@@ -1110,6 +1111,7 @@ status-off = Off
 finish-setup = Finish setup
 finish-setup-description = Super Voice needs your permission in macOS to use the microphone and to type into other apps. This page leaves the sidebar once it has both.
 finish-setup-done-description = The microphone and typing are on. Notifications are up to you. This page leaves the sidebar when you go to another page.
+finish-setup-notifications-description = The microphone and typing are on. Switch on notifications to see when something goes wrong. This page leaves the sidebar once they're on, or once you pick another way for Failure notices in Settings.
 type-into-other-apps = Type into other apps
 
 # Finish setup and Models: the microphone

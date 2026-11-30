@@ -146,10 +146,20 @@ impl FinishSetupPage {
     /// Notifications, optional: whether macOS shows them, and a way to
     /// switch them on. Not drawn where the app can't tell.
     fn notifications(&self, cx: &App) -> Option<AnyElement> {
-        let on = self.shared.setup.read(cx).state.notifications?;
-        // Off is a choice, not a fault: a grey dot.
+        let setup_state = &self.shared.setup.read(cx).state;
+        let on = setup_state.notifications?;
+        // Off is a choice, not a fault: a grey dot, and optional. Not while
+        // Failure notices are set to come as notifications, which then never
+        // show: yellow then, as a step still to do.
+        let wanted = setup::notifications_wanted(setup_state);
         let (dot, state, words) = if on {
             (Dot::Green, t("status-on"), t("macos-notifications-on"))
+        } else if wanted {
+            (
+                Dot::Yellow,
+                t("status-off"),
+                t("macos-notifications-wanted"),
+            )
         } else {
             (Dot::Grey, t("status-off"), t("macos-notifications-off"))
         };
@@ -180,7 +190,7 @@ impl FinishSetupPage {
                 Lucide::BellOff.into()
             },
             t("notifications"),
-            Some(t("optional")),
+            (!wanted).then(|| t("optional")),
             StatusPill::new(dot, state),
             body,
             cx,
@@ -266,6 +276,8 @@ impl Render for FinishSetupPage {
         let blocked = self.shared.readiness.read(cx).typing_blocked();
         let description = if self.shared.readiness.read(cx).setup_needed() {
             t("finish-setup-description")
+        } else if setup::notifications_wanted(&self.shared.setup.read(cx).state) {
+            t("finish-setup-notifications-description")
         } else {
             t("finish-setup-done-description")
         };
