@@ -1103,12 +1103,14 @@ typing-failed-not-copied = Vos mots n'ont pas pu être mis dans le presse-papier
 allow-typing = Autoriser l'écriture
 macos-notifications = Notifications de macOS
 macos-notifications-off = macOS n'affiche pas les notifications de Super Voice. Les échecs ne s'affichent que dans cette app.
+macos-notifications-wanted = Le Signalement des erreurs passe par les notifications, mais macOS n'affiche pas celles de Super Voice.
 macos-notifications-on = macOS affiche les notifications de Super Voice.
 open-notifications = Ouvrir Notifications
 status-on = Activé
 status-off = Désactivé
 finish-setup = Terminer la configuration
 finish-setup-description = Super Voice a besoin de votre autorisation dans macOS pour utiliser le micro et écrire dans les autres apps. Cette page quitte la barre latérale dès qu'il a les deux.
+finish-setup-notifications-description = Le micro et l'écriture sont activés. Activez les notifications pour savoir quand quelque chose échoue. Cette page quitte la barre latérale une fois qu'elles sont activées, ou si vous choisissez une autre manière pour le Signalement des erreurs dans Paramètres.
 finish-setup-done-description = Le micro et l'écriture sont activés. Les notifications sont à votre choix. Cette page quitte la barre latérale quand vous allez sur une autre page.
 type-into-other-apps = Écrire dans les autres apps
 

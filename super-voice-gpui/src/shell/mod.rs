@@ -361,10 +361,12 @@ impl Shell {
     }
 
     /// Whether Finish setup is in the sidebar: while the daemon may not
-    /// record or type, and while it is shown.
+    /// record or type, while macOS shows none of the notifications the user
+    /// asked for, and while it is shown.
     pub fn setup_row_shown(&self, cx: &App) -> bool {
         setup::setup_row_shown(
             self.shared.readiness.read(cx).setup_needed(),
+            setup::notifications_wanted(&self.shared.setup.read(cx).state),
             self.page_shown(cx) == Some(Page::FinishSetup),
         )
     }
