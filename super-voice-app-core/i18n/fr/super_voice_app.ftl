@@ -1092,12 +1092,11 @@ typing-open-pane = Ouvrez { $pane } dans Confidentialité et sécurité.
 typing-open-pane-button = Ouvrir { $pane }
 typing-pane-device-control = Contrôle de l'appareil
 typing-pane-accessibility = Accessibilité
-typing-switch-on = Activez super-voice-daemon. S'il n'est pas dans la liste, appuyez sur +, puis sur ⌘⇧G, et collez ce chemin.
+typing-switch-on = Activez Super Voice dans la liste. S'il n'y est pas, appuyez sur + et choisissez Super Voice dans Applications.
 typing-readd = Déjà activé et rien ne s'écrit ? Sélectionnez-le, appuyez sur −, puis ajoutez-le de nouveau.
 typing-checking = Vérification… Ceci disparaît une fois activé.
 typing-allowed = Super Voice peut écrire dans les autres apps.
 typing-allowed-folds = Cette carte se replie dans quelques secondes.
-copied = Copié
 typing-failed-title = Impossible d'écrire
 typing-failed-body = Vos mots sont dans le presse-papiers. Appuyez sur { $keys } pour les coller.
 typing-failed-not-copied = Vos mots n'ont pas pu être mis dans le presse-papiers non plus.
@@ -1109,6 +1108,16 @@ open-notifications = Ouvrir Notifications
 status-on = Activé
 status-off = Désactivé
 finish-setup = Terminer la configuration
-finish-setup-description = Super Voice a besoin de votre autorisation dans macOS pour écrire dans les autres apps. Cette page quitte la barre latérale dès qu'il l'a.
-finish-setup-done-description = L'écriture est activée. Les notifications sont à votre choix. Cette page quitte la barre latérale quand vous allez sur une autre page.
+finish-setup-description = Super Voice a besoin de votre autorisation dans macOS pour utiliser le micro et écrire dans les autres apps. Cette page quitte la barre latérale dès qu'il a les deux.
+finish-setup-done-description = Le micro et l'écriture sont activés. Les notifications sont à votre choix. Cette page quitte la barre latérale quand vous allez sur une autre page.
 type-into-other-apps = Écrire dans les autres apps
+
+# Finish setup and Models: the microphone
+use-the-microphone = Utiliser le micro
+microphone-not-allowed = Super Voice ne vous entend pas tant que macOS ne lui permet pas d'utiliser le micro.
+microphone-allowed = Super Voice peut utiliser le micro.
+allow-microphone = Autoriser le micro
+microphone-said-no = Vous avez refusé avant ? Le bouton ouvre alors Micro dans Confidentialité et sécurité. Activez-y Super Voice.
+
+# Shortcuts on macOS: Dictate and Read aloud keep keys of their own
+shortcut-keys-held = Ces touches servent déjà au raccourci « { $shortcut } ».

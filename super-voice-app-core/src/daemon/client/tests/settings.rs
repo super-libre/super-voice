@@ -10,6 +10,7 @@ use crate::daemon::client::v1::settings::{
     recording_stop_mode, update_beta_optin, update_check_enabled, volume, write_method,
 };
 use crate::state::AudioTheme;
+use super_voice_shared::models::shortcuts::ShortcutId;
 
 /// The generated getter reads one field out of the envelope; the generated
 /// setter posts one key. Both are macro bodies shared by eight endpoints, so
@@ -184,15 +185,19 @@ async fn reading_setting_and_resetting_the_hotkey() {
             &json!({ "status": "success", "hotkey": "ctrl+alt+space" }),
         ));
 
-    assert_eq!(hotkey::get_hotkey().await.expect("read"), "ctrl+alt+space");
+    let dictate = ShortcutId::Dictate;
     assert_eq!(
-        hotkey::set_hotkey("cmd+shift+r".to_string())
+        hotkey::get_hotkey(dictate).await.expect("read"),
+        "ctrl+alt+space"
+    );
+    assert_eq!(
+        hotkey::set_hotkey(dictate, "cmd+shift+r".to_string())
             .await
             .expect("set"),
         "shift+cmd+KeyR"
     );
     assert_eq!(
-        hotkey::clear_hotkey().await.expect("reset"),
+        hotkey::clear_hotkey(dictate).await.expect("reset"),
         "ctrl+alt+space"
     );
 
@@ -210,6 +215,55 @@ async fn reading_setting_and_resetting_the_hotkey() {
         ]
     );
     assert_eq!(requests[1].json(), json!({ "hotkey": "cmd+shift+r" }));
+}
+
+/// Read aloud's keys have a path and a field of their own, and a default of
+/// their own when the daemon names none.
+#[tokio::test]
+async fn reading_setting_and_resetting_the_read_aloud_hotkey() {
+    let daemon = FakeDaemon::start().await;
+    daemon
+        .reply(Reply::json(&json!({ "status": "success" })))
+        .reply(Reply::json(
+            &json!({ "status": "success", "read_aloud_hotkey": "shift+cmd+KeyE" }),
+        ))
+        .reply(Reply::json(
+            &json!({ "status": "success", "read_aloud_hotkey": "ctrl+alt+shift+space" }),
+        ));
+
+    let read = ShortcutId::ReadAloud;
+    assert_eq!(
+        hotkey::get_hotkey(read).await.expect("read"),
+        "ctrl+alt+shift+space"
+    );
+    assert_eq!(
+        hotkey::set_hotkey(read, "cmd+shift+e".to_string())
+            .await
+            .expect("set"),
+        "shift+cmd+KeyE"
+    );
+    assert_eq!(
+        hotkey::clear_hotkey(read).await.expect("reset"),
+        "ctrl+alt+shift+space"
+    );
+
+    let requests = daemon.requests();
+    let calls: Vec<(&str, &str)> = requests
+        .iter()
+        .map(|request| (request.method.as_str(), request.path()))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("GET", "/settings/read_aloud_hotkey"),
+            ("POST", "/settings/read_aloud_hotkey"),
+            ("DELETE", "/settings/read_aloud_hotkey"),
+        ]
+    );
+    assert_eq!(
+        requests[1].json(),
+        json!({ "read_aloud_hotkey": "cmd+shift+e" })
+    );
 }
 
 #[tokio::test]

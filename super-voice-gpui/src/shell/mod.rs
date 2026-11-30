@@ -217,9 +217,9 @@ pub struct Shell {
     reached_at: Option<Instant>,
     /// Reads the pages left behind, one at a time.
     catch_up: Option<gpui_kit::Task<()>>,
-    /// Asks the daemon every 2 s whether it may type, while it may not and
-    /// the fix is on screen.
-    typing_check: Option<gpui_kit::Task<()>>,
+    /// Asks the daemon every 2 s whether it may record and type, while it
+    /// may not do either and the fix is on screen.
+    permission_check: Option<gpui_kit::Task<()>>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -260,7 +260,7 @@ impl Shell {
         let mut subscriptions = vec![
             cx.observe(&connection, |_, _, cx| cx.notify()),
             cx.observe_in(&readiness, window, |shell, _, window, cx| {
-                shell.typing_changed(window, cx);
+                shell.permissions_changed(window, cx);
                 cx.notify();
             }),
             cx.observe(&setup, |_, _, cx| cx.notify()),
@@ -300,7 +300,7 @@ impl Shell {
             closing: None,
             reached_at: None,
             catch_up: None,
-            typing_check: None,
+            permission_check: None,
             focus,
             _subscriptions: subscriptions,
         }
@@ -316,21 +316,27 @@ impl Shell {
         // Only while the daemon answers: a page that doesn't need it opens
         // while it is down, and reads when it is back.
         if !self.shared.connection.read(cx).is_down() {
+            if self.handle(page).is_stale() {
+                log::debug!("caught up page {}, shown before its turn", page.slug());
+            }
             self.handle(page).reach_if_stale(window, cx);
         }
         self.handle(page).shown(window, cx);
-        self.check_typing_while_shown(cx);
+        log::debug!("showed page {}", page.slug());
+        self.check_permissions_while_shown(cx);
         cx.notify();
     }
 
-    /// The readiness changed: tell the setup whether the daemon may type,
-    /// open Finish setup if this is the first launch and it may not, and ask
-    /// again every 2 s while the fix is on screen.
-    fn typing_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The readiness changed: tell the setup whether the daemon may record
+    /// and type, open Finish setup if this is the first launch and it may
+    /// not do either, and ask again every 2 s while the fix is on screen.
+    fn permissions_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let readiness = self.shared.readiness.read(cx);
         let can_type = readiness.can_type();
-        let blocked = readiness.typing_blocked();
+        let can_record = readiness.can_record();
+        let blocked = readiness.setup_needed();
         let opens = self.shared.setup.update(cx, |setup, cx| {
+            setup.send(SetupInput::Recording { can_record }, cx);
             setup.send(SetupInput::Typing { can_type }, cx);
             let first = setup.first_launch();
             setup::opens_on_setup(&mut setup.state, first, blocked)
@@ -338,7 +344,7 @@ impl Shell {
         if opens {
             self.go(Page::FinishSetup, window, cx);
         }
-        self.check_typing_while_shown(cx);
+        self.check_permissions_while_shown(cx);
     }
 
     /// The window came to the front: read again what the user may have
@@ -347,42 +353,43 @@ impl Shell {
         self.shared
             .setup
             .update(cx, |setup, cx| setup.send(SetupInput::WindowActive, cx));
-        if self.shared.readiness.read(cx).typing_blocked() {
+        if self.shared.readiness.read(cx).setup_needed() {
             self.shared
                 .readiness
-                .update(cx, crate::readiness::Readiness::check_typing);
+                .update(cx, crate::readiness::Readiness::check_permissions);
         }
     }
 
     /// Whether Finish setup is in the sidebar: while the daemon may not
-    /// type, and while it is shown.
+    /// record or type, and while it is shown.
     pub fn setup_row_shown(&self, cx: &App) -> bool {
         setup::setup_row_shown(
-            self.shared.readiness.read(cx).typing_blocked(),
+            self.shared.readiness.read(cx).setup_needed(),
             self.page_shown(cx) == Some(Page::FinishSetup),
         )
     }
 
-    /// Ask the daemon every 2 s whether it may type, while it may not and
-    /// the Typed card or Finish setup is shown; stop otherwise.
-    fn check_typing_while_shown(&mut self, cx: &mut Context<Self>) {
+    /// Ask the daemon every 2 s whether it may record and type, while it
+    /// may not do either and the Models cards or Finish setup are shown;
+    /// stop otherwise.
+    fn check_permissions_while_shown(&mut self, cx: &mut Context<Self>) {
         let fix_shown = matches!(
             self.page_shown(cx),
             Some(Page::SttModels | Page::FinishSetup)
         );
-        let blocked = self.shared.readiness.read(cx).typing_blocked();
-        if !setup::checks_typing(blocked, fix_shown) {
-            self.typing_check = None;
+        let blocked = self.shared.readiness.read(cx).setup_needed();
+        if !setup::checks_permissions(blocked, fix_shown) {
+            self.permission_check = None;
             return;
         }
-        if self.typing_check.is_some() {
+        if self.permission_check.is_some() {
             return;
         }
         let readiness = self.shared.readiness.downgrade();
-        self.typing_check = Some(cx.spawn(async move |_, cx| {
+        self.permission_check = Some(cx.spawn(async move |_, cx| {
             loop {
                 cx.background_executor().timer(setup::CHECK_EVERY).await;
-                if readiness.update(cx, Readiness::check_typing).is_err() {
+                if readiness.update(cx, Readiness::check_permissions).is_err() {
                     return;
                 }
             }
@@ -394,13 +401,20 @@ impl Shell {
     /// they are shown if that comes first.
     fn reach_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reached_at = Some(Instant::now());
+        let mut now = Vec::new();
         for (page, handle) in &self.pages {
             if *page == self.page || page.reads_while_hidden() {
+                now.push(page.slug());
                 handle.reached(window, cx);
             } else {
                 handle.mark_stale();
             }
         }
+        log::debug!(
+            "the daemon answered: read {}; the other {} pages catch up one at a time",
+            now.join(", "),
+            self.pages.len() - now.len()
+        );
         self.catch_up = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(CATCH_UP_EVERY).await;
@@ -416,8 +430,10 @@ impl Shell {
                             .map(|(page, handle)| (*page, handle.is_stale())),
                     );
                     let Some(page) = next else {
+                        log::debug!("every page caught up");
                         return false;
                     };
+                    log::debug!("caught up page {}", page.slug());
                     shell.handle(page).clone().reached(window, cx);
                     true
                 });
@@ -620,6 +636,7 @@ impl Shell {
             .cloned()
             .collect();
         let groups = palette::entries(&pages, cx);
+        log::debug!("opened the command palette");
         self.palette.open(groups, window, cx);
     }
 
@@ -646,6 +663,7 @@ impl Shell {
     ) {
         self.go(page, window, cx);
         self.handle(page).clone().run(id, window, cx);
+        log::debug!("ran command {id} on page {}", page.slug());
     }
 
     /// Ctrl+R (Cmd+R): record a new note, on the Notes page.

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Finish setup: a checklist of what macOS has to allow, first in the
-//! sidebar while typing into other apps isn't allowed, which is how someone
-//! opening the app for the first time finds it. The app opens on it then.
+//! sidebar while the microphone or typing into other apps isn't allowed,
+//! which is how someone opening the app for the first time finds it. The app
+//! opens on it then.
 //!
-//! Typing is required: its item says why and has the two steps to allow it,
-//! and folds to one line once allowed. Notifications are optional: their
-//! item says whether macOS shows them and opens their settings. The page
-//! leaves the sidebar when typing is allowed and another page is shown; an
-//! optional item alone never keeps it there.
+//! The microphone is required: its item says why and has Allow microphone,
+//! and folds to one line once allowed. Typing is required: its item says why
+//! and has the two steps to allow it, and folds the same way. Notifications
+//! are optional: their item says whether macOS shows them and opens their
+//! settings. The page leaves the sidebar when both are allowed and another
+//! page is shown; an optional item alone never keeps it there.
 //!
 //! The logic is the core's (`pages::setup`), held by the window's
-//! [`crate::setup::Setup`]; whether the daemon may type is the readiness's.
+//! [`crate::setup::Setup`]; whether the daemon may record and type is the
+//! readiness's.
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::Button;
@@ -27,8 +30,8 @@ use crate::shared::Shared;
 use crate::t;
 use crate::ui::page_header::PageHeader;
 use crate::ui::status::{Dot, StatusPill};
-use crate::ui::typing;
 use crate::ui::width::{self, WindowSize};
+use crate::ui::{microphone, typing};
 
 /// The widest the checklist grows.
 const LIST_MAX: f32 = 820.;
@@ -52,12 +55,54 @@ impl PageView for FinishSetupPage {
         self.shared
             .readiness
             .read(cx)
-            .typing_blocked()
+            .setup_needed()
             .then_some(SidebarMark::NeedsSetup)
     }
 }
 
 impl FinishSetupPage {
+    /// The microphone: Allow microphone while the daemon may not record,
+    /// one line once it may. Not drawn where the daemon can't tell (Linux,
+    /// an older daemon).
+    fn microphone(&self, compact: bool, cx: &App) -> Option<AnyElement> {
+        let allowed = self.shared.readiness.read(cx).can_record()?;
+        if allowed {
+            return Some(item(
+                IconName::Mic.into(),
+                t("use-the-microphone"),
+                None,
+                StatusPill::new(Dot::Green, t("status-on")),
+                vec![muted(t("microphone-allowed"), cx)],
+                cx,
+            ));
+        }
+        // Checking, as the card would say, once Allow was pressed.
+        let card = setup::microphone_card(&self.shared.setup.read(cx).state);
+        let footer = if card == TypedCard::Checking {
+            TypedCard::Checking
+        } else {
+            TypedCard::NeedsSetup
+        };
+        Some(item(
+            IconName::Mic.into(),
+            t("use-the-microphone"),
+            None,
+            StatusPill::new(Dot::Yellow, t("status-needs-setup")),
+            vec![
+                muted(t("microphone-not-allowed"), cx),
+                div()
+                    .pt_1p5()
+                    .child(microphone::allow(&self.shared.setup, compact))
+                    .into_any_element(),
+                div()
+                    .pt_1p5()
+                    .child(microphone::footer(footer, cx))
+                    .into_any_element(),
+            ],
+            cx,
+        ))
+    }
+
     /// Typing into other apps: the steps while it isn't allowed, one line
     /// once it is.
     fn typing(&self, blocked: bool, compact: bool, cx: &App) -> AnyElement {
@@ -219,7 +264,7 @@ impl Render for FinishSetupPage {
         let padding = width::page_padding(window);
         let compact = WindowSize::of(window) == WindowSize::Narrow;
         let blocked = self.shared.readiness.read(cx).typing_blocked();
-        let description = if blocked {
+        let description = if self.shared.readiness.read(cx).setup_needed() {
             t("finish-setup-description")
         } else {
             t("finish-setup-done-description")
@@ -241,6 +286,7 @@ impl Render for FinishSetupPage {
                             .pt_1()
                             .pb_6()
                             .gap_3p5()
+                            .children(self.microphone(compact, cx))
                             .child(self.typing(blocked, compact, cx))
                             .children(self.notifications(cx)),
                     ),

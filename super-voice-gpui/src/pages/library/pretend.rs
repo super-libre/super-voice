@@ -286,6 +286,15 @@ impl LibraryPage {
             );
             self.open_add(window, cx);
         }
+        // Show in Library on Kokoro's card, with a search that hides it: the
+        // search goes, and Kokoro is picked.
+        if scenes.contains(&"library-show") {
+            self.search.update(cx, |state, cx| {
+                state.set_value("parakeet", window, cx);
+            });
+            self.send(Msg::Library(Input::Search("parakeet".into())), window, cx);
+            self.show(KOKORO, window, cx);
+        }
         self.sync(window, cx);
         cx.notify();
     }

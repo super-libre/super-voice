@@ -9,6 +9,7 @@ use super_voice_shared::models::notification_method::NotificationMethod;
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use super_voice_shared::models::read_method::ReadMethod;
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
+use super_voice_shared::models::shortcuts::ShortcutId;
 use super_voice_shared::models::update_beta_optin::UpdateBetaOptIn;
 use super_voice_shared::models::write_method::WriteMethod;
 
@@ -85,16 +86,22 @@ impl SuperSTTDaemon {
             .with_message("Preview typing setting retrieved successfully".to_string())
     }
 
-    /// Set the keys the macOS shortcut listener listens for. A binding the
-    /// listener could not register is refused with `invalid_value` (HTTP 400)
-    /// and the reason, before anything is stored. The default is stored as
-    /// no binding, and every other one in the one way
+    /// Set the keys the macOS shortcut listener listens for, for `shortcut`.
+    /// A binding the listener could not register, or one the other shortcut
+    /// has, is refused with `invalid_value` (HTTP 400) and the reason, before
+    /// anything is stored. The default is stored as no binding, and every
+    /// other one in the one way
     /// [`Binding`](super_voice_shared::models::hotkey::Binding) writes it.
     ///
     /// Stored on every platform, so a client can set it before the listener
     /// is running; only the macOS listener reads it.
-    pub async fn handle_set_hotkey(&self, binding: &str) -> DaemonResponse {
-        let parsed = match hotkey::validate(binding) {
+    pub async fn handle_set_hotkey(&self, shortcut: ShortcutId, binding: &str) -> DaemonResponse {
+        let others = self.other_hotkeys(shortcut).await;
+        let others: Vec<(ShortcutId, &str)> = others
+            .iter()
+            .map(|(id, keys)| (*id, keys.as_str()))
+            .collect();
+        let parsed = match hotkey::validate_for(shortcut, binding, &others) {
             Ok(parsed) => parsed,
             Err(e) => {
                 return DaemonResponse::error_with_code(
@@ -103,41 +110,80 @@ impl SuperSTTDaemon {
                 );
             }
         };
-        let stored = (!parsed.is_default()).then(|| parsed.to_string());
+        let stored = (!parsed.is_default_for(shortcut)).then(|| parsed.to_string());
         let persist = self
-            .set_config_field(|c| c.shortcuts.hotkey.clone_from(&stored))
+            .set_config_field(|c| c.shortcuts.stored_hotkey_mut(shortcut).clone_from(&stored))
             .await;
-        self.publish_settings_changed(hotkey::SETTING);
+        self.publish_hotkey_changed(shortcut);
 
-        let effective = stored.unwrap_or_else(|| hotkey::DEFAULT_BINDING.to_string());
-        info!("Shortcut listener's keys set to {effective}");
+        let effective = stored.unwrap_or_else(|| hotkey::default_binding_for(shortcut).to_string());
+        info!("Shortcut listener's {shortcut} keys set to {effective}");
         Self::settings_saved(
-            DaemonResponse::success().with_hotkey(effective.clone()),
+            DaemonResponse::success().with_hotkey_for(shortcut, effective.clone()),
             format!("Shortcut set to {effective}"),
             persist,
         )
     }
 
-    /// The keys the macOS shortcut listener listens for: the one set, or the
-    /// default.
-    pub async fn handle_get_hotkey(&self) -> DaemonResponse {
-        let binding = self.config.read().await.shortcuts.hotkey().to_string();
-        DaemonResponse::success().with_hotkey(binding)
+    /// The keys the macOS shortcut listener listens for, for `shortcut`: the
+    /// ones set, or the default.
+    pub async fn handle_get_hotkey(&self, shortcut: ShortcutId) -> DaemonResponse {
+        let binding = self
+            .config
+            .read()
+            .await
+            .shortcuts
+            .hotkey_for(shortcut)
+            .to_string();
+        DaemonResponse::success().with_hotkey_for(shortcut, binding)
     }
 
-    /// Go back to the default keys.
-    pub async fn handle_clear_hotkey(&self) -> DaemonResponse {
-        let persist = self.set_config_field(|c| c.shortcuts.hotkey = None).await;
-        self.publish_settings_changed(hotkey::SETTING);
-        info!(
-            "Shortcut listener's keys back to {}",
-            hotkey::DEFAULT_BINDING
-        );
+    /// Go back to `shortcut`'s default keys. Refused, like a change, when
+    /// the other shortcut has them.
+    pub async fn handle_clear_hotkey(&self, shortcut: ShortcutId) -> DaemonResponse {
+        let default = hotkey::default_binding_for(shortcut);
+        let others = self.other_hotkeys(shortcut).await;
+        let others: Vec<(ShortcutId, &str)> = others
+            .iter()
+            .map(|(id, keys)| (*id, keys.as_str()))
+            .collect();
+        if let Err(e) = hotkey::validate_for(shortcut, default, &others) {
+            return DaemonResponse::error_with_code(
+                ErrorCode::InvalidValue,
+                &format!("`{default}` cannot be the shortcut. {e}."),
+            );
+        }
+        let persist = self
+            .set_config_field(|c| *c.shortcuts.stored_hotkey_mut(shortcut) = None)
+            .await;
+        self.publish_hotkey_changed(shortcut);
+        info!("Shortcut listener's {shortcut} keys back to {default}");
         Self::settings_saved(
-            DaemonResponse::success().with_hotkey(hotkey::DEFAULT_BINDING.to_string()),
-            format!("Shortcut set to {}", hotkey::DEFAULT_BINDING),
+            DaemonResponse::success().with_hotkey_for(shortcut, default.to_string()),
+            format!("Shortcut set to {default}"),
             persist,
         )
+    }
+
+    /// The keys the listener's other shortcuts have, which `shortcut` may
+    /// not take.
+    async fn other_hotkeys(&self, shortcut: ShortcutId) -> Vec<(ShortcutId, String)> {
+        let config = self.config.read().await;
+        ShortcutId::ALL
+            .into_iter()
+            .filter(|other| *other != shortcut)
+            .map(|other| (other, config.shortcuts.hotkey_for(other).to_string()))
+            .collect()
+    }
+
+    /// Announce that `shortcut`'s keys changed, naming the feature it belongs
+    /// to: dictating is speech to text's, reading aloud text to speech's.
+    fn publish_hotkey_changed(&self, shortcut: ShortcutId) {
+        let setting = hotkey::setting_for(shortcut);
+        match shortcut {
+            ShortcutId::Dictate => self.publish_settings_changed(setting),
+            ShortcutId::ReadAloud => self.tts.publish_settings_changed(setting),
+        }
     }
 
     /// Handle set recording stop mode command

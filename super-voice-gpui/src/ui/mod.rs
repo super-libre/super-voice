@@ -26,6 +26,7 @@ pub mod card;
 pub mod empty_state;
 pub mod key_list;
 pub mod list_detail;
+pub mod microphone;
 pub mod page_header;
 pub mod settings_row;
 pub mod status;

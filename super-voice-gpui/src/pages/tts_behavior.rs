@@ -37,9 +37,15 @@ use crate::ui::toast::{self, Toast};
 use crate::ui::width;
 use crate::{t, t_with};
 
-/// Whether this platform reads aloud: the daemon reads the Wayland session's
-/// selection or clipboard.
-const READS_ALOUD: bool = cfg!(target_os = "linux");
+/// Whether this platform reads aloud: the daemon reads the selection or the
+/// clipboard (Wayland's on Linux, the Mac's through Accessibility and the
+/// pasteboard).
+const READS_ALOUD: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
+/// Whether the page can test Read aloud from its own button. Not on a Mac:
+/// pressing it puts Super Voice in front, so the daemon would read the app's
+/// own selection rather than the text in the app the user came from.
+const READ_TEST: bool = cfg!(target_os = "linux");
 
 /// What happened on the page: the speech test's or Read aloud's.
 #[derive(Debug, Clone)]
@@ -183,7 +189,7 @@ impl PageView for TtsBehaviorPage {
                     .detail(feature.clone()),
             );
         }
-        if READS_ALOUD {
+        if READ_TEST {
             commands.push(
                 PaletteCommand::new("read-aloud-now", t("read-aloud-now"), IconName::BookOpen)
                     .detail(feature),
@@ -389,7 +395,7 @@ impl TtsBehaviorPage {
                         ),
                     ),
             );
-        if READS_ALOUD {
+        if READ_TEST {
             let hint = match self.read_method {
                 ReadMethod::Selection => t("read-test-selection"),
                 ReadMethod::Clipboard => t("read-test-clipboard"),

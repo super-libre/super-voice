@@ -65,6 +65,8 @@ impl Connection {
     /// Start asking the daemon.
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut connection = Self::fixed(DaemonStatus::Disconnected);
+        // Compared with the daemon's the first time it answers.
+        connection.state.app_commit = env!("SUPER_VOICE_GIT_SHA").to_string();
         connection.send(Input::Retry, cx);
         connection
     }
@@ -185,8 +187,33 @@ impl Connection {
             }
             #[cfg(target_os = "macos")]
             Effect::OpenLoginItems => page::open_login_items(),
+            // Only from the bundle: launchd runs its agents, and a bare
+            // binary's daemon is whatever the developer started.
+            #[cfg(target_os = "macos")]
+            Effect::ReadDaemonBuild if crate::macos::in_bundle() => {
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Some(input)) = runtime::spawn(page::run_read_build()).await {
+                        answer(&this, input, cx);
+                    }
+                })
+                .detach();
+            }
+            #[cfg(target_os = "macos")]
+            Effect::RestartAgents => {
+                // Nothing to wait for: the daemon's going down and coming
+                // back is what the pings see.
+                drop(runtime::spawn(async {
+                    tokio::task::spawn_blocking(page::restart_agents).await
+                }));
+            }
+            #[cfg(target_os = "macos")]
+            Effect::ReadDaemonBuild => log::debug!("not in the bundle: the daemon isn't its agent"),
+            // Linux: the app doesn't restart the systemd service itself.
             #[cfg(not(target_os = "macos"))]
-            Effect::RegisterAgents | Effect::OpenLoginItems => {
+            Effect::RegisterAgents
+            | Effect::OpenLoginItems
+            | Effect::ReadDaemonBuild
+            | Effect::RestartAgents => {
                 log::debug!("only macOS has the daemon's agent: {effect:?}");
             }
         }

@@ -40,6 +40,9 @@ pub struct Named {
     pub agent: Option<String>,
     /// The folder the session works in.
     pub folder: Option<String>,
+    /// The session's name, as its assistant shows it, like the title of a
+    /// Claude Code session. Only Super Voice's plugins say it.
+    pub name: Option<String>,
 }
 
 /// The session a request comes from: its caller, what it says of itself,
@@ -57,6 +60,8 @@ pub struct SessionView {
     pub caller: Caller,
     pub id: Option<String>,
     pub folder: Option<String>,
+    /// Its name, as its assistant shows it, when its plugin says.
+    pub name: Option<String>,
     /// How many agents besides its own have made requests.
     pub agents: usize,
     /// The utterance it started last, whether or not it still plays.
@@ -76,6 +81,8 @@ struct Entry {
     /// a call that names nothing else.
     connection: Option<String>,
     folder: Option<String>,
+    /// Its name, as its plugin last said it.
+    name: Option<String>,
     agents: BTreeSet<String>,
     started_at: DateTime<Utc>,
     /// When it last made any request, which keeps it listed.
@@ -114,11 +121,20 @@ impl Entry {
         self.recordings > 0 || now.saturating_duration_since(self.last_active) < idle
     }
 
+    /// What names it to people: the name its plugin gave it, else the last
+    /// part of the folder it works in.
+    fn label(&self) -> Option<String> {
+        self.name
+            .clone()
+            .or_else(|| self.folder.as_deref().map(folder_name))
+    }
+
     fn view(&self) -> SessionView {
         SessionView {
             caller: self.caller.clone(),
             id: self.id.clone(),
             folder: self.folder.clone(),
+            name: self.name.clone(),
             agents: self.agents.len(),
             utterance: self.utterance.clone(),
             listening: self.recordings > 0,
@@ -126,6 +142,14 @@ impl Entry {
             last_used_at: self.used_at,
         }
     }
+}
+
+/// The last part of `folder`, or all of it when it has none, as `/` does.
+fn folder_name(folder: &str) -> String {
+    std::path::Path::new(folder).file_name().map_or_else(
+        || folder.to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// How many of a session's replies are kept to read aloud again.
@@ -190,7 +214,8 @@ impl Sessions {
     }
 
     /// A request from `who`: it is active now. A session is kept from its
-    /// first request, and learns its folder and agents as requests name them.
+    /// first request, and learns its folder, name and agents as requests name
+    /// them.
     pub fn touch(&self, who: &Who) {
         self.with(who, |_| {});
     }
@@ -212,6 +237,13 @@ impl Sessions {
             entry.utterance = Some(utterance);
             entry.used_at = Some(Utc::now());
         });
+    }
+
+    /// What names `who`'s session to people, as the app's Assistants page
+    /// names it. `None` when nothing does.
+    #[must_use]
+    pub fn label(&self, who: &Who) -> Option<String> {
+        self.read(who, Entry::label).flatten()
     }
 
     /// `who` asked to speak, on `task`.
@@ -372,6 +404,7 @@ impl Sessions {
                 id: who.named.id.clone(),
                 connection: None,
                 folder: None,
+                name: None,
                 agents: BTreeSet::new(),
                 started_at: Utc::now(),
                 last_active: Instant::now(),
@@ -394,6 +427,11 @@ impl Sessions {
         }
         if let Some(folder) = &who.named.folder {
             entry.folder = Some(folder.clone());
+        }
+        // A call that says no name, like the model's own, keeps the one its
+        // plugin said.
+        if let Some(name) = &who.named.name {
+            entry.name = Some(name.clone());
         }
         if let Some(agent) = &who.named.agent {
             entry.agents.insert(agent.clone());
@@ -431,6 +469,32 @@ mod tests {
         assert_eq!(list.len(), 3, "{list:?}");
         assert_eq!(list[0].folder.as_deref(), Some("/home/me/project"));
         assert_eq!(list[0].agents, 1);
+    }
+
+    /// A session is named by the name its plugin says, else by its folder's
+    /// last part. A call that says no name keeps the last one said.
+    #[test]
+    fn a_session_is_named_by_its_name_else_its_folder() {
+        let sessions = Sessions::default();
+        let mut one = who("a", Some("s1"));
+        sessions.touch(&one);
+        assert_eq!(sessions.label(&one), None);
+        one.named.folder = Some("/home/me/super-voice".to_string());
+        sessions.touch(&one);
+        assert_eq!(sessions.label(&one).as_deref(), Some("super-voice"));
+        assert_eq!(sessions.list()[0].name, None);
+
+        one.named.name = Some("Super Voice macOS".to_string());
+        sessions.touch(&one);
+        assert_eq!(sessions.label(&one).as_deref(), Some("Super Voice macOS"));
+        // The model's own call names only the session.
+        sessions.touch(&who("a", Some("s1")));
+        assert_eq!(sessions.label(&one).as_deref(), Some("Super Voice macOS"));
+        assert_eq!(
+            sessions.list()[0].name.as_deref(),
+            Some("Super Voice macOS")
+        );
+        assert_eq!(sessions.label(&who("a", Some("s2"))), None);
     }
 
     /// A connection a session named itself on names it for a call that names

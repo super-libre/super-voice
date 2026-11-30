@@ -3,7 +3,8 @@
 Super Voice's keyboard shortcuts on this desktop: where each one stands, adding
 one, and removing one. The daemon owns them, so every client sees the same
 answer, and a client that cannot write desktop settings, like a sandboxed app,
-can still add one.
+can still add one. On a Mac, [`/shortcuts/pause`](#shortcutspause) lets go of
+the shortcuts while an app records new keys for one.
 
 | `id`         | Does                                   | Its keys          | What it runs           |
 |--------------|----------------------------------------|-------------------|------------------------|
@@ -155,6 +156,60 @@ the desktop keeps it until the user removes it in its own settings.
 |------|--------------|-----------------------------------------------|
 | 404  | `not_found`  | No shortcut has that id (`unknown_shortcut`)  |
 | 500  | `internal`   | The desktop's settings could not be changed   |
+
+## `/shortcuts/pause`
+
+On a Mac the shortcuts are held by the shortcut listener (`voice hotkey`), a
+process of its own that listens for the keys in
+[`/settings/hotkey`](./settings/hotkey.md) (Dictate) and
+[`/settings/read_aloud_hotkey`](./settings/read_aloud_hotkey.md) (Read aloud).
+macOS hands it those keys before any app sees them. So while an app records new
+keys for a shortcut, a press of keys the listener holds would start a recording
+or read aloud, and never reach the app: the app could not say that Read aloud
+already has the keys pressed for Dictate.
+
+So the app pauses the listener while it records. The listener lets go of every
+key it holds, and takes them again when the pause ends.
+
+1. `POST /shortcuts/pause` pauses it, or renews the pause. A pause lasts 30
+   seconds unless it is renewed, so a client renews it every 10 seconds while it
+   records.
+2. `DELETE /shortcuts/pause` ends it, when the recording is done or cancelled,
+   or the window that recorded is gone.
+3. A client that stops renewing, by crashing or quitting, leaves the shortcuts
+   off for no longer than the 30 seconds. Then the daemon ends the pause itself.
+4. A pause that begins is announced on [`/events`](./events.md) as a
+   `daemon_status_changed` of status `shortcuts_paused`, and its end as
+   `shortcuts_resumed`. A renewal announces nothing. Each names no feature.
+5. The listener reads `GET /shortcuts/pause` whenever it reaches the daemon, so
+   a pause that began while it could not hear the events is not missed. It
+   takes its keys again when it loses the daemon.
+
+Linux has no listener: there the desktop holds the shortcuts, and a pause
+changes nothing for them.
+
+Every method answers where the pause stands:
+
+```json
+{ "status": "success", "paused": true, "seconds_left": 30 }
+```
+
+| Field          | Meaning                                                                 |
+|----------------|-------------------------------------------------------------------------|
+| `paused`       | Whether the listener holds no keys now.                                 |
+| `seconds_left` | How long the pause lasts unless it is renewed, in whole seconds. `0` when not paused. |
+
+### `GET /shortcuts/pause`
+
+Where the pause stands.
+
+### `POST /shortcuts/pause`
+
+Pause, or renew the pause, for 30 seconds from now. No request body.
+
+### `DELETE /shortcuts/pause`
+
+End the pause. Ending one that is not on changes nothing and succeeds.
 
 ## Errors on every route
 

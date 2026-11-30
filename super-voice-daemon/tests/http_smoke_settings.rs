@@ -230,6 +230,46 @@ async fn settings_scope_endpoints() {
     assert_eq!(s, StatusCode::OK, "DELETE /settings/hotkey: {body}");
     assert_eq!(body["hotkey"], "ctrl+alt+space");
 
+    // --- /settings/read_aloud_hotkey: its own default, refused Dictate's
+    // keys, a change, a reset ---
+    let (s, body) =
+        raw_get_json(&http_socket, "/settings/read_aloud_hotkey", &settings_token).await;
+    assert_eq!(s, StatusCode::OK, "GET /settings/read_aloud_hotkey: {body}");
+    assert_eq!(body["read_aloud_hotkey"], "ctrl+alt+shift+space");
+    let (s, body) = raw_post_json(
+        &http_socket,
+        "/settings/read_aloud_hotkey",
+        &settings_token,
+        serde_json::json!({ "read_aloud_hotkey": "ctrl+alt+space" }),
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::BAD_REQUEST,
+        "Dictate's keys are refused: {body}"
+    );
+    let (s, body) = raw_post_json(
+        &http_socket,
+        "/settings/read_aloud_hotkey",
+        &settings_token,
+        serde_json::json!({ "read_aloud_hotkey": "Cmd+Shift+e" }),
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::OK,
+        "POST /settings/read_aloud_hotkey: {body}"
+    );
+    assert_eq!(body["read_aloud_hotkey"], "shift+cmd+KeyE");
+    let (s, body) =
+        raw_delete_json(&http_socket, "/settings/read_aloud_hotkey", &settings_token).await;
+    assert_eq!(
+        s,
+        StatusCode::OK,
+        "DELETE /settings/read_aloud_hotkey: {body}"
+    );
+    assert_eq!(body["read_aloud_hotkey"], "ctrl+alt+shift+space");
+
     // --- /active_device is gone: a device belongs to a model, and is read
     // and set at /stt/pipeline/{stage}/model/{model}/device (covered by
     // http_smoke_pipeline.rs). ---

@@ -3,10 +3,14 @@
 //! adding or removing one. The daemon answers every change with the whole
 //! list, so the page shows what the desktop now has.
 //!
-//! On macOS the desktop binds nothing. The shortcut there is the app
+//! On macOS the desktop binds nothing. The shortcuts there are the app
 //! bundle's listener (`voice hotkey`), which listens for the keys the daemon
-//! keeps as its `hotkey` setting: the page reads, changes and resets them,
-//! and says whether the listener's agent is set to run.
+//! keeps for each shortcut, its `hotkey` (Dictate) and `read_aloud_hotkey`
+//! (Read aloud) settings: the page reads, changes and resets them, and says
+//! whether the listener's agent is set to run. While it records new keys it
+//! pauses the listener through the daemon (`/shortcuts/pause`), renewing the
+//! pause until the recording ends, so the keys the listener holds reach the
+//! app instead of dictating or reading aloud.
 
 use super_voice_shared::models::hotkey;
 use super_voice_shared::models::shortcuts::{
@@ -31,17 +35,17 @@ pub enum Input {
     /// Read the listener's keys and its agent again: the page was opened, on
     /// macOS.
     RefreshListener,
-    /// The daemon's answer about the listener's keys: to a read, a change or
-    /// a reset.
-    HotkeyRead(Result<String, String>),
-    /// Listen for this binding instead.
-    SetHotkey(String),
-    /// Go back to the default binding.
-    ResetHotkey,
+    /// The daemon's answer about a shortcut's keys: to a read, a change or a
+    /// reset.
+    HotkeyRead(ShortcutId, Result<String, String>),
+    /// Listen for this binding for the shortcut instead.
+    SetHotkey(ShortcutId, String),
+    /// Go back to the shortcut's default binding.
+    ResetHotkey(ShortcutId),
     /// The daemon's answer to [`Input::SetHotkey`] or [`Input::ResetHotkey`].
-    HotkeySaved(Result<String, String>),
-    /// Another client changed the keys.
-    HotkeyChanged,
+    HotkeySaved(ShortcutId, Result<String, String>),
+    /// Another client changed the shortcut's keys.
+    HotkeyChanged(ShortcutId),
     /// The listener's agent was read.
     ListenerRead(AgentStatus),
     /// Register was pressed.
@@ -50,6 +54,16 @@ pub enum Input {
     ListenerRegistered(Result<(), String>),
     /// Open Login Items was pressed.
     OpenLoginItems,
+    /// Change was pressed: record the next key press as the shortcut's keys.
+    StartRecording(ShortcutId),
+    /// The recording ended: keys were pressed, it was cancelled, or the
+    /// recorder lost focus.
+    StopRecording,
+    /// The daemon's answer to pausing the listener for recording `turn`, once
+    /// the pause is due for renewal.
+    PauseHeld(u64, Result<(), String>),
+    /// The daemon's answer to ending the pause.
+    Resumed(Result<(), String>),
 }
 
 /// What the app should do.
@@ -58,18 +72,23 @@ pub enum Effect {
     List,
     Add(ShortcutId),
     Remove(ShortcutId),
-    /// Read the listener's keys ([`run_read_hotkey`]).
-    ReadHotkey,
-    /// Store this binding as the listener's keys ([`run_save_hotkey`]).
-    SaveHotkey(String),
-    /// Go back to the default keys ([`run_reset_hotkey`]).
-    ResetHotkey,
+    /// Read a shortcut's keys ([`run_read_hotkey`]).
+    ReadHotkey(ShortcutId),
+    /// Store this binding as the shortcut's keys ([`run_save_hotkey`]).
+    SaveHotkey(ShortcutId, String),
+    /// Go back to the shortcut's default keys ([`run_reset_hotkey`]).
+    ResetHotkey(ShortcutId),
     /// Read where the listener's agent stands ([`read_listener`], blocking).
     ReadListener,
     /// Register the listener's agent ([`register_listener`], blocking).
     RegisterListener,
     /// Open System Settings at Login Items ([`open_login_items`]).
     OpenLoginItems,
+    /// Pause the listener, or renew the pause, for recording `turn`
+    /// ([`run_pause_shortcuts`]).
+    PauseShortcuts(u64),
+    /// End the listener's pause ([`run_resume_shortcuts`]).
+    ResumeShortcuts,
 }
 
 /// Something to tell the user. The app says it in its own words.
@@ -80,6 +99,8 @@ pub enum Notice {
     /// These keys cannot be the shortcut, for this reason: the shared check
     /// said so, or the daemon did.
     HotkeyRefused(String),
+    /// These keys are the other shortcut's already.
+    HotkeyHeldBy(ShortcutId),
     /// The listener's agent could not be registered.
     CouldNotRegister(String),
 }
@@ -168,39 +189,56 @@ fn update_listener(state: &mut ShortcutsState, input: Input) -> Outcome {
         ..Outcome::default()
     };
     match input {
-        Input::RefreshListener => effects(vec![Effect::ReadHotkey, Effect::ReadListener]),
-        Input::HotkeyChanged => effects(vec![Effect::ReadHotkey]),
-        Input::HotkeyRead(Ok(binding)) | Input::HotkeySaved(Ok(binding)) => {
-            state.hotkey = Some(binding);
+        Input::RefreshListener => effects(
+            ShortcutId::ALL
+                .into_iter()
+                .map(Effect::ReadHotkey)
+                .chain([Effect::ReadListener])
+                .collect(),
+        ),
+        Input::HotkeyChanged(id) => effects(vec![Effect::ReadHotkey(id)]),
+        Input::HotkeyRead(id, Ok(binding)) | Input::HotkeySaved(id, Ok(binding)) => {
+            *state.hotkey_mut(id) = Some(binding);
             Outcome::default()
         }
-        Input::HotkeyRead(Err(e)) => Outcome {
+        Input::HotkeyRead(_, Err(e)) => Outcome {
             notice: Some(Notice::CouldNotLoad(e)),
             ..Outcome::default()
         },
         // Checked here first, with the check the daemon makes, so a binding
         // it would refuse is refused at once and in the user's words.
-        Input::SetHotkey(binding) => match hotkey::validate(&binding) {
-            Ok(parsed) => Outcome {
-                effects: vec![Effect::SaveHotkey(parsed.to_string())],
-                clear_notice: true,
-                notice: None,
-            },
-            Err(e) => Outcome {
-                notice: Some(Notice::HotkeyRefused(e.to_string())),
-                ..Outcome::default()
-            },
-        },
-        Input::ResetHotkey => Outcome {
-            effects: vec![Effect::ResetHotkey],
+        Input::SetHotkey(id, binding) => {
+            let others: Vec<(ShortcutId, &str)> = ShortcutId::ALL
+                .into_iter()
+                .filter_map(|other| Some((other, state.hotkey_of(other)?.as_str())))
+                .collect();
+            match hotkey::validate_for(id, &binding, &others) {
+                Ok(parsed) => Outcome {
+                    effects: vec![Effect::SaveHotkey(id, parsed.to_string())],
+                    clear_notice: true,
+                    notice: None,
+                },
+                Err(hotkey::BindingError::HeldBy(other)) => Outcome {
+                    notice: Some(Notice::HotkeyHeldBy(other)),
+                    ..Outcome::default()
+                },
+                Err(e) => Outcome {
+                    notice: Some(Notice::HotkeyRefused(e.to_string())),
+                    ..Outcome::default()
+                },
+            }
+        }
+        // The other shortcut may have the default keys: the daemon says so.
+        Input::ResetHotkey(id) => Outcome {
+            effects: vec![Effect::ResetHotkey(id)],
             clear_notice: true,
             notice: None,
         },
         // Read the keys again: the page shows what the daemon has.
-        Input::HotkeySaved(Err(e)) => {
-            log::warn!("Could not change the shortcut's keys: {e}");
+        Input::HotkeySaved(id, Err(e)) => {
+            log::warn!("Could not change the {id} shortcut's keys: {e}");
             Outcome {
-                effects: vec![Effect::ReadHotkey],
+                effects: vec![Effect::ReadHotkey(id)],
                 clear_notice: false,
                 notice: Some(Notice::HotkeyRefused(e)),
             }
@@ -220,12 +258,60 @@ fn update_listener(state: &mut ShortcutsState, input: Input) -> Outcome {
             notice: result.err().map(Notice::CouldNotRegister),
         },
         Input::OpenLoginItems => effects(vec![Effect::OpenLoginItems]),
+        input @ (Input::StartRecording(_)
+        | Input::StopRecording
+        | Input::PauseHeld(..)
+        | Input::Resumed(_)) => update_recording(state, input),
         // The daemon's shortcuts, which `update` takes.
         Input::Refresh
         | Input::Loaded(_)
         | Input::Add(_)
         | Input::Remove(_)
         | Input::Changed(_) => Outcome::default(),
+    }
+}
+
+/// Recording a shortcut's new keys, and the listener's pause around it.
+fn update_recording(state: &mut ShortcutsState, input: Input) -> Outcome {
+    let effects = |effects| Outcome {
+        effects,
+        ..Outcome::default()
+    };
+    match input {
+        // From one row to another, the pause goes on.
+        Input::StartRecording(id) if state.recording.is_some() => {
+            state.recording = Some(id);
+            Outcome::default()
+        }
+        Input::StartRecording(id) => {
+            state.recording = Some(id);
+            state.recording_turn += 1;
+            effects(vec![Effect::PauseShortcuts(state.recording_turn)])
+        }
+        Input::StopRecording => match state.recording.take() {
+            Some(_) => effects(vec![Effect::ResumeShortcuts]),
+            None => Outcome::default(),
+        },
+        // Renewed while this recording lasts. One that ended, or a later one
+        // with a pause of its own, renews nothing here.
+        Input::PauseHeld(turn, Ok(())) => {
+            if state.recording.is_some() && turn == state.recording_turn {
+                effects(vec![Effect::PauseShortcuts(turn)])
+            } else {
+                Outcome::default()
+            }
+        }
+        // Not renewed: a daemon without the pause would refuse it again. The
+        // recording goes on, and keys the listener holds may not reach it.
+        Input::PauseHeld(_, Err(e)) => {
+            log::warn!("Could not pause the shortcut listener while recording keys: {e}");
+            Outcome::default()
+        }
+        Input::Resumed(Err(e)) => {
+            log::warn!("Could not end the shortcut listener's pause: {e}");
+            Outcome::default()
+        }
+        _ => Outcome::default(),
     }
 }
 
@@ -265,15 +351,15 @@ pub struct HotkeyKeys {
     pub is_default: bool,
 }
 
-/// The listener's keys, once read. A binding this build cannot read (a newer
-/// daemon's) shows as the daemon wrote it.
+/// The listener's keys for `shortcut`, once read. A binding this build
+/// cannot read (a newer daemon's) shows as the daemon wrote it.
 #[must_use]
-pub fn hotkey_keys(state: &ShortcutsState) -> Option<HotkeyKeys> {
-    let binding = state.hotkey.clone()?;
+pub fn hotkey_keys(state: &ShortcutsState, shortcut: ShortcutId) -> Option<HotkeyKeys> {
+    let binding = state.hotkey_of(shortcut)?.clone();
     Some(match hotkey::Binding::parse(&binding) {
         Ok(parsed) => HotkeyKeys {
             symbols: parsed.symbols(),
-            is_default: parsed.is_default(),
+            is_default: parsed.is_default_for(shortcut),
             binding,
         },
         Err(_) => HotkeyKeys {
@@ -330,11 +416,19 @@ pub fn key_press_named(modifiers: hotkey::Modifiers, key: &str) -> KeyPress {
     }
 }
 
-/// What a daemon event means for the page: another client changed the
-/// listener's keys.
+/// What a daemon event means for the page: another client changed one of
+/// the listener's shortcuts' keys.
 #[must_use]
 pub fn heard(event: &crate::events::Event) -> Option<Input> {
-    (crate::events::setting_changed(event) == Some(hotkey::SETTING)).then_some(Input::HotkeyChanged)
+    crate::events::setting_changed(event)
+        .and_then(hotkey::shortcut_with_setting)
+        .map(Input::HotkeyChanged)
+}
+
+/// A shortcut's default keys, as a Mac shows them: what Reset goes back to.
+#[must_use]
+pub fn default_symbols(shortcut: ShortcutId) -> String {
+    hotkey::Binding::default_for(shortcut).symbols()
 }
 
 /// What a key press on a Mac records: `key_code` is an `NSEvent`'s
@@ -355,22 +449,60 @@ pub fn key_press(key_code: u16, modifier_flags: u64) -> KeyPress {
     }
 }
 
-pub async fn run_read_hotkey() -> Input {
-    Input::HotkeyRead(hotkey_client::get_hotkey().await.map_err(|e| e.to_string()))
-}
-
-pub async fn run_save_hotkey(binding: String) -> Input {
-    Input::HotkeySaved(
-        hotkey_client::set_hotkey(binding)
+pub async fn run_read_hotkey(shortcut: ShortcutId) -> Input {
+    Input::HotkeyRead(
+        shortcut,
+        hotkey_client::get_hotkey(shortcut)
             .await
             .map_err(|e| e.to_string()),
     )
 }
 
-pub async fn run_reset_hotkey() -> Input {
+pub async fn run_save_hotkey(shortcut: ShortcutId, binding: String) -> Input {
     Input::HotkeySaved(
-        hotkey_client::clear_hotkey()
+        shortcut,
+        hotkey_client::set_hotkey(shortcut, binding)
             .await
+            .map_err(|e| e.to_string()),
+    )
+}
+
+pub async fn run_reset_hotkey(shortcut: ShortcutId) -> Input {
+    Input::HotkeySaved(
+        shortcut,
+        hotkey_client::clear_hotkey(shortcut)
+            .await
+            .map_err(|e| e.to_string()),
+    )
+}
+
+/// Held around each pause and its end on their way to the daemon, so they
+/// reach it in the order the page asked: an end that overtook its pause would
+/// leave the shortcuts off until the pause ran out.
+static PAUSE_ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Pause the listener for recording `turn`, then wait until the pause is due
+/// for renewal. A refusal answers at once.
+pub async fn run_pause_shortcuts(turn: u64) -> Input {
+    use super_voice_shared::models::shortcuts::PAUSE_RENEW_SECONDS;
+    let paused = {
+        let _in_order = PAUSE_ORDER.lock().await;
+        client::pause_shortcuts().await
+    };
+    if let Err(e) = paused {
+        return Input::PauseHeld(turn, Err(e.to_string()));
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(PAUSE_RENEW_SECONDS)).await;
+    Input::PauseHeld(turn, Ok(()))
+}
+
+/// End the listener's pause: it takes its keys again.
+pub async fn run_resume_shortcuts() -> Input {
+    let _in_order = PAUSE_ORDER.lock().await;
+    Input::Resumed(
+        client::resume_shortcuts()
+            .await
+            .map(|_| ())
             .map_err(|e| e.to_string()),
     )
 }
@@ -495,6 +627,108 @@ pub async fn run_remove(id: ShortcutId) -> Input {
 mod tests {
     use super::*;
 
+    /// Recording pauses the listener once, renews the pause while it lasts,
+    /// and ends it once, however it ends.
+    #[test]
+    fn recording_pauses_the_listener_until_it_ends() {
+        use ShortcutId::{Dictate, ReadAloud};
+        let mut state = ShortcutsState::default();
+        let started = update(&mut state, Input::StartRecording(Dictate));
+        assert_eq!(started.effects, [Effect::PauseShortcuts(1)]);
+        assert_eq!(state.recording, Some(Dictate));
+
+        // Change on the other row: the same recording, the same pause.
+        let moved = update(&mut state, Input::StartRecording(ReadAloud));
+        assert!(moved.effects.is_empty());
+        assert_eq!(state.recording, Some(ReadAloud));
+
+        let renewed = update(&mut state, Input::PauseHeld(1, Ok(())));
+        assert_eq!(renewed.effects, [Effect::PauseShortcuts(1)]);
+
+        let stopped = update(&mut state, Input::StopRecording);
+        assert_eq!(stopped.effects, [Effect::ResumeShortcuts]);
+        assert_eq!(state.recording, None);
+        // Ended once: a blur after the keys were taken ends nothing.
+        assert!(update(&mut state, Input::StopRecording).effects.is_empty());
+        // The pause of a recording that ended is not renewed.
+        assert!(
+            update(&mut state, Input::PauseHeld(1, Ok(())))
+                .effects
+                .is_empty()
+        );
+    }
+
+    /// A new recording's pause is its own: the renewal of the one before
+    /// does not renew it a second time.
+    #[test]
+    fn an_earlier_recordings_renewal_renews_nothing() {
+        use ShortcutId::Dictate;
+        let mut state = ShortcutsState::default();
+        update(&mut state, Input::StartRecording(Dictate));
+        update(&mut state, Input::StopRecording);
+        let again = update(&mut state, Input::StartRecording(Dictate));
+        assert_eq!(again.effects, [Effect::PauseShortcuts(2)]);
+        assert!(
+            update(&mut state, Input::PauseHeld(1, Ok(())))
+                .effects
+                .is_empty()
+        );
+        assert_eq!(
+            update(&mut state, Input::PauseHeld(2, Ok(()))).effects,
+            [Effect::PauseShortcuts(2)]
+        );
+    }
+
+    /// A daemon that refuses the pause is not asked again; the recording
+    /// goes on, and ending it still asks to end the pause.
+    #[test]
+    fn a_refused_pause_is_not_renewed() {
+        use ShortcutId::Dictate;
+        let mut state = ShortcutsState::default();
+        update(&mut state, Input::StartRecording(Dictate));
+        let refused = update(
+            &mut state,
+            Input::PauseHeld(1, Err("not_found (HTTP 404)".into())),
+        );
+        assert!(refused.effects.is_empty());
+        assert_eq!(refused.notice, None);
+        assert_eq!(state.recording, Some(Dictate));
+        assert_eq!(
+            update(&mut state, Input::StopRecording).effects,
+            [Effect::ResumeShortcuts]
+        );
+        assert_eq!(
+            update(&mut state, Input::Resumed(Err("down".into()))),
+            Outcome::default()
+        );
+    }
+
+    /// Keys pressed for a shortcut the other one has reach the check now that
+    /// the listener lets go of them, which names the other shortcut.
+    #[test]
+    fn keys_the_other_shortcut_has_are_refused_after_the_recording() {
+        use ShortcutId::{Dictate, ReadAloud};
+        let mut state = ShortcutsState::default();
+        update(
+            &mut state,
+            Input::HotkeyRead(ReadAloud, Ok("ctrl+alt+shift+Space".into())),
+        );
+        update(&mut state, Input::StartRecording(Dictate));
+        let KeyPress::Keys { binding, .. } = key_press_named(
+            hotkey::Modifiers::CONTROL | hotkey::Modifiers::OPTION | hotkey::Modifiers::SHIFT,
+            "space",
+        ) else {
+            panic!("⌃⌥⇧Space is a binding");
+        };
+        assert_eq!(
+            update(&mut state, Input::StopRecording).effects,
+            [Effect::ResumeShortcuts]
+        );
+        let taken = update(&mut state, Input::SetHotkey(Dictate, binding));
+        assert_eq!(taken.notice, Some(Notice::HotkeyHeldBy(ReadAloud)));
+        assert!(taken.effects.is_empty());
+    }
+
     /// Only the user saying no in the desktop's dialog goes without an error:
     /// every other failure is shown.
     #[test]
@@ -513,24 +747,107 @@ mod tests {
     /// are refused at once, and the rest go written the one way.
     #[test]
     fn keys_are_checked_before_they_are_saved() {
+        use ShortcutId::Dictate;
         let mut state = ShortcutsState::default();
-        let refused = update(&mut state, Input::SetHotkey("r".into()));
+        let refused = update(&mut state, Input::SetHotkey(Dictate, "r".into()));
         assert!(refused.effects.is_empty());
         assert!(matches!(refused.notice, Some(Notice::HotkeyRefused(_))));
 
-        let saved = update(&mut state, Input::SetHotkey("Cmd+Shift+r".into()));
-        assert_eq!(saved.effects, [Effect::SaveHotkey("shift+cmd+KeyR".into())]);
+        let saved = update(&mut state, Input::SetHotkey(Dictate, "Cmd+Shift+r".into()));
+        assert_eq!(
+            saved.effects,
+            [Effect::SaveHotkey(Dictate, "shift+cmd+KeyR".into())]
+        );
         assert!(saved.clear_notice);
 
-        update(&mut state, Input::HotkeySaved(Ok("shift+cmd+KeyR".into())));
+        update(
+            &mut state,
+            Input::HotkeySaved(Dictate, Ok("shift+cmd+KeyR".into())),
+        );
         assert_eq!(
-            hotkey_keys(&state),
+            hotkey_keys(&state, Dictate),
             Some(HotkeyKeys {
                 binding: "shift+cmd+KeyR".into(),
                 symbols: "⇧⌘R".into(),
                 is_default: false,
             })
         );
+        assert_eq!(hotkey_keys(&state, ShortcutId::ReadAloud), None);
+    }
+
+    /// Each shortcut keeps its own keys, Reset goes back to each one's own
+    /// default, and keys the other shortcut has are refused at once, naming
+    /// it.
+    #[test]
+    fn each_shortcut_has_keys_of_its_own() {
+        use ShortcutId::{Dictate, ReadAloud};
+        let mut state = ShortcutsState::default();
+        update(
+            &mut state,
+            Input::HotkeyRead(Dictate, Ok("ctrl+alt+space".into())),
+        );
+        update(
+            &mut state,
+            Input::HotkeyRead(ReadAloud, Ok("ctrl+alt+shift+Space".into())),
+        );
+        let read = hotkey_keys(&state, ReadAloud).expect("read");
+        assert_eq!(read.symbols, "⌃⌥⇧Space");
+        assert!(read.is_default);
+        assert!(hotkey_keys(&state, Dictate).expect("read").is_default);
+        assert_eq!(default_symbols(ReadAloud), "⌃⌥⇧Space");
+        assert_eq!(default_symbols(Dictate), "⌃⌥Space");
+
+        let taken = update(
+            &mut state,
+            Input::SetHotkey(ReadAloud, "alt+ctrl+space".into()),
+        );
+        assert!(taken.effects.is_empty());
+        assert_eq!(taken.notice, Some(Notice::HotkeyHeldBy(Dictate)));
+
+        let saved = update(
+            &mut state,
+            Input::SetHotkey(ReadAloud, "cmd+shift+e".into()),
+        );
+        assert_eq!(
+            saved.effects,
+            [Effect::SaveHotkey(ReadAloud, "shift+cmd+KeyE".into())]
+        );
+        update(
+            &mut state,
+            Input::HotkeySaved(ReadAloud, Ok("shift+cmd+KeyE".into())),
+        );
+        assert_eq!(state.read_aloud_hotkey.as_deref(), Some("shift+cmd+KeyE"));
+        assert_eq!(state.hotkey.as_deref(), Some("ctrl+alt+space"));
+        assert!(!hotkey_keys(&state, ReadAloud).expect("read").is_default);
+        assert_eq!(
+            update(&mut state, Input::ResetHotkey(ReadAloud)).effects,
+            [Effect::ResetHotkey(ReadAloud)]
+        );
+    }
+
+    /// A change another client makes to either shortcut's keys is read again,
+    /// and only that shortcut's.
+    #[test]
+    fn a_change_elsewhere_reads_that_shortcuts_keys() {
+        use super_voice_shared::models::protocol::NotificationEvent;
+        let changed = |setting: &str| {
+            crate::events::Event::Status(NotificationEvent {
+                event_type_field: "daemon_status_changed".into(),
+                event_type: "daemon_status_changed".into(),
+                client_id: "daemon".into(),
+                timestamp: "2026-11-28T10:00:00Z".into(),
+                data: serde_json::json!({"status": "settings_changed", "setting": setting}),
+            })
+        };
+        assert_eq!(
+            heard(&changed("hotkey")),
+            Some(Input::HotkeyChanged(ShortcutId::Dictate))
+        );
+        assert_eq!(
+            heard(&changed("read_aloud_hotkey")),
+            Some(Input::HotkeyChanged(ShortcutId::ReadAloud))
+        );
+        assert_eq!(heard(&changed("volume")), None);
     }
 
     /// The daemon refusing keys says why, and the page reads what it has.
@@ -539,32 +856,43 @@ mod tests {
         let mut state = ShortcutsState::default();
         let outcome = update(
             &mut state,
-            Input::HotkeySaved(Err("invalid_value (HTTP 400)".into())),
+            Input::HotkeySaved(
+                ShortcutId::ReadAloud,
+                Err("invalid_value (HTTP 400)".into()),
+            ),
         );
         assert_eq!(
             outcome.notice,
             Some(Notice::HotkeyRefused("invalid_value (HTTP 400)".into()))
         );
-        assert_eq!(outcome.effects, [Effect::ReadHotkey]);
+        assert_eq!(outcome.effects, [Effect::ReadHotkey(ShortcutId::ReadAloud)]);
     }
 
     #[test]
     fn reset_and_another_clients_change_read_the_daemons_keys() {
+        use ShortcutId::{Dictate, ReadAloud};
         let mut state = ShortcutsState::default();
         assert_eq!(
-            update(&mut state, Input::ResetHotkey).effects,
-            [Effect::ResetHotkey]
+            update(&mut state, Input::ResetHotkey(Dictate)).effects,
+            [Effect::ResetHotkey(Dictate)]
         );
         assert_eq!(
-            update(&mut state, Input::HotkeyChanged).effects,
-            [Effect::ReadHotkey]
+            update(&mut state, Input::HotkeyChanged(Dictate)).effects,
+            [Effect::ReadHotkey(Dictate)]
         );
         assert_eq!(
             update(&mut state, Input::RefreshListener).effects,
-            [Effect::ReadHotkey, Effect::ReadListener]
+            [
+                Effect::ReadHotkey(Dictate),
+                Effect::ReadHotkey(ReadAloud),
+                Effect::ReadListener
+            ]
         );
-        update(&mut state, Input::HotkeyRead(Ok("ctrl+alt+space".into())));
-        let keys = hotkey_keys(&state).expect("read");
+        update(
+            &mut state,
+            Input::HotkeyRead(Dictate, Ok("ctrl+alt+space".into())),
+        );
+        let keys = hotkey_keys(&state, Dictate).expect("read");
         assert_eq!(keys.symbols, "⌃⌥Space");
         assert!(keys.is_default);
     }

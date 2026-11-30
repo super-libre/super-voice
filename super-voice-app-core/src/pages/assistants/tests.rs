@@ -4,7 +4,7 @@ use std::path::Path;
 
 use chrono::{TimeZone, Utc};
 use super_voice_shared::models::assistants::{
-    Assistant, AssistantId, AssistantList, AssistantState,
+    Assistant, AssistantId, AssistantList, AssistantSession, AssistantState,
 };
 
 use super::*;
@@ -212,6 +212,35 @@ fn a_session_shows_its_folder() {
     assert_eq!(shown_folder("/home/me", home), "~");
     assert_eq!(shown_folder("/home/meta/x", home), "/home/meta/x");
     assert_eq!(shown_folder("/srv/site", None), "/srv/site");
+}
+
+/// A session is named by the name its assistant shows it by, else by its
+/// folder's last part, as an older plugin's is.
+#[test]
+fn a_session_shows_its_name_else_its_folder() {
+    let session = |name: Option<&str>, folder: Option<&str>| AssistantSession {
+        id: Some("s1".into()),
+        folder: folder.map(Into::into),
+        name: name.map(Into::into),
+        agents: 0,
+        speaking: false,
+        listening: false,
+        started_at: "2026-11-25T09:15:00Z".into(),
+        last_used_at: None,
+    };
+    assert_eq!(
+        session_name(&session(
+            Some("Super Voice macOS"),
+            Some("/home/me/super-stt")
+        ))
+        .as_deref(),
+        Some("Super Voice macOS")
+    );
+    assert_eq!(
+        session_name(&session(None, Some("/home/me/super-stt"))).as_deref(),
+        Some("super-stt")
+    );
+    assert_eq!(session_name(&session(None, None)), None);
 }
 
 /// When a session last spoke or listened reads as now, minutes or hours,

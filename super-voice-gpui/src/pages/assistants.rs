@@ -37,7 +37,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
 };
 use super_voice_app_core::pages::assistants::{
-    self as page, Ago, Effect, Flag, Input, MadeOn, Notice, folder_name, shown_folder,
+    self as page, Ago, Effect, Flag, Input, MadeOn, Notice, shown_folder,
 };
 use super_voice_app_core::state::assistants::{AssistantsState, ConnectDialog, KeyDialog};
 use super_voice_shared::models::assistants::{
@@ -177,8 +177,9 @@ impl PageView for AssistantsPage {
     }
 }
 
-/// The made-up list: Claude Code connected with one session listening, Codex
-/// not found, `OpenCode` found, and one key made by hand.
+/// The made-up list: Claude Code connected with two sessions, one named and
+/// listening, one named by its folder; Codex not found, `OpenCode` found, and
+/// one key made by hand.
 #[cfg(feature = "screenshot")]
 fn pretend_list() -> super_voice_shared::models::assistants::AssistantList {
     use super_voice_shared::models::assistants::AssistantList;
@@ -193,15 +194,29 @@ fn pretend_list() -> super_voice_shared::models::assistants::AssistantList {
         sessions: Vec::new(),
     };
     let mut claude = assistant(AssistantId::ClaudeCode, AssistantState::Connected);
-    claude.sessions = vec![AssistantSession {
-        id: Some("s1".into()),
-        folder: Some(format!("{home}/super-libre/super-voice")),
-        agents: 1,
-        speaking: false,
-        listening: true,
-        started_at: "2026-11-25T09:15:00Z".into(),
-        last_used_at: None,
-    }];
+    claude.sessions = vec![
+        AssistantSession {
+            id: Some("s1".into()),
+            folder: Some(format!("{home}/super-libre/super-voice")),
+            name: Some("Super Voice macOS".into()),
+            agents: 1,
+            speaking: false,
+            listening: true,
+            started_at: "2026-11-25T09:15:00Z".into(),
+            last_used_at: None,
+        },
+        // An older plugin's session, named by its folder.
+        AssistantSession {
+            id: Some("s2".into()),
+            folder: Some(format!("{home}/super-libre/super-engine")),
+            name: None,
+            agents: 0,
+            speaking: false,
+            listening: false,
+            started_at: "2026-11-25T08:40:00Z".into(),
+            last_used_at: None,
+        },
+    ];
     AssistantList {
         assistants: vec![
             claude,
@@ -875,18 +890,16 @@ fn made_key(key: &NewKey, cx: &App) -> impl IntoElement + use<> {
         )
 }
 
-/// One open session: the folder it works in, whether it speaks or listens,
-/// and when it last did.
+/// One open session: its name, else its folder's last part, the folder it
+/// works in, whether it speaks or listens, and when it last did.
 fn session_row(
     session: &AssistantSession,
     home: Option<&std::path::Path>,
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = cx.theme();
-    let name: SharedString = session
-        .folder
-        .as_deref()
-        .map_or_else(|| t("session-unnamed"), |folder| folder_name(folder).into());
+    let name: SharedString =
+        page::session_name(session).map_or_else(|| t("session-unnamed"), Into::into);
     let mut about = Vec::new();
     if let Some(folder) = &session.folder {
         about.push(shown_folder(folder, home));

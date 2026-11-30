@@ -18,6 +18,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { SuperVoiceTalk } from '../types'
 import { talkArgs } from './terms'
+import { readTitle } from './title'
 import {
   type Answer,
   MODEL_TOOL_NAMES,
@@ -76,6 +77,9 @@ const SERVER_KEY = 'voice'
  * to learn whether the user shows Talk, so the switch on the Assistants page
  * takes effect soon after it moves. */
 const CHECK_IN_MS = 5_000
+/** How long the session's title is sent as last read, at most: a `/rename`
+ * shows up by then, or with the next prompt, whichever comes first. */
+const TITLE_MS = 60_000
 /** A Super Voice tool, as Claude Code names it. */
 const toolName = (tool: string) => `mcp__plugin_${NAME}_${SERVER_KEY}__${tool}`
 /** The tools this plugin calls itself, kept from the model. */
@@ -136,6 +140,12 @@ let armed = false
 let folder: string | undefined
 /** The session id Super Voice was last told started. */
 let openedId: string | undefined
+/** The session's title, as Claude Code shows it, sent as its `name`; none
+ * when it has none, or it could not be read. See `title.ts`. */
+let title: string | undefined
+/** When the title was last read, by `$.clock`; none to read it again on the
+ * next call, as each prompt asks. */
+let titleReadAt: number | undefined
 let checkInTimer: Timer | undefined
 /** A check-in is under way: one waiting on Claude Code's connection can
  * outlast the timer's beat. */
@@ -163,12 +173,39 @@ function isOwnOrigin(origin: { kind: string }): boolean {
 }
 
 /** This session as Super Voice's tools take it: `id` when given, else the
- * session's own. */
+ * session's own, with its title as its `name` when it has one. */
 async function sessionOf($: EngineInterface, id?: string) {
   if (folder === undefined) {
     folder = await $.session.cwd().catch(() => '')
   }
-  return { id: id ?? (await $.session.id()), ...(folder ? { folder } : {}) }
+  // The title is this session's: one ended before, as after `/clear`, is
+  // told with no name.
+  const name = id === undefined ? await titleNow($) : undefined
+  return {
+    id: id ?? (await $.session.id()),
+    ...(folder ? { folder } : {}),
+    ...(name ? { name } : {}),
+  }
+}
+
+/** The session's title, read again once a prompt was sent since, or once
+ * it is a minute old: not on every call, which the check-ins make every few
+ * seconds. */
+async function titleNow($: EngineInterface): Promise<string | undefined> {
+  // Without a clock, it is read once a prompt.
+  const now = await $.clock.now().catch(() => undefined)
+  const isOld = now !== undefined && titleReadAt !== undefined && now - titleReadAt >= TITLE_MS
+  if (titleReadAt === undefined || isOld) {
+    titleReadAt = now ?? 0
+    title = await readTitle($)
+  }
+  return title
+}
+
+/** Read the title again with the next call: the user may have renamed the
+ * session. */
+function readTitleAgain() {
+  titleReadAt = undefined
 }
 
 /** Call one of Super Voice's tools for this session, or for session `id`,
@@ -262,6 +299,8 @@ async function checkInOnce($: EngineInterface) {
     return
   }
   server = voice.server
+  // A new session reads its own title.
+  readTitleAgain()
   if (openedId !== undefined) {
     await call($, 'session', { event: 'end' }, openedId)
     // A new conversation, as after `/clear`: the old one's terms are not its.
@@ -568,6 +607,7 @@ async function tick($: EngineInterface) {
   // Claude Code runs none of this mod's own hooks for a prompt it sends
   // itself, `prompt.submit` included, so the prompt is told here: Talk's, or
   // one dictated into the box.
+  readTitleAgain()
   await promptWasSpoken($, box.text, true)
   lastPrompt = box.text
   isTurnSpoken = true
@@ -606,6 +646,7 @@ export const register: Register = on => {
     // A reload starts the session's check-ins over too. The Talk switch is
     // kept as last seen until Super Voice says.
     openedId = undefined
+    readTitleAgain()
     checkInTimer?.cancel()
     checkInTimer = $.clock.every(CHECK_IN_MS, () => void checkIn($))
     void checkIn($)
@@ -784,7 +825,9 @@ export const register: Register = on => {
       await stopCountdown($)
     }
     // Spoken when it holds Talk's words, or ones the user dictated with Super
-    // Voice's shortcut.
+    // Voice's shortcut. The user may have renamed the session since the last
+    // prompt.
+    readTitleAgain()
     const isSpoken = await promptWasSpoken($, e.text, false, talked)
     lastPrompt = e.text
     isTurnSpoken = isSpoken

@@ -1092,12 +1092,11 @@ typing-open-pane = Open { $pane } in Privacy & Security.
 typing-open-pane-button = Open { $pane }
 typing-pane-device-control = Device Control
 typing-pane-accessibility = Accessibility
-typing-switch-on = Switch on super-voice-daemon. If it isn't in the list, press +, then ⌘⇧G, and paste this path.
+typing-switch-on = Switch on Super Voice in the list. If it isn't there, press + and choose Super Voice in Applications.
 typing-readd = Already on and still not typing? Select it, press −, and add it again.
 typing-checking = Checking… This goes away once it's on.
 typing-allowed = Super Voice can type into other apps.
 typing-allowed-folds = This card folds back in a few seconds.
-copied = Copied
 typing-failed-title = Couldn't type
 typing-failed-body = Your words are on the clipboard. Press { $keys } to paste them.
 typing-failed-not-copied = Your words couldn't be put on the clipboard either.
@@ -1109,6 +1108,16 @@ open-notifications = Open Notifications
 status-on = On
 status-off = Off
 finish-setup = Finish setup
-finish-setup-description = Super Voice needs your permission in macOS to type into other apps. This page leaves the sidebar once it has it.
-finish-setup-done-description = Typing is on. Notifications are up to you. This page leaves the sidebar when you go to another page.
+finish-setup-description = Super Voice needs your permission in macOS to use the microphone and to type into other apps. This page leaves the sidebar once it has both.
+finish-setup-done-description = The microphone and typing are on. Notifications are up to you. This page leaves the sidebar when you go to another page.
 type-into-other-apps = Type into other apps
+
+# Finish setup and Models: the microphone
+use-the-microphone = Use the microphone
+microphone-not-allowed = Super Voice can't hear you until macOS lets it use the microphone.
+microphone-allowed = Super Voice can use the microphone.
+allow-microphone = Allow microphone
+microphone-said-no = Said no before? Then the button opens Microphone in Privacy & Security. Switch on Super Voice there.
+
+# Shortcuts on macOS: Dictate and Read aloud keep keys of their own
+shortcut-keys-held = { $shortcut } already uses these keys.

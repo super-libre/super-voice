@@ -71,6 +71,7 @@ fn listed(session: &SessionView, playing: Option<&str>) -> AssistantSession {
     AssistantSession {
         id: session.id.clone(),
         folder: session.folder.clone(),
+        name: session.name.clone(),
         agents: session.agents,
         speaking: session.utterance.is_some() && session.utterance.as_deref() == playing,
         listening: session.listening,

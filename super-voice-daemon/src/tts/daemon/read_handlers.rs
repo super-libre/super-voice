@@ -7,10 +7,15 @@
 //! [`handle_speak`](SuperTTSDaemon::handle_speak) gives one to the failures
 //! its caller did not cause. Here the caller caused none of them: the text
 //! comes from the screen, not from the request.
+//!
+//! The refusals the user can fix carry codes of their own, and a message that
+//! says how: nothing to read (`nothing_to_read`), Device Control switched off
+//! on a Mac (`not_allowed`), and another app's secure keyboard entry
+//! (`secure_input`). The rest are `internal`.
 
 use crate::tts::daemon::speech::MAX_TEXT_CHARS;
 use crate::tts::daemon::types::SuperTTSDaemon;
-use crate::tts::input::screen_text;
+use crate::tts::input::screen_text::{self, ReadError};
 use crate::tts::output::notice::Failure;
 use log::{debug, warn};
 use std::time::Duration;
@@ -37,8 +42,10 @@ impl SuperTTSDaemon {
         .await;
         let read = match read {
             Ok(Ok(read)) => read,
-            Ok(Err(e)) => Err(e.to_string()),
-            Err(_) => Err("the app holding the text did not hand it over".to_string()),
+            Ok(Err(e)) => Err(ReadError::Failed(e.to_string())),
+            Err(_) => Err(ReadError::Failed(
+                "the app holding the text did not hand it over".to_string(),
+            )),
         };
         self.speak_what_was_read(method, read).await
     }
@@ -48,28 +55,29 @@ impl SuperTTSDaemon {
     pub(crate) async fn speak_what_was_read(
         &self,
         method: ReadMethod,
-        read: Result<Option<String>, String>,
+        read: Result<Option<String>, ReadError>,
     ) -> DaemonResponse {
         let text = match read {
             Ok(Some(text)) => text,
-            Ok(None) => {
-                return self
-                    .refuse_read(
-                        Failure::nothing_to_read(method),
-                        ErrorCode::NothingToRead,
-                        "nothing_to_read",
-                    )
-                    .await;
-            }
-            Err(detail) => {
-                warn!("Could not read the {method} to speak it: {detail}");
-                return self
-                    .refuse_read(
-                        Failure::could_not_read(method, &detail),
+            Ok(None) => return self.nothing_to_read(method).await,
+            Err(e) => {
+                warn!("Could not read the {method} to speak it: {e}");
+                let (failure, code, message) = match &e {
+                    ReadError::NotAllowed => {
+                        (Failure::not_allowed(), ErrorCode::NotAllowed, e.to_string())
+                    }
+                    ReadError::SecureInput => (
+                        Failure::secure_input(),
+                        ErrorCode::SecureInput,
+                        e.to_string(),
+                    ),
+                    ReadError::Failed(detail) => (
+                        Failure::could_not_read(method, detail),
                         ErrorCode::Internal,
-                        &format!("could_not_read: {detail}"),
-                    )
-                    .await;
+                        format!("could_not_read: {detail}"),
+                    ),
+                };
+                return self.refuse_read(failure, code, &message).await;
             }
         };
 
@@ -89,16 +97,25 @@ impl SuperTTSDaemon {
                 .await;
         }
         if crate::tts::text::normalize::normalize(trimmed).is_empty() {
-            return self
-                .refuse_read(
-                    Failure::nothing_to_read(method),
-                    ErrorCode::NothingToRead,
-                    "nothing_to_read",
-                )
-                .await;
+            return self.nothing_to_read(method).await;
         }
 
         self.handle_speak(text).await
+    }
+
+    /// Nothing selected, or nothing copied: said as what to do. No colon, as
+    /// [`screen_text::NOT_ALLOWED`].
+    async fn nothing_to_read(&self, method: ReadMethod) -> DaemonResponse {
+        let message = match method {
+            ReadMethod::Selection => "Nothing is selected. Select some text and try again.",
+            ReadMethod::Clipboard => "The clipboard holds no text. Copy some text and try again.",
+        };
+        self.refuse_read(
+            Failure::nothing_to_read(method),
+            ErrorCode::NothingToRead,
+            message,
+        )
+        .await
     }
 
     /// Tell the user why nothing was read, and answer the caller the same.
@@ -160,7 +177,10 @@ mod tests {
     async fn a_failed_read_is_refused_and_noticed() {
         let (daemon, sent) = daemon_reading(ReadMethod::Clipboard).await;
         let resp = daemon
-            .speak_what_was_read(ReadMethod::Clipboard, Err("no compositor".to_string()))
+            .speak_what_was_read(
+                ReadMethod::Clipboard,
+                Err(ReadError::Failed("no compositor".to_string())),
+            )
             .await;
         assert_eq!(resp.error_code, Some(ErrorCode::Internal));
         assert!(
@@ -178,6 +198,53 @@ mod tests {
                 "no compositor".to_string()
             )]
         );
+    }
+
+    /// Device Control switched off on a Mac is `not_allowed`, not a server
+    /// failure: the message and the notice say what to switch on.
+    #[tokio::test]
+    async fn a_missing_permission_says_what_to_switch_on() {
+        let (daemon, sent) = daemon_reading(ReadMethod::Selection).await;
+        let resp = daemon
+            .speak_what_was_read(ReadMethod::Selection, Err(ReadError::NotAllowed))
+            .await;
+        assert_eq!(resp.error_code, Some(ErrorCode::NotAllowed));
+        assert_eq!(ErrorCode::NotAllowed.http_status(), 409);
+        assert_eq!(resp.message.as_deref(), Some(screen_text::NOT_ALLOWED));
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].1.contains("Device Control"), "{:?}", sent[0]);
+    }
+
+    /// Another app's secure keyboard entry is `secure_input`, and the notice
+    /// says what to do instead.
+    #[tokio::test]
+    async fn secure_input_says_what_to_do_instead() {
+        let (daemon, sent) = daemon_reading(ReadMethod::Selection).await;
+        let resp = daemon
+            .speak_what_was_read(ReadMethod::Selection, Err(ReadError::SecureInput))
+            .await;
+        assert_eq!(resp.error_code, Some(ErrorCode::SecureInput));
+        assert_eq!(resp.message.as_deref(), Some(screen_text::SECURE_INPUT));
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].1.contains("read the clipboard"), "{:?}", sent[0]);
+    }
+
+    /// Nothing to read says what to do, in a message the error path keeps
+    /// whole: it cuts a message at its first colon.
+    #[tokio::test]
+    async fn nothing_to_read_says_what_to_do() {
+        for (method, hint) in [
+            (ReadMethod::Selection, "Select some text"),
+            (ReadMethod::Clipboard, "Copy some text"),
+        ] {
+            let (daemon, _) = daemon_reading(method).await;
+            let resp = daemon.speak_what_was_read(method, Ok(None)).await;
+            let message = resp.message.expect("a message");
+            assert!(message.contains(hint), "{message}");
+            assert!(!message.contains(':'), "{message}");
+        }
     }
 
     /// More than an utterance may be is refused with a notice, rather than

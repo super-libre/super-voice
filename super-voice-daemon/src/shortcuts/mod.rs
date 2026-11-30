@@ -22,6 +22,7 @@
 
 #[cfg(target_os = "linux")]
 mod gnome;
+pub mod pause;
 #[cfg(target_os = "linux")]
 pub mod portal;
 
@@ -70,6 +71,9 @@ pub struct Shortcuts {
     changing: tokio::sync::Mutex<()>,
     #[cfg(target_os = "linux")]
     session: tokio::sync::Mutex<Option<portal::Session>>,
+    /// Whether the macOS shortcut listener is paused while a client records
+    /// new keys. See [`pause`].
+    pub pause: pause::Pause,
 }
 
 impl Shortcuts {

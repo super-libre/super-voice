@@ -25,7 +25,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, HeadlessAppContext, WindowBounds, WindowOptions, px, size,
 };
-use super_voice_app_core::daemon::client::{ModelState, StageState};
+use super_voice_app_core::daemon::client::{ModelState, Permissions, StageState};
 use super_voice_app_core::pages::readiness::{Input, ReadinessState, update};
 use super_voice_app_core::pages::setup::{Input as SetupInput, Pane, SetupState};
 use super_voice_app_core::state::Stage;
@@ -182,10 +182,7 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
                 } else {
                     Pane::DeviceControl
                 };
-                let mut state = SetupState::new(
-                    pane,
-                    "/Applications/Super Voice.app/Contents/MacOS/super-voice-daemon".into(),
-                );
+                let mut state = SetupState::new(pane);
                 state.notification_method = Some(NotificationMethod::Auto);
                 let mut setup = Setup::fixed(state);
                 for input in pretend_setup(&scenes) {
@@ -264,14 +261,51 @@ fn pretend_setup(scenes: &[&str]) -> Vec<SetupInput> {
         });
     }
     if scenes.contains(&"typing-checking") {
-        inputs.extend([SetupInput::OpenPane, SetupInput::CopyPath]);
+        inputs.push(SetupInput::OpenPane);
     }
     if scenes.contains(&"typing-ready") {
         inputs.push(SetupInput::Typing {
             can_type: Some(true),
         });
     }
+    if scenes.iter().any(|scene| {
+        matches!(
+            *scene,
+            "microphone-off" | "microphone-checking" | "microphone-ready"
+        )
+    }) {
+        inputs.push(SetupInput::Recording {
+            can_record: Some(false),
+        });
+    }
+    if scenes.contains(&"microphone-checking") {
+        inputs.push(SetupInput::AllowMicrophone);
+    }
+    if scenes.contains(&"microphone-ready") {
+        inputs.push(SetupInput::Recording {
+            can_record: Some(true),
+        });
+    }
     inputs
+}
+
+/// Whether the daemon may record, as the scenes have it: not in
+/// `microphone-off` and `microphone-checking`, yes in `microphone-ready`
+/// and `microphone-allowed`, and not known otherwise, as on Linux.
+fn pretend_can_record(scenes: &[&str]) -> Option<bool> {
+    if scenes
+        .iter()
+        .any(|scene| matches!(*scene, "microphone-off" | "microphone-checking"))
+    {
+        Some(false)
+    } else if scenes
+        .iter()
+        .any(|scene| matches!(*scene, "microphone-ready" | "microphone-allowed"))
+    {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 /// Whether the daemon may type, as the scenes have it: not in `typing-off`
@@ -300,7 +334,13 @@ fn pretend_can_type(scenes: &[&str]) -> Option<bool> {
 fn pretend_readiness(scenes: &[&str]) -> ReadinessState {
     let mut state = ReadinessState::default();
     update(&mut state, Input::Reached);
-    update(&mut state, Input::TypingRead(Ok(pretend_can_type(scenes))));
+    update(
+        &mut state,
+        Input::PermissionsRead(Ok(Permissions {
+            can_type: pretend_can_type(scenes),
+            can_record: pretend_can_record(scenes),
+        })),
+    );
     update(
         &mut state,
         Input::Viewed(

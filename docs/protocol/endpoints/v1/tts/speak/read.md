@@ -7,7 +7,9 @@ highlighted text, or `clipboard`, the text last copied. The request carries no
 text. Which text is read is the user's choice, like the voice.
 
 This is what a read-aloud keyboard shortcut runs. `voice speak --read` runs it,
-and the installer binds that to Super+Shift+Space on COSMIC.
+and the installer binds that to Super+Shift+Space on COSMIC. On a Mac the
+shortcut listener (`voice hotkey`) runs it on its Read aloud keys,
+[`/settings/read_aloud_hotkey`](../../settings/read_aloud_hotkey.md).
 
 **Every refusal is also a desktop notification**, unless
 [`/settings/notification_method`](../../settings/notification_method.md) is
@@ -22,10 +24,26 @@ shortcut that should fall silent on a second press reads `busy` on
 [`POST /tts/speak/stop`](./stop.md) when it is `true`. `voice speak --read` does
 exactly that.
 
-The text is read through Wayland's data-control protocol
+On Linux the text is read through Wayland's data-control protocol
 (`ext_data_control_v1`, or `zwlr_data_control_v1`), so the daemon's session needs
-a compositor that offers it. COSMIC offers both. Elsewhere every request fails
-with `500`.
+a compositor that offers it. COSMIC offers both.
+
+On a Mac, `clipboard` is the general pasteboard's text. `selection` is asked of
+Accessibility first: the focused element's selected text. Many apps (browsers,
+Electron apps) don't answer it, so then the daemon saves the clipboard, sends
+⌘C to the frontmost app, waits up to 300 ms for the copy, reads it, and puts the
+saved clipboard back. Both need the daemon to hold Device Control (Accessibility
+before macOS 27); without it the request is refused with `409 not_allowed`, and
+`message` says where to switch it on. While another app has secure keyboard
+entry on (a password field), no ⌘C is sent, and the request is refused with
+`409 secure_input`, saying what to do instead.
+
+Each refusal the user can fix has a code of its own, and a `message` that says
+how, fit to show as it is: `nothing_to_read`, `not_allowed` and `secure_input`.
+`voice speak --read` and the Mac's shortcut listener print or log just that
+`message`.
+
+Elsewhere every request fails with `500`.
 
 ## Auth
 
@@ -66,6 +84,8 @@ and the utterance is queued and playing out.
 | 401  | —                  | `invalid_session`: token unknown / expired / `exe_changed`                   |
 | 403  | —                  | `scope_denied`: token lacks the `speak` scope                                |
 | 409  | `nothing_to_read`  | Nothing selected, or nothing copied, or only something that is not text      |
+| 409  | `not_allowed`      | On a Mac: the daemon may not read the selection. `message` says to switch on Super Voice under Device Control (Accessibility before macOS 27) |
+| 409  | `secure_input`     | On a Mac: another app has secure keyboard entry on, so the selection could not be copied |
 | 409  | `model_not_loaded` | No text to speech model is loaded                                            |
 | 409  | `voice_required`   | The selected model speaks only in a voice the user chooses, and none is chosen |
 | 409  | `recording_in_progress` | A recording is capturing, and the microphone would hear the speech |

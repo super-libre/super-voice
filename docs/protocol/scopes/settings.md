@@ -49,7 +49,8 @@ scope and asked for `daemon_status_changed` or `download_progress`.
 | [`/settings/volume`](../endpoints/v1/settings/volume.md)                      | POST, GET  | Set / read audio cue volume (0–100)                                                                   |
 | [`/settings/recording_stop_mode`](../endpoints/v1/settings/recording_stop_mode.md) | POST, GET | Default stop behavior for `/stt/transcribe` (silence_only / silence_and_manual / manual_only)                  |
 | [`/settings/preview_typing`](../endpoints/v1/settings/preview_typing.md)      | POST, GET  | Toggle live typing of preview text while recording                                                    |
-| [`/settings/hotkey`](../endpoints/v1/settings/hotkey.md)                      | GET, POST, DELETE | The keys the macOS shortcut listener listens for                                               |
+| [`/settings/hotkey`](../endpoints/v1/settings/hotkey.md)                      | GET, POST, DELETE | The keys the macOS shortcut listener dictates with                                             |
+| [`/settings/read_aloud_hotkey`](../endpoints/v1/settings/read_aloud_hotkey.md) | GET, POST, DELETE | The keys the macOS shortcut listener reads aloud with                                         |
 | [`/stt/pipeline`](../endpoints/v1/pipeline.md)                  | GET        | The ordered stages a transcript passes through                                                        |
 | [`/stt/pipeline/{stage}`](../endpoints/v1/pipeline/stage.md)          | GET, POST, DELETE | Select / deselect the backend filling one stage                                                |
 | [`/stt/pipeline/{stage}/model`](../endpoints/v1/pipeline/model.md)    | POST, DELETE | Run / stop a model in one stage                                                                     |
@@ -86,6 +87,7 @@ scope and asked for `daemon_status_changed` or `download_progress`.
 | [`/gpu_info`](../endpoints/v1/gpu_info.md)                  | GET        | GPU / VRAM information                                                                                 |
 | [`/shortcuts`](../endpoints/v1/shortcuts.md)                | GET        | Super Voice's keyboard shortcuts on this desktop, and where each stands                                |
 | [`/shortcuts/{id}`](../endpoints/v1/shortcuts.md)           | POST, DELETE | Add or remove one shortcut                                                                           |
+| [`/shortcuts/pause`](../endpoints/v1/shortcuts.md#shortcutspause) | GET, POST, DELETE | Pause the macOS shortcut listener while an app records new keys, and end the pause |
 | [`/registry/backend/list`](../endpoints/v1/registry/backends.md) | GET      | List backends available in the registry                                                               |
 | [`/registry/backend/preview`](../endpoints/v1/registry/preview.md) | POST | Describe what a source would install, without installing it                                           |
 | [`/registry/backend/refresh`](../endpoints/v1/registry/refresh.md) | POST | Refresh the registry index                                                                            |

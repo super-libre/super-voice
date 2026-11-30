@@ -55,7 +55,11 @@ credentials. The plugin talks through that same connection, and names
 the session on its own calls, which ties the connection to it. So Super Voice
 knows the session of Claude's own calls too, lists each open Claude Code
 session on the Assistants page, and `0` in one session never stops another's
-speech.
+speech. A session is listed by its title, the name `/rename` gives it or the
+one Claude Code made, or by its folder when it has none. Claude Code's plugin
+API can't read a session's title, so the plugin reads it from Claude Code's
+own files, beside the session's transcript, at each prompt and once a
+minute.
 Disconnecting Claude Code on the Assistants page takes the key away.
 
 ## Settings

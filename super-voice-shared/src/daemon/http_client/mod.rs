@@ -31,16 +31,36 @@ pub async fn status(socket_path: PathBuf, token: &str) -> HttpResult<VoiceStatus
     super_engine_client::http_client::status(socket_path, token).await
 }
 
-/// `GET /settings/hotkey` — the keys the macOS shortcut listener listens
-/// for. Needs the `settings` scope.
+/// `GET /settings/hotkey` or `GET /settings/read_aloud_hotkey` — the keys
+/// the macOS shortcut listener listens for, for `shortcut`. Needs the
+/// `settings` scope.
 ///
 /// # Errors
 /// Returns an error if the daemon HTTP listener isn't reachable, refuses the
 /// token, or answers without a binding.
-pub async fn hotkey(socket_path: PathBuf, token: &str) -> HttpResult<String> {
-    let resp = transport::settings_get(socket_path, token, "/settings/hotkey").await?;
-    resp.hotkey
-        .ok_or_else(|| HttpError::Other("the daemon answered without a hotkey".to_string()))
+pub async fn hotkey(
+    socket_path: PathBuf,
+    token: &str,
+    shortcut: crate::models::shortcuts::ShortcutId,
+) -> HttpResult<String> {
+    let setting = crate::models::hotkey::setting_for(shortcut);
+    let resp = transport::settings_get(socket_path, token, &format!("/settings/{setting}")).await?;
+    resp.hotkey_for(shortcut)
+        .map(str::to_string)
+        .ok_or_else(|| HttpError::Other(format!("the daemon answered without a {setting}")))
+}
+
+/// `GET /shortcuts/pause` — whether the macOS shortcut listener is paused,
+/// because a client is recording a shortcut's new keys. Needs the `settings`
+/// scope.
+///
+/// # Errors
+/// Returns an error if the daemon HTTP listener isn't reachable, refuses the
+/// token, or answers something else.
+pub async fn shortcuts_paused(socket_path: PathBuf, token: &str) -> HttpResult<bool> {
+    let pause: crate::models::shortcuts::ShortcutPause =
+        transport::get_json(socket_path, token, "/shortcuts/pause").await?;
+    Ok(pause.paused)
 }
 
 /// Public transport surface for downstream clients that compose their own

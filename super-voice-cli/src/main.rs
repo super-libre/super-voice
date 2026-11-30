@@ -47,13 +47,13 @@ const SCOPES: &[&str] = &["transcribe", "speak", "status"];
 /// gets covers the other commands as well.
 const ASSISTANT_KEY_SCOPES: &[&str] = &["transcribe", "speak", "status", "settings"];
 /// What the shortcut listener (`voice hotkey`) asks for, under its own
-/// identity: to record (`transcribe`, and `status` to know whether a
-/// recording is running), to read its keys (`settings`), and to hear when
-/// they change (`daemon_status`, which [`HOTKEY_TOPICS`] needs). It is an
-/// official client in the app bundle, so the daemon grants these without a
-/// dialog.
+/// identity: to record (`transcribe`) and read aloud (`speak`), `status` to
+/// know whether either is running, to read its keys (`settings`), and to
+/// hear when they change (`daemon_status`, which [`HOTKEY_TOPICS`] needs). It
+/// is an official client in the app bundle, so the daemon grants these
+/// without a dialog.
 #[cfg(any(target_os = "macos", test))]
-const HOTKEY_SCOPES: &[&str] = &["transcribe", "status", "settings", "daemon_status"];
+const HOTKEY_SCOPES: &[&str] = &["transcribe", "speak", "status", "settings", "daemon_status"];
 /// The events the shortcut listener follows: `settings_changed` is one.
 #[cfg(any(target_os = "macos", test))]
 const HOTKEY_TOPICS: &[&str] = &["daemon_status_changed"];
@@ -138,7 +138,7 @@ async fn dispatch(matches: &ArgMatches, socket_path: PathBuf) -> Result<()> {
             .await
             .context("stop failed")
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         Some(("speak", sub)) if sub.get_flag("read") => run_with_token(socket_path.clone(), |t| {
             cmd_speak_read(socket_path.clone(), t)
         })
@@ -272,9 +272,11 @@ fn platform_subcommands(cli: Command) -> Command {
 }
 
 /// `voice speak --read`, which the desktop environment's shortcut runs: the
-/// text to speech counterpart of `voice record --write`. Linux only: the
-/// daemon reads the selection and the clipboard from the Wayland session.
-#[cfg(target_os = "linux")]
+/// text to speech counterpart of `voice record --write`. On Linux the daemon
+/// reads the selection and the clipboard from the Wayland session; on a Mac
+/// it asks Accessibility or copies, and the listener (`voice hotkey`) runs
+/// the same function on its Read aloud keys.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn read_arg(speak: Command) -> Command {
     speak.arg(
         Arg::new("read")
@@ -285,7 +287,7 @@ fn read_arg(speak: Command) -> Command {
     )
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn read_arg(speak: Command) -> Command {
     speak
 }
@@ -517,7 +519,7 @@ fn report_speaking(
 /// anything is speaking, the shortcut that runs this stops it rather than
 /// reading again, the way `record` stops a recording. Without that, a long
 /// passage could only be stopped from another command.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn cmd_speak_read(
     socket_path: PathBuf,
     token: String,
@@ -526,9 +528,31 @@ async fn cmd_speak_read(
     if status.tts.busy {
         return cmd_speak_stop(socket_path, token).await;
     }
-    let resp =
-        super_voice_shared::tts::daemon::http_client::speak_read(socket_path, &token).await?;
+    let resp = super_voice_shared::tts::daemon::http_client::speak_read(socket_path, &token)
+        .await
+        .map_err(said_plainly)?;
     report_speaking(resp)
+}
+
+/// The refusals of `POST /tts/speak/read` the user fixes themselves, said in
+/// the daemon's words alone: what to switch on, or what to select, without
+/// the error's code and status. The listener logs what this says too.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn said_plainly(
+    e: super_voice_shared::daemon::http_client::HttpError,
+) -> super_voice_shared::daemon::http_client::HttpError {
+    use super_voice_shared::daemon::http_client::HttpError;
+    const THE_USERS_TO_FIX: [&str; 3] = ["not_allowed", "secure_input", "nothing_to_read"];
+    match &e {
+        HttpError::Other(text)
+            if THE_USERS_TO_FIX
+                .iter()
+                .any(|code| text.starts_with(&format!("{code}: "))) =>
+        {
+            HttpError::Other(e.user_message(&super_voice_shared::SUPER_VOICE))
+        }
+        _ => e,
+    }
 }
 
 async fn cmd_speak_stop(
@@ -603,6 +627,36 @@ fn cmd_logout() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// A refusal of `voice speak --read` the user fixes reads as the daemon's
+    /// sentence; anything else keeps its code and status for the log.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_refusal_the_user_fixes_is_said_plainly() {
+        use super::said_plainly;
+        use super_voice_shared::daemon::http_client::HttpError;
+        let said = |text: &str| said_plainly(HttpError::Other(text.to_string())).to_string();
+        assert_eq!(
+            said(
+                "not_allowed: Super Voice is not allowed to read the selected text. \
+                 Switch on Super Voice under Device Control. (HTTP 409)"
+            ),
+            "Super Voice is not allowed to read the selected text. \
+             Switch on Super Voice under Device Control."
+        );
+        assert_eq!(
+            said("secure_input: Another app has secure keyboard entry on. (HTTP 409)"),
+            "Another app has secure keyboard entry on."
+        );
+        assert_eq!(
+            said("nothing_to_read: Nothing is selected. (HTTP 409)"),
+            "Nothing is selected."
+        );
+        assert_eq!(
+            said("internal: could_not_read (HTTP 500)"),
+            "internal: could_not_read (HTTP 500)"
+        );
+    }
+
     /// A feature's status as a daemon reports it, for [`super::model_line`].
     fn part(
         selected_model: Option<&str>,
@@ -617,6 +671,7 @@ mod tests {
             model_state,
             busy: false,
             can_type: None,
+            can_record: None,
         }
     }
 
@@ -745,7 +800,7 @@ mod tests {
 
     /// The binding the installer writes parses. What is read is all the text
     /// there is, so it goes with neither text nor `stop`.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn speak_read_takes_no_text() {
         let matches = super::build_cli()
@@ -853,6 +908,42 @@ mod tests {
         );
     }
 
+    /// The listener's token covers what a press of Read aloud asks: whether
+    /// speech is playing, to speak the selection, and to stop.
+    #[test]
+    fn the_listener_may_read_aloud() {
+        for scope in ["speak", "status", "transcribe", "settings"] {
+            assert!(super::HOTKEY_SCOPES.contains(&scope), "{scope}");
+        }
+    }
+
+    /// Both shortcuts' default keys register with `global-hotkey`, and as
+    /// different keys, so the listener can hold both from the start.
+    #[test]
+    fn both_default_bindings_register_apart() {
+        use global_hotkey::hotkey::HotKey;
+        use super_voice_shared::models::hotkey::{self, Binding};
+        use super_voice_shared::models::shortcuts::ShortcutId;
+
+        let keys: Vec<HotKey> = ShortcutId::ALL
+            .into_iter()
+            .map(|shortcut| {
+                let written: HotKey = hotkey::default_binding_for(shortcut)
+                    .parse()
+                    .expect("the default parses");
+                // As the daemon stores it, too.
+                let stored: HotKey = Binding::default_for(shortcut)
+                    .to_string()
+                    .parse()
+                    .expect("the stored default parses");
+                assert_eq!(written, stored);
+                stored
+            })
+            .collect();
+        assert_ne!(keys[0], keys[1]);
+        assert_ne!(keys[0].id(), keys[1].id());
+    }
+
     /// The listener's token covers the events it follows.
     #[test]
     fn the_listener_may_follow_its_events() {
@@ -880,6 +971,7 @@ mod tests {
             "+space",
             "ctrl++space",
             "ctrl+alt+space",
+            "ctrl+alt+shift+space",
             "Ctrl + Alt + Space",
             " space",
             "space ",

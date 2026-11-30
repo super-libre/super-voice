@@ -2,19 +2,20 @@
 //! What macOS has to allow before Super Voice works in full, and how the app
 //! leads the user there.
 //!
-//! Two permissions matter. Typing into other apps is required: the daemon
+//! Three permissions matter. The microphone is required: without it the
+//! daemon hears nothing. Typing into other apps is required: the daemon
 //! needs Device Control (called Accessibility before macOS 27), and without
 //! it a dictation goes to the clipboard instead. Notifications are optional:
 //! without them a failure shows only in the app.
 //!
 //! The app says so in four places, all from this module:
 //!
-//! 1. The Typed step on Speech to text › Models turns into a card that says
-//!    what is wrong and how to fix it ([`typed_card`]), and folds back by
-//!    itself once typing is allowed.
-//! 2. A Finish setup page, first in the sidebar while typing is not allowed
-//!    ([`setup_row_shown`]). The app opens on it at first launch if typing is
-//!    not allowed ([`opens_on_setup`]).
+//! 1. The Microphone and Typed steps on Speech to text › Models turn into
+//!    cards that say what is wrong and how to fix it ([`microphone_card`],
+//!    [`typed_card`]), and fold back by themselves once allowed.
+//! 2. A Finish setup page, first in the sidebar while the microphone or
+//!    typing is not allowed ([`setup_row_shown`]). The app opens on it at
+//!    first launch if either is not allowed ([`opens_on_setup`]).
 //! 3. Settings › Notifications says whether macOS shows Super Voice's
 //!    notifications.
 //! 4. A dictation that could not be typed shows a toast ([`toast`]).
@@ -23,6 +24,13 @@
 //! `stt.can_type`), read into the window's readiness
 //! ([`crate::pages::readiness::typing_blocked`]); while the card or the page
 //! is on screen, the app asks again every [`CHECK_EVERY`].
+//! Asking macOS is the app's ([`Effect::AskToType`]): macOS decides for the
+//! daemon by the app it runs inside, and lets no background agent prompt.
+//! The microphone is the same: the daemon says whether it may record
+//! (`stt.can_record`), and the app asks macOS ([`Effect::AskToRecord`]) once
+//! per launch while macOS hasn't asked yet, and when Allow microphone is
+//! pressed. Once the user has said no, only System Settings can change it,
+//! so the button opens it there instead.
 //! Whether notifications are on is the app's own bundle's to say, since the
 //! daemon's banners are posted as the app.
 
@@ -41,13 +49,14 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(2);
 /// step.
 pub const READY_FOR: Duration = Duration::from_secs(5);
 
-/// How long a Copy button says Copied.
-pub const COPIED_FOR: Duration = Duration::from_secs(2);
-
 /// System Settings at the pane that holds the switch. The same link opens
 /// Device Control on macOS 27 and Accessibility before it.
 pub const TYPING_PANE_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+
+/// System Settings at Privacy & Security › Microphone.
+pub const MICROPHONE_PANE_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
 
 /// The app bundle's identifier, whose notifications System Settings shows.
 pub const BUNDLE_ID: &str = "org.superlibre.super-voice-app";
@@ -56,21 +65,6 @@ pub const BUNDLE_ID: &str = "org.superlibre.super-voice-app";
 #[must_use]
 pub fn notifications_url() -> String {
     format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={BUNDLE_ID}")
-}
-
-/// The daemon's file name, beside the app in `Contents/MacOS`.
-pub const DAEMON_FILE: &str = "super-voice-daemon";
-
-/// The daemon beside the app `exe`: in the bundle, both are in
-/// `Contents/MacOS`. What the user adds by its path when the daemon isn't in
-/// the pane's list.
-#[must_use]
-pub fn daemon_beside(exe: &Path) -> String {
-    exe.parent()
-        .unwrap_or_else(|| Path::new("/"))
-        .join(DAEMON_FILE)
-        .display()
-        .to_string()
 }
 
 /// The pane in Privacy & Security that holds the switch, by what macOS calls
@@ -149,37 +143,102 @@ fn darwin_release() -> Option<String> {
     Some(release.to_string_lossy().into_owned())
 }
 
-/// What the Typed step on Speech to text › Models shows.
+/// What the Microphone or the Typed step on Speech to text › Models shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypedCard {
-    /// The plain step: typing works, or the daemon can't tell.
+    /// The plain step: it is allowed, or the daemon can't tell.
     Plain,
-    /// A Needs setup card with the two steps.
+    /// A Needs setup card with how to allow it.
     NeedsSetup,
-    /// The same, after Open Device Control: the app is checking.
+    /// The same, after its button was pressed: the app is checking.
     Checking,
-    /// Typing was just allowed: Ready, for [`READY_FOR`], then
-    /// [`Self::Plain`].
+    /// It was just allowed: Ready, for [`READY_FOR`], then [`Self::Plain`].
     Ready,
 }
 
-/// Where typing stands, for the Typed card.
+/// Where a permission stands, for its card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Typing {
+enum Permission {
     /// Allowed, or the daemon can't tell.
     #[default]
     Allowed,
     /// Not allowed.
     Blocked,
-    /// Not allowed, and Open Device Control was pressed: checking.
+    /// Not allowed, and its button was pressed: checking.
     Checking,
     /// Just allowed: the card says Ready.
     JustAllowed,
 }
 
-impl Typing {
+impl Permission {
     const fn blocked(self) -> bool {
         matches!(self, Self::Blocked | Self::Checking)
+    }
+
+    /// The card it shows.
+    const fn card(self) -> TypedCard {
+        match self {
+            Self::Allowed => TypedCard::Plain,
+            Self::Blocked => TypedCard::NeedsSetup,
+            Self::Checking => TypedCard::Checking,
+            Self::JustAllowed => TypedCard::Ready,
+        }
+    }
+
+    /// The daemon said whether it is allowed now (`None`: it can't tell,
+    /// which changes nothing). Returns whether it was just allowed, and
+    /// whether it was just found blocked.
+    fn heard(&mut self, allowed: Option<bool>) -> (bool, bool) {
+        match (self.blocked(), allowed) {
+            (true, Some(true)) => {
+                *self = Self::JustAllowed;
+                (true, false)
+            }
+            (false, Some(false)) => {
+                *self = Self::Blocked;
+                (false, true)
+            }
+            _ => (false, false),
+        }
+    }
+}
+
+/// What the app did about the microphone since it opened.
+#[derive(Debug, Clone, Copy, Default)]
+struct MicrophoneAsks {
+    /// It read whether macOS has asked the user, to ask if not.
+    read: bool,
+    /// Allow microphone was pressed, and macOS's answer is being read: if
+    /// macOS has asked the user already, System Settings opens.
+    pressed: bool,
+}
+
+/// Whether macOS lets this app use the microphone, as `AVCaptureDevice`
+/// answers for audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicrophoneAccess {
+    /// macOS hasn't asked the user yet: asking puts up its prompt.
+    NotDetermined,
+    /// Something other than the user (a profile, parental controls) said no.
+    Restricted,
+    /// The user said no.
+    Denied,
+    /// The user said yes.
+    Authorized,
+}
+
+impl MicrophoneAccess {
+    /// From `AVAuthorizationStatus`: 0 not determined, 1 restricted, 2
+    /// denied, 3 authorized. `None` for a value macOS may add later.
+    #[must_use]
+    pub const fn from_status(status: isize) -> Option<Self> {
+        match status {
+            0 => Some(Self::NotDetermined),
+            1 => Some(Self::Restricted),
+            2 => Some(Self::Denied),
+            3 => Some(Self::Authorized),
+            _ => None,
+        }
     }
 }
 
@@ -188,8 +247,6 @@ impl Typing {
 pub struct SetupState {
     /// The pane's name on this Mac.
     pub pane: Pane,
-    /// Where the daemon is, to add it by its path.
-    pub daemon_path: String,
     /// Whether macOS shows Super Voice's notifications: `None` where the app
     /// can't tell (not macOS, or not run from its bundle).
     pub notifications: Option<bool>,
@@ -197,21 +254,23 @@ pub struct SetupState {
     pub notification_method: Option<NotificationMethod>,
     /// Where typing stands, as last heard: what a change is measured
     /// against.
-    typing: Typing,
-    /// The path was just copied.
-    pub copied: bool,
+    typing: Permission,
+    /// Where the microphone stands, as last heard.
+    recording: Permission,
+    /// The app asked macOS for the permission to type since it opened.
+    asked: bool,
+    /// What the app did about the microphone since it opened.
+    microphone: MicrophoneAsks,
     /// The Finish setup page was opened on by itself.
     opened_on_setup: bool,
 }
 
 impl SetupState {
-    /// The setup of a Mac whose pane is `pane`, with the daemon at
-    /// `daemon_path`; nothing else known yet.
+    /// The setup of a Mac whose pane is `pane`; nothing else known yet.
     #[must_use]
-    pub fn new(pane: Pane, daemon_path: String) -> Self {
+    pub fn new(pane: Pane) -> Self {
         Self {
             pane,
-            daemon_path,
             ..Self::default()
         }
     }
@@ -226,17 +285,21 @@ pub enum Input {
     /// it isn't known (the daemon can't tell, can't be reached, or hasn't
     /// said yet), which changes nothing.
     Typing { can_type: Option<bool> },
+    /// Whether the daemon may record from the microphone, as the readiness
+    /// says now: `None` while it isn't known, which changes nothing.
+    Recording { can_record: Option<bool> },
     /// Open Device Control (Accessibility) was pressed.
     OpenPane,
+    /// Allow microphone was pressed.
+    AllowMicrophone,
+    /// Whether macOS lets the app use the microphone: `None` where the app
+    /// can't tell (not macOS, or not run from its bundle).
+    MicrophoneRead(Option<MicrophoneAccess>),
     /// Open Notifications was pressed.
     OpenNotifications,
     /// The app's window came to the front: the user may be back from System
     /// Settings, so read again whether macOS shows notifications.
     WindowActive,
-    /// Copy was pressed beside the daemon's path.
-    CopyPath,
-    /// The Copied mark has shown long enough.
-    CopiedFaded,
     /// The Ready card has shown long enough.
     Folded,
     /// Whether macOS shows Super Voice's notifications.
@@ -250,12 +313,22 @@ pub enum Input {
 /// What the app should do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
+    /// Ask macOS whether the app may control the computer, letting it show
+    /// its own prompt if not. That puts Super Voice in the pane's list,
+    /// switched off, and the app's switch is the one that counts for the
+    /// daemon: macOS decides for the daemon by the app it is in. The daemon
+    /// can't ask itself, since macOS lets no background agent prompt.
+    /// An [`Effect::Open`] that follows opens the pane once macOS was asked.
+    AskToType,
+    /// Read whether macOS lets the app use the microphone, and send
+    /// [`Input::MicrophoneRead`].
+    ReadMicrophone,
+    /// Ask macOS to let the app use the microphone, which puts up its
+    /// prompt while it hasn't asked the user yet. macOS decides for the
+    /// daemon by the app it runs inside, as for typing.
+    AskToRecord,
     /// Open this link: a System Settings pane.
     Open(String),
-    /// Put this on the clipboard.
-    Copy(String),
-    /// Send [`Input::CopiedFaded`] after [`COPIED_FOR`].
-    FadeCopied,
     /// Send [`Input::Folded`] after [`READY_FOR`].
     FoldLater,
     /// Ask macOS whether it shows Super Voice's notifications, and send
@@ -269,37 +342,55 @@ pub enum Effect {
 pub fn update(state: &mut SetupState, input: Input) -> Vec<Effect> {
     match input {
         Input::Reached => vec![Effect::ReadMethod, Effect::ReadNotifications],
-        Input::Typing { can_type } => match (state.typing.blocked(), can_type) {
-            (true, Some(true)) => {
-                state.typing = Typing::JustAllowed;
-                vec![Effect::FoldLater]
+        Input::Typing { can_type } => match state.typing.heard(can_type) {
+            (true, _) => vec![Effect::FoldLater],
+            (_, true) if !state.asked => {
+                state.asked = true;
+                vec![Effect::AskToType]
             }
-            (false, Some(false)) => {
-                state.typing = Typing::Blocked;
-                Vec::new()
+            _ => Vec::new(),
+        },
+        // Once per launch, macOS is asked only if it hasn't asked the user:
+        // its prompt is the way in then, and nothing else comes up.
+        Input::Recording { can_record } => match state.recording.heard(can_record) {
+            (true, _) => vec![Effect::FoldLater],
+            (_, true) if !state.microphone.read => {
+                state.microphone.read = true;
+                vec![Effect::ReadMicrophone]
             }
             _ => Vec::new(),
         },
         Input::OpenPane => {
             if state.typing.blocked() {
-                state.typing = Typing::Checking;
+                state.typing = Permission::Checking;
             }
-            vec![Effect::Open(TYPING_PANE_URL.to_string())]
+            vec![Effect::AskToType, Effect::Open(TYPING_PANE_URL.to_string())]
+        }
+        Input::AllowMicrophone => {
+            if state.recording.blocked() {
+                state.recording = Permission::Checking;
+            }
+            state.microphone.pressed = true;
+            vec![Effect::ReadMicrophone]
+        }
+        // Not asked yet: macOS's prompt. Asked already, after a press: only
+        // System Settings can change the answer.
+        Input::MicrophoneRead(access) => {
+            let pressed = std::mem::take(&mut state.microphone.pressed);
+            match access {
+                Some(MicrophoneAccess::NotDetermined) => vec![Effect::AskToRecord],
+                _ if pressed => vec![Effect::Open(MICROPHONE_PANE_URL.to_string())],
+                _ => Vec::new(),
+            }
         }
         // Read again when the user is back ([`Input::WindowActive`]).
         Input::OpenNotifications => vec![Effect::Open(notifications_url())],
         Input::WindowActive => vec![Effect::ReadNotifications],
-        Input::CopyPath => {
-            state.copied = true;
-            vec![Effect::Copy(state.daemon_path.clone()), Effect::FadeCopied]
-        }
-        Input::CopiedFaded => {
-            state.copied = false;
-            Vec::new()
-        }
         Input::Folded => {
-            if state.typing == Typing::JustAllowed {
-                state.typing = Typing::Allowed;
+            for permission in [&mut state.typing, &mut state.recording] {
+                if *permission == Permission::JustAllowed {
+                    *permission = Permission::Allowed;
+                }
             }
             Vec::new()
         }
@@ -318,36 +409,39 @@ pub fn update(state: &mut SetupState, input: Input) -> Vec<Effect> {
 
 /// What the Typed step shows.
 #[must_use]
-pub fn typed_card(state: &SetupState) -> TypedCard {
-    match state.typing {
-        Typing::Allowed => TypedCard::Plain,
-        Typing::Blocked => TypedCard::NeedsSetup,
-        Typing::Checking => TypedCard::Checking,
-        Typing::JustAllowed => TypedCard::Ready,
-    }
+pub const fn typed_card(state: &SetupState) -> TypedCard {
+    state.typing.card()
 }
 
-/// Whether the Finish setup row is in the sidebar: while typing is not
-/// allowed, and while its page is shown, so that it doesn't vanish under the
-/// user the moment typing is allowed. Notifications alone never keep it.
+/// What the Microphone step shows.
 #[must_use]
-pub const fn setup_row_shown(typing_blocked: bool, setup_shown: bool) -> bool {
-    typing_blocked || setup_shown
+pub const fn microphone_card(state: &SetupState) -> TypedCard {
+    state.recording.card()
+}
+
+/// Whether the Finish setup row is in the sidebar: while the microphone or
+/// typing is not allowed (`blocked`), and while its page is shown, so that
+/// it doesn't vanish under the user the moment both are allowed.
+/// Notifications alone never keep it.
+#[must_use]
+pub const fn setup_row_shown(blocked: bool, setup_shown: bool) -> bool {
+    blocked || setup_shown
 }
 
 /// Whether the app asks the daemon every [`CHECK_EVERY`] whether it may
-/// type: while it is not allowed and the fix is on screen (the Typed card,
-/// or the Finish setup page).
+/// record and type: while either is not allowed (`blocked`) and the fix is
+/// on screen (the Models cards, or the Finish setup page).
 #[must_use]
-pub const fn checks_typing(typing_blocked: bool, fix_shown: bool) -> bool {
-    typing_blocked && fix_shown
+pub const fn checks_permissions(blocked: bool, fix_shown: bool) -> bool {
+    blocked && fix_shown
 }
 
 /// Whether the app goes to Finish setup now: once, at the first launch of
-/// the app, as soon as the daemon says it may not type.
+/// the app, as soon as the daemon says it may not record or type
+/// (`blocked`).
 #[must_use]
-pub fn opens_on_setup(state: &mut SetupState, first_launch: bool, typing_blocked: bool) -> bool {
-    if first_launch && typing_blocked && !state.opened_on_setup {
+pub fn opens_on_setup(state: &mut SetupState, first_launch: bool, blocked: bool) -> bool {
+    if first_launch && blocked && !state.opened_on_setup {
         state.opened_on_setup = true;
         return true;
     }
@@ -446,16 +540,6 @@ mod tests {
         assert_eq!(Pane::for_darwin("not a version"), Pane::DeviceControl);
     }
 
-    #[test]
-    fn the_daemon_is_beside_the_app() {
-        assert_eq!(
-            daemon_beside(Path::new(
-                "/Applications/Super Voice.app/Contents/MacOS/super-voice-app"
-            )),
-            "/Applications/Super Voice.app/Contents/MacOS/super-voice-daemon"
-        );
-    }
-
     /// The card's life: needs setup, checking after Open Device Control,
     /// Ready once allowed, then the plain step.
     #[test]
@@ -473,7 +557,7 @@ mod tests {
 
         assert_eq!(
             update(&mut state, Input::OpenPane),
-            [Effect::Open(TYPING_PANE_URL.to_string())]
+            [Effect::AskToType, Effect::Open(TYPING_PANE_URL.to_string())]
         );
         assert_eq!(typed_card(&state), TypedCard::Checking);
 
@@ -502,6 +586,32 @@ mod tests {
 
         update(&mut state, Input::Folded);
         assert_eq!(typed_card(&state), TypedCard::Plain);
+    }
+
+    /// The app asks macOS once after it opens, the first time the daemon
+    /// says it may not type, and again at every Open Device Control. Asking
+    /// is what puts Super Voice in the pane's list.
+    #[test]
+    fn the_app_asks_macos_once_it_hears_typing_is_off() {
+        let mut state = SetupState::default();
+        let blocked = Input::Typing {
+            can_type: Some(false),
+        };
+        assert_eq!(update(&mut state, blocked.clone()), [Effect::AskToType]);
+        assert!(update(&mut state, blocked.clone()).is_empty());
+
+        // Allowed, then off again: not asked again until the button.
+        update(
+            &mut state,
+            Input::Typing {
+                can_type: Some(true),
+            },
+        );
+        assert!(update(&mut state, blocked).is_empty());
+        assert_eq!(
+            update(&mut state, Input::OpenPane).first(),
+            Some(&Effect::AskToType)
+        );
     }
 
     /// Typing that was never blocked shows no Ready card: an app that opens
@@ -561,26 +671,6 @@ mod tests {
         assert_eq!(typed_card(&state), TypedCard::NeedsSetup);
     }
 
-    #[test]
-    fn copy_says_copied_for_a_moment() {
-        let mut state = SetupState {
-            daemon_path: "/Applications/Super Voice.app/Contents/MacOS/super-voice-daemon".into(),
-            ..SetupState::default()
-        };
-        assert_eq!(
-            update(&mut state, Input::CopyPath),
-            [
-                Effect::Copy(
-                    "/Applications/Super Voice.app/Contents/MacOS/super-voice-daemon".into()
-                ),
-                Effect::FadeCopied
-            ]
-        );
-        assert!(state.copied);
-        update(&mut state, Input::CopiedFaded);
-        assert!(!state.copied);
-    }
-
     /// The row appears while typing is blocked, stays while its page is shown
     /// after typing is allowed, and leaves once another page is. Notifications
     /// off never keep it.
@@ -598,9 +688,9 @@ mod tests {
 
     #[test]
     fn typing_is_checked_only_while_the_fix_is_on_screen() {
-        assert!(checks_typing(true, true));
-        assert!(!checks_typing(true, false));
-        assert!(!checks_typing(false, true));
+        assert!(checks_permissions(true, true));
+        assert!(!checks_permissions(true, false));
+        assert!(!checks_permissions(false, true));
     }
 
     /// At first launch, once, and only while typing is not allowed.
@@ -695,5 +785,124 @@ mod tests {
             [Effect::ReadMethod]
         );
         assert!(update(&mut state, Input::SettingChanged("volume".into())).is_empty());
+    }
+
+    /// The microphone: found blocked once per launch, the app reads whether
+    /// macOS has asked, and asks if not; allowed, the card says Ready, then
+    /// folds.
+    #[test]
+    fn a_blocked_microphone_is_asked_for_once() {
+        let mut state = SetupState::default();
+        assert_eq!(
+            update(
+                &mut state,
+                Input::Recording {
+                    can_record: Some(false)
+                }
+            ),
+            [Effect::ReadMicrophone]
+        );
+        assert_eq!(microphone_card(&state), TypedCard::NeedsSetup);
+        assert_eq!(
+            update(
+                &mut state,
+                Input::MicrophoneRead(Some(MicrophoneAccess::NotDetermined))
+            ),
+            [Effect::AskToRecord]
+        );
+        // Asked already: nothing opens by itself.
+        assert!(
+            update(
+                &mut state,
+                Input::MicrophoneRead(Some(MicrophoneAccess::Denied))
+            )
+            .is_empty()
+        );
+        assert!(update(&mut state, Input::Recording { can_record: None }).is_empty());
+        assert_eq!(
+            update(
+                &mut state,
+                Input::Recording {
+                    can_record: Some(true)
+                }
+            ),
+            [Effect::FoldLater]
+        );
+        assert_eq!(microphone_card(&state), TypedCard::Ready);
+        update(&mut state, Input::Folded);
+        assert_eq!(microphone_card(&state), TypedCard::Plain);
+        // Blocked again later in the same launch: macOS isn't read again.
+        assert!(
+            update(
+                &mut state,
+                Input::Recording {
+                    can_record: Some(false)
+                }
+            )
+            .is_empty()
+        );
+    }
+
+    /// Allow microphone asks macOS when it hasn't asked the user, and opens
+    /// System Settings when the user said no.
+    #[test]
+    fn allow_microphone_asks_or_opens_settings() {
+        let mut state = SetupState::default();
+        update(
+            &mut state,
+            Input::Recording {
+                can_record: Some(false),
+            },
+        );
+        assert_eq!(
+            update(&mut state, Input::AllowMicrophone),
+            [Effect::ReadMicrophone]
+        );
+        assert_eq!(microphone_card(&state), TypedCard::Checking);
+        assert_eq!(
+            update(
+                &mut state,
+                Input::MicrophoneRead(Some(MicrophoneAccess::NotDetermined))
+            ),
+            [Effect::AskToRecord]
+        );
+        update(&mut state, Input::AllowMicrophone);
+        assert_eq!(
+            update(
+                &mut state,
+                Input::MicrophoneRead(Some(MicrophoneAccess::Denied))
+            ),
+            [Effect::Open(MICROPHONE_PANE_URL.to_string())]
+        );
+        assert!(
+            update(
+                &mut state,
+                Input::MicrophoneRead(Some(MicrophoneAccess::Denied))
+            )
+            .is_empty(),
+            "one press, one pane"
+        );
+    }
+
+    /// macOS's statuses, by their numbers.
+    #[test]
+    fn microphone_access_reads_macos_numbers() {
+        assert_eq!(
+            MicrophoneAccess::from_status(0),
+            Some(MicrophoneAccess::NotDetermined)
+        );
+        assert_eq!(
+            MicrophoneAccess::from_status(1),
+            Some(MicrophoneAccess::Restricted)
+        );
+        assert_eq!(
+            MicrophoneAccess::from_status(2),
+            Some(MicrophoneAccess::Denied)
+        );
+        assert_eq!(
+            MicrophoneAccess::from_status(3),
+            Some(MicrophoneAccess::Authorized)
+        );
+        assert_eq!(MicrophoneAccess::from_status(7), None);
     }
 }

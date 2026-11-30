@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { expect, test } from 'claude-code/testing'
 
+import { TAIL_BYTES, WIDE_TAIL_BYTES } from './title'
 import { NOT_SPOKEN_TO, SPOKEN_NOTE } from './voice'
 
 const SPEAK = 'mcp__plugin_super-voice_voice__speak'
@@ -74,6 +75,100 @@ test("Claude's call in a spoken turn goes on as Claude made it", async ($, on) =
     tool: 'turn',
     args: expect.objectContaining({ event: 'prompt', session: expect.objectContaining({}) }),
   })
+})
+
+// Claude Code keeps a session's title beside its transcript.
+const PROJECT = '/home/user/.claude/projects/-home-user-project'
+const TRANSCRIPT = `${PROJECT}/session-1.jsonl`
+const CUSTOM_TITLE = `${PROJECT}/session-1/custom-title.json`
+
+test("the plugin's calls name the session by its title, read again with each prompt", async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('session.info', () => ({ value: { transcriptPath: TRANSCRIPT } }))
+  let customTitle = 'Super Voice macOS'
+  const read: string[] = []
+  on('fs.read', (_, e) => {
+    read.push(e.path)
+    return e.path === CUSTOM_TITLE
+      ? { value: JSON.stringify({ customTitle, by: 'user' }) }
+      : { deny: 'ENOENT' }
+  })
+  const sessions: unknown[] = []
+  on('mcp.call', (_, e) => {
+    sessions.push(e.args.session)
+    return { value: { content: [{ type: 'text', text: '{}' }] } }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context, origin: e.origin }))
+
+  await $.prompt.submit({ text: 'First.', wait: false, origin: { kind: 'composer' } })
+  customTitle = 'Renamed'
+  await $.prompt.submit({ text: 'Second.', wait: false, origin: { kind: 'composer' } })
+
+  expect(sessions).toEqual([
+    { id: 'session-1', folder: '/home/user/project', name: 'Super Voice macOS' },
+    { id: 'session-1', folder: '/home/user/project', name: 'Renamed' },
+  ])
+  // custom-title.json alone, once a prompt: never the transcript.
+  expect(read).toEqual([CUSTOM_TITLE, CUSTOM_TITLE])
+})
+
+test("without custom-title.json, the session's title is read from its transcript's end, then wider", async ($, on) => {
+  const size = WIDE_TAIL_BYTES * 2
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('session.info', () => ({ value: { transcriptPath: TRANSCRIPT } }))
+  on('fs.stat', () => ({ value: { kind: 'file', size, mtimeMs: 0, isLink: false } }))
+  const ranges: { offset?: number; length?: number }[] = []
+  on('fs.read', (_, e) => {
+    if (e.path !== TRANSCRIPT) {
+      return { deny: 'ENOENT' }
+    }
+    ranges.push({ offset: e.offset, length: e.length })
+    if (e.length === TAIL_BYTES) {
+      // The last turns were long: no title this near the end.
+      return { value: `cut short"}\n${JSON.stringify({ type: 'assistant' })}\n` }
+    }
+    const rows = [
+      { type: 'custom-title', customTitle: 'Super Voice macOS', sessionId: 'session-1' },
+      { type: 'ai-title', aiTitle: 'Read aloud shortcut', sessionId: 'session-1' },
+    ]
+    return { value: `cut short"}\n${rows.map(row => JSON.stringify(row)).join('\n')}\n` }
+  })
+  const sessions: unknown[] = []
+  on('mcp.call', (_, e) => {
+    sessions.push(e.args.session)
+    return { value: { content: [{ type: 'text', text: '{}' }] } }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context, origin: e.origin }))
+
+  await $.prompt.submit({ text: 'Hello.', wait: false, origin: { kind: 'composer' } })
+
+  expect(sessions).toEqual([
+    { id: 'session-1', folder: '/home/user/project', name: 'Super Voice macOS' },
+  ])
+  expect(ranges).toEqual([
+    { offset: size - TAIL_BYTES, length: TAIL_BYTES },
+    { offset: size - WIDE_TAIL_BYTES, length: WIDE_TAIL_BYTES },
+  ])
+})
+
+test("with no title to read, the plugin's calls name the session by its folder alone", async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('session.info', () => ({ value: { transcriptPath: TRANSCRIPT } }))
+  on('fs.read', () => ({ deny: 'ENOENT' }))
+  on('fs.stat', () => ({ deny: 'ENOENT' }))
+  const sessions: unknown[] = []
+  on('mcp.call', (_, e) => {
+    sessions.push(e.args.session)
+    return { value: { content: [{ type: 'text', text: '{}' }] } }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context, origin: e.origin }))
+
+  await $.prompt.submit({ text: 'Hello.', wait: false, origin: { kind: 'composer' } })
+
+  expect(sessions).toEqual([{ id: 'session-1', folder: '/home/user/project' }])
 })
 
 const ABOVE_PROMPT = { plugin: 'super-voice', surface: 'terminal', component: 'AbovePrompt' } as const

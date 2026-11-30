@@ -39,6 +39,9 @@ pub enum Input {
     Register,
     /// Open Login Items was pressed.
     OpenLoginItems,
+    /// The daemon said which commit it was built from: `None` when it
+    /// doesn't know, or is older than the field.
+    DaemonBuild(Option<String>),
 }
 
 /// What the app should do.
@@ -58,6 +61,13 @@ pub enum Effect {
     RegisterAgents,
     /// Open System Settings at Login Items.
     OpenLoginItems,
+    /// Ask the daemon which commit it was built from ([`run_read_build`]).
+    /// Only the macOS app, from its bundle, has anything to do with the
+    /// answer.
+    ReadDaemonBuild,
+    /// Restart the daemon's and the shortcut's agents
+    /// ([`restart_agents`]): they run a build other than the app's.
+    RestartAgents,
 }
 
 /// What an input came to.
@@ -78,8 +88,33 @@ impl Outcome {
     }
 }
 
-/// Take in `input`, and say what to do.
+/// Take in `input`, and say what to do. A change in whether the daemon
+/// answers, or in why it doesn't, is said at info.
 pub fn update(state: &mut ConnectionState, input: Input) -> Outcome {
+    let was_connected = state.is_connected();
+    let was_failure = state.failure.clone();
+    let outcome = decide(state, input);
+    if state.is_connected() != was_connected || state.failure != was_failure {
+        say_status(state, was_connected);
+    }
+    outcome
+}
+
+/// Say what the connection now is, at info.
+fn say_status(state: &ConnectionState, was_connected: bool) {
+    match (&state.failure, state.is_connected()) {
+        (None, true) if was_connected => {}
+        (None, true) => log::info!("The daemon answers"),
+        (Some(DaemonStatus::Error(why)), _) if was_connected => {
+            log::info!("The daemon stopped answering: {why}");
+        }
+        (Some(DaemonStatus::Error(why)), _) => log::info!("The daemon can't be reached: {why}"),
+        (Some(DaemonStatus::Blocked(why)), _) => log::info!("The daemon refused the app: {why}"),
+        (_, _) => log::info!("The daemon's connection is {:?}", state.status),
+    }
+}
+
+fn decide(state: &mut ConnectionState, input: Input) -> Outcome {
     match input {
         Input::Reached => {
             let reconnected = !state.is_connected();
@@ -87,9 +122,33 @@ pub fn update(state: &mut ConnectionState, input: Input) -> Outcome {
             state.failure = None;
             // The next drop starts again from the short first wait.
             state.retry.reset();
+            // Once per launch, the first time it answers: is it this build?
+            let mut effects = Vec::new();
+            if !state.build_compared && !state.app_commit.is_empty() {
+                state.build_compared = true;
+                effects.push(Effect::ReadDaemonBuild);
+            }
             Outcome {
-                effects: Vec::new(),
+                effects,
                 reconnected,
+            }
+        }
+        Input::DaemonBuild(daemon) => {
+            if builds_differ(&state.app_commit, daemon.as_deref()) {
+                match daemon.as_deref() {
+                    Some(build) => log::info!(
+                        "The daemon runs build {build}, the app {}: restarting the daemon and the shortcut",
+                        state.app_commit
+                    ),
+                    None => log::info!(
+                        "The daemon doesn't say its build, so it's older than the app ({}): restarting the daemon and the shortcut",
+                        state.app_commit
+                    ),
+                }
+                Outcome::effects(vec![Effect::RestartAgents])
+            } else {
+                log::debug!("The daemon runs the app's build");
+                Outcome::default()
             }
         }
         Input::Failed(error) => {
@@ -264,6 +323,14 @@ fn launchd_target() -> String {
         "gui/{uid}/{}",
         super_voice_shared::launch_agents::Agent::Daemon.label()
     )
+}
+
+/// Whether the daemon runs a build other than the app's: its commit differs
+/// from `app`, or it doesn't say one (it is older than the field). Never when
+/// the app doesn't know its own.
+#[must_use]
+pub fn builds_differ(app: &str, daemon: Option<&str>) -> bool {
+    !app.is_empty() && daemon != Some(app)
 }
 
 /// The socket the app reaches the daemon on, as the page shows it.
@@ -449,6 +516,41 @@ fn retire_old_agents() {
     log::info!("stopped the agents an older Super Voice left running");
 }
 
+/// Restart each of the bundle's agents launchd runs, with `launchctl
+/// kickstart -k`, which stops the running job and starts it again from its
+/// plist's program. After the user drags a new Super Voice.app over the old
+/// one, launchd keeps running the old daemon and shortcut binaries until
+/// then: they keep what they knew, such as the answer that they may not
+/// type. An agent switched off or never registered is left alone.
+///
+/// Blocking (`ServiceManagement` answers over XPC, and launchctl stops the
+/// old job before it returns), so it runs off the UI thread.
+#[cfg(target_os = "macos")]
+pub fn restart_agents() {
+    use std::process::Command;
+    use super_voice_shared::launch_agents::{Agent, Status};
+
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    for agent in Agent::ALL {
+        if agent.status() != Status::Enabled {
+            continue;
+        }
+        let job = format!("gui/{uid}/{}", agent.label());
+        match Command::new("/bin/launchctl")
+            .args(["kickstart", "-k", job.as_str()])
+            .output()
+        {
+            Ok(out) if out.status.success() => log::info!("restarted {job}"),
+            Ok(out) => log::warn!(
+                "launchctl kickstart -k {job}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(e) => log::warn!("could not run launchctl kickstart -k {job}: {e}"),
+        }
+    }
+}
+
 /// Where the daemon's agent stands now. Blocking, as [`register_agents`].
 #[cfg(target_os = "macos")]
 #[must_use]
@@ -466,10 +568,25 @@ pub fn open_login_items() {
 }
 
 /// Ping the daemon.
+///
+/// Its request is said at trace: the app pings every few seconds, and a
+/// change of status is said at info.
 pub async fn run_ping() -> Input {
-    match crate::daemon::client::ping_daemon().await {
+    match crate::daemon::client::quietly(crate::daemon::client::ping_daemon()).await {
         Ok(_) => Input::Reached,
         Err(error) => Input::Failed(error),
+    }
+}
+
+/// Ask the daemon which commit it was built from. `None` when it can't be
+/// asked: the next launch asks again.
+pub async fn run_read_build() -> Option<Input> {
+    match crate::daemon::client::quietly(crate::daemon::client::get_status()).await {
+        Ok(status) => Some(Input::DaemonBuild(status.commit)),
+        Err(e) => {
+            log::debug!("could not read the daemon's build: {e}");
+            None
+        }
     }
 }
 
@@ -724,6 +841,49 @@ mod tests {
         update(&mut state, Input::RetryAuthorization);
         assert_eq!(state.status, DaemonStatus::Connecting);
         assert!(matches!(fix(&state), Some(Fix::Reauthorize { .. })));
+    }
+
+    /// The first answer asks for the daemon's build, once per launch, and a
+    /// build other than the app's restarts the agents.
+    #[test]
+    fn a_daemon_of_another_build_is_restarted_once() {
+        let mut state = ConnectionState {
+            app_commit: "aaa".into(),
+            ..ConnectionState::default()
+        };
+        assert_eq!(
+            update(&mut state, Input::Reached).effects,
+            [Effect::ReadDaemonBuild]
+        );
+        assert!(update(&mut state, Input::Reached).effects.is_empty());
+        update(&mut state, Input::Failed(refused()));
+        assert!(
+            update(&mut state, Input::Reached).effects.is_empty(),
+            "once per launch, not per reconnection"
+        );
+        assert_eq!(
+            update(&mut state, Input::DaemonBuild(Some("bbb".into()))).effects,
+            [Effect::RestartAgents]
+        );
+        assert_eq!(
+            update(&mut state, Input::DaemonBuild(None)).effects,
+            [Effect::RestartAgents],
+            "older than the field"
+        );
+        assert!(
+            update(&mut state, Input::DaemonBuild(Some("aaa".into())))
+                .effects
+                .is_empty()
+        );
+    }
+
+    /// An app that doesn't know its own build asks nothing.
+    #[test]
+    fn an_app_of_unknown_build_compares_nothing() {
+        let mut state = ConnectionState::default();
+        assert!(update(&mut state, Input::Reached).effects.is_empty());
+        assert!(!builds_differ("", Some("bbb")));
+        assert!(!builds_differ("", None));
     }
 
     #[test]

@@ -98,7 +98,7 @@ Authorization: Bearer …64hex…
       "id": "claude-code", "state": "connected", "announce_when_needed": false, "conversation_context": true, "show_talk": true, "autosend_dictated_prompts": true,
       "sessions": [
         {
-          "id": "4f1c…", "folder": "/home/me/super-voice", "agents": 0,
+          "id": "4f1c…", "folder": "/home/me/super-voice", "name": "Super Voice macOS", "agents": 0,
           "speaking": true, "listening": false,
           "started_at": "2026-11-20T09:15:00Z", "last_used_at": "2026-11-20T09:42:10Z"
         }
@@ -136,6 +136,9 @@ others keep it on and make nothing of it. On until the user turns it off.
 `sessions` are the assistant's, or the key's, open sessions, oldest first: one
 conversation each, as [the MCP server tells them apart](../../mcp.md#sessions).
 `id` is absent when the client names none; `folder` when it doesn't say;
+`name`, the session's own as its assistant shows it, like a Claude Code
+session's title, when its plugin doesn't say: the app then names it by its
+folder's last part;
 `agents` counts the agents besides the session's own that have made calls;
 `speaking` is whether speech it started is playing. `last_used_at` is when it
 last spoke or listened, absent until it does: a call that only checks in, like
