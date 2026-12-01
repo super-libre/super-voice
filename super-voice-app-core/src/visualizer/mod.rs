@@ -4,6 +4,7 @@
 //! The phase machine here decides which feature's activity is shown and
 //! whether it is live audio or a wait. Drawing lives in the front end.
 
+pub mod palette;
 pub mod phase;
 
 use serde::{Deserialize, Serialize};
