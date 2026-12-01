@@ -28,11 +28,6 @@
   repo  = "github.com/super-libre/super-stt-qwen"
   forge = "github"
 
-[qwen3_asr]
-  id    = "app.super-stt.qwen-transformers"
-  repo  = "github.com/jorge-menjivar/super-stt-qwen-asr"
-  forge = "github"
-
 [qwen_tts]
   id    = "app.super-voice.qwen-tts"
   repo  = "github.com/super-libre/super-voice-qwen-tts"
