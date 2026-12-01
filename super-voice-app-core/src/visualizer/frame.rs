@@ -190,8 +190,8 @@ fn fade(mut shape: Shape, by: f32) -> Shape {
         Shape::RoundedRect { alpha, .. }
         | Shape::Circle { alpha, .. }
         | Shape::Ring { alpha, .. }
-        | Shape::Polygon { alpha, .. } => *alpha *= by,
-        Shape::Wave { fill_alpha, .. } => *fill_alpha *= by,
+        | Shape::Polygon { alpha, .. }
+        | Shape::Wave { alpha, .. } => *alpha *= by,
     }
     shape
 }

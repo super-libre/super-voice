@@ -301,6 +301,7 @@ fn waveform(bounds: Rect, bands: &[f32]) -> Vec<Shape> {
         stroke: STROKE_WIDTH,
         fill_alpha: FILL_OPACITY,
         fill: bottom_to_top(bounds),
+        alpha: 1.0,
     }]
 }
 

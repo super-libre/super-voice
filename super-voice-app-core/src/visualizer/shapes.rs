@@ -63,14 +63,15 @@ pub enum Shape {
         alpha: f32,
     },
     /// A curve with the area between it and `baseline` filled. The curve is
-    /// stroked `stroke` thick, round-capped, in `fill` at full strength; the
-    /// area is `fill` at `fill_alpha`.
+    /// stroked `stroke` thick, round-capped, in `fill`; the area is `fill` at
+    /// `fill_alpha`. `alpha` multiplies both.
     Wave {
         line: Vec<(f32, f32)>,
         baseline: f32,
         stroke: f32,
         fill_alpha: f32,
         fill: Fill,
+        alpha: f32,
     },
     /// A closed outline, filled. For what has no other shape: a band whose
     /// thickness varies along its length, such as the droplet's line.

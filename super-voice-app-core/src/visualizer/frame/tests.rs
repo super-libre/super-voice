@@ -31,8 +31,8 @@ fn alpha(shape: &Shape) -> f32 {
         Shape::RoundedRect { alpha, .. }
         | Shape::Circle { alpha, .. }
         | Shape::Ring { alpha, .. }
-        | Shape::Polygon { alpha, .. } => *alpha,
-        Shape::Wave { fill_alpha, .. } => *fill_alpha,
+        | Shape::Polygon { alpha, .. }
+        | Shape::Wave { alpha, .. } => *alpha,
     }
 }
 
@@ -158,4 +158,32 @@ fn a_bad_morph_is_clamped() {
     let big = frame(&input(&b, Showing::Live(Feature::Stt), 7.0));
     let one = frame(&input(&b, Showing::Live(Feature::Stt), 1.0));
     assert_eq!(big, one);
+}
+
+#[test]
+fn nothing_shows_at_zero() {
+    let b = bands();
+    for style in STYLES {
+        for showing in [
+            Showing::Live(Feature::Stt),
+            Showing::Working {
+                feature: Feature::Tts,
+                elapsed_ms: 500.0,
+            },
+        ] {
+            for reduce_motion in [false, true] {
+                let mut i = input(&b, showing, 0.0);
+                i.style = style;
+                i.reduce_motion = reduce_motion;
+                let f = frame(&i);
+                assert!(!f.shapes.is_empty());
+                for s in &f.shapes {
+                    assert!(
+                        alpha(s).abs() < 1e-6,
+                        "{style:?} {showing:?} {reduce_motion}"
+                    );
+                }
+            }
+        }
+    }
 }
