@@ -13,7 +13,7 @@
 //! session is noticed from its `Closed` signal, and the next caller opens a
 //! new one, which asks again.
 
-use crate::portal::{PORTAL_BUS, PORTAL_PATH, next_handle_token, portal_call};
+use crate::portal::{PORTAL_BUS, PORTAL_PATH, next_handle_token, portal_call, register};
 use anyhow::{Context, Result};
 use futures::StreamExt;
 use log::{debug, info};
@@ -95,6 +95,8 @@ impl Session {
         let conn = zbus::Connection::session()
             .await
             .context("Failed to connect to session D-Bus")?;
+        // So the desktop's dialog names Super Voice.
+        register(&conn).await;
         let remote_desktop = zbus::Proxy::new(&conn, PORTAL_BUS, PORTAL_PATH, REMOTE_DESKTOP_IFACE)
             .await
             .context("Failed to create RemoteDesktop proxy")?;
