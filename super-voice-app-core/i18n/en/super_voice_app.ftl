@@ -1124,7 +1124,7 @@ microphone-said-no = Said no before? Then the button opens Microphone in Privacy
 # Shortcuts on macOS: Dictate and Read aloud keep keys of their own
 shortcut-keys-held = { $shortcut } already uses these keys.
 
-## Menu bar item (macOS)
+# The menu bar item on macOS: its menu, and the words VoiceOver reads
 menu-bar-stt-status = Speech to text: { $state }
 menu-bar-tts-status = Text to speech: { $state }
 menu-bar-state-ready = Ready
