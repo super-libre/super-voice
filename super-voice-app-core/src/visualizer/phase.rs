@@ -377,7 +377,9 @@ impl Activity {
                 },
                 now,
             ),
-            Event::Disconnected => {
+            // The stream is gone, dropped or refused: nothing will say the
+            // activity ended, so rest now.
+            Event::Disconnected | Event::Blocked(_) => {
                 let was_live = self.has_live_audio();
                 *self = Self::default();
                 return PhaseChange {

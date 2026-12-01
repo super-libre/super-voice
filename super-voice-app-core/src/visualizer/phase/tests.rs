@@ -465,6 +465,18 @@ mod activity_tests {
         assert_eq!(activity.showing(t), Showing::Rest);
     }
 
+    /// The daemon refusing the app ends its stream as a drop does: nothing
+    /// will say the take ended, so the item rests now.
+    #[test]
+    fn a_refusal_rests() {
+        let t = t0();
+        let mut activity = both_active(t);
+        let change = activity.apply(&Event::Blocked("user_denied".into()), t);
+        assert!(change.visualization_stale);
+        assert_eq!(activity.showing(t), Showing::Rest);
+        assert!(!activity.both_active());
+    }
+
     #[test]
     fn other_events_are_ignored() {
         let t = t0();
