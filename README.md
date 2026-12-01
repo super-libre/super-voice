@@ -80,12 +80,12 @@ Allow the microphone and typing when your system asks.
 
 On **Assistants**, connect Claude Code, Codex, OpenCode or the Antigravity CLI. In Codex, also trust the plugin's hooks with `/hooks`. A prompt you speak gets a short reply, read aloud. To hear you right, Super Voice uses the names and terms from your conversation (**Use the conversation as context**).
 
-| | Speak a prompt | Keep talking | Stop the reading | Hear a reply again | Says when it needs your permission |
+| | Speak a prompt | Hands-free conversation | Stop the reading | Hear a reply again | Says when it needs your permission |
 |---|---|---|---|---|---|
-| **Antigravity CLI** | Your dictate shortcut, then Enter | Your dictate shortcut, then Enter | `/read` | `/read` | — |
-| **Claude Code** | Press **0** in an empty prompt, or your dictate shortcut. It's sent after 5 seconds. | The microphone opens after each spoken reply | **0**, or 🔇 under the reply | 🔊 under the reply | Yes |
-| **Codex** | Your dictate shortcut, then Enter | Your dictate shortcut, then Enter | `$read` | `$read` | Yes |
-| **OpenCode** | Press **0** in an empty prompt; it's sent when you stop talking. Or your dictate shortcut, then Enter. | The microphone opens after each spoken reply | **0**, or `/read` | `/read` | Yes |
+| **Antigravity CLI** | Your dictate shortcut, then Enter | No: answer with your dictate shortcut, then Enter | `/read` | `/read` | — |
+| **Claude Code** | Press **0** in an empty prompt, or your dictate shortcut. It's sent after 5 seconds. | Yes: the microphone opens again after each spoken reply | **0**, or 🔇 under the reply | 🔊 under the reply | Yes |
+| **Codex** | Your dictate shortcut, then Enter | No: answer with your dictate shortcut, then Enter | `$read` | `$read` | Yes |
+| **OpenCode** | Press **0** in an empty prompt; it's sent when you stop talking. Or your dictate shortcut, then Enter. | Yes: the microphone opens again after each spoken reply | **0**, or `/read` | `/read` | Yes |
 
 Your read-aloud shortcut also stops any reading.
 
