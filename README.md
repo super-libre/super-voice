@@ -110,12 +110,16 @@ Want a model that isn't there? Anyone can [publish one](./docs/protocol/README.m
 
 <table>
 <tr>
-<td align="center"><strong>Models</strong><br>Pick a model for each feature, and where it runs.<br><img src=".github/assets/screenshots/models.png" width="400"></td>
+<td align="center"><strong>Models</strong><br>Pick a model for each step, and where it runs.<br><img src=".github/assets/screenshots/models.png" width="400"></td>
 <td align="center"><strong>Library</strong><br>Install backends, local or cloud.<br><img src=".github/assets/screenshots/library.png" width="400"></td>
 </tr>
 <tr>
 <td align="center"><strong>Contexts</strong><br>Teach it the words you use.<br><img src=".github/assets/screenshots/contexts.png" width="400"></td>
 <td align="center"><strong>Voices</strong><br>Clone a voice from a short recording.<br><img src=".github/assets/screenshots/voices.png" width="400"></td>
+</tr>
+<tr>
+<td align="center"><strong>Notes</strong><br>Dictate notes, and keep them as Markdown.<br><img src=".github/assets/screenshots/notes.png" width="400"></td>
+<td align="center"><strong>Assistants</strong><br>Let AI assistants on this computer speak and listen.<br><img src=".github/assets/screenshots/assistants.png" width="400"></td>
 </tr>
 </table>
 
