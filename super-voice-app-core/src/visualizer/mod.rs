@@ -8,6 +8,7 @@ pub(crate) mod convert;
 pub mod frame;
 pub mod palette;
 pub mod phase;
+pub mod settings;
 pub mod shapes;
 pub mod styles;
 pub mod working;

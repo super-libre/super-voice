@@ -10358,6 +10358,7 @@ dependencies = [
  "libc",
  "log",
  "mockito",
+ "ron",
  "rust-embed",
  "serde",
  "serde_json",
