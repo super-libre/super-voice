@@ -803,8 +803,10 @@ export const register: Register = on => {
       stoppedTask = undefined
       return { drop: 'The end of a recording Talk stopped.' }
     }
-    // A new prompt silences what this session was reading.
-    if (await read($, speaking)) {
+    // A prompt the user sends silences what this session was reading. One
+    // that only arrives, like a background task's end, does not: its own
+    // reply waits for this one to be read.
+    if (e.origin.kind === 'composer' && (await read($, speaking))) {
       void stopSpeaking($)
     }
     if (e.origin.kind === 'composer' && pendingAnswer !== undefined) {
