@@ -1123,3 +1123,43 @@ microphone-said-no = Vous avez refusé avant ? Le bouton ouvre alors Micro dans 
 
 # Shortcuts on macOS: Dictate and Read aloud keep keys of their own
 shortcut-keys-held = Ces touches servent déjà au raccourci « { $shortcut } ».
+
+## Menu bar item (macOS)
+menu-bar-stt-status = Transcription vocale : { $state }
+menu-bar-tts-status = Synthèse vocale : { $state }
+menu-bar-state-ready = Prêt
+menu-bar-state-listening = Écoute
+menu-bar-state-transcribing = Transcription
+menu-bar-state-preparing = Préparation de la voix
+menu-bar-state-speaking = Lecture
+menu-bar-style = Style de visualisation
+menu-bar-style-centered-bars = Barres centrées
+menu-bar-style-equalizer = Égaliseur
+menu-bar-style-pulse = Pulsation
+menu-bar-style-waveform = Forme d'onde
+menu-bar-animation = Animation de chargement
+menu-bar-animation-droplet = Goutte
+menu-bar-animation-comet = Comète
+menu-bar-animation-dots = Points
+menu-bar-colors = Couleurs
+menu-bar-palette-accent = Accent
+menu-bar-palette-sunset = Sunset
+menu-bar-palette-synthwave = Synthwave
+menu-bar-palette-nebula = Nebula
+menu-bar-palette-aurora = Aurora
+menu-bar-palette-candy = Candy
+menu-bar-palette-glacier = Glacier
+menu-bar-palette-rose = Rosé
+menu-bar-palette-ember-and-ash = Ember & Ash
+menu-bar-palette-citrus-and-sea = Citrus & Sea
+menu-bar-palette-harbor = Harbor
+menu-bar-palette-fern-and-plum = Fern & Plum
+menu-bar-palette-graphite = Graphite
+menu-bar-size = Taille
+menu-bar-size-small = Petite
+menu-bar-size-medium = Moyenne
+menu-bar-size-large = Grande
+menu-bar-show-visualization = Afficher la visualisation
+menu-bar-open = Ouvrir Super Voice
+menu-bar-quit = Quitter Super Voice
+menu-bar-label = Super Voice
