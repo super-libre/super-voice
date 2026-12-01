@@ -330,6 +330,22 @@ pub enum Showing {
     Working { feature: Feature, elapsed_ms: f32 },
 }
 
+/// Where one feature is, whatever the item shows: what the menu's status
+/// lines say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureState {
+    /// Nothing under way.
+    Ready,
+    /// Speech to text records.
+    Listening,
+    /// Speech to text waits on its model.
+    Transcribing,
+    /// Text to speech waits for its first audio.
+    Preparing,
+    /// Text to speech plays.
+    Speaking,
+}
+
 /// How long each feature stays in front while both are active.
 const ALTERNATE: Duration = Duration::from_secs(3);
 
@@ -382,6 +398,19 @@ impl Activity {
 
     fn has_live_audio(&self) -> bool {
         self.recording.is_recording() || self.speech.is_speaking()
+    }
+
+    /// Where `feature` is. Unlike [`Self::showing`], it doesn't alternate:
+    /// each feature answers for itself.
+    #[must_use]
+    pub fn state(&self, feature: Feature) -> FeatureState {
+        match feature {
+            Feature::Stt if self.recording.is_recording() => FeatureState::Listening,
+            Feature::Stt if self.recording.is_transcribing() => FeatureState::Transcribing,
+            Feature::Tts if self.speech.is_speaking() => FeatureState::Speaking,
+            Feature::Tts if self.speech.is_synthesizing() => FeatureState::Preparing,
+            Feature::Stt | Feature::Tts => FeatureState::Ready,
+        }
     }
 
     /// What to show at `now`. With both features active, each takes a turn of

@@ -381,7 +381,7 @@ mod activity_tests {
     use super::*;
     use crate::visualizer::phase::PhaseChange;
 
-    fn both_active(now: Instant) -> Activity {
+    pub(super) fn both_active(now: Instant) -> Activity {
         let mut activity = Activity::default();
         activity.apply(&Event::Recording(true), now);
         activity.apply(
@@ -467,5 +467,83 @@ mod activity_tests {
         );
         assert_eq!(change, PhaseChange::default());
         assert_eq!(activity.showing(t), Showing::Rest);
+    }
+}
+
+mod feature_state_tests {
+    use super::t0;
+    use super::*;
+    use crate::visualizer::phase::FeatureState;
+
+    fn states(activity: &Activity) -> (FeatureState, FeatureState) {
+        (activity.state(Feature::Stt), activity.state(Feature::Tts))
+    }
+
+    #[test]
+    fn both_features_start_ready() {
+        assert_eq!(
+            states(&Activity::default()),
+            (FeatureState::Ready, FeatureState::Ready)
+        );
+    }
+
+    #[test]
+    fn speech_to_text_listens_then_transcribes() {
+        let t = t0();
+        let mut activity = Activity::default();
+        activity.apply(&Event::Recording(true), t);
+        assert_eq!(
+            states(&activity),
+            (FeatureState::Listening, FeatureState::Ready)
+        );
+        activity.apply(&Event::Recording(false), t);
+        activity.apply(&Event::Transcribing(true), t);
+        assert_eq!(
+            states(&activity),
+            (FeatureState::Transcribing, FeatureState::Ready)
+        );
+        activity.apply(&Event::Transcribing(false), t);
+        assert_eq!(
+            states(&activity),
+            (FeatureState::Ready, FeatureState::Ready)
+        );
+    }
+
+    #[test]
+    fn text_to_speech_prepares_then_speaks() {
+        let t = t0();
+        let mut activity = Activity::default();
+        activity.apply(
+            &Event::Speaking {
+                is_speaking: true,
+                utterance_id: None,
+            },
+            t,
+        );
+        assert_eq!(
+            states(&activity),
+            (FeatureState::Ready, FeatureState::Preparing)
+        );
+        activity.apply(&Event::SpeechProgress { spoken_ms: 40 }, t);
+        assert_eq!(
+            states(&activity),
+            (FeatureState::Ready, FeatureState::Speaking)
+        );
+    }
+
+    /// While both are active the item alternates, but each status line keeps
+    /// its own feature's state.
+    #[test]
+    fn each_feature_keeps_its_state_while_the_item_alternates() {
+        let t = t0();
+        let activity = activity_tests::both_active(t);
+        assert_eq!(
+            activity.showing(t + Duration::from_secs(3)),
+            Showing::Live(Feature::Tts)
+        );
+        assert_eq!(
+            states(&activity),
+            (FeatureState::Listening, FeatureState::Speaking)
+        );
     }
 }

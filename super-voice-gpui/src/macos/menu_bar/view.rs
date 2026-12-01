@@ -68,7 +68,7 @@ use super_voice_app_core::events::Event;
 use super_voice_app_core::visualizer::Feature;
 use super_voice_app_core::visualizer::frame::{self, Frame, FrameInput, Glyph, Morph};
 use super_voice_app_core::visualizer::palette::{self, Appearance, Gradient, Rgba, STOPS};
-use super_voice_app_core::visualizer::phase::{Activity, Showing};
+use super_voice_app_core::visualizer::phase::{Activity, FeatureState, Showing};
 use super_voice_app_core::visualizer::settings::MenuBarSettings;
 use super_voice_app_core::visualizer::shapes::{Fill, Rect, Shape};
 
@@ -524,6 +524,26 @@ impl MeterView {
         state.settings = settings;
         state.refresh_gradients();
         self.retarget_after(state, Instant::now())
+    }
+
+    /// The settings it draws with.
+    #[must_use]
+    pub fn settings(&self) -> MenuBarSettings {
+        self.ivars().state.borrow().settings
+    }
+
+    /// Where `feature` is, for the menu's status lines.
+    #[must_use]
+    pub fn feature_state(&self, feature: Feature) -> FeatureState {
+        self.ivars().state.borrow().activity.state(feature)
+    }
+
+    /// The menu bar's appearance and the accent colour, as last resolved,
+    /// for the menu's swatches.
+    #[must_use]
+    pub fn appearance_and_accent(&self) -> (Appearance, Rgba) {
+        let colors = self.ivars().state.borrow().colors;
+        (colors.appearance, colors.accent)
     }
 
     /// After what the item shows may have changed: head the morph for it,

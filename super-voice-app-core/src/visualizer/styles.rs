@@ -32,6 +32,19 @@ pub enum Style {
     Waveform,
 }
 
+impl Style {
+    /// Every style, in the order the menu offers them.
+    #[must_use]
+    pub fn all() -> [Style; 4] {
+        [
+            Style::CenteredBars,
+            Style::Equalizer,
+            Style::Pulse,
+            Style::Waveform,
+        ]
+    }
+}
+
 /// Maximum number of frequency bands any bar or waveform style reads.
 /// Frequency data may carry more; the extras are ignored so sizing stays
 /// stable across inputs.

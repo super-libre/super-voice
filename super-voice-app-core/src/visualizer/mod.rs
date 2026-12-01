@@ -6,6 +6,7 @@
 
 pub(crate) mod convert;
 pub mod frame;
+pub mod menu;
 pub mod palette;
 pub mod phase;
 pub mod settings;

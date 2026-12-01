@@ -36,6 +36,14 @@ pub enum Animation {
     Dots,
 }
 
+impl Animation {
+    /// Every animation, in the order the menu offers them.
+    #[must_use]
+    pub fn all() -> [Animation; 3] {
+        [Animation::Droplet, Animation::Comet, Animation::Dots]
+    }
+}
+
 /// The shapes of `animation` at `elapsed_ms` since the wait began.
 #[must_use]
 pub fn draw(animation: Animation, bounds: Rect, elapsed_ms: f32) -> Vec<Shape> {

@@ -35,6 +35,12 @@ pub enum Size {
 }
 
 impl Size {
+    /// Every size, in the order the menu offers them.
+    #[must_use]
+    pub fn all() -> [Size; 3] {
+        [Size::Small, Size::Medium, Size::Large]
+    }
+
     /// The item's width in points.
     #[must_use]
     pub fn points(self) -> f32 {
