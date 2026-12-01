@@ -443,6 +443,19 @@ mod activity_tests {
     }
 
     #[test]
+    fn both_active_while_both_features_are() {
+        let t = t0();
+        let mut activity = Activity::default();
+        assert!(!activity.both_active());
+        activity.apply(&Event::Recording(true), t);
+        assert!(!activity.both_active());
+        assert!(both_active(t).both_active());
+        let mut both = both_active(t);
+        both.apply(&Event::Transcribing(false), t);
+        assert!(!both.both_active());
+    }
+
+    #[test]
     fn a_disconnect_rests() {
         let t = t0();
         let mut activity = Activity::default();

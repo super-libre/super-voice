@@ -387,13 +387,18 @@ impl Activity {
             }
             _ => return PhaseChange::default(),
         };
-        let both = self.recording.is_active() && self.speech.is_active();
-        match (both, self.both_since) {
+        match (self.both_active(), self.both_since) {
             (true, None) => self.both_since = Some(now),
             (false, Some(_)) => self.both_since = None,
             _ => {}
         }
         change
+    }
+
+    /// Whether both features are active, so they take turns in front.
+    #[must_use]
+    pub fn both_active(&self) -> bool {
+        self.recording.is_active() && self.speech.is_active()
     }
 
     fn has_live_audio(&self) -> bool {

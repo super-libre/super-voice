@@ -38,7 +38,8 @@
 //! open. The link targets the view, whose ivars hold everything a frame needs
 //! (the activity, the morph, the newest bands, the settings, the colours),
 //! so a tick needs no GPUI context. It runs only while there is something to
-//! move, and stops itself once the item is back at rest.
+//! move: it stops itself once the item is back at rest, and while live audio
+//! sends no bands. A frame equal to the last one painted commits nothing.
 //!
 //! The view also sets the status item's length, since only it knows when the
 //! glyph is whole again: the item widens before the first frame of an
@@ -133,6 +134,10 @@ struct State {
     gradients: [Gradient; 2],
     reduce_motion: bool,
     low_power: bool,
+    /// When the newest bands came, of either feature.
+    bands_at: Option<Instant>,
+    /// The clock stopped to wait for bands, which start it again.
+    waiting: bool,
 }
 
 impl State {
@@ -154,6 +159,8 @@ impl State {
             gradients: [Gradient::solid(DEFAULT_ACCENT); 2],
             reduce_motion: false,
             low_power: false,
+            bands_at: None,
+            waiting: false,
         };
         state.refresh_gradients();
         state
@@ -269,6 +276,9 @@ struct Layers {
     /// The colours and stops last given to the gradient, so they are set
     /// only when they change.
     painted: Cell<Option<(Gradient, Spread)>>,
+    /// The last frame painted, its colours and the view's height, so an
+    /// equal frame commits nothing.
+    last: RefCell<Option<(Frame, Gradient, CGFloat)>>,
     /// The screen's scale, for each layer's `contentsScale`.
     scale: Cell<CGFloat>,
 }
@@ -296,6 +306,7 @@ impl Layers {
             pool: RefCell::new(Vec::new()),
             ink: CGColor::new_srgb(0.0, 0.0, 0.0, 1.0),
             painted: Cell::new(None),
+            last: RefCell::new(None),
             scale: Cell::new(2.0),
         }
     }
@@ -497,9 +508,17 @@ impl MeterView {
     /// Fold `event` in.
     pub fn heard(&self, event: &Event, low_power: bool) {
         let now = Instant::now();
+        let rate_changed = {
+            let mut state = self.ivars().state.borrow_mut();
+            let changed = state.low_power != low_power;
+            state.low_power = low_power;
+            changed
+        };
+        if rate_changed {
+            self.match_rate(low_power);
+        }
         {
             let mut state = self.ivars().state.borrow_mut();
-            state.low_power = low_power;
             let was_active = state.scene.is_active();
             if state.activity.apply(event, now).visualization_stale {
                 // Leaving, the glyph joins again over the last bands, held
@@ -525,7 +544,9 @@ impl MeterView {
             // Levels arrive many times a second and change no phase.
             state.bands[feature as usize].clone_from(bands);
             state.energy[feature as usize] = total_energy;
+            state.bands_at = Some(now);
         }
+        self.resume();
     }
 
     /// Draw with `settings` from now on.
@@ -572,7 +593,6 @@ impl MeterView {
         // Wider at once for an activity (or a new size); narrower only once
         // the glyph is whole, which `rest` does.
         let length = state.new_length(now);
-        let low_power = state.low_power;
         drop(state);
 
         // Before the first frame, so none is posed for a width the button
@@ -584,7 +604,10 @@ impl MeterView {
             self.tell_state(word);
         }
         if turned {
-            self.wake(active, now, low_power);
+            self.wake(active, now);
+        } else {
+            // A wait or a new setting may move what live audio held still.
+            self.resume();
         }
     }
 
@@ -597,7 +620,7 @@ impl MeterView {
 
     /// Start the clock, to split the glyph into the visualization or join
     /// it again.
-    fn wake(&self, active: bool, now: Instant, low_power: bool) {
+    fn wake(&self, active: bool, now: Instant) {
         if active {
             // The first frame goes up before the view shows, so the glyph
             // never shows where the last activity left it.
@@ -607,13 +630,40 @@ impl MeterView {
             }
             self.setHidden(false);
         }
+        self.run();
+    }
+
+    /// Start the clock, at the rate for the power mode.
+    fn run(&self) {
+        let low_power = {
+            let mut state = self.ivars().state.borrow_mut();
+            state.waiting = false;
+            state.low_power
+        };
+        self.match_rate(low_power);
+        if let Some(link) = self.ivars().link.get() {
+            link.setPaused(false);
+        }
+    }
+
+    /// Start the clock again if it stopped to wait for bands: something
+    /// changed what a frame looks like.
+    fn resume(&self) {
+        if self.ivars().state.borrow().waiting {
+            self.run();
+        }
+    }
+
+    /// Give the clock the frame rate for the power mode. [`Self::run`] does
+    /// it each time it starts; this also does it when the mode changes
+    /// while it runs.
+    fn match_rate(&self, low_power: bool) {
         if let Some(link) = self.ivars().link.get() {
             link.setPreferredFrameRateRange(if low_power {
                 LOW_POWER_FRAME_RATE
             } else {
                 FRAME_RATE
             });
-            link.setPaused(false);
         }
     }
 
@@ -623,8 +673,11 @@ impl MeterView {
         let length = {
             let mut state = self.ivars().state.borrow_mut();
             state.clear_bands();
+            state.waiting = false;
             state.new_length(Instant::now())
         };
+        // The next activity paints its first frame whatever this one left.
+        self.ivars().layers.last.replace(None);
         if let Some(length) = length {
             self.set_length(length);
         }
@@ -639,7 +692,7 @@ impl MeterView {
 
     /// Draw the frame for `now`, or settle at rest once the glyph is whole.
     fn draw(&self, now: Instant) {
-        let (frame, gradient, settled) = {
+        let (frame, gradient, settled, wait) = {
             let mut state = self.ivars().state.borrow_mut();
             // Keeps the scene's activity current: the working animation's
             // clock, and which feature is in front. It never turns here:
@@ -647,12 +700,23 @@ impl MeterView {
             let shown = state.drawn(now);
             state.scene.follow(shown, now);
             let (frame, gradient) = state.frame(now);
-            (frame, gradient, state.scene.at_rest(now))
+            let alternating = state.activity.both_active();
+            let wait = state
+                .scene
+                .waits_for_bands(alternating, state.bands_at, now);
+            state.waiting = wait;
+            (frame, gradient, state.scene.at_rest(now), wait)
         };
         if settled {
             self.rest();
-        } else {
-            self.show(&frame, &gradient);
+            return;
+        }
+        // After the settled check, so going to rest still happens when
+        // nothing moved.
+        self.show(&frame, &gradient);
+        if wait && let Some(link) = self.ivars().link.get() {
+            // Nothing moves until the next bands, which start it again.
+            link.setPaused(true);
         }
     }
 
@@ -668,8 +732,9 @@ impl MeterView {
         }
     }
 
-    /// Paint `frame`, its shapes in `gradient`.
-    pub fn show(&self, frame: &Frame, gradient: &Gradient) {
+    /// Paint `frame`, its shapes in `gradient`, unless it is the frame last
+    /// painted.
+    fn show(&self, frame: &Frame, gradient: &Gradient) {
         self.attach();
         let layers = &self.ivars().layers;
         let place = Place::new(self.bounds().size.height);
@@ -677,6 +742,29 @@ impl MeterView {
         if width <= 0.0 || place.height <= 0.0 {
             return;
         }
+        let same = layers
+            .last
+            .borrow()
+            .as_ref()
+            .is_some_and(|(f, g, h)| (f, g, h) == (frame, gradient, &place.height));
+        if same {
+            return;
+        }
+        // One gradient layer paints every shape, so they share one vertical axis.
+        debug_assert!(
+            frame
+                .shapes
+                .iter()
+                .all(|shape| axis(fill_of(shape)).is_some())
+                && frame
+                    .shapes
+                    .windows(2)
+                    .all(|pair| axis(fill_of(&pair[0])) == axis(fill_of(&pair[1]))),
+            "every shape's fill is vertical and the same"
+        );
+        layers
+            .last
+            .replace(Some((frame.clone(), *gradient, place.height)));
         CATransaction::begin();
         CATransaction::setDisableActions(true);
 
@@ -744,6 +832,7 @@ impl MeterView {
             self.ivars().layers.glyph.setBackgroundColor(Some(&label));
             CATransaction::commit();
         }
+        self.resume();
     }
 
     /// Match every layer to the screen's scale, and draw the glyph's
@@ -769,6 +858,8 @@ impl MeterView {
         // be a layer's contents.
         unsafe { layers.glyph_mask.setContents(Some(&contents)) };
         CATransaction::commit();
+        layers.last.replace(None);
+        self.resume();
     }
 
     /// Give the button's `VoiceOver` value the state word under `key`.
@@ -827,6 +918,20 @@ fn fill_of(shape: &Shape) -> Fill {
         | Shape::Ring { fill, .. }
         | Shape::Wave { fill, .. }
         | Shape::Polygon { fill, .. } => *fill,
+    }
+}
+
+/// The vertical axis `fill` lays the gradient along: how it spreads, and the
+/// y of its two ends. `None` for one that isn't vertical.
+fn axis(fill: Fill) -> Option<(Spread, f32, f32)> {
+    match fill {
+        Fill::Along { from, to } => {
+            ((from.0 - to.0).abs() < 1e-3).then_some((Spread::Along, from.1, to.1))
+        }
+        Fill::CenterOut { center, radius } => {
+            Some((Spread::Mirrored, center.1 - radius, center.1 + radius))
+        }
+        Fill::Solid => Some((Spread::Solid, 0.0, 0.0)),
     }
 }
 

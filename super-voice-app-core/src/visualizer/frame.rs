@@ -26,6 +26,9 @@ const BAND_HEIGHT: f32 = 16.0;
 const BAND_INSET: f32 = 4.0;
 /// How long the glyph takes to split, and to join again.
 const MORPH: Duration = Duration::from_millis(300);
+/// How long live audio may go without new bands before the item stops its
+/// clock: nothing it draws would move until more arrive.
+pub const BANDS_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// How wide the item is while it shows activity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -178,6 +181,25 @@ impl Scene {
     #[must_use]
     pub fn width(&self, now: Instant, size: Size) -> f32 {
         width(self.showing(now), size)
+    }
+
+    /// Whether the clock can stop until the next bands: the item shows one
+    /// feature's live audio, the morph has settled, and no bands have come
+    /// for [`BANDS_TIMEOUT`] (or none at all, `bands_at` being `None`). Live
+    /// audio moves only with its bands. A working animation, the morph, and
+    /// the two features' turns (`alternating`) move with the clock.
+    #[must_use]
+    pub fn waits_for_bands(
+        &self,
+        alternating: bool,
+        bands_at: Option<Instant>,
+        now: Instant,
+    ) -> bool {
+        self.active
+            && matches!(self.last, Showing::Live(_))
+            && !alternating
+            && self.morph.settled(now)
+            && bands_at.is_none_or(|at| now.saturating_duration_since(at) >= BANDS_TIMEOUT)
     }
 }
 

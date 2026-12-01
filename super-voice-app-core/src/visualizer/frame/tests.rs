@@ -356,3 +356,66 @@ mod scene_tests {
         assert!(!scene.is_active());
     }
 }
+
+mod waits_for_bands_tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// A scene that split into `showing` at `t0` and has settled by `t0 + 300 ms`.
+    fn settled(showing: Showing, t0: Instant) -> Scene {
+        let mut scene = Scene::rest();
+        scene.follow(showing, t0);
+        scene
+    }
+
+    #[test]
+    fn live_audio_waits_once_the_bands_stop() {
+        let t0 = Instant::now();
+        let scene = settled(Showing::Live(Feature::Stt), t0);
+        let now = t0 + ms(1000);
+        assert!(scene.waits_for_bands(false, Some(now - BANDS_TIMEOUT), now));
+        assert!(scene.waits_for_bands(false, None, now), "none yet");
+        assert!(!scene.waits_for_bands(false, Some(now - ms(100)), now));
+    }
+
+    #[test]
+    fn the_morph_keeps_the_clock() {
+        let t0 = Instant::now();
+        let scene = settled(Showing::Live(Feature::Stt), t0);
+        assert!(!scene.waits_for_bands(false, None, t0 + ms(150)));
+    }
+
+    #[test]
+    fn a_working_animation_keeps_the_clock() {
+        let t0 = Instant::now();
+        let scene = settled(
+            Showing::Working {
+                feature: Feature::Stt,
+                elapsed_ms: 0.0,
+            },
+            t0,
+        );
+        assert!(!scene.waits_for_bands(false, None, t0 + ms(1000)));
+    }
+
+    #[test]
+    fn the_alternation_keeps_the_clock() {
+        let t0 = Instant::now();
+        let scene = settled(Showing::Live(Feature::Tts), t0);
+        assert!(!scene.waits_for_bands(true, None, t0 + ms(1000)));
+    }
+
+    #[test]
+    fn joining_again_keeps_the_clock_and_rest_needs_none() {
+        let t0 = Instant::now();
+        let mut scene = settled(Showing::Live(Feature::Stt), t0);
+        let t1 = t0 + ms(1000);
+        scene.follow(Showing::Rest, t1);
+        assert!(!scene.waits_for_bands(false, None, t1 + ms(100)));
+        assert!(!scene.waits_for_bands(false, None, t1 + ms(1000)));
+        assert!(!Scene::rest().waits_for_bands(false, None, t1));
+    }
+}
