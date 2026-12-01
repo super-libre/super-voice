@@ -147,11 +147,10 @@ jobs:
       - name: Run clippy
         run: just check
 
-      # The clippy/test gates use --all-features (both backend transports on),
-      # so a #[cfg] slip that only breaks a single-transport or no-backend build
-      # is invisible to them (audit Tier 1 #8). Compile every combination here.
-      - name: Check backend-feature combinations
-        run: just check-features
+      # The subprocess backend tests need a systemd --user session to run,
+      # which hosted runners lack, so they are only compiled here.
+      - name: Build the subprocess backend tests
+        run: just build-subprocess-tests
 
   # The macOS counterparts of the two Linux jobs above, step for step. Where
   # a step differs, the platform forces it and the step says why.
@@ -241,13 +240,11 @@ jobs:
       - name: Run clippy
         run: just check-macos
 
-      # Same reason as the Linux job: the `--all-features` gates above see
-      # both backend transports, so a `#[cfg]` slip in a single-transport
-      # build is invisible to them. The subprocess transport is the one
-      # carrying the platform split (systemd-run vs. sandbox-exec), which
-      # makes this more load-bearing here than on Linux.
-      - name: Check backend-feature combinations
-        run: just check-features
+      # Same reason as the Linux job. The subprocess transport is the one
+      # carrying the platform split (systemd-run vs. sandbox-exec), so its
+      # tests compile differently here.
+      - name: Build the subprocess backend tests
+        run: just build-subprocess-tests
 
   fmt:
     name: Rustfmt

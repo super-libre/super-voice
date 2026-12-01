@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::daemon::types::SuperSTTDaemon;
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 use crate::stt_models::ModelDefinition;
 use crate::stt_models::backends::DiscoveredBackend;
 use log::{info, warn};
@@ -272,81 +271,72 @@ impl SuperSTTDaemon {
     /// [`reconfigure_if_source_active`](Self::reconfigure_if_source_active)
     /// for speech to text's two stages.
     async fn reconfigure_stages_from(&self, source: &str) -> Option<String> {
-        #[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
-        {
-            // The model each stage runs from `source`, if it runs one.
-            let from_source = |definition: &ModelDefinition| {
-                (definition.source == source).then(|| definition.clone())
-            };
-            let transcription = self
-                .model
-                .read()
-                .await
-                .as_ref()
-                .and_then(|l| from_source(&l.definition));
-            let processor = self
-                .post_processor
-                .read()
-                .await
-                .as_ref()
-                .and_then(|l| from_source(&l.definition));
-            if transcription.is_none() && processor.is_none() {
-                return None;
-            }
-            let backend = {
-                let backends = self.backends.read().await;
-                backends.iter().find(|b| b.source == source).cloned()
-            };
-            // Loaded from a backend that is not in the catalog: there is no
-            // manifest to resolve a context against, so the value is stored and
-            // undelivered — which is the caller's to report, exactly like a
-            // context that fails to resolve below.
-            let Some(backend) = backend else {
-                return Some(format!("{source} is not installed"));
-            };
-            // Resolved per model, since only a model that takes the dictation
-            // context is handed it. And without either slot held: it reads
-            // config and the secrets, and the transcribe path holds those slots
-            // for a whole inference.
-            let transcription_context =
-                match self.stage_context(&backend, transcription.as_ref()).await {
-                    Ok(context) => context,
-                    Err(e) => return Some(e.to_string()),
-                };
-            let processor_context = match self.stage_context(&backend, processor.as_ref()).await {
-                Ok(context) => context,
-                Err(e) => return Some(e.to_string()),
-            };
-            // Re-checked under the guard, because the slots were unlocked while
-            // the contexts resolved: pushing settings into whatever is loaded
-            // *now* would hand one model another model's configuration.
-            let still = |loaded: &ModelDefinition, resolved: Option<&ModelDefinition>| {
-                resolved.is_some_and(|r| r.source == loaded.source && r.name == loaded.name)
-            };
-            if let Some(loaded) = self.model.read().await.as_ref()
-                && still(&loaded.definition, transcription.as_ref())
-                && let Some(context) = transcription_context
-            {
-                loaded.instance.reconfigure(context);
-            }
-            if let Some(loaded) = self.post_processor.read().await.as_ref()
-                && still(&loaded.definition, processor.as_ref())
-                && let Some(context) = processor_context
-            {
-                loaded.instance.reconfigure(context);
-            }
-            None
+        // The model each stage runs from `source`, if it runs one.
+        let from_source = |definition: &ModelDefinition| {
+            (definition.source == source).then(|| definition.clone())
+        };
+        let transcription = self
+            .model
+            .read()
+            .await
+            .as_ref()
+            .and_then(|l| from_source(&l.definition));
+        let processor = self
+            .post_processor
+            .read()
+            .await
+            .as_ref()
+            .and_then(|l| from_source(&l.definition));
+        if transcription.is_none() && processor.is_none() {
+            return None;
         }
-        #[cfg(not(any(feature = "wasm-backends", feature = "subprocess-backends")))]
+        let backend = {
+            let backends = self.backends.read().await;
+            backends.iter().find(|b| b.source == source).cloned()
+        };
+        // Loaded from a backend that is not in the catalog: there is no
+        // manifest to resolve a context against, so the value is stored and
+        // undelivered — which is the caller's to report, exactly like a
+        // context that fails to resolve below.
+        let Some(backend) = backend else {
+            return Some(format!("{source} is not installed"));
+        };
+        // Resolved per model, since only a model that takes the dictation
+        // context is handed it. And without either slot held: it reads
+        // config and the secrets, and the transcribe path holds those slots
+        // for a whole inference.
+        let transcription_context = match self.stage_context(&backend, transcription.as_ref()).await
         {
-            let _ = source;
-            None
+            Ok(context) => context,
+            Err(e) => return Some(e.to_string()),
+        };
+        let processor_context = match self.stage_context(&backend, processor.as_ref()).await {
+            Ok(context) => context,
+            Err(e) => return Some(e.to_string()),
+        };
+        // Re-checked under the guard, because the slots were unlocked while
+        // the contexts resolved: pushing settings into whatever is loaded
+        // *now* would hand one model another model's configuration.
+        let still = |loaded: &ModelDefinition, resolved: Option<&ModelDefinition>| {
+            resolved.is_some_and(|r| r.source == loaded.source && r.name == loaded.name)
+        };
+        if let Some(loaded) = self.model.read().await.as_ref()
+            && still(&loaded.definition, transcription.as_ref())
+            && let Some(context) = transcription_context
+        {
+            loaded.instance.reconfigure(context);
         }
+        if let Some(loaded) = self.post_processor.read().await.as_ref()
+            && still(&loaded.definition, processor.as_ref())
+            && let Some(context) = processor_context
+        {
+            loaded.instance.reconfigure(context);
+        }
+        None
     }
 
     /// [`backend_context`](Self::backend_context) for the model a stage runs
     /// from `backend`, or `None` when it runs none.
-    #[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
     async fn stage_context(
         &self,
         backend: &DiscoveredBackend,

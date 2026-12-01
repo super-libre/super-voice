@@ -193,7 +193,6 @@ pub trait Transcribe: ModelState {
     /// consumer and an upstream until the session ends. Default:
     /// unsupported. Only WASM backends serving a `realtime` model override
     /// this.
-    #[cfg(feature = "wasm-backends")]
     ///
     /// `extra` is the dictation's own context, sent at the session's start, as
     /// for [`transcribe_audio`](Self::transcribe_audio).

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Host-side driver for TTS backends shipped as `wasi:http` proxy components
-//! (experimental — gated behind the `wasm-backends` feature).
+//! Host-side driver for TTS backends shipped as `wasi:http` proxy components.
 //!
 //! A [`WasmBackend`] is a `super_engine_daemon::wasm::WasmComponent`, shared
 //! with Super STT, presented through the daemon's [`Synthesize`] trait.
@@ -338,7 +337,6 @@ impl Synthesize for WasmBackend {
     /// # Errors
     /// Returns an error if the backend is not realtime-capable, instantiation
     /// fails, or the guest's handler returns a `ws-error`.
-    #[cfg(feature = "wasm-backends")]
     async fn realtime_session(&self, transport: ws_host::ConsumerStreamTransport) -> Result<()> {
         let mut pairs = self.component.request_headers();
         backend_headers::push(

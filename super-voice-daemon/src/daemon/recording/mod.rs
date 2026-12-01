@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod preview;
-#[cfg(feature = "wasm-backends")]
 mod realtime;
 pub(crate) mod state;
 mod transcribe;
@@ -66,7 +65,6 @@ struct RecordingSession {
     // Whether the model streams the take through one live session
     // (`ModelDefinition::realtime`): see `realtime.rs`. Known from the
     // selected model's definition before the model has loaded.
-    #[cfg(feature = "wasm-backends")]
     pub(super) realtime: bool,
     // Whether previews are typed on screen during this recording: the
     // request's override, or the daemon-wide default when it gave none.
@@ -408,7 +406,6 @@ impl SuperSTTDaemon {
         // A realtime session needs its model from the first frame, so a take
         // whose realtime model is still loading captures until it is in, and
         // the session then catches up on what was said meanwhile.
-        #[cfg(feature = "wasm-backends")]
         let streamed = {
             if session.realtime {
                 self.capture_until_loaded(&session, &mut load).await;
@@ -416,8 +413,6 @@ impl SuperSTTDaemon {
             self.run_realtime_stream_loop(&session, typer, write_mode, request_language, extra)
                 .await
         };
-        #[cfg(not(feature = "wasm-backends"))]
-        let streamed: Option<String> = None;
         if streamed.is_none() {
             let language = request_language;
             self.run_preview_loop(&session, &mut load, typer, write_mode, language, extra)

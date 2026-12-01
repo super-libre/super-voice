@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 use crate::backend_headers::push_context;
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 use crate::backend_headers::{self, Feature};
 use crate::daemon::types::{LoadTurn, SuperSTTDaemon};
 use crate::stt_models::ModelDefinition;
 use crate::stt_models::backends::{self, DiscoveredBackend};
 use crate::stt_models::transcribe::Transcribe;
 use anyhow::{Result, anyhow, bail};
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 use super_voice_shared::models::contexts::DictationContext;
 
 impl SuperSTTDaemon {
@@ -32,7 +29,7 @@ impl SuperSTTDaemon {
     ///
     /// # Errors
     /// Returns an error if no installed backend serves the model, the backend
-    /// kind is unsupported in this build, or instantiation fails.
+    /// declares an unknown kind, or instantiation fails.
     pub async fn instantiate_backend(
         &self,
         _turn: &LoadTurn<'_>,
@@ -77,7 +74,6 @@ impl SuperSTTDaemon {
         Ok((instance, def))
     }
 
-    #[cfg(feature = "wasm-backends")]
     async fn instantiate_wasm(
         &self,
         backend: &DiscoveredBackend,
@@ -116,19 +112,6 @@ impl SuperSTTDaemon {
         Ok(Box::new(inst))
     }
 
-    #[cfg(not(feature = "wasm-backends"))]
-    async fn instantiate_wasm(
-        &self,
-        backend: &DiscoveredBackend,
-        _def: &ModelDefinition,
-    ) -> Result<Box<dyn Transcribe>> {
-        bail!(
-            "backend {} is a WASM backend, unsupported in this build (rebuild with --features wasm-backends)",
-            backend.source
-        )
-    }
-
-    #[cfg(feature = "subprocess-backends")]
     async fn instantiate_subprocess(
         &self,
         backend: &DiscoveredBackend,
@@ -214,20 +197,6 @@ impl SuperSTTDaemon {
         Ok(Box::new(result?))
     }
 
-    #[cfg(not(feature = "subprocess-backends"))]
-    async fn instantiate_subprocess(
-        &self,
-        backend: &DiscoveredBackend,
-        _def: &ModelDefinition,
-        _device_pref: &str,
-        _stage: crate::daemon::device_management::PipelineStage,
-    ) -> Result<Box<dyn Transcribe>> {
-        bail!(
-            "backend {} is a subprocess backend, unsupported in this build (rebuild with --features subprocess-backends)",
-            backend.source
-        )
-    }
-
     /// Everything the daemon resolves from the user's settings for one model
     /// of a backend, as the one bundle both a load and a settings write hand
     /// over. The backend's secrets and options, and the dictation context when
@@ -243,7 +212,6 @@ impl SuperSTTDaemon {
     /// # Errors
     /// Returns an error if a required secret is unset or a declared `base_url`
     /// names no host.
-    #[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
     pub(crate) async fn backend_context(
         &self,
         backend: &DiscoveredBackend,
@@ -254,10 +222,7 @@ impl SuperSTTDaemon {
         // Only the WASM transport can dial anything; a subprocess backend runs
         // under `PrivateNetwork=yes`, so there is no egress for a `base_url` to
         // authorize and nothing to derive.
-        #[cfg(feature = "wasm-backends")]
         let user_allowed_hosts = Self::base_url_egress_hosts(backend, &overrides);
-        #[cfg(not(feature = "wasm-backends"))]
-        let user_allowed_hosts = Vec::new();
         Ok(crate::stt_models::transcribe::BackendContext {
             headers,
             user_allowed_hosts,
@@ -275,7 +240,6 @@ impl SuperSTTDaemon {
     /// say so and would silently ignore a vocabulary the user watched
     /// themselves type. With the declaration, a settings UI can tell them
     /// which models will actually hear it.
-    #[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
     async fn user_context(
         &self,
         backend: &DiscoveredBackend,
@@ -303,7 +267,6 @@ impl SuperSTTDaemon {
     /// legacy `<provider>-api-key` fallback, so the key must be set for this
     /// specific backend. Options use the config override if set, else the
     /// manifest default. A required secret that resolves to nothing is an error.
-    #[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
     async fn backend_headers(
         &self,
         backend: &DiscoveredBackend,
@@ -391,7 +354,6 @@ impl SuperSTTDaemon {
     ///
     /// # Errors
     /// Returns an error when a declared, non-empty `base_url` yields no host.
-    #[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
     async fn backend_option_overrides(
         &self,
         backend: &DiscoveredBackend,
@@ -408,17 +370,13 @@ impl SuperSTTDaemon {
             .unwrap_or_default();
         // `base_url` is an endpoint to dial, and only the WASM transport can
         // dial anything — a subprocess backend has no network. Reading it
-        // shares the WASM host's URL code, so a build without that transport
-        // passes the value through as set, which costs nothing for the only
-        // backends such a build can run.
-        #[cfg(feature = "wasm-backends")]
+        // shares the WASM host's URL code.
         super_engine_daemon::wasm::base_url::canonicalize_override(backend, &mut overrides)?;
         Ok(overrides)
     }
 
     /// What the *user* authorized via a `base_url` option. See
     /// `super_engine_daemon::wasm::base_url::egress_hosts`.
-    #[cfg(feature = "wasm-backends")]
     fn base_url_egress_hosts(
         backend: &DiscoveredBackend,
         overrides: &std::collections::HashMap<String, String>,
@@ -436,7 +394,6 @@ impl SuperSTTDaemon {
 /// must not widen the sandbox. The settings-facing read path
 /// (`http/v1/backends/options.rs::effective`) resolves the same two sources
 /// separately, for display.
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 fn resolved_backend_option(
     overrides: &std::collections::HashMap<String, String>,
     opt: &backends::manifest::Opt,
@@ -447,7 +404,7 @@ fn resolved_backend_option(
         .or_else(|| opt.default.as_ref().map(ToString::to_string))
 }
 
-#[cfg(all(test, feature = "wasm-backends"))]
+#[cfg(test)]
 mod tests {
     use super::SuperSTTDaemon;
 

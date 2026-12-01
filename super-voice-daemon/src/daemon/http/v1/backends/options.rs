@@ -360,17 +360,8 @@ async fn delete_option(
 /// out is dropping it silently: that would leave the backend on its built-in
 /// endpoint, sending the user's audio and credentials to the vendor they had
 /// configured their way out of.
-#[cfg(feature = "wasm-backends")]
 fn canonical_base_url(value: &str) -> Option<String> {
     crate::stt_models::backends::base_url::normalize(value)
-}
-
-/// Without the wasm transport nothing derives an endpoint from this value, so
-/// there is no canonical form to agree on and nothing to read it with — only
-/// the trim that keeps a padded value from reading back padded.
-#[cfg(not(feature = "wasm-backends"))]
-fn canonical_base_url(value: &str) -> Option<String> {
-    Some(value.trim().to_string())
 }
 
 /// Returns an error `Response` when `value` is not one the option takes — its

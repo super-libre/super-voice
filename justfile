@@ -183,20 +183,12 @@ test-macos *args:
     trap 'rm -rf "$XDG_STATE_HOME"' EXIT
     cargo test {{ macos_members }} {{ args }}
 
-# Verify the daemon compiles under every backend-transport feature combination.
-# The `check`/`test` gates use `--all-features` (both transports on), so a `#[cfg]`
-# slip that only breaks a single-transport or no-backend build slips through
-# otherwise (see audit Tier 1 #8). `-D warnings` also catches feature-conditional
-# unused imports.
-check-features:
-    RUSTFLAGS="-D warnings" cargo check -p super-voice-daemon --no-default-features --features subprocess-backends
-    RUSTFLAGS="-D warnings" cargo check -p super-voice-daemon --no-default-features --features wasm-backends
-    RUSTFLAGS="-D warnings" cargo check -p super-voice-daemon --no-default-features
-    # Compile (don't run) the subprocess transport integration test + its
-    # mock_backend fixture so a refactor breaking SubprocessBackend can't pass CI
-    # green. Running it needs a systemd --user session (SUPER_VOICE_TEST_SUBPROCESS=1)
-    # that hosted runners lack — unlike the WASM mock it can't run hermetically —
-    # but compiling it keeps it from bit-rotting (audit 2 Tier 2 #13).
+# Compile (don't run) the subprocess transport integration tests and their
+# mock backends, so a refactor breaking SubprocessBackend can't pass CI green.
+# Running them needs a systemd --user session (SUPER_VOICE_TEST_SUBPROCESS=1)
+# that hosted runners lack — unlike the WASM mocks they can't run hermetically —
+# but compiling them keeps them from bit-rotting (audit 2 Tier 2 #13).
+build-subprocess-tests:
     RUSTFLAGS="-D warnings" cargo test -p super-voice-daemon --features test-fixtures --no-run --test subprocess_mock --test tts_subprocess_mock
 
 # Check formatting without modifying files
@@ -360,19 +352,19 @@ coverage-badge:
       "$pct" "$color" > coverage-html/coverage.json
     cat coverage-html/coverage.json
 
-# Full local CI gate: format, lint, feature-combo compile, tests, install.sh
+# Full local CI gate: format, lint, subprocess test build, tests, install.sh
 # tests, doctests, schemas
-ci: fmt-check check check-features test test-install doctest schema-check
+ci: fmt-check check build-subprocess-tests test test-install doctest schema-check
 
 # The macOS counterpart to `ci`, mirroring the macOS jobs in
 # .github/workflows/ci.yml.
 #
 # Same gates, with the three whole-workspace ones swapped for their
 # `-macos` variants — the libcosmic crates cannot be linted, tested or
-# doctested here. `check-features`, `test-install`, `fmt-check` and
+# doctested here. `build-subprocess-tests`, `test-install`, `fmt-check` and
 # `schema-check` are platform-independent and run unchanged.
 [doc("Full local CI gate for macOS (see `ci` for the Linux one)")]
-ci-macos: fmt-check check-macos check-features test-macos test-install doctest-macos schema-check
+ci-macos: fmt-check check-macos build-subprocess-tests test-macos test-install doctest-macos schema-check
 
 # Stop a recipe that builds a Linux-only GUI component before cargo does.
 #
