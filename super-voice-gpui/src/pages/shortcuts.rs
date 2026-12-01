@@ -175,19 +175,29 @@ impl PageView for ShortcutsPage {
             }
             return;
         }
-        let shortcut = |id, state, keys: &str, command: &str| Shortcut {
+        // `hyprland` draws Hyprland's page, where the user binds the keys in
+        // its config: `removed` with Read aloud just removed, `unnamed` from
+        // a daemon that cannot tell the app id the portal registered.
+        let hyprland = scenes.contains(&"hyprland");
+        let named = hyprland && !scenes.contains(&"unnamed");
+        let shortcut = |id: ShortcutId, state, keys: &str, command: &str| Shortcut {
             id,
             state,
-            keys: keys.into(),
+            // Hyprland binds no keys: the daemon names none for one added.
+            keys: if hyprland && state == ShortcutState::Installed {
+                String::new()
+            } else {
+                keys.into()
+            },
             command: command.into(),
-            global_shortcut: None,
+            global_shortcut: named.then(|| format!("super-voice-app:{id}")),
         };
         self.state.list = Some(ShortcutList {
             status: "success".into(),
             method: ShortcutMethod::Portal,
             removable: true,
-            user_binds_keys: false,
-            desktop: "KDE".into(),
+            user_binds_keys: hyprland,
+            desktop: if hyprland { "Hyprland" } else { "KDE" }.into(),
             shortcuts: vec![
                 shortcut(
                     ShortcutId::Dictate,
@@ -203,6 +213,9 @@ impl PageView for ShortcutsPage {
                 ),
             ],
         });
+        if scenes.contains(&"removed") {
+            self.state.removed = vec![ShortcutId::ReadAloud];
+        }
         if scenes.contains(&"adding") {
             self.state.changing = Some(ShortcutId::ReadAloud);
         }
@@ -369,10 +382,8 @@ impl ShortcutsPage {
     ) -> SettingsRow {
         let (title, does) = names(shortcut.id);
         let id = shortcut.id;
-        let busy = self.state.changing == Some(id);
-        let waiting = self.state.changing.is_some();
         let row = SettingsRow::new(title);
-        match page::row(shortcut, list) {
+        match page::row(shortcut, list, &self.state.removed) {
             Row::Removable { keys, changed_in } => {
                 let set_up = match changed_in {
                     ChangedIn::Cosmic => t("shortcut-set-up"),
@@ -384,13 +395,7 @@ impl ShortcutsPage {
                         .gap_3()
                         .items_center()
                         .child(key_caps(&keys))
-                        .child(
-                            Button::new(element_id("remove", shortcut_key(id)))
-                                .label(t("remove"))
-                                .loading(busy)
-                                .disabled(waiting)
-                                .on_click(Self::press(Input::Remove(id), cx)),
-                        ),
+                        .child(self.change_button(id, false, cx)),
                 )
             }
             // Through the portal elsewhere the daemon cannot remove it: the
@@ -414,13 +419,7 @@ impl ShortcutsPage {
                     "{does} {}",
                     t_with("shortcut-missing", &[("keys", &keys)])
                 ))
-                .control(
-                    Button::new(element_id("add", shortcut_key(id)))
-                        .label(t("add-shortcut"))
-                        .loading(busy)
-                        .disabled(waiting)
-                        .on_click(Self::press(Input::Add(id), cx)),
-                ),
+                .control(self.change_button(id, true, cx)),
             Row::Taken { keys, command } => row
                 .description(format!(
                     "{does} {}",
@@ -433,7 +432,54 @@ impl ShortcutsPage {
                     t_with("shortcut-elsewhere", &[("command", &command)])
                 ))
                 .control(copy_command(id, command)),
+            // Hyprland binds no keys: the user binds them in its config, to
+            // the global shortcut the row names and copies.
+            Row::BindInConfig {
+                global_shortcut,
+                removable,
+            } => {
+                let bind = global_shortcut.as_ref().map_or_else(
+                    || t("shortcut-hyprland-bind-unnamed"),
+                    |name| t_with("shortcut-hyprland-bind", &[("name", name)]),
+                );
+                row.description(format!("{does} {bind}")).control(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .children(global_shortcut.map(|name| copy_name(id, name)))
+                        .when(removable, |controls| {
+                            controls.child(self.change_button(id, false, cx))
+                        }),
+                )
+            }
+            Row::NotAddedInConfig {
+                global_shortcut,
+                removed,
+            } => {
+                let words = match (removed, global_shortcut) {
+                    (false, _) => t("shortcut-hyprland-missing"),
+                    (true, Some(name)) => t_with("shortcut-hyprland-removed", &[("name", &name)]),
+                    (true, None) => t("shortcut-hyprland-removed-unnamed"),
+                };
+                row.description(format!("{does} {words}"))
+                    .control(self.change_button(id, true, cx))
+            }
         }
+    }
+
+    /// Add `id`, or with `add` false Remove it: busy while the desktop
+    /// answers about it, and off while it answers about another.
+    fn change_button(&self, id: ShortcutId, add: bool, cx: &mut Context<Self>) -> Button {
+        let (prefix, label, input) = if add {
+            ("add", t("add-shortcut"), Input::Add(id))
+        } else {
+            ("remove", t("remove"), Input::Remove(id))
+        };
+        Button::new(element_id(prefix, shortcut_key(id)))
+            .label(label)
+            .loading(self.state.changing == Some(id))
+            .disabled(self.state.changing.is_some())
+            .on_click(Self::press(input, cx))
     }
 
     /// One of the listener's shortcuts, on a Mac: its keys, Change, which
@@ -658,6 +704,17 @@ fn copy_command(id: ShortcutId, command: String) -> Button {
         })
 }
 
+/// A button that copies the global shortcut to bind keys to in the desktop's
+/// config, on Hyprland.
+fn copy_name(id: ShortcutId, name: String) -> Button {
+    Button::new(element_id("copy-name", shortcut_key(id)))
+        .icon(IconName::Copy)
+        .label(t("copy-shortcut-name"))
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
+        })
+}
+
 /// The card while the daemon's answer is on its way.
 fn reading(card: Card, cx: &App) -> AnyElement {
     card.child(
@@ -742,6 +799,7 @@ mod tests {
             "added",
             "cancel",
             "copy-command",
+            "copy-shortcut-name",
             "keyboard-shortcuts",
             "open-login-items",
             "register",
@@ -754,6 +812,11 @@ mod tests {
             "shortcut-dictate",
             "shortcut-dictate-description",
             "shortcut-elsewhere",
+            "shortcut-hyprland-bind",
+            "shortcut-hyprland-bind-unnamed",
+            "shortcut-hyprland-missing",
+            "shortcut-hyprland-removed",
+            "shortcut-hyprland-removed-unnamed",
             "shortcut-keys-held",
             "shortcut-key-unusable",
             "shortcut-listener-not-in-bundle",
