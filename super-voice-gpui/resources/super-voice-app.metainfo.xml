@@ -28,7 +28,7 @@
   <url type="vcs-browser">https://github.com/super-libre/super-voice</url>
   <screenshots>
     <screenshot type="default">
-      <caption>Pick a model for each feature, and where it runs</caption>
+      <caption>Pick a model for each step, and where it runs</caption>
       <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/models.png</image>
     </screenshot>
     <screenshot>
@@ -42,6 +42,14 @@
     <screenshot>
       <caption>Clone a voice from a short recording</caption>
       <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/voices.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Dictate notes, and keep them as Markdown</caption>
+      <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/notes.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Let AI assistants on this computer speak and listen</caption>
+      <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/assistants.png</image>
     </screenshot>
   </screenshots>
   <provides>
