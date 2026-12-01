@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import { TAIL_BYTES, WIDE_TAIL_BYTES } from './title'
 import { NOT_SPOKEN_TO, SPOKEN_NOTE } from './voice'
@@ -254,4 +254,39 @@ test("Talk's recording that Claude Code moved to the background stops, and its e
   expect(ended).toHaveProperty('drop')
   expect(sent).toHaveLength(1)
   await ui.unmount()
+})
+
+test('only a prompt the user sends stops the reply being read', async ($, on) => {
+  const clock = mock.clock(on)
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  const told: string[] = []
+  on('mcp.call', (_, e) => {
+    told.push(e.tool)
+    return { value: { content: [{ type: 'text', text: '{}' }] } }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, origin: e.origin }))
+  // The plugin's state, a reply being read aloud.
+  const state = new Map<string, { value: unknown; version: number }>([
+    ['isSpeaking', { value: true, version: 1 }],
+  ])
+  on('state.get', (_, e) => ({ value: state.get(e.key) ?? { value: undefined, version: 0 } }))
+  on('state.set', (_, e) => {
+    const version = (state.get(e.key)?.version ?? 0) + 1
+    state.set(e.key, { value: e.value, version })
+    return { value: { isSet: true, version } }
+  })
+
+  // A background task ends meanwhile: the reply goes on.
+  await $.prompt.submit({
+    text: '<task-notification>\n<task-id>b0ther</task-id>\n<status>completed</status>\n</task-notification>',
+    wait: false,
+    origin: { kind: 'task-notification' },
+  })
+  await clock.settle()
+  expect(told).not.toContain('stop')
+
+  await $.prompt.submit({ text: 'Next.', wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(told).toContain('stop')
 })
