@@ -20,8 +20,9 @@ Thank you for your interest in contributing to Super Voice! This document provid
   ```
 
   If a dependency is missing for your distro, a PR to update this list is welcome.
-  The app draws with Vulkan on Linux (GPUI's wgpu renderer), so running it
-  needs a working Vulkan driver too.
+  The app draws with Vulkan on Linux (GPUI's wgpu renderer), or with OpenGL
+  when there is no Vulkan driver, including Mesa's software renderer on a
+  machine without a GPU.
 
 - On **macOS**, the Xcode command line tools (`xcode-select --install`) are the
   only system dependency — CoreAudio, CoreGraphics and the Security framework
