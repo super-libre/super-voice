@@ -5,6 +5,7 @@
 //! whether it is live audio or a wait. Drawing lives in the front end.
 
 pub(crate) mod convert;
+pub mod frame;
 pub mod palette;
 pub mod phase;
 pub mod shapes;
