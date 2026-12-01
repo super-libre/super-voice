@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What every XDG desktop portal call shares: the portal's bus name and
 //! object, and the `org.freedesktop.portal.Request` round trip a method
-//! answers through. The `RemoteDesktop` write method
-//! (`output::keyboard::xdg_portal_backend`) and the `GlobalShortcuts`
-//! shortcuts (`shortcuts::portal`) both call through it.
+//! answers through. The `RemoteDesktop` session ([`remote_desktop`]) and the
+//! `GlobalShortcuts` shortcuts (`shortcuts::portal`) both call through it.
+
+pub(crate) mod remote_desktop;
 
 use anyhow::{Context, Result};
 use futures::StreamExt;

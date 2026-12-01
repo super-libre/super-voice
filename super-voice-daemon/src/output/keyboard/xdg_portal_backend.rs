@@ -1,24 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::portal::{PORTAL_BUS, PORTAL_PATH, next_handle_token, portal_call};
-use anyhow::{Context, Result};
+use crate::portal::remote_desktop::{self, Session};
+use crate::portal::{PORTAL_BUS, PORTAL_PATH};
+use anyhow::Result;
 use log::{debug, info};
-use std::collections::HashMap;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use std::sync::Arc;
 
 const REMOTE_DESKTOP_IFACE: &str = "org.freedesktop.portal.RemoteDesktop";
 
 const XKB_KEY_BACKSPACE: i32 = 0xFF08;
 
+/// Types through the daemon's `RemoteDesktop` portal session
+/// ([`remote_desktop`]), which it shares with whatever else the daemon does
+/// on the desktop, so the user is asked once.
 pub struct XdgPortalBackend {
-    /// The `RemoteDesktop` portal proxy, built once and reused for every keysym
-    /// press/release (audit 2 Tier 3 #1). `type_text` issues 2 keysym calls per
-    /// char and the preview loop re-types the growing transcript each tick, so
-    /// rebuilding the proxy per call meant constant D-Bus match-rule churn on the
-    /// interactive path. The proxy holds its own clone of the async connection, so
-    /// the portal session stays alive for the backend's lifetime.
-    proxy: zbus::Proxy<'static>,
-    session_path: OwnedObjectPath,
+    session: Arc<Session>,
 }
 
 impl XdgPortalBackend {
@@ -49,102 +45,22 @@ impl XdgPortalBackend {
         }
     }
 
-    /// Create a new portal session (async — call from the daemon's async context).
+    /// Take the daemon's portal session, opening it when there is none yet,
+    /// which asks the user (async: call from the daemon's async context).
     pub async fn new() -> Result<Self> {
-        let conn = zbus::Connection::session()
-            .await
-            .context("Failed to connect to session D-Bus")?;
-
-        let session_path = Self::setup_session(&conn).await?;
-
-        // Build the RemoteDesktop proxy once and reuse it for every keysym
-        // (audit 2 Tier 3 #1). The `&'static str` bus/path/interface constants
-        // make this a `Proxy<'static>`, and it clones the connection internally.
-        let proxy = zbus::Proxy::new(&conn, PORTAL_BUS, PORTAL_PATH, REMOTE_DESKTOP_IFACE)
-            .await
-            .context("Failed to create RemoteDesktop proxy")?;
-
-        info!("XDG Desktop Portal write method ready (session: {session_path})");
-
-        Ok(Self {
-            proxy,
-            session_path,
-        })
+        let session = remote_desktop::shared().session().await?;
+        info!("XDG Desktop Portal write method ready");
+        Ok(Self { session })
     }
 
-    async fn setup_session(conn: &zbus::Connection) -> Result<OwnedObjectPath> {
-        let portal = zbus::Proxy::new(conn, PORTAL_BUS, PORTAL_PATH, REMOTE_DESKTOP_IFACE).await?;
-
-        // Step 1: CreateSession
-        let session_token = format!("superstt_s{}", std::process::id());
-
-        let token = next_handle_token();
-        let mut opts = HashMap::<&str, Value<'_>>::new();
-        opts.insert("handle_token", Value::from(token.as_str()));
-        opts.insert("session_handle_token", Value::from(session_token.as_str()));
-
-        let results = portal_call(conn, &portal, "CreateSession", &token, &(opts,), 10).await?;
-
-        let session_path: OwnedObjectPath = results
-            .get("session_handle")
-            .and_then(|v| TryInto::<String>::try_into(v.clone()).ok())
-            .and_then(|s| OwnedObjectPath::try_from(s).ok())
-            .context("No session_handle in CreateSession response")?;
-
-        debug!("Portal session created: {session_path}");
-
-        // Step 2: SelectDevices  (type 1 = keyboard)
-        let token = next_handle_token();
-        let mut opts = HashMap::<&str, Value<'_>>::new();
-        opts.insert("handle_token", Value::from(token.as_str()));
-        opts.insert("types", Value::U32(1));
-
-        portal_call(
-            conn,
-            &portal,
-            "SelectDevices",
-            &token,
-            &(session_path.as_ref(), opts),
-            10,
-        )
-        .await?;
-
-        debug!("Portal keyboard device selected");
-
-        // Step 3: Start (may show authorization dialog)
-        let token = next_handle_token();
-        let mut opts = HashMap::<&str, Value<'_>>::new();
-        opts.insert("handle_token", Value::from(token.as_str()));
-
-        portal_call(
-            conn,
-            &portal,
-            "Start",
-            &token,
-            &(session_path.as_ref(), "", opts),
-            30,
-        )
-        .await?;
-
-        info!("Portal session started — keyboard input authorised");
-        Ok(session_path)
-    }
-
-    /// Send a keysym press or release via the portal.
-    ///
-    /// Issued directly on the backend's owned async `Connection`. The typing
-    /// path is async end-to-end (audit Tier 3 #35), so this no longer spins up a
-    /// one-shot thread + current-thread runtime per keysym just to escape a sync
-    /// caller — it simply awaits the D-Bus call on the runtime.
-    async fn notify_keysym(&self, keysym: i32, state: u32) -> Result<()> {
-        let options: HashMap<&str, Value<'_>> = HashMap::new();
-        self.proxy
-            .call_noreply(
-                "NotifyKeyboardKeysym",
-                &(self.session_path.as_ref(), options, keysym, state),
-            )
-            .await
-            .map_err(|e| anyhow::anyhow!("NotifyKeyboardKeysym failed: {e}"))
+    /// The session to type through. One the desktop has closed since (the
+    /// user stopped it) is swapped for the daemon's current one, which asks
+    /// again, rather than failing every recording until a restart.
+    async fn session(&mut self) -> Result<Arc<Session>> {
+        if self.session.is_closed() {
+            self.session = remote_desktop::shared().session().await?;
+        }
+        Ok(Arc::clone(&self.session))
     }
 
     /// Type each character as its own keysym, with no modifier around it.
@@ -155,18 +71,20 @@ impl XdgPortalBackend {
     /// treats each keysym as a tap and releases it at once, so the Shift was
     /// gone before the letter arrived and every capital came out lowercase.
     pub async fn type_text(&mut self, text: &str) -> Result<()> {
+        let session = self.session().await?;
         for ch in text.chars() {
             let keysym = char_to_keysym(ch);
-            self.notify_keysym(keysym, 1).await?;
-            self.notify_keysym(keysym, 0).await?;
+            session.notify_keysym(keysym, true).await?;
+            session.notify_keysym(keysym, false).await?;
         }
         Ok(())
     }
 
     pub async fn backspace_n(&mut self, n: usize) -> Result<()> {
+        let session = self.session().await?;
         for _ in 0..n {
-            self.notify_keysym(XKB_KEY_BACKSPACE, 1).await?;
-            self.notify_keysym(XKB_KEY_BACKSPACE, 0).await?;
+            session.notify_keysym(XKB_KEY_BACKSPACE, true).await?;
+            session.notify_keysym(XKB_KEY_BACKSPACE, false).await?;
         }
         Ok(())
     }
