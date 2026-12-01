@@ -41,8 +41,9 @@ mod recording_state_tests {
         // `recording_state{is_recording:false}` race on the wire, and when the
         // transcribing frame lands first this event used to knock the menu bar item
         // back to `Idle`, so the transcribing animation never appeared. Which
-        // way the race falls is per connection, so with two menu bar items on the
-        // panel one side would animate and the other would not.
+        // way the race falls is per connection, so in the COSMIC applet, with
+        // two applets on the panel, one side would animate and the other
+        // would not.
         assert_eq!(
             RecordingState::Processing.with_recording_flag(false),
             RecordingState::Processing,
@@ -124,9 +125,10 @@ mod recording_phase_tests {
     fn transcribing_animation_runs_whichever_way_the_mic_stop_race_falls() {
         // The regression this suite exists for: `transcribing_started` and
         // `recording_state{is_recording:false}` are published microseconds
-        // apart on two topics, so either can arrive first. Both menu bar items on a
-        // panel hold their own `/events` connection and so race separately,
-        // which is what made the animation show up on one side only.
+        // apart on two topics, so either can arrive first. In the COSMIC
+        // applet, two applets on a panel each held their own `/events`
+        // connection and so raced separately, which is what made the
+        // animation show up on one side only.
         for order in [
             [RecordingFlag(false), TranscribingStarted],
             [TranscribingStarted, RecordingFlag(false)],

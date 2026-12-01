@@ -19,7 +19,7 @@
 //! - the glyph: a layer filled with `labelColor`, resolved for the menu
 //!   bar's appearance, masked by the template image, so it looks like the
 //!   button's own image while it splits;
-//! - the shapes: one `CAGradientLayer` in the shown feature's colours,
+//! - the shapes: one `CAGradientLayer` in the shown feature's colors,
 //!   masked by a container of `CAShapeLayer`s, one per shape (two for a
 //!   wave: its area and its line), each filled opaque and faded with its
 //!   `opacity`. The layers are kept across frames: only their paths and
@@ -36,7 +36,7 @@
 //! A `CADisplayLink` taken from the view drives the frames, added to the main
 //! run loop in its common modes, so the item keeps moving while its menu is
 //! open. The link targets the view, whose ivars hold everything a frame needs
-//! (the activity, the morph, the newest bands, the settings, the colours),
+//! (the activity, the morph, the newest bands, the settings, the colors),
 //! so a tick needs no GPUI context. It runs only while there is something to
 //! move: it stops itself once the item is back at rest, and while live audio
 //! sends no bands. A frame equal to the last one painted commits nothing.
@@ -99,12 +99,12 @@ const LOW_POWER_FRAME_RATE: CAFrameRateRange = CAFrameRateRange {
 /// sRGB.
 const DEFAULT_ACCENT: Rgba = Rgba::rgb(0.0, 0.478, 1.0);
 
-/// What the item's colours are made from.
+/// What the item's colors are made from.
 #[derive(Debug, Clone, Copy)]
 struct Colors {
     /// The menu bar's.
     appearance: Appearance,
-    /// The system's accent colour, in sRGB.
+    /// The system's accent color, in sRGB.
     accent: Rgba,
     /// Increase Contrast or Differentiate Without Color is on.
     monochrome: bool,
@@ -125,8 +125,8 @@ struct State {
     energy: [f32; 2],
     settings: MenuBarSettings,
     colors: Colors,
-    /// Each feature's colours, by [`Feature`], for the settings and the
-    /// colours above.
+    /// Each feature's colors, by [`Feature`], for the settings and the
+    /// colors above.
     gradients: [Gradient; 2],
     reduce_motion: bool,
     low_power: bool,
@@ -192,7 +192,7 @@ impl State {
         }
     }
 
-    /// The frame to draw at `now`, in the colours to draw it in: the
+    /// The frame to draw at `now`, in the colors to draw it in: the
     /// scene's, which while the glyph joins again is the last activity.
     fn frame(&self, now: Instant) -> (Frame, Gradient) {
         let showing = self.scene.showing(now);
@@ -238,11 +238,11 @@ impl State {
 
 /// The view's layers, made once.
 struct Layers {
-    /// The glyph, filled with the label colour.
+    /// The glyph, filled with the label color.
     glyph: Retained<CALayer>,
     /// The glyph's shape: the template image.
     glyph_mask: Retained<CALayer>,
-    /// The feature's colours, as far as the shapes reach.
+    /// The feature's colors, as far as the shapes reach.
     gradient: Retained<CAGradientLayer>,
     /// The gradient's mask: it holds the shape layers.
     shapes: Retained<CALayer>,
@@ -250,12 +250,12 @@ struct Layers {
     /// doesn't use are hidden, not dropped, so a style whose count varies
     /// never makes new ones.
     pool: RefCell<Vec<Retained<CAShapeLayer>>>,
-    /// The mask's colour: any opaque one.
+    /// The mask's color: any opaque one.
     ink: CFRetained<CGColor>,
-    /// The colours and stops last given to the gradient, so they are set
+    /// The colors and stops last given to the gradient, so they are set
     /// only when they change.
     painted: Cell<Option<(Gradient, Spread)>>,
-    /// The last frame painted, its colours and the view's height, so an
+    /// The last frame painted, its colors and the view's height, so an
     /// equal frame commits nothing.
     last: RefCell<Option<(Frame, Gradient, CGFloat)>>,
     /// The screen's scale, for each layer's `contentsScale`.
@@ -403,7 +403,7 @@ define_class!(
             self.draw(Instant::now());
         }
 
-        /// An accessibility display option, or the system's colours (the
+        /// An accessibility display option, or the system's colors (the
         /// accent among them), changed.
         #[unsafe(method(displayOptionsChanged:))]
         fn display_options_changed(&self, _notification: &NSNotification) {
@@ -546,7 +546,7 @@ impl MeterView {
         self.ivars().state.borrow().activity.state(feature)
     }
 
-    /// The menu bar's appearance and the accent colour, as last resolved,
+    /// The menu bar's appearance and the accent color, as last resolved,
     /// for the menu's swatches.
     #[must_use]
     pub fn appearance_and_accent(&self) -> (Appearance, Rgba) {
@@ -764,7 +764,7 @@ impl MeterView {
         CATransaction::commit();
     }
 
-    /// Resolve the colours for the menu bar's appearance and the
+    /// Resolve the colors for the menu bar's appearance and the
     /// accessibility settings: the glyph's, and each feature's gradient.
     fn resolve_colors(&self) {
         let appearance = match self.ivars().button.load() {
@@ -865,8 +865,8 @@ fn srgb(color: &NSColor) -> Option<Rgba> {
     })
 }
 
-/// Pose the glyph: `glyph.x` from the item's left, centred in the item's
-/// height, squeezed sideways about its centre.
+/// Pose the glyph: `glyph.x` from the item's left, centered in the item's
+/// height, squeezed sideways about its center.
 fn pose_glyph(layer: &CALayer, glyph: Glyph, place: Place) {
     let side = CGFloat::from(GLYPH_SIZE);
     layer.setBounds(CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(side, side)));
@@ -910,7 +910,7 @@ fn axis(fill: Fill) -> Option<(Spread, f32, f32)> {
     }
 }
 
-/// Lay `gradient` out for `fill`: its colours and stops when they change,
+/// Lay `gradient` out for `fill`: its colors and stops when they change,
 /// and its axis, in the unit space of a layer `width` wide.
 fn paint(layers: &Layers, fill: Fill, gradient: &Gradient, place: Place, width: CGFloat) {
     let spread = match fill {
@@ -938,7 +938,7 @@ fn paint(layers: &Layers, fill: Fill, gradient: &Gradient, place: Place, width: 
     layers.gradient.setEndPoint(end);
 }
 
-/// Give `layer` the colours of `gradient`, spread as `spread` says.
+/// Give `layer` the colors of `gradient`, spread as `spread` says.
 fn set_stops(layer: &CAGradientLayer, gradient: &Gradient, spread: Spread) {
     let stops = &gradient.stops;
     let half = |i: usize| f64::from(palette::offset(i)) / 2.0;
@@ -972,7 +972,7 @@ fn set_stops(layer: &CAGradientLayer, gradient: &Gradient, spread: Spread) {
         .map(|c| <CGColor as AsRef<AnyObject>>::as_ref(c))
         .collect();
     let locations: Vec<Retained<NSNumber>> = locations.into_iter().map(NSNumber::new_f64).collect();
-    // SAFETY: a gradient's colours are `CGColor`s, which these are.
+    // SAFETY: a gradient's colors are `CGColor`s, which these are.
     unsafe { layer.setColors(Some(&NSArray::from_slice(&objects))) };
     layer.setLocations(Some(&NSArray::from_retained_slice(&locations)));
 }

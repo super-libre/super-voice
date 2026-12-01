@@ -92,17 +92,17 @@
         "NSView",
         "NSImage",
         # Its menu: the items, their checkmarks (`NSControlStateValue`), and
-        # the colour swatches, drawn as gradients in a rounded clip.
+        # the color swatches, drawn as gradients in a rounded clip.
         "NSMenu",
         "NSMenuItem",
         "NSCell",
         "NSGradient",
         "NSBezierPath",
-        # Its colours, resolved for the menu bar's appearance, and the
+        # Its colors, resolved for the menu bar's appearance, and the
         # accessibility settings it follows.
         "NSAppearance",
         "NSColor",
-        # The accent colour in sRGB.
+        # The accent color in sRGB.
         "NSColorSpace",
         "NSWorkspace",
         "NSAccessibility",
@@ -121,7 +121,7 @@
         "NSBundle",
         "NSError",
         "NSString",
-        # The menu bar item: the gradient's colours and stops, the template
+        # The menu bar item: the gradient's colors and stops, the template
         # glyph's bytes, the display link's run loop, and the notifications
         # it follows.
         "NSArray",
@@ -132,7 +132,7 @@
         "NSNotification",
         "NSGeometry",
     ]
-    # The menu bar item's drawing: layers, their paths and colours, and the
+    # The menu bar item's drawing: layers, their paths and colors, and the
     # display link that drives them.
     objc2-quartz-core.version = "0.3"
     objc2-quartz-core.default-features = false

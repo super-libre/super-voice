@@ -54,7 +54,7 @@ pub enum Shape {
         fill: Fill,
         alpha: f32,
     },
-    /// A circle's outline, `width` thick, centred on `radius`.
+    /// A circle's outline, `width` thick, centered on `radius`.
     Ring {
         center: (f32, f32),
         radius: f32,

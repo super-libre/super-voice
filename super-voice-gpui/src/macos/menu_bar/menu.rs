@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The menu the menu bar item opens: each feature's status line, the
-//! applet's options (style, loading animation, colours, size, and whether to
+//! applet's options (style, loading animation, colors, size, and whether to
 //! show the visualization at all), then Open and Quit.
 //!
 //! What it offers is core's (`super_voice_app_core::visualizer::menu`); this
@@ -40,7 +40,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::view::MeterView;
 use crate::{t, t_with};
 
-/// A colour swatch's size, in points: two stripes, 5 pt each.
+/// A color swatch's size, in points: two stripes, 5 pt each.
 const SWATCH: NSSize = NSSize::new(16.0, 10.0);
 
 /// How round a swatch's corners are, in points.
@@ -69,7 +69,7 @@ struct Items {
 pub struct Ivars {
     /// Where picks, Open and Quit go: the task on GPUI's side.
     actions: UnboundedSender<Action>,
-    /// The drawing, which holds the activity, the settings and the colours
+    /// The drawing, which holds the activity, the settings and the colors
     /// the menu shows.
     view: Retained<MeterView>,
     /// The items, once the menu is built.

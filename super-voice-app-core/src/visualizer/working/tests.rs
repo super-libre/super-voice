@@ -154,7 +154,7 @@ mod droplet_offset_tests {
 
     #[test]
     fn near_rest_at_start() {
-        // The origin (d = 0) at the centre.
+        // The origin (d = 0) at the center.
         let (w, h) = (240.0_f32, 60.0_f32);
         let half = w / 2.0;
         let mut x = 0.0;
@@ -248,7 +248,7 @@ mod droplet_drawing_tests {
     }
 
     /// A quarter second in, the ripple has only reached the line near where
-    /// the drop landed: the band's centre.
+    /// the drop landed: the band's center.
     #[test]
     fn the_ripple_spreads_out_from_where_the_drop_lands() {
         let points = line(250.0);
@@ -386,7 +386,7 @@ mod comet_tests {
 }
 
 mod dots_tests {
-    //! The dots, drawn: three of them, evenly apart, centred on the band,
+    //! The dots, drawn: three of them, evenly apart, centered on the band,
     //! pulsing in turn from left to right.
     use super::*;
     use std::f32::consts::FRAC_PI_2;
@@ -397,14 +397,14 @@ mod dots_tests {
     }
 
     #[test]
-    fn the_dots_are_centred_on_the_band() {
+    fn the_dots_are_centered_on_the_band() {
         let shapes = draw(Animation::Dots, BAND, 500.0);
         let dots = dots(&shapes);
         assert_eq!(dots.len(), 3);
         assert!((dots[1].0.0 - 16.0).abs() < 1e-4);
         assert!((dots[1].0.0 - dots[0].0.0 - (dots[2].0.0 - dots[1].0.0)).abs() < 1e-4);
         assert!(dots.iter().all(|d| (d.0.1 - 8.0).abs() < 1e-4));
-        // At rest the three are equal, so the group is centred to the edge.
+        // At rest the three are equal, so the group is centered to the edge.
         let bounds = still(BAND).iter().map(Shape::bounds).collect::<Vec<_>>();
         let left = bounds.iter().map(|b| b.x).fold(f32::MAX, f32::min);
         let right = bounds.iter().map(|b| b.x + b.w).fold(f32::MIN, f32::max);

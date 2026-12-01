@@ -29,7 +29,7 @@ pub struct MenuBarSettings {
     /// What is shown while a model works.
     #[serde(deserialize_with = "variant_or_default")]
     pub animation: Animation,
-    /// The pair of colours the item draws in.
+    /// The pair of colors the item draws in.
     #[serde(deserialize_with = "variant_or_default")]
     pub palette: Palette,
     /// How wide the item grows while it is active.

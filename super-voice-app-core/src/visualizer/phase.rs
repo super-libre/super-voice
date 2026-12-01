@@ -155,8 +155,8 @@ impl RecordingPhase {
 ///
 /// Three states, not two, because accepting an utterance and producing audio
 /// for it are separated by however long the backend takes. A remote API can
-/// leave that gap seconds wide, and a panel that jumps straight to a flat
-/// visualizer looks broken. `Synthesizing` is that gap.
+/// leave that gap seconds wide, and an item that jumps straight to a flat
+/// visualization looks broken. `Synthesizing` is that gap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeechState {
     Idle,
@@ -164,7 +164,8 @@ pub enum SpeechState {
     Speaking,
 }
 
-/// One event of an utterance from Super TTS's `/events` stream.
+/// One event of an utterance from the daemon's `/events` stream: text to
+/// speech's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeechEvent {
     /// `speaking_state`: an utterance was accepted (`true`) or is over

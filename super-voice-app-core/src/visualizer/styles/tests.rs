@@ -195,7 +195,7 @@ mod centered_bars_tests {
         assert!(all.x <= 1.0 && all.x + all.w >= 159.0, "{all:?}");
         // The minimum is 4 pt at most, a quarter of the 38 pt inside the margin.
         assert!(near(all.h, 4.0), "{all:?}");
-        assert!(near(all.y + all.h / 2.0, 20.0), "centred: {all:?}");
+        assert!(near(all.y + all.h / 2.0, 20.0), "centered: {all:?}");
     }
 
     #[test]
@@ -315,18 +315,18 @@ mod pulse_tests {
             "{line:?}"
         );
         assert!(near(line.h, 2.0), "{line:?}");
-        assert!(near(line.y + line.h / 2.0, 20.0), "off centre");
+        assert!(near(line.y + line.h / 2.0, 20.0), "off center");
     }
 
     #[test]
-    fn the_line_thickens_with_vocal_energy_and_stays_centred() {
+    fn the_line_thickens_with_vocal_energy_and_stays_centered() {
         let mut previous = 0.0;
         for level in [0.0, 1.0, 2.0, 3.0] {
             let line = draw(Style::Pulse, STRIP, &flat(32, level), 0.0)[0].bounds();
             assert!(line.h > previous, "level {level}: {}", line.h);
             assert!(
                 near(line.y + line.h / 2.0, 20.0),
-                "level {level} off centre"
+                "level {level} off center"
             );
             previous = line.h;
         }

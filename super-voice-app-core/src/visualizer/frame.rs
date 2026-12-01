@@ -16,7 +16,7 @@ use super::working::{self, Animation};
 /// The width of the item at rest, in points: square.
 pub const REST_WIDTH: f32 = 24.0;
 /// The item's height, in points. The menu bar may be taller; the item is
-/// centred in it.
+/// centered in it.
 pub const ITEM_HEIGHT: f32 = 24.0;
 /// The template glyph's side, in points: the PDF's page, square.
 pub const GLYPH_SIZE: f32 = 18.0;
@@ -227,7 +227,7 @@ pub struct FrameInput<'a> {
     pub reduce_motion: bool,
 }
 
-/// The template glyph's pose ([`GLYPH_SIZE`] square), centred vertically.
+/// The template glyph's pose ([`GLYPH_SIZE`] square), centered vertically.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glyph {
     pub x: f32,

@@ -288,7 +288,7 @@ fn dot_pulse(elapsed_ms: f32, i: usize) -> f32 {
     0.45f32.mul_add((elapsed_ms * 0.004 - usize_to_f32(i) * 0.6).sin(), 0.55)
 }
 
-/// Three dots pulsing in sequence, a compact "working" indicator, centred on
+/// Three dots pulsing in sequence, a compact "working" indicator, centered on
 /// `bounds`. `pulse` gives each dot's place in its pulse.
 ///
 /// The applet's gap (8.5% of the width) and radius (18% of the height) suit
@@ -302,7 +302,7 @@ fn dots(bounds: Rect, pulse: impl Fn(usize) -> f32) -> Vec<Shape> {
     let cy = bounds.y + h / 2.0;
     let gap = (w * 0.2).min(28.0);
     let r = (h * 0.12).min(7.0);
-    // Centre the three-dot group on the band centre (dots at -gap, 0, +gap).
+    // Center the three-dot group on the band center (dots at -gap, 0, +gap).
     let cx = bounds.x + w / 2.0 - gap;
 
     let mut shapes = Vec::new();

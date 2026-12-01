@@ -17,7 +17,7 @@ mod tests;
 /// Which style the item draws. The serde names are the applet's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Style {
-    /// Bars centred vertically.
+    /// Bars centered vertically.
     #[default]
     #[serde(rename = "c_equalizer")]
     CenteredBars,

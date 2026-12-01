@@ -11,7 +11,7 @@
 //! It keeps the status item's own button, with its native highlight and
 //! accessibility, and draws in a view on top of it ([`view::MeterView`]).
 //! What it draws is core's (`super_voice_app_core::visualizer`); this module
-//! feeds it the daemon's events and sizes the item.
+//! feeds it the daemon's events, and the view sizes the item.
 //!
 //! A click opens its menu ([`menu`]): each feature's status, the item's
 //! options, Open and Quit. The menu's items act on `AppKit`'s side, so what

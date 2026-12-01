@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! What the menu bar visualizer shows, with no UI library in it.
+//! What the menu bar item shows, with no UI library in it.
 //!
-//! The phase machine here decides which feature's activity is shown and
-//! whether it is live audio or a wait. Drawing lives in the front end.
+//! - [`phase`]: each feature's phase, and which one the item shows: live
+//!   audio, a wait, or rest.
+//! - [`frame`]: one frame of the item, from what it shows: its width, the
+//!   glyph's pose, and the [`shapes`] drawn in the visualization's
+//!   [`styles`] or the [`working`] animation, across the glyph's morph.
+//! - [`palette`]: each feature's colors, for the menu bar's appearance.
+//! - [`settings`] and [`menu`]: what the user picks, and the menu offering it.
+//!
+//! The front end only paints the frames and resolves the system's colors.
 
 pub(crate) mod convert;
 pub mod frame;
