@@ -22,6 +22,7 @@ pub struct SettingsRow {
     title: SharedString,
     heading: Option<AnyElement>,
     description: Option<SharedString>,
+    detail: Option<AnyElement>,
     control: Option<AnyElement>,
     width: Option<Pixels>,
     inline: bool,
@@ -34,6 +35,7 @@ impl SettingsRow {
             title: title.into(),
             heading: None,
             description: None,
+            detail: None,
             control: None,
             width: None,
             inline: false,
@@ -52,6 +54,14 @@ impl SettingsRow {
     #[must_use]
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// Drawn under the row, across its whole width: a line of code to copy,
+    /// say.
+    #[must_use]
+    pub fn detail(mut self, detail: impl IntoElement) -> Self {
+        self.detail = Some(detail.into_any_element());
         self
     }
 
@@ -121,6 +131,13 @@ impl RenderOnce for SettingsRow {
                 })
                 .into_any_element()
         };
-        div().w_full().py_3().child(row)
+        v_flex()
+            .w_full()
+            .py_3()
+            .gap_2()
+            .child(row)
+            .when_some(self.detail, |row, detail| {
+                row.child(div().w_full().child(detail))
+            })
     }
 }

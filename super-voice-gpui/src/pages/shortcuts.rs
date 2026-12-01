@@ -43,7 +43,7 @@ use crate::ui::page_header::PageHeader;
 use crate::ui::settings_row::SettingsRow;
 use crate::ui::status::{Dot, StatusDot};
 use crate::ui::toast::{self, Toast};
-use crate::ui::width;
+use crate::ui::{code_line, width};
 use crate::{t, t_with};
 
 /// The modifiers a Mac shows as symbols, each on its own key cap.
@@ -175,29 +175,47 @@ impl PageView for ShortcutsPage {
             }
             return;
         }
-        // `hyprland` draws Hyprland's page, where the user binds the keys in
-        // its config: `removed` with Read aloud just removed, `unnamed` from
-        // a daemon that cannot tell the app id the portal registered.
+        // `hyprland` draws Hyprland's page, where the daemon bound Dictate's
+        // keys in its config: `taken` with Read aloud's keys held by another
+        // bind. `read-only` where it cannot change the config, so the user
+        // binds the keys there: `removed` with Read aloud just removed,
+        // `unnamed` from a daemon that cannot tell the app id the portal
+        // registered.
         let hyprland = scenes.contains(&"hyprland");
+        let user_binds_keys = hyprland && scenes.contains(&"read-only");
         let named = hyprland && !scenes.contains(&"unnamed");
-        let shortcut = |id: ShortcutId, state, keys: &str, command: &str| Shortcut {
-            id,
-            state,
-            // Hyprland binds no keys: the daemon names none for one added.
-            keys: if hyprland && state == ShortcutState::Installed {
-                String::new()
-            } else {
-                keys.into()
-            },
-            command: command.into(),
-            global_shortcut: named.then(|| format!("super-voice-app:{id}")),
-            config_line: None,
+        let shortcut = |id: ShortcutId, state, keys: &str, command: &str| {
+            let name = named.then(|| format!("super-voice-app:{id}"));
+            Shortcut {
+                id,
+                state,
+                // No bind runs one the user binds: the daemon names no keys.
+                keys: if user_binds_keys && state == ShortcutState::Installed {
+                    String::new()
+                } else {
+                    keys.into()
+                },
+                command: command.into(),
+                config_line: name.as_ref().map(|name| {
+                    let keys = keys.to_ascii_uppercase().replace('+', " + ");
+                    let keys = keys.replace("SPACE", "space");
+                    format!(
+                        "hl.bind(\"{keys}\", hl.dsp.global(\"{name}\"), {{ description = \"{name}\" }})"
+                    )
+                }),
+                global_shortcut: name,
+            }
+        };
+        let read_aloud = if hyprland && scenes.contains(&"taken") {
+            ShortcutState::Taken
+        } else {
+            ShortcutState::Missing
         };
         self.state.list = Some(ShortcutList {
             status: "success".into(),
             method: ShortcutMethod::Portal,
             removable: true,
-            user_binds_keys: hyprland,
+            user_binds_keys,
             desktop: if hyprland { "Hyprland" } else { "KDE" }.into(),
             shortcuts: vec![
                 shortcut(
@@ -208,7 +226,7 @@ impl PageView for ShortcutsPage {
                 ),
                 shortcut(
                     ShortcutId::ReadAloud,
-                    ShortcutState::Missing,
+                    read_aloud,
                     "Super+Shift+Space",
                     "voice speak --read",
                 ),
@@ -389,6 +407,7 @@ impl ShortcutsPage {
                 let set_up = match changed_in {
                     ChangedIn::Cosmic => t("shortcut-set-up"),
                     ChangedIn::Gnome => t("shortcut-set-up-gnome"),
+                    ChangedIn::Hyprland => t("shortcut-set-up-hyprland"),
                     ChangedIn::Desktop => t("shortcut-set-up-desktop"),
                 };
                 row.description(format!("{does} {set_up}")).control(
@@ -433,17 +452,26 @@ impl ShortcutsPage {
                     t_with("shortcut-elsewhere", &[("command", &command)])
                 ))
                 .control(copy_command(id, command)),
-            // Hyprland binds no keys: the user binds them in its config, to
-            // the global shortcut the row names and copies.
+            // No bind runs it: the user binds keys to it in Hyprland's config,
+            // with the line the row shows and copies, or to the global
+            // shortcut it names.
             Row::BindInConfig {
                 global_shortcut,
+                config_line,
+                can_edit,
                 removable,
             } => {
-                let bind = global_shortcut.as_ref().map_or_else(
-                    || t("shortcut-hyprland-bind-unnamed"),
-                    |name| t_with("shortcut-hyprland-bind", &[("name", name)]),
-                );
-                row.description(format!("{does} {bind}")).control(
+                let bind = match (&config_line, can_edit) {
+                    (None, _) => t("shortcut-hyprland-bind-unnamed"),
+                    (Some(_), false) => t("shortcut-hyprland-cannot-edit"),
+                    (Some(_), true) => t("shortcut-hyprland-unbound"),
+                };
+                let row = row.description(format!("{does} {bind}"));
+                let row = match config_line {
+                    Some(line) => row.detail(line_to_copy(id, line, cx)),
+                    None => row,
+                };
+                row.control(
                     h_flex()
                         .gap_3()
                         .items_center()
@@ -454,16 +482,21 @@ impl ShortcutsPage {
                 )
             }
             Row::NotAddedInConfig {
-                global_shortcut,
+                config_line,
                 removed,
+                ..
             } => {
-                let words = match (removed, global_shortcut) {
+                let words = match (removed, &config_line) {
                     (false, _) => t("shortcut-hyprland-missing"),
-                    (true, Some(name)) => t_with("shortcut-hyprland-removed", &[("name", &name)]),
+                    (true, Some(_)) => t("shortcut-hyprland-removed"),
                     (true, None) => t("shortcut-hyprland-removed-unnamed"),
                 };
-                row.description(format!("{does} {words}"))
-                    .control(self.change_button(id, true, cx))
+                let row = row.description(format!("{does} {words}"));
+                let row = match config_line.filter(|_| removed) {
+                    Some(line) => row.detail(code_line(line.into(), cx)),
+                    None => row,
+                };
+                row.control(self.change_button(id, true, cx))
             }
         }
     }
@@ -705,6 +738,25 @@ fn copy_command(id: ShortcutId, command: String) -> Button {
         })
 }
 
+/// The line that binds shortcut `id` in Hyprland's config, in the monospace
+/// font, and a button that copies it.
+fn line_to_copy(id: ShortcutId, line: String, cx: &App) -> impl IntoElement + use<> {
+    let text = line.clone();
+    h_flex()
+        .w_full()
+        .gap_2()
+        .items_center()
+        .child(code_line(line.into(), cx))
+        .child(
+            Button::new(element_id("copy-line", shortcut_key(id)))
+                .icon(IconName::Copy)
+                .label(t("copy-shortcut-line"))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                }),
+        )
+}
+
 /// A button that copies the global shortcut to bind keys to in the desktop's
 /// config, on Hyprland.
 fn copy_name(id: ShortcutId, name: String) -> Button {
@@ -800,6 +852,7 @@ mod tests {
             "added",
             "cancel",
             "copy-command",
+            "copy-shortcut-line",
             "copy-shortcut-name",
             "keyboard-shortcuts",
             "open-login-items",
@@ -813,11 +866,12 @@ mod tests {
             "shortcut-dictate",
             "shortcut-dictate-description",
             "shortcut-elsewhere",
-            "shortcut-hyprland-bind",
             "shortcut-hyprland-bind-unnamed",
+            "shortcut-hyprland-cannot-edit",
             "shortcut-hyprland-missing",
             "shortcut-hyprland-removed",
             "shortcut-hyprland-removed-unnamed",
+            "shortcut-hyprland-unbound",
             "shortcut-keys-held",
             "shortcut-key-unusable",
             "shortcut-listener-not-in-bundle",
@@ -834,6 +888,7 @@ mod tests {
             "shortcut-set-up",
             "shortcut-set-up-desktop",
             "shortcut-set-up-gnome",
+            "shortcut-set-up-hyprland",
             "shortcut-taken",
             "shortcuts-description",
             "shortcuts-load-failed",
