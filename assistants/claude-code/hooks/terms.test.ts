@@ -6,7 +6,7 @@ import { MAX_TERMS, pickTerms, talkArgs } from './terms'
 test('a reply gives the names and terms the user may say back', () => {
   const reply = [
     'I moved the check into `handle_record_internal` and renamed',
-    '~/super-libre/super-voice/claude-code-plugin/hooks/register.tsx to keep',
+    '~/super-libre/super-voice/assistants/claude-code/hooks/register.tsx to keep',
     'Claude Code and the Antigravity CLI apart. The voxtral-mini-3b model takes',
     'a context, and so does the OpenAI backend; see https://example.com/docs.',
     '',

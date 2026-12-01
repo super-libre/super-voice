@@ -75,18 +75,27 @@ const CODEX_MARKETPLACE: &str = "super-voice";
 const OPENCODE_PLUGIN_FILES: [(&str, &str); 6] = [
     (
         "server.ts",
-        include_str!("../../../opencode-plugin/server.ts"),
+        include_str!("../../../assistants/opencode/server.ts"),
     ),
-    ("tui.tsx", include_str!("../../../opencode-plugin/tui.tsx")),
-    ("rpc.ts", include_str!("../../../opencode-plugin/rpc.ts")),
-    ("mcp.ts", include_str!("../../../opencode-plugin/mcp.ts")),
+    (
+        "tui.tsx",
+        include_str!("../../../assistants/opencode/tui.tsx"),
+    ),
+    (
+        "rpc.ts",
+        include_str!("../../../assistants/opencode/rpc.ts"),
+    ),
+    (
+        "mcp.ts",
+        include_str!("../../../assistants/opencode/mcp.ts"),
+    ),
     (
         "terms.ts",
-        include_str!("../../../opencode-plugin/terms.ts"),
+        include_str!("../../../assistants/opencode/terms.ts"),
     ),
     (
         "voice.ts",
-        include_str!("../../../opencode-plugin/voice.ts"),
+        include_str!("../../../assistants/opencode/voice.ts"),
     ),
 ];
 
@@ -95,15 +104,15 @@ const OPENCODE_PLUGIN_FILES: [(&str, &str); 6] = [
 const ANTIGRAVITY_PLUGIN_FILES: [(&str, &str); 3] = [
     (
         "plugin.json",
-        include_str!("../../../antigravity-plugin/plugin.json"),
+        include_str!("../../../assistants/antigravity/plugin.json"),
     ),
     (
         "hooks.json",
-        include_str!("../../../antigravity-plugin/hooks.json"),
+        include_str!("../../../assistants/antigravity/hooks.json"),
     ),
     (
         "skills/read/SKILL.md",
-        include_str!("../../../antigravity-plugin/skills/read/SKILL.md"),
+        include_str!("../../../assistants/antigravity/skills/read/SKILL.md"),
     ),
 ];
 
@@ -116,19 +125,19 @@ const ANTIGRAVITY_PLUGIN: &str = "super-voice";
 const CODEX_MARKETPLACE_FILES: [(&str, &str); 4] = [
     (
         ".agents/plugins/marketplace.json",
-        include_str!("../../../codex-plugin/.agents/plugins/marketplace.json"),
+        include_str!("../../../assistants/codex/.agents/plugins/marketplace.json"),
     ),
     (
         "plugins/super-voice/.codex-plugin/plugin.json",
-        include_str!("../../../codex-plugin/plugins/super-voice/.codex-plugin/plugin.json"),
+        include_str!("../../../assistants/codex/plugins/super-voice/.codex-plugin/plugin.json"),
     ),
     (
         "plugins/super-voice/hooks/hooks.json",
-        include_str!("../../../codex-plugin/plugins/super-voice/hooks/hooks.json"),
+        include_str!("../../../assistants/codex/plugins/super-voice/hooks/hooks.json"),
     ),
     (
         "plugins/super-voice/skills/read/SKILL.md",
-        include_str!("../../../codex-plugin/plugins/super-voice/skills/read/SKILL.md"),
+        include_str!("../../../assistants/codex/plugins/super-voice/skills/read/SKILL.md"),
     ),
 ];
 

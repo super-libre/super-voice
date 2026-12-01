@@ -4,7 +4,7 @@
   "plugins": [
     {
       "name": "super-voice",
-      "source": "./claude-code-plugin",
+      "source": "./assistants/claude-code",
       "description": "Talk to Claude Code and hear its answers, with Super Voice on your own machine."
     }
   ]
