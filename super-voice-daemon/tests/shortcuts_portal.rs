@@ -490,6 +490,130 @@ async fn fake_portal(bus: &Bus) -> (zbus::Connection, Shared) {
     (conn, calls)
 }
 
+// ---------- a fake Hyprland --------------------------------------------------
+
+/// The fake Hyprland's instance, as Hyprland names its folder:
+/// `<commit>_<seconds>_<random>`.
+const HYPR_SIGNATURE: &str = "fake_1_1";
+
+/// What the fake Hyprland holds, and how it answers.
+#[derive(Default)]
+struct HyprState {
+    /// The daemon's `XDG_CONFIG_HOME`, whose `hypr/hyprland.lua` it loads.
+    config_dir: Option<PathBuf>,
+    /// The user's own binds, as `j/binds` lists them.
+    others: Vec<Json>,
+    /// The binds the last reload read from Super Voice's file.
+    loaded: Vec<Json>,
+    reloads: usize,
+    /// Answer `/reload` with `ok` but load nothing, as a Hyprland that
+    /// does not read the file the daemon wrote.
+    ignore_reload: bool,
+}
+
+type FakeHyprland = Arc<Mutex<HyprState>>;
+
+/// Super Voice's binds in the config under `config_dir`, as Hyprland lists
+/// them: only when `hyprland.lua` loads `super-voice.lua`. A Lua bind's
+/// argument is a number, not the global shortcut; its description names it.
+fn read_binds(config_dir: &Path) -> Vec<Json> {
+    let hypr = config_dir.join("hypr");
+    let main = std::fs::read_to_string(hypr.join("hyprland.lua")).unwrap_or_default();
+    if !main.contains("pcall(require, \"super-voice\")") {
+        return Vec::new();
+    }
+    let ours = std::fs::read_to_string(hypr.join("super-voice.lua")).unwrap_or_default();
+    ours.lines()
+        .filter_map(|line| {
+            let keys = line.strip_prefix("hl.bind(\"")?.split('"').next()?;
+            let description = line.split("description = \"").nth(1)?.split('"').next()?;
+            let mut parts: Vec<&str> = keys.split(" + ").collect();
+            let key = parts.pop()?;
+            let modmask: u32 = parts
+                .iter()
+                .map(|m| match *m {
+                    "SUPER" => 64,
+                    "SHIFT" => 1,
+                    _ => 0,
+                })
+                .sum();
+            Some(serde_json::json!({
+                "modmask": modmask, "key": key, "keycode": 0, "submap": "",
+                "mouse": false, "dispatcher": "HL.Dispatcher(global)", "arg": "7",
+                "description": description, "has_description": true,
+            }))
+        })
+        .collect()
+}
+
+/// A fake Hyprland on its IPC socket under `bus`'s runtime folder, which
+/// answers `j/binds` and `/reload` as Hyprland does. It has no lock file, so
+/// the daemon finds no process of it, and takes the config Hyprland would
+/// find under its own `XDG_CONFIG_HOME`.
+fn fake_hyprland(bus: &Bus) -> FakeHyprland {
+    let dir = bus.dir.join("runtime/hypr").join(HYPR_SIGNATURE);
+    std::fs::create_dir_all(&dir).expect("hypr dir");
+    let listener = std::os::unix::net::UnixListener::bind(dir.join(".socket.sock")).expect("bind");
+    let state = FakeHyprland::default();
+    let shared = Arc::clone(&state);
+    std::thread::spawn(move || {
+        use std::io::{Read as _, Write as _};
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut buf = [0u8; 256];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let answer = {
+                let mut hypr = shared.lock().unwrap();
+                match request.as_str() {
+                    "j/binds" => {
+                        let all: Vec<Json> =
+                            hypr.others.iter().chain(&hypr.loaded).cloned().collect();
+                        Json::from(all).to_string()
+                    }
+                    "/reload" => {
+                        hypr.reloads += 1;
+                        if !hypr.ignore_reload
+                            && let Some(dir) = hypr.config_dir.clone()
+                        {
+                            hypr.loaded = read_binds(&dir);
+                        }
+                        "ok".to_string()
+                    }
+                    _ => "unknown request".to_string(),
+                }
+            };
+            let _ = stream.write_all(answer.as_bytes());
+        }
+    });
+    state
+}
+
+/// Hyprland's config as a user keeps one.
+const HYPR_CONFIG: &str = "-- my config\nhl.bind(\"SUPER + Q\", hl.dsp.exec_cmd(\"kitty\"))\n";
+
+/// A daemon on Hyprland, with the fake Hyprland, whose config holds `main`
+/// before it starts: written at `hypr/hyprland.lua` under the daemon's
+/// config folder by `lay`, which can make it a link instead.
+async fn start_with_hyprland(
+    label: &str,
+    bus: &Bus,
+    hypr: &FakeHyprland,
+    lay: impl FnOnce(&Path),
+) -> (TestDaemon, String) {
+    let builder = builder_on("Hyprland", label, bus, None);
+    let config_dir = builder.home().config.clone();
+    std::fs::create_dir_all(config_dir.join("hypr")).expect("hypr config dir");
+    lay(&config_dir.join("hypr/hyprland.lua"));
+    hypr.lock().unwrap().config_dir = Some(config_dir);
+    started(builder).await
+}
+
+/// Write the user's config at `main`.
+fn plain_config(main: &Path) {
+    std::fs::write(main, HYPR_CONFIG).expect("write hyprland.lua");
+}
+
 // ---------- the daemon -------------------------------------------------------
 
 /// A daemon on KDE, on `bus`, with a token for it with the `settings` scope.
@@ -505,20 +629,46 @@ async fn start_on(
     bus: &Bus,
     config: Option<&str>,
 ) -> (TestDaemon, String) {
+    started(builder_on(desktop, label, bus, config)).await
+}
+
+/// A daemon on `desktop` to start, on `bus`. Its runtime folder is the
+/// bus's, so a daemon on Hyprland finds no Hyprland but the fake one there
+/// ([`FakeHyprland`]), never the one of whoever runs the tests.
+fn builder_on(
+    desktop: &str,
+    label: &str,
+    bus: &Bus,
+    config: Option<&str>,
+) -> super_engine_test_daemon::Builder {
     let path = format!(
         "{}:{}",
         bus.dir.join("bin").display(),
         std::env::var("PATH").unwrap_or_default()
     );
+    let runtime = bus.dir.join("runtime");
+    std::fs::create_dir_all(&runtime).expect("runtime dir");
     let builder = common::daemon(label)
         .env("PATH", path)
         .env("XDG_CURRENT_DESKTOP", desktop)
-        .env("DBUS_SESSION_BUS_ADDRESS", &bus.address);
+        .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+        .env("XDG_RUNTIME_DIR", &runtime);
+    let builder = if runtime.join("hypr").join(HYPR_SIGNATURE).exists() {
+        builder.env("HYPRLAND_INSTANCE_SIGNATURE", HYPR_SIGNATURE)
+    } else {
+        builder.without("HYPRLAND_INSTANCE_SIGNATURE")
+    };
     if let Some(content) = config {
         let path = config_file(&builder.home().config);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(&path, content).expect("write config");
     }
+    builder
+}
+
+/// Start `builder`'s daemon, and get a token for it with the `settings`
+/// scope.
+async fn started(builder: super_engine_test_daemon::Builder) -> (TestDaemon, String) {
     let daemon = builder.start().await;
     let token = http_client::auth_request(
         daemon.socket().to_path_buf(),
@@ -910,6 +1060,172 @@ async fn on_hyprland_a_refused_app_id_is_not_named_as_the_apps() {
         named == "-" || named.ends_with(":dictate"),
         "a global shortcut, or none: {list}"
     );
+}
+
+/// On Hyprland the daemon binds a shortcut's keys in Hyprland's config, as
+/// on COSMIC: in `super-voice.lua`, which `hyprland.lua` loads with one line
+/// added once, the config backed up first, and Hyprland reloaded. The list
+/// shows the keys. Removing takes the bind out again.
+#[tokio::test]
+async fn on_hyprland_adding_binds_the_keys_in_its_config() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(home.path());
+    let (_portal, calls) = fake_portal(&bus).await;
+    calls.lock().unwrap().hyprland = true;
+    let hypr = fake_hyprland(&bus);
+    let (daemon, token) =
+        start_with_hyprland("shortcuts-hyprland-binds", &bus, &hypr, plain_config).await;
+    let config_dir = hypr.lock().unwrap().config_dir.clone().expect("config dir");
+    let main = config_dir.join("hypr/hyprland.lua");
+    let ours = config_dir.join("hypr/super-voice.lua");
+
+    let (_, list) = call(&daemon, &token, Method::GET, "/shortcuts").await;
+    assert_eq!(list["user_binds_keys"], false, "{list}");
+    assert_eq!(states(&list)[0], row("dictate", "missing", "Super+Space"));
+
+    let (status, list) = call(&daemon, &token, Method::POST, "/shortcuts/dictate").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(states(&list)[0], row("dictate", "installed", "Super+Space"));
+    assert_eq!(list["user_binds_keys"], false, "{list}");
+    let written = std::fs::read_to_string(&ours).expect("super-voice.lua");
+    assert!(
+        written.contains(
+            r#"hl.bind("SUPER + space", hl.dsp.global("super-voice-app:dictate"), { description = "super-voice-app:dictate" })"#
+        ),
+        "{written}"
+    );
+    let loaded = std::fs::read_to_string(&main).expect("hyprland.lua");
+    assert!(loaded.starts_with(HYPR_CONFIG), "{loaded}");
+    assert!(
+        loaded.ends_with("pcall(require, \"super-voice\")\n"),
+        "{loaded}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(config_dir.join("hypr/hyprland.lua.before-super-voice"))
+            .expect("backup"),
+        HYPR_CONFIG
+    );
+    assert!(hypr.lock().unwrap().reloads >= 1);
+
+    // The other one: the config loads the file once still.
+    let (_, list) = call(&daemon, &token, Method::POST, "/shortcuts/read_aloud").await;
+    assert_eq!(
+        states(&list),
+        [
+            row("dictate", "installed", "Super+Space"),
+            row("read_aloud", "installed", "Super+Shift+Space"),
+        ]
+    );
+    let loaded = std::fs::read_to_string(&main).expect("hyprland.lua");
+    assert_eq!(loaded.matches("super-voice").count(), 2, "{loaded}");
+
+    let (status, list) = call(&daemon, &token, Method::DELETE, "/shortcuts/dictate").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(states(&list)[0], row("dictate", "missing", "Super+Space"));
+    let written = std::fs::read_to_string(&ours).expect("super-voice.lua");
+    assert!(!written.contains(":dictate"), "{written}");
+    assert!(written.contains(":read_aloud"), "{written}");
+}
+
+/// Keys another bind holds are not taken: nothing is written, nothing is
+/// bound through the portal, and the list says they are taken.
+#[tokio::test]
+async fn on_hyprland_keys_another_bind_holds_are_not_taken() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(home.path());
+    let (_portal, calls) = fake_portal(&bus).await;
+    calls.lock().unwrap().hyprland = true;
+    let hypr = fake_hyprland(&bus);
+    hypr.lock().unwrap().others.push(serde_json::json!({
+        "modmask": 64, "key": "space", "keycode": 0, "submap": "", "mouse": false,
+        "dispatcher": "HL.Dispatcher(exec_cmd)", "arg": "3", "description": "",
+    }));
+    let (daemon, token) =
+        start_with_hyprland("shortcuts-hyprland-taken", &bus, &hypr, plain_config).await;
+    let config_dir = hypr.lock().unwrap().config_dir.clone().expect("config dir");
+
+    let (_, list) = call(&daemon, &token, Method::GET, "/shortcuts").await;
+    assert_eq!(states(&list)[0], row("dictate", "taken", "Super+Space"));
+    let (status, body) = call(&daemon, &token, Method::POST, "/shortcuts/dictate").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error_code"], "shortcut_keys_taken", "{body}");
+    assert!(calls.lock().unwrap().binds.is_empty(), "nothing bound");
+    assert!(!config_dir.join("hypr/super-voice.lua").exists());
+    assert_eq!(
+        std::fs::read_to_string(config_dir.join("hypr/hyprland.lua")).expect("config"),
+        HYPR_CONFIG
+    );
+    // Its own keys free, Read aloud is added.
+    let (status, list) = call(&daemon, &token, Method::POST, "/shortcuts/read_aloud").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        states(&list)[1],
+        row("read_aloud", "installed", "Super+Shift+Space")
+    );
+}
+
+/// A config that is a link, as into a dotfiles repository, is left alone:
+/// the shortcut is bound through the portal, and the list says the user
+/// binds the keys, with the line to paste.
+#[tokio::test]
+async fn on_hyprland_a_linked_config_is_left_alone() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(home.path());
+    let (_portal, calls) = fake_portal(&bus).await;
+    calls.lock().unwrap().hyprland = true;
+    let hypr = fake_hyprland(&bus);
+    let dotfiles = home.path().join("dotfiles-hyprland.lua");
+    std::fs::write(&dotfiles, HYPR_CONFIG).expect("dotfiles");
+    let link_to = dotfiles.clone();
+    let (daemon, token) = start_with_hyprland("shortcuts-hyprland-link", &bus, &hypr, |main| {
+        std::os::unix::fs::symlink(&link_to, main).expect("symlink");
+    })
+    .await;
+    let config_dir = hypr.lock().unwrap().config_dir.clone().expect("config dir");
+
+    let (status, list) = call(&daemon, &token, Method::POST, "/shortcuts/dictate").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["user_binds_keys"], true, "{list}");
+    assert_eq!(states(&list)[0], row("dictate", "installed", ""));
+    assert!(
+        list["shortcuts"][0]["config_line"]
+            .as_str()
+            .is_some_and(|line| line.contains("super-voice-app:dictate")),
+        "{list}"
+    );
+    let main = config_dir.join("hypr/hyprland.lua");
+    assert!(main.symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read_to_string(&dotfiles).unwrap(), HYPR_CONFIG);
+    assert!(!config_dir.join("hypr/super-voice.lua").exists());
+    assert_eq!(
+        calls.lock().unwrap().binds.len(),
+        1,
+        "bound through the portal"
+    );
+}
+
+/// A bind Hyprland does not take after the reload is put back: the config
+/// as it was, and no file of Super Voice's.
+#[tokio::test]
+async fn on_hyprland_a_bind_hyprland_does_not_take_is_put_back() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(home.path());
+    let (_portal, calls) = fake_portal(&bus).await;
+    calls.lock().unwrap().hyprland = true;
+    let hypr = fake_hyprland(&bus);
+    hypr.lock().unwrap().ignore_reload = true;
+    let (daemon, token) =
+        start_with_hyprland("shortcuts-hyprland-ignored", &bus, &hypr, plain_config).await;
+    let config_dir = hypr.lock().unwrap().config_dir.clone().expect("config dir");
+
+    let (status, list) = call(&daemon, &token, Method::POST, "/shortcuts/dictate").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(states(&list)[0], row("dictate", "installed", ""));
+    assert_eq!(
+        std::fs::read_to_string(config_dir.join("hypr/hyprland.lua")).expect("config"),
+        HYPR_CONFIG
+    );
+    assert!(!config_dir.join("hypr/super-voice.lua").exists());
 }
 
 /// On GNOME, removing a shortcut takes it out of GNOME's record of the app's

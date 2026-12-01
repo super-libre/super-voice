@@ -83,15 +83,25 @@ pub struct Shortcut {
     /// What the shortcut runs, for binding it by hand.
     #[cfg_attr(feature = "openapi", schema(example = "voice speak --read"))]
     pub command: String,
-    /// The global shortcut the desktop registers it as, which the user binds
-    /// keys to in the desktop's config: `<app id>:<id>`, such as
-    /// `super-voice-app:dictate`. Only where
-    /// [`ShortcutList::user_binds_keys`], and only once the daemon knows the
-    /// app id the portal registers it under. Absent otherwise, and from a
-    /// daemon older than this field.
+    /// The global shortcut the desktop registers it as, which keys are bound
+    /// to in the desktop's config: `<app id>:<id>`, such as
+    /// `super-voice-app:dictate`. Only on Hyprland, and only once the daemon
+    /// knows the app id the portal registers it under. Absent otherwise, and
+    /// from a daemon older than this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(example = "super-voice-app:dictate"))]
     pub global_shortcut: Option<String>,
+    /// The line that binds its own keys to [`Shortcut::global_shortcut`] in
+    /// the desktop's config, for the user to paste where
+    /// [`ShortcutList::user_binds_keys`]. Present with `global_shortcut`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(
+            example = "hl.bind(\"SUPER + space\", hl.dsp.global(\"super-voice-app:dictate\"), { description = \"super-voice-app:dictate\" })"
+        )
+    )]
+    pub config_line: Option<String>,
 }
 
 /// What `/shortcuts` answers with: the method, and every shortcut.
@@ -108,11 +118,14 @@ pub struct ShortcutList {
     /// stops Super Voice binding it, and the desktop keeps it until the user
     /// removes it in its own settings.
     pub removable: bool,
-    /// Whether the user binds the keys in the desktop's config, as on
-    /// Hyprland. Its portal registers each shortcut as a global shortcut,
-    /// [`Shortcut::global_shortcut`], and binds no keys: an `installed` one
-    /// has empty `keys`, and does nothing until the user binds keys to it.
-    /// Absent, from a daemon older than this field, is false.
+    /// Whether the user binds the keys in the desktop's config. Hyprland's
+    /// portal registers each shortcut as a global shortcut,
+    /// [`Shortcut::global_shortcut`], and binds no keys: the daemon binds
+    /// them in Hyprland's config, and where it cannot, as when the config is
+    /// a link into a dotfiles repository or cannot be written, this is true.
+    /// An `installed` shortcut with no bind has empty `keys`, and does
+    /// nothing until keys are bound to it, as [`Shortcut::config_line`]
+    /// does. Absent, from a daemon older than this field, is false.
     #[serde(default)]
     pub user_binds_keys: bool,
     /// The desktop the daemon runs in, as `XDG_CURRENT_DESKTOP` names it:
@@ -168,17 +181,19 @@ mod tests {
         let list: ShortcutList = serde_json::from_str(old).expect("reads");
         assert!(!list.user_binds_keys);
         assert_eq!(list.shortcuts[0].global_shortcut, None);
+        assert_eq!(list.shortcuts[0].config_line, None);
     }
 
     /// The new fields are added, not changed: a list without a global
     /// shortcut writes none, and one with it writes the name.
     #[test]
     fn a_list_writes_the_new_fields_only_when_they_say_something() {
-        let shortcut = |global_shortcut| Shortcut {
+        let shortcut = |global_shortcut: Option<String>| Shortcut {
             id: ShortcutId::Dictate,
             state: ShortcutState::Installed,
             keys: String::new(),
             command: "voice record --write".into(),
+            config_line: global_shortcut.as_ref().map(|g| format!("bind {g}")),
             global_shortcut,
         };
         let list = |user_binds_keys, global_shortcut| ShortcutList {
@@ -195,6 +210,7 @@ mod tests {
             kde["shortcuts"][0].get("global_shortcut").is_none(),
             "{kde}"
         );
+        assert!(kde["shortcuts"][0].get("config_line").is_none(), "{kde}");
         let hyprland = serde_json::to_value(list(true, Some("super-voice-app:dictate".into())))
             .expect("writes");
         assert_eq!(hyprland["user_binds_keys"], true);

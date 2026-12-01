@@ -191,6 +191,7 @@ impl PageView for ShortcutsPage {
             },
             command: command.into(),
             global_shortcut: named.then(|| format!("super-voice-app:{id}")),
+            config_line: None,
         };
         self.state.list = Some(ShortcutList {
             status: "success".into(),

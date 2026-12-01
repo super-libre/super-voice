@@ -1066,6 +1066,7 @@ mod tests {
             keys: "Meta+Space".into(),
             command: "voice record --write".into(),
             global_shortcut: None,
+            config_line: None,
         };
         assert_eq!(
             row(
@@ -1106,6 +1107,7 @@ mod tests {
                     keys: String::new(),
                     command: "voice record --write".into(),
                     global_shortcut: Some("super-voice-app:dictate".into()),
+                    config_line: None,
                 },
                 Shortcut {
                     id: ShortcutId::ReadAloud,
@@ -1117,6 +1119,7 @@ mod tests {
                     },
                     command: "voice speak --read".into(),
                     global_shortcut: Some("super-voice-app:read_aloud".into()),
+                    config_line: None,
                 },
             ],
         );

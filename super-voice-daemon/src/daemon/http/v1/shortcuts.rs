@@ -98,7 +98,10 @@ method for, it is `409 shortcuts_unsupported`.
 
 Through the portal the desktop may ask the user first, in a dialog, and the request \
 waits on the answer, up to 60 seconds. The desktop may put it on other keys than it \
-asked for. When the user says no, it is `409 shortcut_refused`.",
+asked for. When the user says no, it is `409 shortcut_refused`. Hyprland's portal binds \
+no keys: there the daemon binds them in Hyprland's config, in a file of its own the \
+config loads, and has Hyprland reload it. Where it cannot change the config, \
+`user_binds_keys` says so.",
     params(("id" = ShortcutId, Path, description = "`dictate` or `read_aloud`.")),
     security(("session_token" = ["settings"])),
     responses(
@@ -133,8 +136,8 @@ changes nothing and succeeds. Answers the whole list, as `GET /shortcuts` does.
 On COSMIC, removing `dictate` hands Super+Space back to COSMIC's own binding for it, \
 switching the input source. Through the portal on KDE Plasma, KDE's shortcut service is \
 told to forget it too, so it leaves KDE's settings, and on GNOME it is taken out of \
-GNOME's record of the app's shortcuts, so it leaves GNOME's Settings. Through the portal \
-elsewhere, it only \
+GNOME's record of the app's shortcuts, so it leaves GNOME's Settings. On Hyprland, its \
+bind leaves Hyprland's config. Through the portal elsewhere, it only \
 stops Super Voice binding it: the desktop keeps it in its own settings until the user \
 removes it there, and `removable` is false.",
     params(("id" = ShortcutId, Path, description = "`dictate` or `read_aloud`.")),
