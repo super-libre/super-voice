@@ -1010,11 +1010,13 @@ mod tests {
             state: ShortcutState::Installed,
             keys: "Super+Space".into(),
             command: "voice record --write".into(),
+            global_shortcut: None,
         };
         let list = |method, removable, desktop: &str| ShortcutList {
             status: "success".into(),
             method,
             removable,
+            user_binds_keys: false,
             desktop: desktop.into(),
             shortcuts: Vec::new(),
         };

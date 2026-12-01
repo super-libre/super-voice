@@ -21,8 +21,16 @@ How the daemon puts a shortcut on the desktop is the `method`:
 
 `removable` says whether `DELETE /shortcuts/{id}` takes a shortcut off the
 desktop, so a client offers to remove one. It is true on COSMIC, and through the
-portal on KDE Plasma and GNOME. Through the portal elsewhere it is false: see
-below.
+portal on KDE Plasma, GNOME and Hyprland. Through the portal elsewhere it is
+false: see below.
+
+`user_binds_keys` says whether the user binds the keys in the desktop's config,
+as on Hyprland, whose portal binds none. There each shortcut also has
+`global_shortcut`, the name the desktop registered it under, `<app id>:<id>`,
+which the user binds keys to. It is absent while the daemon cannot tell the app
+id: before it first binds a shortcut, or when the portal found an id the daemon
+cannot read (`hyprctl globalshortcuts` lists it then). Both fields are new: a
+daemon older than them sends neither, and `user_binds_keys` absent is false.
 
 `desktop` is the desktop the daemon runs in, as `XDG_CURRENT_DESKTOP` names it,
 such as `GNOME`, `KDE` or `ubuntu:GNOME`, and empty when that is not set. A client
@@ -33,7 +41,7 @@ Each shortcut's `state`:
 
 | `state`     | Meaning                                                                                   |
 |-------------|-------------------------------------------------------------------------------------------|
-| `installed` | Set up, on `keys`. Those can be other keys than its own, if the user rebound it.         |
+| `installed` | Set up, on `keys`. Those can be other keys than its own, if the user rebound it, and are empty when the desktop does not say. With `user_binds_keys`, registered: the user binds its keys in the desktop's config. |
 | `missing`   | Not set up, and `keys` are free. `POST /shortcuts/{id}` adds it.                         |
 | `taken`     | Not set up, and another shortcut holds `keys`. The user binds `command` to other keys.   |
 | `manual`    | The `manual` method: the user binds `command` in the desktop's settings.                 |
@@ -59,9 +67,12 @@ unit the daemon runs in, and the daemon logs a warning naming that id.
    not say. KDE Plasma takes its dialog's Cancel as binding the shortcut with
    no keys, so on KDE one bound with none is `shortcut_refused`, and KDE is
    told to forget it.
-2. On Hyprland nothing is bound until the user binds
-   `super-voice-app:dictate` or `super-voice-app:read_aloud` to keys in its
-   config, with `global`.
+2. On Hyprland the portal binds no keys: it ignores the keys the daemon asks
+   for. A shortcut is `installed` with empty `keys`, `user_binds_keys` is true,
+   and nothing fires until the user binds keys to its `global_shortcut` in
+   Hyprland's config: `hl.bind("SUPER + space",
+   hl.dsp.global("super-voice-app:dictate"))` in a Lua config, or
+   `bind = SUPER, space, global, super-voice-app:dictate` in an older one.
 3. The portal cannot unbind a shortcut, and the desktop keeps one in its own
    settings, keys and all, until the user removes it there.
    1. On KDE Plasma, `DELETE` also tells KDE's shortcut service to forget it,
@@ -71,7 +82,10 @@ unit the daemon runs in, and the daemon logs a warning naming that id.
    2. On GNOME, `DELETE` also takes it out of GNOME's record of the app's
       shortcuts, which its Settings lists under Apps, as Settings' own
       "Remove All Shortcuts" does for all of them.
-   3. Elsewhere a shortcut is changed or removed in the desktop's settings,
+   3. On Hyprland, `DELETE` stops its presses reaching Super Voice. Hyprland
+      still lists it in `hyprctl globalshortcuts` until it quits, and the
+      user's bind in its config does nothing after, so it can go too.
+   4. Elsewhere a shortcut is changed or removed in the desktop's settings,
       and `removable` is false. `DELETE` only stops Super Voice binding it.
 4. At each start the daemon binds the saved shortcuts again, and forgets one
    the user removed in the desktop's settings, so `GET /shortcuts` lists it
@@ -117,10 +131,27 @@ Authorization: Bearer …64hex…
   "status": "success",
   "method": "cosmic",
   "removable": true,
+  "user_binds_keys": false,
   "desktop": "COSMIC",
   "shortcuts": [
     { "id": "dictate",    "state": "installed", "keys": "Super+Space",       "command": "voice record --write" },
     { "id": "read_aloud", "state": "missing",   "keys": "Super+Shift+Space", "command": "voice speak --read" }
+  ]
+}
+```
+
+On Hyprland, with Dictate added:
+
+```json
+{
+  "status": "success",
+  "method": "portal",
+  "removable": true,
+  "user_binds_keys": true,
+  "desktop": "Hyprland",
+  "shortcuts": [
+    { "id": "dictate",    "state": "installed", "keys": "",                  "command": "voice record --write", "global_shortcut": "super-voice-app:dictate" },
+    { "id": "read_aloud", "state": "missing",   "keys": "Super+Shift+Space", "command": "voice speak --read",   "global_shortcut": "super-voice-app:read_aloud" }
   ]
 }
 ```
@@ -155,8 +186,10 @@ up changes nothing and succeeds. Answers the whole list.
 On COSMIC, removing `dictate` hands Super+Space back to COSMIC's own binding for
 it, switching the input source. Through the portal on KDE Plasma, KDE's shortcut
 service forgets it, and on GNOME it is taken out of GNOME's record of the app's
-shortcuts. Through the portal elsewhere, it only stops Super Voice binding it:
-the desktop keeps it until the user removes it in its own settings.
+shortcuts. On Hyprland its presses reach Super Voice no more, and the bind in
+Hyprland's config can go. Through the portal elsewhere, it only stops Super
+Voice binding it: the desktop keeps it until the user removes it in its own
+settings.
 
 **Errors:**
 

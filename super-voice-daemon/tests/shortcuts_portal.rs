@@ -189,6 +189,17 @@ struct Calls {
     /// GNOME do: each one ever bound, until the user removes it in the
     /// desktop's settings.
     kept: Vec<String>,
+    /// Answer as Hyprland's portal does: bind no keys, and keep each
+    /// shortcut registered for the app after its session closes. Bound again
+    /// in a new session, one is "already registered": the bind answers it,
+    /// but the new session's `ListShortcuts` leaves it out. A new session
+    /// lists nothing before a bind.
+    hyprland: bool,
+    /// On Hyprland, the shortcuts registered for the app, in any session.
+    registered_on_hyprland: Vec<String>,
+    /// Refuse to register the app id, as a portal does that cannot find
+    /// the app's desktop file.
+    refuse_register: bool,
 }
 
 type Shared = Arc<Mutex<Calls>>;
@@ -265,8 +276,19 @@ struct Registry(Shared);
 
 #[zbus::interface(name = "org.freedesktop.host.portal.Registry")]
 impl Registry {
-    fn register(&self, app_id: String, _options: HashMap<String, OwnedValue>) {
-        self.0.lock().unwrap().registered.push(app_id);
+    fn register(
+        &self,
+        app_id: String,
+        _options: HashMap<String, OwnedValue>,
+    ) -> zbus::fdo::Result<()> {
+        let mut calls = self.0.lock().unwrap();
+        if calls.refuse_register {
+            return Err(zbus::fdo::Error::Failed(format!(
+                "Could not register app ID: App info not found for '{app_id}'"
+            )));
+        }
+        calls.registered.push(app_id);
+        Ok(())
     }
 }
 
@@ -332,7 +354,17 @@ impl GlobalShortcuts {
                 let held = std::fs::read_to_string(file).unwrap_or_default();
                 calls.switch_at_bind.push(held.trim().to_string());
             }
-            if calls.refuse.is_none() {
+            if calls.hyprland {
+                // Hyprland's list leaves out the ones registered before.
+                let new: Vec<String> = ids
+                    .iter()
+                    .filter(|id| !calls.registered_on_hyprland.contains(id))
+                    .cloned()
+                    .collect();
+                calls.registered_on_hyprland.extend(new.iter().cloned());
+                calls.bound.insert(session, new);
+                calls.no_keys.clone_from(&ids);
+            } else if calls.refuse.is_none() {
                 calls.bound.insert(session, ids.clone());
                 for id in &ids {
                     if !calls.kept.contains(id) {
@@ -371,11 +403,16 @@ impl GlobalShortcuts {
         // the desktop kept from sessions before it.
         let (ids, no_keys) = {
             let calls = self.0.lock().unwrap();
+            let before = if calls.hyprland {
+                Vec::new()
+            } else {
+                calls.kept.clone()
+            };
             let ids = calls
                 .bound
                 .get(session_handle.as_str())
                 .cloned()
-                .unwrap_or_else(|| calls.kept.clone());
+                .unwrap_or(before);
             (ids, calls.no_keys.clone())
         };
         let mut results = HashMap::new();
@@ -693,26 +730,186 @@ async fn a_shortcut_the_user_turns_down_is_not_kept() {
     }
 }
 
-/// Where the daemon cannot take a shortcut off the desktop, as on Hyprland,
-/// the list says so, and removing one only stops Super Voice binding it.
+/// Each shortcut's `global_shortcut`, by id, `-` where there is none.
+fn global_shortcuts(list: &Json) -> Vec<String> {
+    list["shortcuts"]
+        .as_array()
+        .expect("shortcuts")
+        .iter()
+        .map(|s| s["global_shortcut"].as_str().unwrap_or("-").to_string())
+        .collect()
+}
+
+/// A daemon on Hyprland, on a fake portal that answers as Hyprland's does.
+async fn start_on_hyprland(label: &str, config: Option<&str>) -> HyprlandRig {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(home.path());
+    let (portal, calls) = fake_portal(&bus).await;
+    calls.lock().unwrap().hyprland = true;
+    let (daemon, token) = start_on("Hyprland", label, &bus, config).await;
+    HyprlandRig {
+        daemon,
+        token,
+        calls,
+        bus,
+        _portal: portal,
+        _home: home,
+    }
+}
+
+/// What [`start_on_hyprland`] starts. The bus is dropped after the daemon.
+struct HyprlandRig {
+    daemon: TestDaemon,
+    token: String,
+    calls: Shared,
+    bus: Bus,
+    _portal: zbus::Connection,
+    _home: tempfile::TempDir,
+}
+
+/// On Hyprland the portal binds no keys: the list says the user binds them,
+/// and names each global shortcut to bind them to. A shortcut is removable:
+/// one the daemon binds no more gets no more presses.
 #[tokio::test]
-async fn on_hyprland_removing_is_left_to_the_desktop() {
+async fn on_hyprland_the_user_binds_the_keys() {
+    let rig = start_on_hyprland("shortcuts-portal-hyprland", None).await;
+    let (daemon, token) = (&rig.daemon, rig.token.as_str());
+
+    let (status, list) = call(daemon, token, Method::GET, "/shortcuts").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["user_binds_keys"], true, "{list}");
+
+    let (status, list) = call(daemon, token, Method::POST, "/shortcuts/dictate").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["removable"], true, "{list}");
+    assert_eq!(list["desktop"], "Hyprland", "{list}");
+    assert_eq!(states(&list)[0], row("dictate", "installed", ""));
+    assert_eq!(
+        global_shortcuts(&list),
+        ["super-voice-app:dictate", "super-voice-app:read_aloud"]
+    );
+
+    let (status, list) = call(daemon, token, Method::DELETE, "/shortcuts/dictate").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(states(&list)[0], row("dictate", "missing", "Super+Space"));
+    // Still named after a removal: the bind in the config can go.
+    assert_eq!(global_shortcuts(&list)[0], "super-voice-app:dictate");
+    let calls = rig.calls.lock().unwrap();
+    assert!(calls.forgotten.is_empty(), "{:?}", calls.forgotten);
+}
+
+/// Hyprland keeps a shortcut registered for the app after its session
+/// closes, and leaves one bound again out of a new session's list. A
+/// shortcut stays added when the other is added, when the other is removed,
+/// and when it is added again.
+#[tokio::test]
+async fn on_hyprland_a_shortcut_bound_again_stays_added() {
+    let rig = start_on_hyprland("shortcuts-portal-hyprland-rebind", None).await;
+    let (daemon, token) = (&rig.daemon, rig.token.as_str());
+    let both_added = [
+        row("dictate", "installed", ""),
+        row("read_aloud", "installed", ""),
+    ];
+
+    let (status, list) = call(daemon, token, Method::POST, "/shortcuts/dictate").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let (status, list) = call(daemon, token, Method::POST, "/shortcuts/read_aloud").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(states(&list), both_added);
+    let (_, list) = call(daemon, token, Method::GET, "/shortcuts").await;
+    assert_eq!(states(&list), both_added);
+
+    // The same one again.
+    let (_, list) = call(daemon, token, Method::POST, "/shortcuts/dictate").await;
+    assert_eq!(states(&list), both_added);
+
+    // The other removed.
+    let (_, list) = call(daemon, token, Method::DELETE, "/shortcuts/read_aloud").await;
+    assert_eq!(
+        states(&list),
+        [
+            row("dictate", "installed", ""),
+            row("read_aloud", "missing", "Super+Shift+Space"),
+        ]
+    );
+    let (_, list) = call(daemon, token, Method::GET, "/shortcuts").await;
+    assert_eq!(states(&list)[0], row("dictate", "installed", ""));
+
+    // Each new session listed only what it registered first: the fake
+    // portal answers as Hyprland's does.
+    let calls = rig.calls.lock().unwrap();
+    let last = calls.sessions.last().expect("a session");
+    assert_eq!(
+        calls.bound.get(last),
+        Some(&Vec::new()),
+        "{:?}",
+        calls.bound
+    );
+}
+
+/// A daemon that starts again within the same Hyprland session binds its
+/// saved shortcuts in a new session, whose list leaves them out: they are
+/// still added.
+#[tokio::test]
+async fn on_hyprland_saved_shortcuts_stay_added_after_a_restart() {
+    let rig = start_on_hyprland("shortcuts-portal-hyprland-first", None).await;
+    let (status, body) = call(&rig.daemon, &rig.token, Method::POST, "/shortcuts/dictate").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let config = std::fs::read_to_string(config_file(&rig.daemon.home().config)).expect("config");
+    let HyprlandRig {
+        daemon: first,
+        calls,
+        bus,
+        _portal,
+        _home,
+        ..
+    } = rig;
+    drop(first);
+    let binds_before = calls.lock().unwrap().binds.len();
+
+    let (second, token) = start_on(
+        "Hyprland",
+        "shortcuts-portal-hyprland-second",
+        &bus,
+        Some(&config),
+    )
+    .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while calls.lock().unwrap().binds.len() == binds_before {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the daemon never bound its saved shortcuts"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (_, list) = call(&second, &token, Method::GET, "/shortcuts").await;
+    assert_eq!(states(&list)[0], row("dictate", "installed", ""));
+    assert_eq!(global_shortcuts(&list)[0], "super-voice-app:dictate");
+}
+
+/// A portal that cannot register the app's id files the shortcuts under
+/// one it finds itself: the list does not name them under the app's.
+#[tokio::test]
+async fn on_hyprland_a_refused_app_id_is_not_named_as_the_apps() {
     let home = tempfile::tempdir().expect("tempdir");
     let bus = Bus::start(home.path());
     let (_portal, calls) = fake_portal(&bus).await;
-    let (daemon, token) = start_on("Hyprland", "shortcuts-portal-hyprland", &bus, None).await;
-
+    {
+        let mut calls = calls.lock().unwrap();
+        calls.hyprland = true;
+        calls.refuse_register = true;
+    }
+    let (daemon, token) =
+        start_on("Hyprland", "shortcuts-portal-hyprland-refused", &bus, None).await;
     let (status, list) = call(&daemon, &token, Method::POST, "/shortcuts/dictate").await;
     assert_eq!(status, StatusCode::OK, "{list}");
-    assert_eq!(list["removable"], false, "{list}");
-    assert_eq!(list["desktop"], "Hyprland", "{list}");
-
-    let (status, list) = call(&daemon, &token, Method::DELETE, "/shortcuts/dictate").await;
-    assert_eq!(status, StatusCode::OK, "{list}");
-    assert_eq!(states(&list)[0], row("dictate", "missing", "Super+Space"));
-    let calls = calls.lock().unwrap();
-    assert!(calls.forgotten.is_empty(), "{:?}", calls.forgotten);
-    assert_eq!(calls.kept, ["dictate"], "the desktop keeps it");
+    assert_eq!(states(&list)[0], row("dictate", "installed", ""));
+    let named = &global_shortcuts(&list)[0];
+    assert_ne!(named, "super-voice-app:dictate", "{list}");
+    assert!(
+        named == "-" || named.ends_with(":dictate"),
+        "a global shortcut, or none: {list}"
+    );
 }
 
 /// On GNOME, removing a shortcut takes it out of GNOME's record of the app's

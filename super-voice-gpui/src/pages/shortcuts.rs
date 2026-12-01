@@ -180,11 +180,13 @@ impl PageView for ShortcutsPage {
             state,
             keys: keys.into(),
             command: command.into(),
+            global_shortcut: None,
         };
         self.state.list = Some(ShortcutList {
             status: "success".into(),
             method: ShortcutMethod::Portal,
             removable: true,
+            user_binds_keys: false,
             desktop: "KDE".into(),
             shortcuts: vec![
                 shortcut(
