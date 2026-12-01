@@ -72,6 +72,13 @@ pub enum Shape {
         fill_alpha: f32,
         fill: Fill,
     },
+    /// A closed outline, filled. For what has no other shape: a band whose
+    /// thickness varies along its length, such as the droplet's line.
+    Polygon {
+        points: Vec<(f32, f32)>,
+        fill: Fill,
+        alpha: f32,
+    },
 }
 
 impl Shape {
@@ -87,6 +94,25 @@ impl Shape {
                 width,
                 ..
             } => around(*center, radius + width / 2.0),
+            Shape::Polygon { points, .. } => {
+                let Some(first) = points.first() else {
+                    return Rect::default();
+                };
+                let (mut left, mut right) = (first.0, first.0);
+                let (mut top, mut bottom) = (first.1, first.1);
+                for &(x, y) in points {
+                    left = left.min(x);
+                    right = right.max(x);
+                    top = top.min(y);
+                    bottom = bottom.max(y);
+                }
+                Rect {
+                    x: left,
+                    y: top,
+                    w: right - left,
+                    h: bottom - top,
+                }
+            }
             Shape::Wave {
                 line,
                 baseline,

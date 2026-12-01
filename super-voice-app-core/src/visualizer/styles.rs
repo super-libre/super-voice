@@ -50,23 +50,7 @@ const SMOOTHING_PASSES: usize = 4;
 const STROKE_WIDTH: f32 = 1.5;
 const FILL_OPACITY: f32 = 0.3;
 
-// reason: counts and indices here are tiny (bands, bars, samples), so the
-// conversions to and from f32 are exact
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
-mod convert {
-    pub fn usize_to_f32(n: usize) -> f32 {
-        n as f32
-    }
-
-    pub fn f32_to_usize(n: f32) -> usize {
-        n.max(0.0) as usize
-    }
-}
-use convert::{f32_to_usize, usize_to_f32};
+use super::convert::{f32_to_usize, usize_to_f32};
 
 /// The bands a style draws: all of them, up to [`MAX_VISUALIZATION_BANDS`].
 /// (The applet also split the spectrum between a left and a right applet;
