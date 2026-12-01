@@ -28,20 +28,20 @@
   <url type="vcs-browser">https://github.com/super-libre/super-voice</url>
   <screenshots>
     <screenshot type="default">
-      <caption>Pick a model for each feature, and where it runs</caption>
-      <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/models.png</image>
+      <caption>Dictate into any app, with a model for each step</caption>
+      <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/speech-to-text.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Hear any text read aloud, in a natural voice</caption>
+      <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/text-to-speech.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Let AI assistants on this computer speak and listen</caption>
+      <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/assistants.png</image>
     </screenshot>
     <screenshot>
       <caption>Install backends, local or cloud</caption>
       <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/library.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>Teach it the words you use</caption>
-      <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/contexts.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>Clone a voice from a short recording</caption>
-      <image>https://raw.githubusercontent.com/super-libre/super-voice/main/.github/assets/screenshots/voices.png</image>
     </screenshot>
   </screenshots>
   <provides>
