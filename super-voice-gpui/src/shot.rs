@@ -328,10 +328,12 @@ fn pretend_can_type(scenes: &[&str]) -> Option<bool> {
 }
 
 /// The shell's made-up state: speech to text ready on Whisper's
-/// `large-v3-turbo`, text to speech downloading `kokoro-82m`, an RTX 3090
+/// `large-v3-turbo`, text to speech downloading `kokoro-82m` (ready with it
+/// in the scene `tts-ready`), an RTX 3090
 /// with 6.1 of its 24 GiB in use; whether the daemon may type as the scenes
 /// say.
 fn pretend_readiness(scenes: &[&str]) -> ReadinessState {
+    let tts_ready = scenes.contains(&"tts-ready");
     let mut state = ReadinessState::default();
     update(&mut state, Input::Reached);
     update(
@@ -363,21 +365,27 @@ fn pretend_readiness(scenes: &[&str]) -> ReadinessState {
             Ok(StageState {
                 source: Some("github.com/super-libre/super-tts-kokoro".into()),
                 name: Some("Kokoro".into()),
-                enabled: false,
+                enabled: tts_ready,
                 model: Some("kokoro-82m".into()),
-                loaded: false,
-                state: ModelState::NotLoaded,
+                loaded: tts_ready,
+                state: if tts_ready {
+                    ModelState::Loaded
+                } else {
+                    ModelState::NotLoaded
+                },
                 device: None,
             }),
         ),
     );
-    state.operations.start(
-        Stage::Synthesis,
-        super_voice_app_core::state::model_operations::ModelOperationState::Provisioning {
-            target_model: "kokoro-82m".into(),
-            progress: Box::new(pretend_progress()),
-        },
-    );
+    if !tts_ready {
+        state.operations.start(
+            Stage::Synthesis,
+            super_voice_app_core::state::model_operations::ModelOperationState::Provisioning {
+                target_model: "kokoro-82m".into(),
+                progress: Box::new(pretend_progress()),
+            },
+        );
+    }
     update(
         &mut state,
         Input::GpusRead(vec![GpuInfo {

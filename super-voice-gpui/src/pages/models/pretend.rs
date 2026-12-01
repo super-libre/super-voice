@@ -12,6 +12,7 @@
 //! - `configure`: the Configure sheet open over transcription's backend
 //!   (speech to text), or synthesis's (text to speech, as `configure-tts`).
 //! - `build`: asked whether to download Whisper's Vulkan build.
+//! - `tts-ready`: synthesis's `kokoro-82m` downloaded and ready.
 
 use gpui_kit::{Context, Window};
 use serde_json::json;
@@ -362,11 +363,12 @@ fn text_to_speech(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
         );
         return;
     }
+    let ready = has("tts-ready");
     fill(
         page,
         stage,
         vec![kokoro(), qwen_tts()],
-        view(KOKORO, "Kokoro", "kokoro-82m", false),
+        view(KOKORO, "Kokoro", "kokoro-82m", ready),
         "cuda",
     );
     page.voice = VoiceState {
@@ -393,6 +395,9 @@ fn text_to_speech(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
                 message: "The download failed: huggingface.co answered 503.".into(),
             },
         );
+        return;
+    }
+    if ready {
         return;
     }
     let progress: DownloadProgress = serde_json::from_value(json!({
