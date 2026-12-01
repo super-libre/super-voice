@@ -55,17 +55,16 @@ pub struct MenuBar {
 impl Global for MenuBar {}
 
 impl MenuBar {
-    /// The item, when the app has one.
-    pub fn global(cx: &mut App) -> Option<&mut Self> {
-        if cx.has_global::<Self>() {
-            Some(cx.global_mut::<Self>())
-        } else {
-            None
-        }
+    /// The item, when the app has one. A shared borrow: everything the item
+    /// changes is behind the view's and the menu's own cells, so a level
+    /// event, many a second, doesn't notify the global's observers as
+    /// `global_mut` would.
+    pub fn global(cx: &App) -> Option<&Self> {
+        cx.try_global::<Self>()
     }
 
     /// Draw with `settings` from now on.
-    pub fn apply_settings(&mut self, settings: MenuBarSettings) {
+    pub fn apply_settings(&self, settings: MenuBarSettings) {
         self.view.apply_settings(settings);
         self.menu.refresh();
     }
@@ -74,7 +73,7 @@ impl MenuBar {
     /// only when it goes between rest and activity, never per frame: each
     /// change is a layout pass of the menu bar. While the menu is open, a
     /// phase event brings its status lines up to date; levels change none.
-    fn heard(&mut self, event: &Event, low_power: bool) {
+    fn heard(&self, event: &Event, low_power: bool) {
         self.view.heard(event, low_power);
         let level = matches!(
             event,
@@ -117,7 +116,7 @@ pub fn install(cx: &mut App, events: &Entity<DaemonEvents>) {
     let (actions, mut asked) = tokio::sync::mpsc::unbounded_channel();
     let menu = Menu::new(mtm, view.clone(), actions);
     item.setMenu(Some(menu.menu()));
-    let mut menu_bar = MenuBar { item, view, menu };
+    let menu_bar = MenuBar { item, view, menu };
     // The view starts on the defaults; the saved settings apply as any
     // change does.
     menu_bar.apply_settings(settings::load());
