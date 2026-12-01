@@ -9,7 +9,11 @@
 //! has no bundle for `ServiceManagement` to find the agents in, and none for
 //! Notification Center to attribute banners to, which raises an exception
 //! there rather than returning an error.
+//!
+//! The menu bar item ([`menu_bar`]) is the exception: a bare binary puts one
+//! up too.
 
+pub mod menu_bar;
 pub mod notifier;
 
 use block2::RcBlock;
