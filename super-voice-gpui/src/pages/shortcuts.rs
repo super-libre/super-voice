@@ -452,6 +452,30 @@ impl ShortcutsPage {
                     t_with("shortcut-elsewhere", &[("command", &command)])
                 ))
                 .control(copy_command(id, command)),
+            config @ (Row::TakenInConfig { .. }
+            | Row::BindInConfig { .. }
+            | Row::NotAddedInConfig { .. }) => self.config_row(row, &does, id, config, cx),
+        }
+    }
+
+    /// A row of Hyprland's where the user binds keys in its config: the
+    /// line that binds the shortcut, shown and copied.
+    fn config_row(
+        &self,
+        row: SettingsRow,
+        does: &str,
+        id: ShortcutId,
+        config: Row,
+        cx: &mut Context<Self>,
+    ) -> SettingsRow {
+        match config {
+            // Hyprland: the line that binds it, to add with other keys.
+            Row::TakenInConfig { keys, config_line } => row
+                .description(format!(
+                    "{does} {}",
+                    t_with("shortcut-hyprland-taken", &[("keys", &keys)])
+                ))
+                .detail(line_to_copy(id, config_line, cx)),
             // No bind runs it: the user binds keys to it in Hyprland's config,
             // with the line the row shows and copies, or to the global
             // shortcut it names.
@@ -498,6 +522,7 @@ impl ShortcutsPage {
                 };
                 row.control(self.change_button(id, true, cx))
             }
+            _ => row,
         }
     }
 
@@ -871,6 +896,7 @@ mod tests {
             "shortcut-hyprland-missing",
             "shortcut-hyprland-removed",
             "shortcut-hyprland-removed-unnamed",
+            "shortcut-hyprland-taken",
             "shortcut-hyprland-unbound",
             "shortcut-keys-held",
             "shortcut-key-unusable",

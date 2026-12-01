@@ -610,6 +610,10 @@ pub enum Row {
     Missing { keys: String },
     /// Not set up, another shortcut holds `keys`: bind `command` by hand.
     Taken { keys: String, command: String },
+    /// Not set up on Hyprland, another bind holds `keys`: the user adds
+    /// `config_line`, its own keys in it, to Hyprland's config with other
+    /// keys.
+    TakenInConfig { keys: String, config_line: String },
     /// This desktop has no method the daemon can use: bind `command` in its
     /// settings.
     Elsewhere { command: String },
@@ -672,7 +676,10 @@ pub fn row(shortcut: &Shortcut, list: &ShortcutList, removed: &[ShortcutId]) -> 
         },
         ShortcutState::Installed => Row::Added { keys },
         ShortcutState::Missing => Row::Missing { keys },
-        ShortcutState::Taken => Row::Taken { keys, command },
+        ShortcutState::Taken => match config_line.filter(|_| hyprland) {
+            Some(config_line) => Row::TakenInConfig { keys, config_line },
+            None => Row::Taken { keys, command },
+        },
         ShortcutState::Manual => Row::Elsewhere { command },
     }
 }
@@ -1184,6 +1191,19 @@ mod tests {
         );
         assert_eq!(
             row(read_aloud, &list, &[]),
+            Row::TakenInConfig {
+                keys: "Super+Shift+Space".into(),
+                config_line: line("super-voice-app:read_aloud"),
+            }
+        );
+        // With no global shortcut named, the command to bind by hand.
+        let unnamed = Shortcut {
+            global_shortcut: None,
+            config_line: None,
+            ..read_aloud.clone()
+        };
+        assert_eq!(
+            row(&unnamed, &list, &[]),
             Row::Taken {
                 keys: "Super+Shift+Space".into(),
                 command: "voice speak --read".into(),
