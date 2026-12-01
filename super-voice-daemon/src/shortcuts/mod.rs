@@ -140,10 +140,11 @@ impl Shortcuts {
     async fn bound(&self) -> Vec<Bound> {
         #[cfg(target_os = "linux")]
         if let Some(session) = self.session.lock().await.as_ref() {
-            return session.list().await.unwrap_or_else(|e| {
+            let listed = session.list().await.unwrap_or_else(|e| {
                 warn!("Could not list the bound shortcuts: {e}");
                 Vec::new()
             });
+            return held(&desktop_name(), listed, &session.bound_at_bind());
         }
         Vec::new()
     }
@@ -255,9 +256,9 @@ impl Shortcuts {
     ///
     /// 1. KDE Plasma lists, in a new session, the shortcuts it kept, so only
     ///    those are bound.
-    /// 2. GNOME lists nothing until a bind, and Hyprland keeps nothing, so
-    ///    every saved one is bound. GNOME asks again, in its dialog, for one
-    ///    removed in its settings: one the user turns down there is not kept.
+    /// 2. GNOME and Hyprland list nothing until a bind, so every saved one
+    ///    is bound. GNOME asks again, in its dialog, for one removed in its
+    ///    settings: one the user turns down there is not kept.
     ///
     /// # Errors
     ///
@@ -438,6 +439,31 @@ async fn forget_on_gnome(id: ShortcutId) -> Result<(), Error> {
     }
 }
 
+/// The shortcuts a session holds, given what its `ListShortcuts` listed and
+/// what its last `BindShortcuts` answered, on `desktop`
+/// (`XDG_CURRENT_DESKTOP`).
+///
+/// Hyprland's portal keeps a shortcut registered for the app after the
+/// session that bound it closes. Bound again in a new session, it is
+/// "already registered": the bind answers it and its presses arrive in the
+/// new session, but that session's list leaves it out. So on Hyprland what
+/// the bind answered is held too. Elsewhere the list is what the desktop has
+/// now, with any keys the user changed in its settings.
+#[cfg(target_os = "linux")]
+fn held(desktop: &str, listed: Vec<Bound>, at_bind: &[Bound]) -> Vec<Bound> {
+    if !is_hyprland(Some(desktop)) {
+        return listed;
+    }
+    let mut held = listed;
+    for bound in at_bind {
+        if !held.iter().any(|b| b.id == bound.id) {
+            held.push(bound.clone());
+        }
+    }
+    held.sort_by_key(|b| ShortcutId::ALL.iter().position(|id| *id == b.id));
+    held
+}
+
 /// The ones of `saved` the desktop still lists.
 #[cfg(target_os = "linux")]
 fn still_kept(saved: &[ShortcutId], listed: &[Bound]) -> Vec<ShortcutId> {
@@ -499,13 +525,22 @@ fn is_cosmic(desktop: Option<&str>) -> bool {
 /// the others in three ways the daemon minds:
 ///
 /// 1. It lists, in a new session and before anything is bound in it, the
-///    shortcuts it kept from the app's sessions before. GNOME lists nothing
-///    until a bind, and Hyprland keeps nothing.
+///    shortcuts it kept from the app's sessions before. GNOME and Hyprland
+///    list nothing until a bind.
 /// 2. KDE's shortcut service forgets a shortcut when asked, which the portal
 ///    cannot.
 /// 3. Its dialog's Cancel binds the shortcut with no keys.
 fn is_kde(desktop: Option<&str>) -> bool {
     names(desktop, "KDE")
+}
+
+/// Whether `XDG_CURRENT_DESKTOP` names Hyprland, whose portal binds no
+/// keys: the user binds them in Hyprland's config, to the global shortcut the
+/// portal registers. It keeps that registration for the app after the session
+/// closes, until Hyprland quits.
+#[cfg(target_os = "linux")]
+fn is_hyprland(desktop: Option<&str>) -> bool {
+    names(desktop, "Hyprland")
 }
 
 /// Whether the daemon runs on KDE Plasma.
@@ -739,6 +774,44 @@ mod tests {
         }];
         assert_eq!(still_kept(&[Dictate, ReadAloud], &listed), [ReadAloud]);
         assert_eq!(still_kept(&[Dictate], &[]), []);
+    }
+
+    /// Hyprland leaves a shortcut it registered in an earlier session out of
+    /// a new session's list, though the bind answered it and it works: it
+    /// is held all the same. Elsewhere the list is what the desktop has.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hyprland_holds_what_a_rebind_answered() {
+        use ShortcutId::{Dictate, ReadAloud};
+        let bound = |id| Bound {
+            id,
+            keys: String::new(),
+        };
+        // Read aloud added to Dictate: the new session lists only Read aloud.
+        let listed = vec![bound(ReadAloud)];
+        let at_bind = [bound(Dictate), bound(ReadAloud)];
+        assert_eq!(
+            held("Hyprland", listed.clone(), &at_bind),
+            [bound(Dictate), bound(ReadAloud)]
+        );
+        // Bound again after a restart: the new session lists nothing.
+        assert_eq!(held("Hyprland", Vec::new(), &at_bind), at_bind);
+        let list = list_from(
+            ShortcutMethod::Portal,
+            "Hyprland",
+            "",
+            &held("Hyprland", Vec::new(), &at_bind),
+        );
+        assert!(
+            list.shortcuts
+                .iter()
+                .all(|s| s.state == ShortcutState::Installed),
+            "{list:?}"
+        );
+        // GNOME and KDE list what they have: one removed in their settings
+        // is missing.
+        assert_eq!(held("GNOME", listed.clone(), &at_bind), listed);
+        assert_eq!(held("KDE", listed.clone(), &at_bind), listed);
     }
 
     /// The portal is used wherever the desktop offers it, except on COSMIC,

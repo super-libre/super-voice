@@ -78,7 +78,12 @@ the desktop names Super Voice in its dialog and its shortcut settings.
    2. GNOME lists nothing until a bind, so every saved one is bound, and
       GNOME asks again in its dialog for one removed in its settings. One the
       user turns down there is forgotten.
-   3. Hyprland keeps nothing between sessions, so every saved one is bound.
+   3. Hyprland lists nothing until a bind either, so every saved one is
+      bound. Its portal keeps a shortcut registered for the app until
+      Hyprland quits, and leaves one registered in an earlier session out of
+      a new session's list, though the bind answers it and its presses
+      arrive. So on Hyprland the daemon counts what the bind answered as
+      bound too, after a change or a restart of the daemon alike.
 5. GNOME switches the input source on Super+Space, and back on
    Super+Shift+Space, and its own binding gets a press before Super Voice's.
    So, as Dictate's entry does on COSMIC, the daemon takes a shortcut's keys

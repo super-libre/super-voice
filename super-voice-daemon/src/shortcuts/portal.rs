@@ -14,6 +14,14 @@
 //! removed in KDE's settings, and is not bound again. GNOME lists nothing
 //! until a bind.
 //!
+//! Hyprland's portal binds no keys: the user binds them in Hyprland's config
+//! to the global shortcut the portal registers, `<app id>:<id>`. It keeps
+//! that registration for the app after the session closes, until Hyprland
+//! quits. So a shortcut bound again in a new session, after a change or a
+//! restart of the daemon, is "already registered": its bind answers it, and
+//! its presses arrive in the new session, but the new session's
+//! `ListShortcuts` leaves it out ([`Session::bound_at_bind`]).
+//!
 //! KDE's settings cannot remove a shortcut while a session holds it: they
 //! hide it until they reload, and it keeps working. So on KDE the daemon
 //! removes one itself, through KDE's shortcut service ([`forget_on_kde`]).
@@ -33,6 +41,7 @@ use anyhow::{Context, Result, bail};
 use futures::StreamExt;
 use log::{debug, info, warn};
 use std::collections::HashMap;
+use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use super_voice_shared::cosmic_shortcuts;
@@ -107,6 +116,8 @@ pub async fn available(conn: &zbus::Connection) -> bool {
 pub struct Session {
     conn: zbus::Connection,
     handle: OwnedObjectPath,
+    /// What the last `BindShortcuts` in this session answered.
+    bound: std::sync::Mutex<Vec<Bound>>,
     /// Hands each press on to the caller of [`Session::open`].
     presses: tokio::task::JoinHandle<()>,
 }
@@ -163,6 +174,7 @@ impl Session {
         Ok(Self {
             conn,
             handle,
+            bound: std::sync::Mutex::default(),
             presses: listener,
         })
     }
@@ -178,7 +190,19 @@ impl Session {
         let portal = zbus::Proxy::new(&self.conn, PORTAL_BUS, PORTAL_PATH, GLOBAL_SHORTCUTS_IFACE)
             .await
             .context("Failed to create GlobalShortcuts proxy")?;
-        self.bind_shortcuts(&portal, shortcuts).await
+        let bound = self.bind_shortcuts(&portal, shortcuts).await?;
+        bound.clone_into(&mut self.bound.lock().unwrap_or_else(PoisonError::into_inner));
+        Ok(bound)
+    }
+
+    /// What the last bind in this session answered the desktop bound. On
+    /// Hyprland this is what the session holds: its `ListShortcuts` leaves
+    /// out a shortcut registered in an earlier session, though it works.
+    pub fn bound_at_bind(&self) -> Vec<Bound> {
+        self.bound
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// `BindShortcuts`, answering what the desktop bound.
