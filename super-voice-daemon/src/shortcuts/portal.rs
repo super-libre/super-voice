@@ -14,6 +14,14 @@
 //! removed in KDE's settings, and is not bound again. GNOME lists nothing
 //! until a bind.
 //!
+//! Hyprland's portal binds no keys: the user binds them in Hyprland's config
+//! to the global shortcut the portal registers, `<app id>:<id>`. It keeps
+//! that registration for the app after the session closes, until Hyprland
+//! quits. So a shortcut bound again in a new session, after a change or a
+//! restart of the daemon, is "already registered": its bind answers it, and
+//! its presses arrive in the new session, but the new session's
+//! `ListShortcuts` leaves it out ([`Session::bound_at_bind`]).
+//!
 //! KDE's settings cannot remove a shortcut while a session holds it: they
 //! hide it until they reload, and it keeps working. So on KDE the daemon
 //! removes one itself, through KDE's shortcut service ([`forget_on_kde`]).
@@ -22,7 +30,9 @@
 //! host runs, has none. So it first registers the app's, [`APP_ID`], on the
 //! connection, and the desktop names Super Voice in its dialog and in its
 //! shortcut settings. A portal older than 1.21 has no registry and finds the
-//! id itself.
+//! id itself, from the systemd unit the daemon runs in, and so does one that
+//! cannot find the app's `super-voice-app.desktop`. The daemon warns then,
+//! naming the id it expects the desktop to use ([`register_app_id`]).
 
 pub use crate::portal::APP_ID;
 use crate::portal::{
@@ -33,7 +43,8 @@ use anyhow::{Context, Result, bail};
 use futures::StreamExt;
 use log::{debug, info, warn};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::PoisonError;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use super_voice_shared::cosmic_shortcuts;
 use super_voice_shared::models::shortcuts::ShortcutId;
@@ -107,6 +118,11 @@ pub async fn available(conn: &zbus::Connection) -> bool {
 pub struct Session {
     conn: zbus::Connection,
     handle: OwnedObjectPath,
+    /// The app id the portal knows the session by ([`register`]), when the
+    /// daemon can tell.
+    app_id: Option<String>,
+    /// What the last `BindShortcuts` in this session answered.
+    bound: std::sync::Mutex<Vec<Bound>>,
     /// Hands each press on to the caller of [`Session::open`].
     presses: tokio::task::JoinHandle<()>,
 }
@@ -128,7 +144,7 @@ impl Session {
         conn: zbus::Connection,
         pressed: impl Fn(ShortcutId) + Send + Sync + 'static,
     ) -> Result<Self> {
-        register(&conn).await;
+        let app_id = register_app_id(&conn).await;
         let portal = zbus::Proxy::new(&conn, PORTAL_BUS, PORTAL_PATH, GLOBAL_SHORTCUTS_IFACE)
             .await
             .context("Failed to create GlobalShortcuts proxy")?;
@@ -163,6 +179,8 @@ impl Session {
         Ok(Self {
             conn,
             handle,
+            app_id,
+            bound: std::sync::Mutex::default(),
             presses: listener,
         })
     }
@@ -178,7 +196,26 @@ impl Session {
         let portal = zbus::Proxy::new(&self.conn, PORTAL_BUS, PORTAL_PATH, GLOBAL_SHORTCUTS_IFACE)
             .await
             .context("Failed to create GlobalShortcuts proxy")?;
-        self.bind_shortcuts(&portal, shortcuts).await
+        let bound = self.bind_shortcuts(&portal, shortcuts).await?;
+        bound.clone_into(&mut self.bound.lock().unwrap_or_else(PoisonError::into_inner));
+        Ok(bound)
+    }
+
+    /// The app id the portal knows the session by, when the daemon can tell:
+    /// [`APP_ID`] once registered. On Hyprland a shortcut is registered as
+    /// `<app id>:<id>`.
+    pub fn app_id(&self) -> Option<&str> {
+        self.app_id.as_deref()
+    }
+
+    /// What the last bind in this session answered the desktop bound. On
+    /// Hyprland this is what the session holds: its `ListShortcuts` leaves
+    /// out a shortcut registered in an earlier session, though it works.
+    pub fn bound_at_bind(&self) -> Vec<Bound> {
+        self.bound
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// `BindShortcuts`, answering what the desktop bound.
@@ -295,6 +332,149 @@ pub async fn forget_on_kde(conn: &zbus::Connection, id: ShortcutId) -> Result<bo
     .context("KDE's shortcut service did not answer")?
     .context("KDE's shortcut service could not forget the shortcut")?;
     Ok(had)
+}
+
+/// Register [`APP_ID`] as who `conn` calls the portal for. Must come before
+/// any other portal call on it. Answers the app id the portal knows `conn`
+/// by: [`APP_ID`], or when the portal cannot register it, the one it finds
+/// itself ([`host_app_id`]), and `None` when the daemon cannot tell which.
+///
+/// The portal registers [`APP_ID`] only when it finds the app's
+/// `super-voice-app.desktop`, and the program that file runs on the portal's
+/// own `PATH`. Otherwise the desktop files the shortcuts under another app
+/// id, and on Hyprland the user binds that one instead: said once, as a
+/// warning.
+async fn register_app_id(conn: &zbus::Connection) -> Option<String> {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    let Err(e) = register(conn).await else {
+        return Some(APP_ID.to_string());
+    };
+    let found = host_app_id();
+    if found.as_deref() == Some(APP_ID) {
+        debug!("GlobalShortcuts portal: could not register as {APP_ID} ({e}), but finds it");
+        return found;
+    }
+    let said = fallback_warning(&e.to_string(), found.as_deref());
+    if WARNED.swap(true, Ordering::Relaxed) {
+        debug!("{said}");
+    } else {
+        warn!("{said}");
+    }
+    found
+}
+
+/// What the daemon says when the portal files its shortcuts under `found`,
+/// an app id other than [`APP_ID`], or under one it cannot tell: what the
+/// user binds on Hyprland then.
+fn fallback_warning(error: &str, found: Option<&str>) -> String {
+    let filed = match found {
+        Some(id) => {
+            let names: Vec<String> = ShortcutId::ALL
+                .iter()
+                .map(|shortcut| format!("{id}:{shortcut}"))
+                .collect();
+            format!(
+                "under the app id {id} instead. On Hyprland, bind {} in its config",
+                names.join(" and ")
+            )
+        }
+        None => "under another app id. On Hyprland, `hyprctl globalshortcuts` lists the \
+                 names to bind in its config"
+            .to_string(),
+    };
+    format!(
+        "GlobalShortcuts portal: could not register as {APP_ID} ({error}). The desktop files \
+         Super Voice's shortcuts {filed}. The portal registers {APP_ID} once it finds \
+         {APP_ID}.desktop, and the program it runs on the portal's PATH"
+    )
+}
+
+/// The app id the portal finds for the daemon itself when it cannot register
+/// [`APP_ID`]: as `xdg-desktop-portal` does for a program on the host, from
+/// the systemd unit it runs in ([`app_id_from_unit`]). `None` when the unit
+/// names none, as the daemon's own service does not.
+fn host_app_id() -> Option<String> {
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    app_id_from_unit(user_unit(&cgroup)?)
+}
+
+/// The systemd user unit in `/proc/self/cgroup`'s text, as
+/// `sd_pid_get_user_unit` finds it: the first unit under the user's
+/// manager, `user@<uid>.service`, that is not a slice.
+fn user_unit(cgroup: &str) -> Option<&str> {
+    let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let mut parts = path
+        .split('/')
+        .skip_while(|part| !(part.starts_with("user@") && unit_type(part) == Some("service")));
+    parts.next()?;
+    parts.find(|part| !part.is_empty() && unit_type(part) != Some("slice"))
+}
+
+/// A unit's type, its name's last part, such as `service` or `slice`.
+/// systemd writes it in lower case only.
+fn unit_type(unit: &str) -> Option<&str> {
+    unit.rsplit_once('.').map(|(_, kind)| kind)
+}
+
+/// The app id a unit's name gives, by the names systemd sets out for apps
+/// (<https://systemd.io/DESKTOP_ENVIRONMENTS/>), read as
+/// `xdg-desktop-portal` reads them: `app[-<launcher>]-<id>-<random>.scope`,
+/// or `app[-<launcher>]-<id>[@<random>].service`. `None` for any other
+/// unit.
+fn app_id_from_unit(unit: &str) -> Option<String> {
+    let rest = unit.strip_prefix("app-")?;
+    let stem = rest
+        .strip_suffix(".scope")
+        .or_else(|| rest.strip_suffix(".service"))?;
+    let alnum = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric());
+    // A launcher, when the name starts with one: letters and digits, then a
+    // dash. The portal reads the name with it first, then without.
+    let launcher = stem
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|&i| i > 0 && stem[i..].starts_with('-'))
+        .map(|i| &stem[i + 1..]);
+    let readings = [launcher, Some(stem)];
+    // `<id>-<random>`, the random part letters and digits.
+    let dashed = |s: &str| {
+        let i = s.rfind('-')?;
+        (i > 0 && alnum(&s[i + 1..])).then(|| s[..i].to_string())
+    };
+    // `<id>[@<random>]`.
+    let at = |s: &str| {
+        let id = match s.rfind('@') {
+            Some(i) if alnum(&s[i + 1..]) => &s[..i],
+            _ => s,
+        };
+        (!id.is_empty()).then(|| id.to_string())
+    };
+    let id = readings
+        .iter()
+        .flatten()
+        .find_map(|s| dashed(s))
+        .or_else(|| readings.iter().flatten().find_map(|s| at(s)))?;
+    let id = unescape_unit(&id);
+    (!id.is_empty()).then_some(id)
+}
+
+/// A unit name's part with systemd's `\xNN` escapes undone: `\x2d` is `-`.
+fn unescape_unit(escaped: &str) -> String {
+    let bytes = escaped.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = (bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'x'))
+            .then(|| escaped.get(i + 2..i + 4))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        if let Some(byte) = byte {
+            out.push(byte);
+            i += 4;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A `session_handle_token` no other session from this process is using.
@@ -431,6 +611,55 @@ mod tests {
             args[1].1.get("description"),
             Some(&Value::from("Read aloud"))
         );
+    }
+
+    /// A unit's app id, read as `xdg-desktop-portal` reads it, from the
+    /// names systemd sets out for apps.
+    #[test]
+    fn a_units_app_id_is_read_as_the_portal_reads_it() {
+        for (unit, id) in [
+            ("app-rio@XJjj0qYE.service", Some("rio")),
+            ("app-rio-12345.scope", Some("rio")),
+            (
+                "app-gnome-org.gnome.Evolution-2437.scope",
+                Some("org.gnome.Evolution"),
+            ),
+            ("app-org.kde.konsole-1234.scope", Some("org.kde.konsole")),
+            (
+                r"app-gnome-org.gnome.Evolution\x2dalarm\x2dnotify-2437.scope",
+                Some("org.gnome.Evolution-alarm-notify"),
+            ),
+            (
+                r"app-super\x2dvoice\x2dapp.service",
+                Some("super-voice-app"),
+            ),
+            ("super-voice.service", None),
+            ("session-2.scope", None),
+            ("app-.scope", None),
+        ] {
+            assert_eq!(app_id_from_unit(unit).as_deref(), id, "{unit}");
+        }
+    }
+
+    /// The unit is the first under the user's manager that is not a slice.
+    #[test]
+    fn the_user_unit_is_read_from_the_cgroup() {
+        let terminal = "1:net_cls:/\n0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-app\\x2drio.slice/app-rio@XJjj0qYE.service\n";
+        assert_eq!(user_unit(terminal), Some("app-rio@XJjj0qYE.service"));
+        let service =
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/super-voice.service\n";
+        assert_eq!(user_unit(service), Some("super-voice.service"));
+        assert_eq!(user_unit("0::/system.slice/sshd.service\n"), None);
+    }
+
+    /// A fallback says what to bind on Hyprland, when the daemon can tell.
+    #[test]
+    fn a_fallback_says_what_to_bind() {
+        let said = fallback_warning("App info not found", Some("rio"));
+        assert!(said.contains("rio:dictate and rio:read_aloud"), "{said}");
+        assert!(said.contains("App info not found"), "{said}");
+        let unknown = fallback_warning("App info not found", None);
+        assert!(unknown.contains("hyprctl globalshortcuts"), "{unknown}");
     }
 
     #[test]

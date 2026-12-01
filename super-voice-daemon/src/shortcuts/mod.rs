@@ -13,21 +13,27 @@
 //!    the user added are in the config, and bound again at every start. The
 //!    portal cannot unbind one: on KDE Plasma, KDE's shortcut service is told
 //!    to forget it, on GNOME it is taken out of GNOME's record of the app's
-//!    shortcuts, and elsewhere the user removes it in the desktop's settings. GNOME holds Super Voice's keys for input-source switching,
-//!    so there the daemon takes them over first, as Dictate's entry does on
-//!    COSMIC ([`gnome`]).
+//!    shortcuts, and elsewhere the user removes it in the desktop's settings.
+//!    GNOME holds Super Voice's keys for input-source switching, so there the
+//!    daemon takes them over first, as Dictate's entry does on COSMIC
+//!    ([`gnome`]). Hyprland's portal binds no keys: the daemon binds them in
+//!    Hyprland's config, in a file of its own the config loads
+//!    ([`hyprland`]), and where it cannot, the user binds them there, to the
+//!    global shortcut the list names.
 //! 3. Anything else: the user binds the command in the desktop's settings.
 //!
 //! Contract: `docs/protocol/endpoints/v1/shortcuts.md`.
 
 #[cfg(target_os = "linux")]
 mod gnome;
+pub mod hyprland;
 pub mod pause;
 #[cfg(target_os = "linux")]
 pub mod portal;
 
 use log::{info, warn};
 use super_voice_shared::cosmic_shortcuts::{self, Status};
+use super_voice_shared::hyprland_shortcuts::{self, Format};
 use super_voice_shared::models::shortcuts::{
     Shortcut, ShortcutId, ShortcutList, ShortcutMethod, ShortcutState,
 };
@@ -71,6 +77,11 @@ pub struct Shortcuts {
     changing: tokio::sync::Mutex<()>,
     #[cfg(target_os = "linux")]
     session: tokio::sync::Mutex<Option<portal::Session>>,
+    /// The app id the portal knew the last session by, when the daemon could
+    /// tell: on Hyprland, what a shortcut's global shortcut is named under,
+    /// even once its session is closed.
+    #[cfg(target_os = "linux")]
+    app_id: std::sync::Mutex<Option<String>>,
     /// Whether the macOS shortcut listener is paused while a client records
     /// new keys. See [`pause`].
     pub pause: pause::Pause,
@@ -122,7 +133,55 @@ impl Shortcuts {
             String::new()
         };
         let bound = self.bound().await;
-        list_from(method, &desktop_name(), &cosmic_file, &bound)
+        let app_id = self.app_id();
+        let desktop = desktop_name();
+        #[cfg(target_os = "linux")]
+        let hypr = if method == ShortcutMethod::Portal && is_hyprland(Some(&desktop)) {
+            Some(hyprland_view().await)
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "linux"))]
+        let hypr: Option<hyprland::View> = None;
+        list_from(
+            method,
+            &desktop,
+            &cosmic_file,
+            &bound,
+            app_id.as_deref(),
+            hypr.as_ref(),
+        )
+    }
+
+    /// The app id the portal knew the last session by, when the daemon could
+    /// tell. None before a session was opened, and off Linux.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(clippy::unused_self, reason = "the portal session it reads is Linux's")
+    )]
+    fn app_id(&self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        {
+            self.app_id
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        }
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
+    /// Open a portal session ([`open_session`]), and keep the app id the
+    /// portal knows it by.
+    #[cfg(target_os = "linux")]
+    async fn open_session(&self) -> Result<portal::Session, Error> {
+        let session = open_session().await?;
+        *self
+            .app_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            session.app_id().map(str::to_string);
+        Ok(session)
     }
 
     /// The shortcuts bound through the portal now: none without a session.
@@ -140,10 +199,11 @@ impl Shortcuts {
     async fn bound(&self) -> Vec<Bound> {
         #[cfg(target_os = "linux")]
         if let Some(session) = self.session.lock().await.as_ref() {
-            return session.list().await.unwrap_or_else(|e| {
+            let listed = session.list().await.unwrap_or_else(|e| {
                 warn!("Could not list the bound shortcuts: {e}");
                 Vec::new()
             });
+            return held(&desktop_name(), listed, &session.bound_at_bind());
         }
         Vec::new()
     }
@@ -178,7 +238,7 @@ impl Shortcuts {
             if set.is_empty() {
                 return Ok(Vec::new());
             }
-            let session = open_session().await?;
+            let session = self.open_session().await?;
             let bound = session.bind(set).await.map_err(Error::from)?;
             *held = Some(session);
             Ok(bound)
@@ -225,8 +285,11 @@ impl Shortcuts {
     /// The desktop is told to forget `id` too, so it leaves the desktop's
     /// settings and frees its keys: on KDE Plasma by KDE's shortcut service,
     /// and on GNOME by taking it out of GNOME's record of the app's
-    /// shortcuts. Elsewhere the desktop keeps it in its settings until the
-    /// user removes it there.
+    /// shortcuts. Hyprland keeps its registration until it quits, but its
+    /// presses reach Super Voice no more; the daemon takes its bind out of
+    /// Hyprland's config after ([`Shortcuts::unbind_keys_on_hyprland`]).
+    /// Elsewhere the desktop keeps it in its settings until the user removes
+    /// it there.
     ///
     /// # Errors
     ///
@@ -255,9 +318,9 @@ impl Shortcuts {
     ///
     /// 1. KDE Plasma lists, in a new session, the shortcuts it kept, so only
     ///    those are bound.
-    /// 2. GNOME lists nothing until a bind, and Hyprland keeps nothing, so
-    ///    every saved one is bound. GNOME asks again, in its dialog, for one
-    ///    removed in its settings: one the user turns down there is not kept.
+    /// 2. GNOME and Hyprland list nothing until a bind, so every saved one
+    ///    is bound. GNOME asks again, in its dialog, for one removed in its
+    ///    settings: one the user turns down there is not kept.
     ///
     /// # Errors
     ///
@@ -280,7 +343,7 @@ impl Shortcuts {
             if let Some(old) = held.take() {
                 old.close().await;
             }
-            let session = open_session().await?;
+            let session = self.open_session().await?;
             // Only KDE Plasma lists, before a bind, the shortcuts it kept.
             let asked = if on_kde() {
                 match session.list().await {
@@ -314,6 +377,284 @@ impl Shortcuts {
             let _ = saved;
             Err(Error::Unsupported)
         }
+    }
+}
+
+/// The global shortcut `id` is under `app_id`: `super-voice-app:dictate`.
+fn global_name(app_id: &str, id: ShortcutId) -> String {
+    format!("{app_id}:{id}")
+}
+
+/// Run `work` off the async runtime: it reads and writes files.
+#[cfg(target_os = "linux")]
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(work).await.ok()
+}
+
+/// What the list reads from Hyprland: its binds, and whether the daemon can
+/// bind keys in its config.
+#[cfg(target_os = "linux")]
+async fn hyprland_view() -> hyprland::View {
+    let Some(found) = hyprland::Hyprland::find() else {
+        log::debug!("Hyprland: no instance to ask");
+        return hyprland::View {
+            binds: None,
+            format: Format::Lua,
+            writable: false,
+        };
+    };
+    let binds = found
+        .binds()
+        .await
+        .inspect_err(|e| log::debug!("Hyprland: could not read its binds: {e:#}"))
+        .ok();
+    let (format, fit) = blocking(move || match found.config() {
+        Some(config) => (config.format(), config.check()),
+        None => (Format::Lua, Err(hyprland_shortcuts::Unfit::Missing)),
+    })
+    .await
+    .unwrap_or((Format::Lua, Err(hyprland_shortcuts::Unfit::Missing)));
+    if let Err(why) = &fit {
+        log::debug!("Hyprland: the user binds the keys, since {why}");
+    }
+    hyprland::View {
+        binds: binds.clone(),
+        format,
+        writable: binds.is_some() && fit.is_ok(),
+    }
+}
+
+impl Shortcuts {
+    /// On Hyprland, whether another bind holds shortcut `id`'s keys, where
+    /// the daemon binds them in its config. Elsewhere false.
+    // `allow`, not `expect`: see `Shortcuts::method`.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            clippy::unused_async,
+            clippy::unused_async_trait_impl,
+            reason = "Hyprland is Linux's: elsewhere there is nothing to await"
+        )
+    )]
+    pub async fn keys_taken_on_hyprland(&self, id: ShortcutId) -> bool {
+        #[cfg(target_os = "linux")]
+        if is_hyprland(desktop().as_deref()) {
+            return hyprland_view().await.taken(id);
+        }
+        let _ = id;
+        false
+    }
+
+    /// On Hyprland, bind shortcut `id`'s keys to its global shortcut in
+    /// Hyprland's config, which its portal does not, and have Hyprland
+    /// reload it. Nothing is written when a bind runs it already, or the
+    /// config cannot be written: the list then says the user binds it. A
+    /// bind Hyprland does not take is put back. Elsewhere nothing.
+    // `allow`, not `expect`: see `Shortcuts::method`.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            clippy::unused_async,
+            clippy::unused_async_trait_impl,
+            reason = "Hyprland is Linux's: elsewhere there is nothing to await"
+        )
+    )]
+    pub async fn bind_keys_on_hyprland(&self, id: ShortcutId) {
+        #[cfg(target_os = "linux")]
+        if is_hyprland(desktop().as_deref()) {
+            let Some(app_id) = self.app_id() else {
+                info!("Hyprland: no app id known for shortcut {id}: the user binds it");
+                return;
+            };
+            bind_on_hyprland(id, &global_name(&app_id, id)).await;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = id;
+    }
+
+    /// On Hyprland, take shortcut `id`'s bind out of Super Voice's file in
+    /// Hyprland's config, and have Hyprland reload it. Elsewhere nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Write`] when the file could not be written.
+    // `allow`, not `expect`: see `Shortcuts::method`.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            clippy::unused_async,
+            clippy::unused_async_trait_impl,
+            reason = "Hyprland is Linux's: elsewhere there is nothing to await"
+        )
+    )]
+    pub async fn unbind_keys_on_hyprland(&self, id: ShortcutId) -> Result<(), Error> {
+        #[cfg(target_os = "linux")]
+        if is_hyprland(desktop().as_deref()) {
+            return unbind_on_hyprland(id).await;
+        }
+        let _ = id;
+        Ok(())
+    }
+
+    /// On Hyprland, point the binds of `ids` in Super Voice's file at the
+    /// app id the portal knows the daemon by now: a daemon the portal knew
+    /// by another one before wrote them under that. Elsewhere nothing.
+    // `allow`, not `expect`: see `Shortcuts::method`.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            clippy::unused_async,
+            clippy::unused_async_trait_impl,
+            reason = "Hyprland is Linux's: elsewhere there is nothing to await"
+        )
+    )]
+    pub async fn retarget_on_hyprland(&self, ids: &[ShortcutId]) {
+        #[cfg(target_os = "linux")]
+        if is_hyprland(desktop().as_deref())
+            && let Some(app_id) = self.app_id()
+        {
+            retarget_on_hyprland(ids, &app_id).await;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = ids;
+    }
+}
+
+/// [`Shortcuts::bind_keys_on_hyprland`], for the global shortcut `global`.
+#[cfg(target_os = "linux")]
+async fn bind_on_hyprland(id: ShortcutId, global: &str) {
+    let Some(found) = hyprland::Hyprland::find() else {
+        info!("Hyprland: no instance to bind shortcut {id} in: the user binds it");
+        return;
+    };
+    let bound = |binds: &[hyprland::Bind]| hyprland::bind_for(binds, id, Some(global)).is_some();
+    match found.binds().await {
+        Ok(binds) if bound(&binds) => {
+            info!("Hyprland: {global} is bound already");
+            return;
+        }
+        Ok(_) => {}
+        Err(e) => {
+            warn!("Hyprland: could not read its binds, so {global} is not bound: {e:#}");
+            return;
+        }
+    }
+    let lookup = found.clone();
+    let Some(config) = blocking(move || lookup.config()).await.flatten() else {
+        info!("Hyprland: no config found to bind {global} in: the user binds it");
+        return;
+    };
+    let keys = hyprland::own_keys(id);
+    let writer = config.clone();
+    let global_owned = global.to_string();
+    let written = blocking(move || writer.add(id, &keys, &global_owned))
+        .await
+        .unwrap_or_else(|| {
+            Err(hyprland_shortcuts::Unfit::Io(
+                "the write did not run".into(),
+            ))
+        });
+    let undo = match written {
+        Ok(undo) => undo,
+        Err(why) => {
+            info!("Hyprland: not binding {global} in its config, since {why}: the user binds it");
+            return;
+        }
+    };
+    if let Err(e) = found.reload().await {
+        warn!("Hyprland: could not have it reload its config: {e:#}");
+    }
+    let taken = found.binds().await.is_ok_and(|binds| bound(&binds));
+    if taken {
+        info!(
+            "Hyprland: bound {global} to {} in {}",
+            cosmic(id).keys(),
+            config.ours().display()
+        );
+        return;
+    }
+    warn!(
+        "Hyprland did not take the bind for {global} from {}: put back, the user binds it",
+        config.ours().display()
+    );
+    if let Some(undo) = undo {
+        let writer = config.clone();
+        match blocking(move || writer.undo(&undo)).await {
+            Some(Ok(())) => {}
+            Some(Err(e)) => warn!("Hyprland: could not put its config back: {e}"),
+            None => warn!("Hyprland: could not put its config back"),
+        }
+        if let Err(e) = found.reload().await {
+            warn!("Hyprland: could not have it reload its config: {e:#}");
+        }
+    }
+}
+
+/// [`Shortcuts::unbind_keys_on_hyprland`].
+#[cfg(target_os = "linux")]
+async fn unbind_on_hyprland(id: ShortcutId) -> Result<(), Error> {
+    let Some(found) = hyprland::Hyprland::find() else {
+        return Ok(());
+    };
+    let lookup = found.clone();
+    let Some(config) = blocking(move || lookup.config()).await.flatten() else {
+        return Ok(());
+    };
+    let writer = config.clone();
+    let removed = blocking(move || writer.remove(id))
+        .await
+        .unwrap_or_else(|| {
+            Err(hyprland_shortcuts::Unfit::Io(
+                "the write did not run".into(),
+            ))
+        });
+    match removed {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            info!(
+                "Hyprland: took shortcut {id}'s bind out of {}",
+                config.ours().display()
+            );
+            if let Err(e) = found.reload().await {
+                warn!("Hyprland: could not have it reload its config: {e:#}");
+            }
+            Ok(())
+        }
+        Err(why) => Err(Error::Write(format!(
+            "could not take shortcut {id}'s bind out of {}: {why}",
+            config.ours().display()
+        ))),
+    }
+}
+
+/// [`Shortcuts::retarget_on_hyprland`].
+#[cfg(target_os = "linux")]
+async fn retarget_on_hyprland(ids: &[ShortcutId], app_id: &str) {
+    let Some(found) = hyprland::Hyprland::find() else {
+        return;
+    };
+    let lookup = found.clone();
+    let Some(config) = blocking(move || lookup.config()).await.flatten() else {
+        return;
+    };
+    let mut changed = false;
+    for &id in ids {
+        let global = global_name(app_id, id);
+        let writer = config.clone();
+        let target = global.clone();
+        match blocking(move || writer.retarget(id, &target)).await {
+            Some(Ok(Some(_))) => {
+                info!("Hyprland: pointed shortcut {id}'s bind at {global}");
+                changed = true;
+            }
+            Some(Err(e)) => {
+                warn!("Hyprland: could not point shortcut {id}'s bind at {global}: {e}");
+            }
+            Some(Ok(None)) | None => {}
+        }
+    }
+    if changed && let Err(e) = found.reload().await {
+        warn!("Hyprland: could not have it reload its config: {e:#}");
     }
 }
 
@@ -438,6 +779,31 @@ async fn forget_on_gnome(id: ShortcutId) -> Result<(), Error> {
     }
 }
 
+/// The shortcuts a session holds, given what its `ListShortcuts` listed and
+/// what its last `BindShortcuts` answered, on `desktop`
+/// (`XDG_CURRENT_DESKTOP`).
+///
+/// Hyprland's portal keeps a shortcut registered for the app after the
+/// session that bound it closes. Bound again in a new session, it is
+/// "already registered": the bind answers it and its presses arrive in the
+/// new session, but that session's list leaves it out. So on Hyprland what
+/// the bind answered is held too. Elsewhere the list is what the desktop has
+/// now, with any keys the user changed in its settings.
+#[cfg(target_os = "linux")]
+fn held(desktop: &str, listed: Vec<Bound>, at_bind: &[Bound]) -> Vec<Bound> {
+    if !is_hyprland(Some(desktop)) {
+        return listed;
+    }
+    let mut held = listed;
+    for bound in at_bind {
+        if !held.iter().any(|b| b.id == bound.id) {
+            held.push(bound.clone());
+        }
+    }
+    held.sort_by_key(|b| ShortcutId::ALL.iter().position(|id| *id == b.id));
+    held
+}
+
 /// The ones of `saved` the desktop still lists.
 #[cfg(target_os = "linux")]
 fn still_kept(saved: &[ShortcutId], listed: &[Bound]) -> Vec<ShortcutId> {
@@ -499,13 +865,21 @@ fn is_cosmic(desktop: Option<&str>) -> bool {
 /// the others in three ways the daemon minds:
 ///
 /// 1. It lists, in a new session and before anything is bound in it, the
-///    shortcuts it kept from the app's sessions before. GNOME lists nothing
-///    until a bind, and Hyprland keeps nothing.
+///    shortcuts it kept from the app's sessions before. GNOME and Hyprland
+///    list nothing until a bind.
 /// 2. KDE's shortcut service forgets a shortcut when asked, which the portal
 ///    cannot.
 /// 3. Its dialog's Cancel binds the shortcut with no keys.
 fn is_kde(desktop: Option<&str>) -> bool {
     names(desktop, "KDE")
+}
+
+/// Whether `XDG_CURRENT_DESKTOP` names Hyprland, whose portal binds no
+/// keys: the user binds them in Hyprland's config, to the global shortcut the
+/// portal registers. It keeps that registration for the app after the session
+/// closes, until Hyprland quits.
+fn is_hyprland(desktop: Option<&str>) -> bool {
+    names(desktop, "Hyprland")
 }
 
 /// Whether the daemon runs on KDE Plasma.
@@ -528,12 +902,16 @@ fn is_gnome(desktop: Option<&str>) -> bool {
 /// Whether `DELETE /shortcuts/{id}` takes a shortcut off the desktop by
 /// `method`: COSMIC's file the daemon writes itself, KDE Plasma's shortcut
 /// service forgets one when asked, and GNOME's record of the app's shortcuts
-/// is a setting the daemon can change. Through the portal elsewhere the
-/// desktop keeps it until the user removes it in its own settings.
+/// is a setting the daemon can change. On Hyprland one the daemon binds no
+/// more reaches it no more, though Hyprland still lists it. Through the
+/// portal elsewhere the desktop keeps it until the user removes it in its
+/// own settings.
 fn removable(method: ShortcutMethod, desktop: &str) -> bool {
     match method {
         ShortcutMethod::Cosmic => true,
-        ShortcutMethod::Portal => is_kde(Some(desktop)) || is_gnome(Some(desktop)),
+        ShortcutMethod::Portal => {
+            is_kde(Some(desktop)) || is_gnome(Some(desktop)) || is_hyprland(Some(desktop))
+        }
         ShortcutMethod::Manual => false,
     }
 }
@@ -601,27 +979,49 @@ pub fn run(id: ShortcutId) {
 
 /// Every shortcut and where it stands, given the method, the desktop
 /// (`XDG_CURRENT_DESKTOP`), COSMIC's shortcuts file's text for COSMIC, and
-/// what the portal has bound for the portal.
+/// for the portal what it has bound and the app id it knows the daemon by,
+/// when the daemon can tell.
+///
+/// On Hyprland, `hypr` is what the daemon read from it. A shortcut's
+/// keys are those of the bind in its config that runs its global shortcut,
+/// `<app id>:<id>`, and none when there is no such bind. Where the daemon
+/// cannot write that config, the list says the user binds the keys.
 #[must_use]
 pub fn list_from(
     method: ShortcutMethod,
     desktop: &str,
     cosmic_file: &str,
     bound: &[Bound],
+    app_id: Option<&str>,
+    hypr: Option<&hyprland::View>,
 ) -> ShortcutList {
+    let on_hyprland = method == ShortcutMethod::Portal && is_hyprland(Some(desktop));
+    let user_binds_keys = on_hyprland && !hypr.is_some_and(|view| view.writable);
+    let format = hypr.map_or(Format::Lua, |view| view.format);
     let shortcuts = ShortcutId::ALL
         .into_iter()
         .map(|id| {
             let shortcut = cosmic(id);
+            let global = app_id
+                .filter(|_| on_hyprland)
+                .map(|app_id| global_name(app_id, id));
             let (state, keys) = match method {
                 ShortcutMethod::Cosmic => match cosmic_shortcuts::status(cosmic_file, shortcut) {
                     Status::Installed { keys } => (ShortcutState::Installed, keys),
                     Status::Missing => (ShortcutState::Missing, shortcut.keys()),
                     Status::Taken => (ShortcutState::Taken, shortcut.keys()),
                 },
-                ShortcutMethod::Portal => match bound.iter().find(|b| b.id == id) {
-                    Some(bound) => (ShortcutState::Installed, bound.keys.clone()),
-                    None => (ShortcutState::Missing, shortcut.keys()),
+                ShortcutMethod::Portal => match (bound.iter().find(|b| b.id == id), hypr) {
+                    (Some(_), Some(view)) if on_hyprland => (
+                        ShortcutState::Installed,
+                        view.bind(global.as_deref(), id)
+                            .map_or_else(String::new, hyprland::Bind::keys),
+                    ),
+                    (Some(bound), _) => (ShortcutState::Installed, bound.keys.clone()),
+                    (None, Some(view)) if on_hyprland && view.taken(id) => {
+                        (ShortcutState::Taken, shortcut.keys())
+                    }
+                    (None, _) => (ShortcutState::Missing, shortcut.keys()),
                 },
                 ShortcutMethod::Manual => (ShortcutState::Manual, shortcut.keys()),
             };
@@ -630,6 +1030,10 @@ pub fn list_from(
                 state,
                 keys,
                 command: format!("voice {}", shortcut.args),
+                config_line: global.as_deref().map(|global| {
+                    hyprland_shortcuts::bind_line(format, &hyprland::own_keys(id), global)
+                }),
+                global_shortcut: global,
             }
         })
         .collect();
@@ -637,6 +1041,7 @@ pub fn list_from(
         status: "success".to_string(),
         method,
         removable: removable(method, desktop),
+        user_binds_keys,
         desktop: desktop.to_string(),
         shortcuts,
     }
@@ -717,13 +1122,15 @@ mod tests {
 
     /// The daemon takes a shortcut off COSMIC, off KDE Plasma through its
     /// shortcut service, and off GNOME through its record of the app's
-    /// shortcuts. Through the portal elsewhere it cannot.
+    /// shortcuts. On Hyprland one it binds no more reaches it no more.
+    /// Through the portal elsewhere it cannot.
     #[test]
-    fn cosmic_kde_and_gnome_shortcuts_are_removable() {
+    fn cosmic_kde_gnome_and_hyprland_shortcuts_are_removable() {
         assert!(removable(ShortcutMethod::Cosmic, "COSMIC"));
         assert!(removable(ShortcutMethod::Portal, "KDE"));
         assert!(removable(ShortcutMethod::Portal, "ubuntu:GNOME"));
-        assert!(!removable(ShortcutMethod::Portal, "Hyprland"));
+        assert!(removable(ShortcutMethod::Portal, "Hyprland"));
+        assert!(!removable(ShortcutMethod::Portal, "niri"));
         assert!(!removable(ShortcutMethod::Manual, "KDE"));
     }
 
@@ -741,6 +1148,46 @@ mod tests {
         assert_eq!(still_kept(&[Dictate], &[]), []);
     }
 
+    /// Hyprland leaves a shortcut it registered in an earlier session out of
+    /// a new session's list, though the bind answered it and it works: it
+    /// is held all the same. Elsewhere the list is what the desktop has.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hyprland_holds_what_a_rebind_answered() {
+        use ShortcutId::{Dictate, ReadAloud};
+        let bound = |id| Bound {
+            id,
+            keys: String::new(),
+        };
+        // Read aloud added to Dictate: the new session lists only Read aloud.
+        let listed = vec![bound(ReadAloud)];
+        let at_bind = [bound(Dictate), bound(ReadAloud)];
+        assert_eq!(
+            held("Hyprland", listed.clone(), &at_bind),
+            [bound(Dictate), bound(ReadAloud)]
+        );
+        // Bound again after a restart: the new session lists nothing.
+        assert_eq!(held("Hyprland", Vec::new(), &at_bind), at_bind);
+        let list = list_from(
+            ShortcutMethod::Portal,
+            "Hyprland",
+            "",
+            &held("Hyprland", Vec::new(), &at_bind),
+            Some(portal::APP_ID),
+            None,
+        );
+        assert!(
+            list.shortcuts
+                .iter()
+                .all(|s| s.state == ShortcutState::Installed),
+            "{list:?}"
+        );
+        // GNOME and KDE list what they have: one removed in their settings
+        // is missing.
+        assert_eq!(held("GNOME", listed.clone(), &at_bind), listed);
+        assert_eq!(held("KDE", listed.clone(), &at_bind), listed);
+    }
+
     /// The portal is used wherever the desktop offers it, except on COSMIC,
     /// whose own file comes first.
     #[cfg(target_os = "linux")]
@@ -756,7 +1203,7 @@ mod tests {
     #[test]
     fn the_list_says_where_each_stands() {
         let file = r#"{ (modifiers: [Super], key: "space", description: Some("Super Voice")): Spawn("/usr/local/bin/voice record --write"), (modifiers: [Super, Shift], key: "space"): Spawn("x"), }"#;
-        let list = list_from(ShortcutMethod::Cosmic, "COSMIC", file, &[]);
+        let list = list_from(ShortcutMethod::Cosmic, "COSMIC", file, &[], None, None);
         assert_eq!(list.method, ShortcutMethod::Cosmic);
         assert!(list.removable);
         assert_eq!(list.desktop, "COSMIC");
@@ -777,7 +1224,7 @@ mod tests {
         );
         assert_eq!(read.command, "voice speak --read");
 
-        let missing = list_from(ShortcutMethod::Cosmic, "COSMIC", "", &[]);
+        let missing = list_from(ShortcutMethod::Cosmic, "COSMIC", "", &[], None, None);
         assert!(
             missing
                 .shortcuts
@@ -785,7 +1232,7 @@ mod tests {
                 .all(|s| s.state == ShortcutState::Missing)
         );
 
-        let manual = list_from(ShortcutMethod::Manual, "Sway", file, &[]);
+        let manual = list_from(ShortcutMethod::Manual, "Sway", file, &[], None, None);
         assert!(
             manual
                 .shortcuts
@@ -802,9 +1249,17 @@ mod tests {
             id: ShortcutId::ReadAloud,
             keys: "Meta+Shift+Space".to_string(),
         }];
-        let list = list_from(ShortcutMethod::Portal, "Hyprland", "", &bound);
-        assert!(!list.removable);
-        assert_eq!(list.desktop, "Hyprland");
+        let list = list_from(
+            ShortcutMethod::Portal,
+            "KDE",
+            "",
+            &bound,
+            Some("super-voice-app"),
+            None,
+        );
+        assert!(list.removable);
+        assert!(!list.user_binds_keys);
+        assert_eq!(list.desktop, "KDE");
         let [dictate, read] = list.shortcuts.as_slice() else {
             panic!("two shortcuts: {list:?}");
         };
@@ -815,6 +1270,174 @@ mod tests {
         assert_eq!(
             (read.state, read.keys.as_str()),
             (ShortcutState::Installed, "Meta+Shift+Space")
+        );
+        // Only where the user binds the keys is a global shortcut named.
+        assert_eq!(read.global_shortcut, None);
+    }
+
+    /// On Hyprland the portal binds no keys: the list says the user binds
+    /// them, and to which global shortcut, under the app id the portal
+    /// knows the daemon by.
+    #[test]
+    fn on_hyprland_the_user_binds_the_keys() {
+        let bound = [Bound {
+            id: ShortcutId::Dictate,
+            keys: String::new(),
+        }];
+        let list = list_from(
+            ShortcutMethod::Portal,
+            "Hyprland",
+            "",
+            &bound,
+            Some("super-voice-app"),
+            None,
+        );
+        assert!(list.user_binds_keys);
+        assert!(list.removable);
+        let [dictate, read] = list.shortcuts.as_slice() else {
+            panic!("two shortcuts: {list:?}");
+        };
+        assert_eq!(
+            (dictate.state, dictate.keys.as_str()),
+            (ShortcutState::Installed, "")
+        );
+        assert_eq!(
+            dictate.global_shortcut.as_deref(),
+            Some("super-voice-app:dictate")
+        );
+        assert_eq!(read.state, ShortcutState::Missing);
+        assert_eq!(
+            read.global_shortcut.as_deref(),
+            Some("super-voice-app:read_aloud")
+        );
+
+        // The portal fell back to another app id.
+        let other = list_from(
+            ShortcutMethod::Portal,
+            "Hyprland",
+            "",
+            &bound,
+            Some("rio"),
+            None,
+        );
+        assert_eq!(
+            other.shortcuts[0].global_shortcut.as_deref(),
+            Some("rio:dictate")
+        );
+        // An app id the daemon cannot tell names none.
+        let unknown = list_from(ShortcutMethod::Portal, "Hyprland", "", &bound, None, None);
+        assert!(unknown.user_binds_keys);
+        assert!(
+            unknown
+                .shortcuts
+                .iter()
+                .all(|s| s.global_shortcut.is_none())
+        );
+    }
+
+    /// Where the daemon binds the keys in Hyprland's config, a shortcut's
+    /// keys are those of the bind that runs it, and one another bind holds
+    /// the keys of is taken. Each names the line that binds it.
+    #[test]
+    fn on_hyprland_the_keys_are_those_of_its_bind() {
+        let bound = [Bound {
+            id: ShortcutId::Dictate,
+            keys: String::new(),
+        }];
+        let bind = |key: &str, dispatcher: &str, description: &str| hyprland::Bind {
+            modmask: 64,
+            key: key.to_string(),
+            dispatcher: dispatcher.to_string(),
+            description: description.to_string(),
+            ..hyprland::Bind::default()
+        };
+        let view = hyprland::View {
+            binds: Some(vec![
+                bind("D", "HL.Dispatcher(global)", "super-voice-app:dictate"),
+                hyprland::Bind {
+                    modmask: 65,
+                    ..bind("space", "HL.Dispatcher(exec_cmd)", "")
+                },
+            ]),
+            format: Format::Lua,
+            writable: true,
+        };
+        let list = list_from(
+            ShortcutMethod::Portal,
+            "Hyprland",
+            "",
+            &bound,
+            Some("super-voice-app"),
+            Some(&view),
+        );
+        assert!(!list.user_binds_keys);
+        let [dictate, read] = list.shortcuts.as_slice() else {
+            panic!("two shortcuts: {list:?}");
+        };
+        assert_eq!(
+            (dictate.state, dictate.keys.as_str()),
+            (ShortcutState::Installed, "Super+D"),
+            "keys the user changed in the file"
+        );
+        assert_eq!(
+            (read.state, read.keys.as_str()),
+            (ShortcutState::Taken, "Super+Shift+Space")
+        );
+        assert_eq!(
+            dictate.config_line.as_deref(),
+            Some(
+                r#"hl.bind("SUPER + space", hl.dsp.global("super-voice-app:dictate"), { description = "super-voice-app:dictate" })"#
+            )
+        );
+
+        // Where the config cannot be written, the user binds the keys: none
+        // are taken, and one with no bind has none.
+        let read_only = hyprland::View {
+            binds: Some(Vec::new()),
+            writable: false,
+            ..view
+        };
+        let list = list_from(
+            ShortcutMethod::Portal,
+            "Hyprland",
+            "",
+            &bound,
+            Some("super-voice-app"),
+            Some(&read_only),
+        );
+        assert!(list.user_binds_keys);
+        assert_eq!(
+            (list.shortcuts[0].state, list.shortcuts[0].keys.as_str()),
+            (ShortcutState::Installed, "")
+        );
+        assert_eq!(list.shortcuts[1].state, ShortcutState::Missing);
+    }
+
+    /// `GET /shortcuts` answers as it did before the Hyprland fields, which
+    /// are added beside the others: a client that does not know them reads
+    /// the rest unchanged.
+    #[test]
+    fn the_answer_keeps_its_fields() {
+        let list = list_from(
+            ShortcutMethod::Portal,
+            "KDE",
+            "",
+            &[],
+            Some("super-voice-app"),
+            None,
+        );
+        let json = serde_json::to_value(&list).expect("writes");
+        for field in ["status", "method", "removable", "desktop", "shortcuts"] {
+            assert!(json.get(field).is_some(), "no {field}: {json}");
+        }
+        assert_eq!(
+            json["shortcuts"][0],
+            serde_json::json!({
+                "id": "dictate",
+                "state": "missing",
+                "keys": "Super+Space",
+                "command": "voice record --write",
+            })
         );
     }
 

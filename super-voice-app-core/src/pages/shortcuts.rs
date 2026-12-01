@@ -141,12 +141,12 @@ pub fn update(state: &mut ShortcutsState, input: Input) -> Outcome {
             }
         }
         Input::Loaded(Ok(list)) => {
-            state.list = Some(list);
+            take_list(state, list);
             Outcome::default()
         }
         Input::Changed(Ok(list)) => {
             state.changing = None;
-            state.list = Some(list);
+            take_list(state, list);
             Outcome::default()
         }
         Input::Loaded(Err(e)) => Outcome {
@@ -162,6 +162,37 @@ pub fn update(state: &mut ShortcutsState, input: Input) -> Outcome {
         }
         input => update_listener(state, input),
     }
+}
+
+/// Keep the daemon's answer, and which shortcuts it took off since the
+/// last: a shortcut that was set up and is missing now was removed, and one
+/// set up again is not.
+fn take_list(state: &mut ShortcutsState, list: ShortcutList) {
+    let was_set_up = |id: ShortcutId| {
+        state.list.as_ref().is_some_and(|before| {
+            before
+                .shortcuts
+                .iter()
+                .any(|s| s.id == id && s.state == ShortcutState::Installed)
+        })
+    };
+    let removed: Vec<ShortcutId> = list
+        .shortcuts
+        .iter()
+        .filter(|s| s.state == ShortcutState::Missing && was_set_up(s.id))
+        .map(|s| s.id)
+        .collect();
+    state.removed.retain(|id| {
+        list.shortcuts
+            .iter()
+            .any(|s| s.id == *id && s.state == ShortcutState::Missing)
+    });
+    for id in removed {
+        if !state.removed.contains(&id) {
+            state.removed.push(id);
+        }
+    }
+    state.list = Some(list);
 }
 
 /// A change to the daemon's shortcuts failed.
@@ -561,6 +592,8 @@ pub enum ChangedIn {
     Cosmic,
     /// GNOME keeps an app's shortcuts on the app's page in its Settings.
     Gnome,
+    /// Hyprland's config, where the daemon bound it.
+    Hyprland,
     /// The desktop's own settings.
     Desktop,
 }
@@ -577,30 +610,76 @@ pub enum Row {
     Missing { keys: String },
     /// Not set up, another shortcut holds `keys`: bind `command` by hand.
     Taken { keys: String, command: String },
+    /// Not set up on Hyprland, another bind holds `keys`: the user adds
+    /// `config_line`, its own keys in it, to Hyprland's config with other
+    /// keys.
+    TakenInConfig { keys: String, config_line: String },
     /// This desktop has no method the daemon can use: bind `command` in its
     /// settings.
     Elsewhere { command: String },
+    /// Added, on Hyprland, with no keys bound to it: the user binds them in
+    /// its config, to `global_shortcut`, as `config_line` does. Both are
+    /// unknown while the daemon cannot tell the name. `can_edit` when the
+    /// daemon can write the config, but no bind runs it, as when the user
+    /// took the line out: otherwise the daemon cannot change the config.
+    /// Remove when the daemon can take it off.
+    BindInConfig {
+        global_shortcut: Option<String>,
+        config_line: Option<String>,
+        can_edit: bool,
+        removable: bool,
+    },
+    /// Not added, on Hyprland where the daemon cannot change the config:
+    /// Add, then bind keys to it there. `removed` when the page saw it
+    /// removed: the user's `config_line` does nothing now, and can go.
+    NotAddedInConfig {
+        global_shortcut: Option<String>,
+        config_line: Option<String>,
+        removed: bool,
+    },
 }
 
-/// What `shortcut`'s row shows, on the desktop `list` describes.
+/// What `shortcut`'s row shows, on the desktop `list` describes. `removed`
+/// are the shortcuts the page saw removed ([`ShortcutsState::removed`]).
 #[must_use]
-pub fn row(shortcut: &Shortcut, list: &ShortcutList) -> Row {
+pub fn row(shortcut: &Shortcut, list: &ShortcutList, removed: &[ShortcutId]) -> Row {
     let keys = shortcut.keys.clone();
     let command = shortcut.command.clone();
+    let global_shortcut = shortcut.global_shortcut.clone();
+    let config_line = shortcut.config_line.clone();
+    let hyprland = list.method == ShortcutMethod::Portal && is_hyprland(&list.desktop);
     match shortcut.state {
+        // Hyprland's portal binds no keys: one with none needs a bind in its
+        // config.
+        ShortcutState::Installed if hyprland && keys.is_empty() => Row::BindInConfig {
+            global_shortcut,
+            config_line,
+            can_edit: !list.user_binds_keys,
+            removable: list.removable,
+        },
+        ShortcutState::Missing if list.user_binds_keys => Row::NotAddedInConfig {
+            global_shortcut,
+            config_line,
+            removed: removed.contains(&shortcut.id),
+        },
         ShortcutState::Installed if list.removable => Row::Removable {
             keys,
             changed_in: if list.method == ShortcutMethod::Cosmic {
                 ChangedIn::Cosmic
             } else if is_gnome(&list.desktop) {
                 ChangedIn::Gnome
+            } else if hyprland {
+                ChangedIn::Hyprland
             } else {
                 ChangedIn::Desktop
             },
         },
         ShortcutState::Installed => Row::Added { keys },
         ShortcutState::Missing => Row::Missing { keys },
-        ShortcutState::Taken => Row::Taken { keys, command },
+        ShortcutState::Taken => match config_line.filter(|_| hyprland) {
+            Some(config_line) => Row::TakenInConfig { keys, config_line },
+            None => Row::Taken { keys, command },
+        },
         ShortcutState::Manual => Row::Elsewhere { command },
     }
 }
@@ -609,6 +688,14 @@ pub fn row(shortcut: &Shortcut, list: &ShortcutList) -> Row {
 #[must_use]
 pub fn is_gnome(desktop: &str) -> bool {
     desktop.split(':').any(|d| d.eq_ignore_ascii_case("GNOME"))
+}
+
+/// Whether `desktop`, an `XDG_CURRENT_DESKTOP`, names Hyprland.
+#[must_use]
+pub fn is_hyprland(desktop: &str) -> bool {
+    desktop
+        .split(':')
+        .any(|d| d.eq_ignore_ascii_case("Hyprland"))
 }
 
 pub async fn run_list() -> Input {
@@ -1008,31 +1095,240 @@ mod tests {
         let shortcut = Shortcut {
             id: ShortcutId::Dictate,
             state: ShortcutState::Installed,
-            keys: "Super+Space".into(),
+            keys: "Meta+Space".into(),
             command: "voice record --write".into(),
-        };
-        let list = |method, removable, desktop: &str| ShortcutList {
-            status: "success".into(),
-            method,
-            removable,
-            desktop: desktop.into(),
-            shortcuts: Vec::new(),
+            global_shortcut: None,
+            config_line: None,
         };
         assert_eq!(
             row(
                 &shortcut,
-                &list(ShortcutMethod::Portal, true, "ubuntu:GNOME")
+                &list(ShortcutMethod::Portal, true, "ubuntu:GNOME", Vec::new()),
+                &[]
             ),
             Row::Removable {
-                keys: "Super+Space".into(),
+                keys: "Meta+Space".into(),
                 changed_in: ChangedIn::Gnome
             }
         );
+        // A desktop with the portal that the daemon cannot take one off.
         assert_eq!(
-            row(&shortcut, &list(ShortcutMethod::Portal, false, "Hyprland")),
+            row(
+                &shortcut,
+                &list(ShortcutMethod::Portal, false, "niri", Vec::new()),
+                &[]
+            ),
             Row::Added {
-                keys: "Super+Space".into()
+                keys: "Meta+Space".into()
             }
         );
+    }
+
+    /// The line that binds `name` on Hyprland, as the daemon writes it.
+    fn line(name: &str) -> String {
+        format!("hl.bind(\"SUPER + space\", hl.dsp.global(\"{name}\"))")
+    }
+
+    /// The list a Hyprland daemon answers where it cannot change the config,
+    /// with Dictate added and Read aloud in `state`.
+    fn hyprland(read_aloud: ShortcutState) -> ShortcutList {
+        let shortcut = |id: ShortcutId, state, keys: &str, command: &str| {
+            let name = format!("super-voice-app:{id}");
+            Shortcut {
+                id,
+                state,
+                // No bind runs one added, so it has no keys.
+                keys: if state == ShortcutState::Installed {
+                    String::new()
+                } else {
+                    keys.into()
+                },
+                command: command.into(),
+                config_line: Some(line(&name)),
+                global_shortcut: Some(name),
+            }
+        };
+        let mut hyprland = list(
+            ShortcutMethod::Portal,
+            true,
+            "Hyprland",
+            vec![
+                shortcut(
+                    ShortcutId::Dictate,
+                    ShortcutState::Installed,
+                    "Super+Space",
+                    "voice record --write",
+                ),
+                shortcut(
+                    ShortcutId::ReadAloud,
+                    read_aloud,
+                    "Super+Shift+Space",
+                    "voice speak --read",
+                ),
+            ],
+        );
+        hyprland.user_binds_keys = true;
+        hyprland
+    }
+
+    /// Where the daemon binds the keys in Hyprland's config, a shortcut
+    /// added shows its keys and Remove, as on COSMIC, one not added Add, and
+    /// one whose keys another bind holds says so.
+    #[test]
+    fn on_hyprland_a_bound_shortcut_reads_as_on_cosmic() {
+        let mut list = hyprland(ShortcutState::Taken);
+        list.user_binds_keys = false;
+        list.shortcuts[0].keys = "Super+Space".into();
+        let [dictate, read_aloud] = list.shortcuts.as_slice() else {
+            panic!("two shortcuts");
+        };
+        assert_eq!(
+            row(dictate, &list, &[]),
+            Row::Removable {
+                keys: "Super+Space".into(),
+                changed_in: ChangedIn::Hyprland,
+            }
+        );
+        assert_eq!(
+            row(read_aloud, &list, &[]),
+            Row::TakenInConfig {
+                keys: "Super+Shift+Space".into(),
+                config_line: line("super-voice-app:read_aloud"),
+            }
+        );
+        // With no global shortcut named, the command to bind by hand.
+        let unnamed = Shortcut {
+            global_shortcut: None,
+            config_line: None,
+            ..read_aloud.clone()
+        };
+        assert_eq!(
+            row(&unnamed, &list, &[]),
+            Row::Taken {
+                keys: "Super+Shift+Space".into(),
+                command: "voice speak --read".into(),
+            }
+        );
+        let mut missing = list.clone();
+        missing.shortcuts[1].state = ShortcutState::Missing;
+        assert_eq!(
+            row(&missing.shortcuts[1], &missing, &[]),
+            Row::Missing {
+                keys: "Super+Shift+Space".into()
+            }
+        );
+        // Added, but no bind runs it: the user took its line out.
+        let mut unbound = list.clone();
+        unbound.shortcuts[0].keys = String::new();
+        assert_eq!(
+            row(&unbound.shortcuts[0], &unbound, &[]),
+            Row::BindInConfig {
+                global_shortcut: Some("super-voice-app:dictate".into()),
+                config_line: Some(line("super-voice-app:dictate")),
+                can_edit: true,
+                removable: true,
+            }
+        );
+    }
+
+    /// A daemon's list, on `desktop`.
+    fn list(
+        method: ShortcutMethod,
+        removable: bool,
+        desktop: &str,
+        shortcuts: Vec<Shortcut>,
+    ) -> ShortcutList {
+        ShortcutList {
+            status: "success".into(),
+            method,
+            removable,
+            user_binds_keys: false,
+            desktop: desktop.into(),
+            shortcuts,
+        }
+    }
+
+    /// On Hyprland a shortcut added is not "Added" on keys: the user binds
+    /// keys to its global shortcut in Hyprland's config, and the row names
+    /// it. One not added says it needs that bind once added.
+    #[test]
+    fn on_hyprland_the_row_says_to_bind_it_in_the_config() {
+        let list = hyprland(ShortcutState::Missing);
+        let [dictate, read_aloud] = list.shortcuts.as_slice() else {
+            panic!("two shortcuts");
+        };
+        assert_eq!(
+            row(dictate, &list, &[]),
+            Row::BindInConfig {
+                global_shortcut: Some("super-voice-app:dictate".into()),
+                config_line: Some(line("super-voice-app:dictate")),
+                can_edit: false,
+                removable: true,
+            }
+        );
+        assert_eq!(
+            row(read_aloud, &list, &[]),
+            Row::NotAddedInConfig {
+                global_shortcut: Some("super-voice-app:read_aloud".into()),
+                config_line: Some(line("super-voice-app:read_aloud")),
+                removed: false,
+            }
+        );
+        // A daemon that cannot tell the app id names no global shortcut.
+        let unnamed = Shortcut {
+            global_shortcut: None,
+            config_line: None,
+            ..dictate.clone()
+        };
+        assert_eq!(
+            row(&unnamed, &list, &[]),
+            Row::BindInConfig {
+                global_shortcut: None,
+                config_line: None,
+                can_edit: false,
+                removable: true,
+            }
+        );
+    }
+
+    /// A shortcut the page sees removed on Hyprland says its bind in the
+    /// config can go, until it is added again.
+    #[test]
+    fn on_hyprland_a_removed_shortcut_says_its_bind_can_go() {
+        use ShortcutId::ReadAloud;
+        let mut state = ShortcutsState::default();
+        update(
+            &mut state,
+            Input::Loaded(Ok(hyprland(ShortcutState::Installed))),
+        );
+        assert!(state.removed.is_empty());
+        update(&mut state, Input::Remove(ReadAloud));
+        update(
+            &mut state,
+            Input::Changed(Ok(hyprland(ShortcutState::Missing))),
+        );
+        assert_eq!(state.removed, [ReadAloud]);
+        let list = state.list.clone().expect("a list");
+        assert_eq!(
+            row(&list.shortcuts[1], &list, &state.removed),
+            Row::NotAddedInConfig {
+                global_shortcut: Some("super-voice-app:read_aloud".into()),
+                config_line: Some(line("super-voice-app:read_aloud")),
+                removed: true,
+            }
+        );
+        // Shown again, it still says so.
+        update(
+            &mut state,
+            Input::Loaded(Ok(hyprland(ShortcutState::Missing))),
+        );
+        assert_eq!(state.removed, [ReadAloud]);
+        // Added again, it no longer does.
+        update(&mut state, Input::Add(ReadAloud));
+        update(
+            &mut state,
+            Input::Changed(Ok(hyprland(ShortcutState::Installed))),
+        );
+        assert!(state.removed.is_empty());
     }
 }

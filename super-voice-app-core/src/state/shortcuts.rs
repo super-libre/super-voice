@@ -22,6 +22,9 @@ pub struct ShortcutsState {
     /// The shortcut being added or removed, until the daemon answers: the
     /// desktop may be asking the user about it.
     pub changing: Option<ShortcutId>,
+    /// The shortcuts the page saw go from set up to missing, until they are
+    /// set up again. On Hyprland the user's bind in its config can go too.
+    pub removed: Vec<ShortcutId>,
     /// On macOS, the shortcut whose new keys the page is recording, while it
     /// does. The listener is paused meanwhile, so every key press reaches the
     /// app.

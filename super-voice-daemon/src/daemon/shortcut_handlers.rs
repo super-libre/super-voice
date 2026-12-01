@@ -60,11 +60,16 @@ impl SuperSTTDaemon {
 
     /// Bind the portal's shortcuts again with `id` added or taken out, and
     /// keep what the desktop bound in the config. On KDE Plasma, one taken
-    /// out leaves KDE's settings too.
+    /// out leaves KDE's settings too. On Hyprland, whose portal binds no
+    /// keys, one added gets its keys in Hyprland's config, as on COSMIC: not
+    /// on keys another bind holds, and one taken out loses them.
     ///
     /// A bind replaces every shortcut, so one that fails would leave none:
     /// the ones held before are bound again then.
     async fn change_portal_shortcut(&self, id: ShortcutId, add: bool) -> Result<(), Error> {
+        if add && self.shortcuts.keys_taken_on_hyprland(id).await {
+            return Err(Error::KeysTaken);
+        }
         let desktop = shortcuts::desktop_name();
         let before = self.config.read().await.shortcuts.portal_on(&desktop);
         let wanted = shortcuts::with(&before, id, add);
@@ -91,6 +96,7 @@ impl SuperSTTDaemon {
             .filter(|s| bound.iter().any(|b| b.id == *s))
             .collect();
         let refused = add && !kept.contains(&id);
+        let added = add && !refused;
         self.give_back_desktop_keys(&kept).await;
         if let Err(e) = self
             .set_config_field(|c| c.shortcuts.set_portal_on(&desktop, kept))
@@ -100,6 +106,11 @@ impl SuperSTTDaemon {
         }
         if refused {
             return Err(Error::Refused);
+        }
+        if added {
+            self.shortcuts.bind_keys_on_hyprland(id).await;
+        } else if !add {
+            self.shortcuts.unbind_keys_on_hyprland(id).await?;
         }
         Ok(())
     }
@@ -123,7 +134,13 @@ impl SuperSTTDaemon {
         }
         // GNOME may hold the keys again, as it did before any were taken.
         self.take_desktop_keys(&saved).await;
-        match self.shortcuts.bind_saved(&saved).await {
+        let bound = self.shortcuts.bind_saved(&saved).await;
+        if let Ok(kept) = &bound {
+            // On Hyprland, binds written under another app id point at
+            // this one.
+            self.shortcuts.retarget_on_hyprland(kept).await;
+        }
+        match bound {
             Ok(kept) if kept == saved => info!("Bound {} saved shortcuts", kept.len()),
             Ok(kept) => {
                 self.give_back_desktop_keys(&kept).await;

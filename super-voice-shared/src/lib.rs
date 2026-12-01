@@ -5,6 +5,7 @@
 pub mod consent;
 pub mod cosmic_shortcuts;
 pub mod daemon;
+pub mod hyprland_shortcuts;
 #[cfg(target_os = "macos")]
 pub mod launch_agents;
 pub mod logging;
