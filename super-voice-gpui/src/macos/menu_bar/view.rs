@@ -99,6 +99,10 @@ const LOW_POWER_FRAME_RATE: CAFrameRateRange = CAFrameRateRange {
 /// sRGB.
 const DEFAULT_ACCENT: Rgba = Rgba::rgb(0.0, 0.478, 1.0);
 
+/// How long past the fold-back's end the run loop rests the item, in
+/// seconds, so the glyph is whole by then.
+const SETTLE_MARGIN_SECONDS: f64 = 0.05;
+
 /// What the item's colors are made from.
 #[derive(Debug, Clone, Copy)]
 struct Colors {
@@ -403,6 +407,17 @@ define_class!(
             self.draw(Instant::now());
         }
 
+        /// The fold-back's end, from the run loop: rests the item when the
+        /// link didn't, as it can't while its display sleeps.
+        #[unsafe(method(settle:))]
+        fn settle(&self, _nothing: Option<&AnyObject>) {
+            let now = Instant::now();
+            let at_rest = self.ivars().state.borrow().scene.at_rest(now);
+            if at_rest && !self.isHidden() {
+                self.rest();
+            }
+        }
+
         /// An accessibility display option, or the system's colors (the
         /// accent among them), changed.
         #[unsafe(method(displayOptionsChanged:))]
@@ -606,8 +621,35 @@ impl MeterView {
                 button.setImage(None);
             }
             self.setHidden(false);
+        } else {
+            self.settle_after_fold_back(now);
         }
         self.run();
+    }
+
+    /// Rest the item once the glyph is whole, from the run loop rather than
+    /// the link: a display link doesn't tick while its display sleeps, and
+    /// the item would stay at its active width until the display woke.
+    fn settle_after_fold_back(&self, now: Instant) {
+        let Some(delay) = self.ivars().state.borrow().scene.rests_in(now) else {
+            return;
+        };
+        // A little past the end, so the glyph is whole when it fires.
+        let delay = delay.as_secs_f64() + SETTLE_MARGIN_SECONDS;
+        // SAFETY: the run loop's common modes constant Foundation defines.
+        let modes = NSArray::from_slice(&[unsafe { NSRunLoopCommonModes }]);
+        // SAFETY: `settle:` is this view's method, which takes one object
+        // (nil here) and returns nothing. The run loop retains the view
+        // until it fires.
+        unsafe {
+            let () = msg_send![
+                self,
+                performSelector: sel!(settle:),
+                withObject: ptr::null::<AnyObject>(),
+                afterDelay: delay,
+                inModes: &*modes
+            ];
+        }
     }
 
     /// Start the clock, at the rate for the power mode.

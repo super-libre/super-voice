@@ -71,10 +71,12 @@ impl Morph {
     /// At rest: the glyph, whole.
     #[must_use]
     pub fn rest() -> Self {
+        // Started a whole morph ago, so it has already arrived.
+        let now = Instant::now();
         Self {
             from: 0.0,
             to: 0.0,
-            started: Instant::now(),
+            started: now.checked_sub(MORPH).unwrap_or(now),
         }
     }
 
@@ -98,6 +100,12 @@ impl Morph {
     #[must_use]
     pub fn settled(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.started) >= MORPH
+    }
+
+    /// How long until it arrives: zero once it has.
+    #[must_use]
+    pub fn settles_in(&self, now: Instant) -> Duration {
+        MORPH.saturating_sub(now.saturating_duration_since(self.started))
     }
 }
 
@@ -158,6 +166,15 @@ impl Scene {
     #[must_use]
     pub fn at_rest(&self, now: Instant) -> bool {
         !self.active && self.morph.settled(now)
+    }
+
+    /// How long until the item is at rest, when nothing is shown: zero once
+    /// the glyph is whole. `None` while something is. A clock that can stop
+    /// (a display link, while its display sleeps) can't be what rests the
+    /// item, so this says when to rest it without one.
+    #[must_use]
+    pub fn rests_in(&self, now: Instant) -> Option<Duration> {
+        (!self.active).then(|| self.morph.settles_in(now))
     }
 
     /// What to draw at `now`: what is shown, or while the glyph joins

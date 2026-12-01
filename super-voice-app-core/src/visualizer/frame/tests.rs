@@ -477,3 +477,37 @@ mod waits_for_bands_tests {
         assert!(!Scene::rest().waits_for_bands(false, None, t1));
     }
 }
+
+mod rests_in_tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn an_active_scene_does_not_rest() {
+        let t0 = Instant::now();
+        let mut scene = Scene::rest();
+        scene.follow(Showing::Live(Feature::Tts), t0);
+        assert_eq!(scene.rests_in(t0 + ms(1000)), None);
+    }
+
+    #[test]
+    fn leaving_rests_once_the_glyph_is_whole() {
+        let t0 = Instant::now();
+        let mut scene = Scene::rest();
+        scene.follow(Showing::Live(Feature::Tts), t0);
+        let t1 = t0 + ms(1000);
+        scene.follow(Showing::Rest, t1);
+        assert_eq!(scene.rests_in(t1), Some(ms(300)));
+        assert_eq!(scene.rests_in(t1 + ms(100)), Some(ms(200)));
+        assert_eq!(scene.rests_in(t1 + ms(300)), Some(Duration::ZERO));
+        assert!(scene.at_rest(t1 + ms(300)));
+    }
+
+    #[test]
+    fn a_scene_at_rest_rests_now() {
+        assert_eq!(Scene::rest().rests_in(Instant::now()), Some(Duration::ZERO));
+    }
+}
