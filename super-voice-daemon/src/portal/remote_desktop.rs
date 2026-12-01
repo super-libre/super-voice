@@ -2,21 +2,33 @@
 //! The daemon's one `RemoteDesktop` portal session.
 //!
 //! A session is what lets the daemon press keys on a desktop whose compositor
-//! offers no virtual keyboard, such as GNOME. Opening one puts the desktop's
+//! offers no virtual keyboard, and read the clipboard on one that offers no
+//! data-control protocol: GNOME is both. Opening one puts the desktop's
 //! permission dialog in front of the user, so the daemon opens one and keeps
-//! it: the typing write method (`output::keyboard::xdg_portal_backend`) uses
-//! it for every recording. One per process, not one per user of it, because
-//! every new session asks again.
+//! it, for every use: the typing write method
+//! (`output::keyboard::xdg_portal_backend`) and read aloud
+//! (`tts::input::screen_text`) share it. One per process, not one per use,
+//! because every new session asks again.
+//!
+//! The clipboard can only be asked for before the session starts, so a
+//! session asks for it whenever it would be the way to read it: the portal
+//! offers the `Clipboard` interface and the compositor has no data-control
+//! protocol. On GNOME the one dialog then shows a switch for the clipboard
+//! beside the keyboard.
 //!
 //! The session lasts as long as the connection that opened it, or until the
 //! desktop closes it: GNOME lets the user stop it from the top bar. A closed
 //! session is noticed from its `Closed` signal, and the next caller opens a
 //! new one, which asks again.
 
-use crate::portal::{PORTAL_BUS, PORTAL_PATH, next_handle_token, portal_call, register};
-use anyhow::{Context, Result};
+use crate::portal::clipboard::{self, Clipboard};
+use crate::portal::{
+    PORTAL_BUS, PORTAL_PATH, RESPONSE_CANCELLED, RESPONSE_ENDED, next_handle_token, portal_call,
+    portal_request, register,
+};
+use anyhow::{Context, Result, bail};
 use futures::StreamExt;
-use log::{debug, info};
+use log::{debug, info, warn};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -34,6 +46,15 @@ const TIMEOUT_SECS: u64 = 10;
 /// How long `Start` may take: the desktop asks the user first, in a dialog.
 const START_TIMEOUT_SECS: u64 = 30;
 
+/// How long a new session waits for the first word of who owns the
+/// clipboard. In a nested GNOME it came within milliseconds of `Start`.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// `Control_L`.
+const KEYSYM_CONTROL: i32 = 0xFFE3;
+/// `c`.
+const KEYSYM_C: i32 = 0x0063;
+
 /// Where the daemon keeps its session.
 pub(crate) struct RemoteDesktop {
     session: tokio::sync::Mutex<Option<Arc<Session>>>,
@@ -47,6 +68,33 @@ pub(crate) fn shared() -> &'static RemoteDesktop {
     SHARED.get_or_init(|| RemoteDesktop {
         session: tokio::sync::Mutex::new(None),
     })
+}
+
+/// Why the session has no clipboard to read.
+#[derive(Debug)]
+pub(crate) enum NoClipboard {
+    /// The desktop's portal has no `Clipboard` interface.
+    NotOffered,
+    /// The user switched clipboard access off in the desktop's dialog.
+    Refused,
+    /// No session could be opened: the portal failed, or the user turned the
+    /// dialog down.
+    Failed(anyhow::Error),
+}
+
+impl std::fmt::Display for NoClipboard {
+    /// What the user is told. No colon: an error's message is cut at the
+    /// first one before it is sent.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotOffered => f.write_str("This desktop has no way to read the clipboard."),
+            Self::Refused => f.write_str(
+                "Super Voice may not read the clipboard. Allow clipboard access when the \
+                 desktop asks, then try again.",
+            ),
+            Self::Failed(e) => write!(f, "{e}"),
+        }
+    }
 }
 
 impl RemoteDesktop {
@@ -66,6 +114,42 @@ impl RemoteDesktop {
         *slot = Some(Arc::clone(&session));
         Ok(session)
     }
+
+    /// The open session, or a new one, with the clipboard.
+    ///
+    /// A session whose clipboard the user switched off is closed and a new
+    /// one asks again: reading is what the user asked for now, so the dialog
+    /// is expected. Typing moves to the new session on its next key.
+    ///
+    /// # Errors
+    ///
+    /// When the session has no clipboard: see [`NoClipboard`].
+    pub(crate) async fn clipboard_session(&self) -> Result<Arc<Session>, NoClipboard> {
+        let mut slot = self.session.lock().await;
+        let open = slot.as_ref().filter(|s| !s.is_closed()).cloned();
+        let session = match open {
+            Some(session) if session.clipboard.is_some() => return Ok(session),
+            Some(session) if session.clipboard_asked => {
+                info!("Clipboard access was switched off; asking again");
+                session.close().await;
+                *slot = None;
+                let session = Arc::new(Session::open().await.map_err(NoClipboard::Failed)?);
+                *slot = Some(Arc::clone(&session));
+                session
+            }
+            Some(session) => session,
+            None => {
+                let session = Arc::new(Session::open().await.map_err(NoClipboard::Failed)?);
+                *slot = Some(Arc::clone(&session));
+                session
+            }
+        };
+        match (&session.clipboard, session.clipboard_asked) {
+            (Some(_), _) => Ok(session),
+            (None, true) => Err(NoClipboard::Refused),
+            (None, false) => Err(NoClipboard::NotOffered),
+        }
+    }
 }
 
 /// An open `RemoteDesktop` session. Closed when dropped, since the
@@ -76,7 +160,11 @@ pub(crate) struct Session {
     /// constant D-Bus match-rule churn on the interactive path.
     remote_desktop: zbus::Proxy<'static>,
     handle: OwnedObjectPath,
-    /// Set when the desktop closes the session.
+    /// Whether the session asked for the clipboard.
+    clipboard_asked: bool,
+    /// The clipboard, when the user allowed it.
+    clipboard: Option<Clipboard>,
+    /// Set when the desktop closes the session, or the daemon does.
     closed: Arc<AtomicBool>,
     /// Watches for the session's `Closed` signal.
     watcher: tokio::task::JoinHandle<()>,
@@ -89,17 +177,20 @@ impl Drop for Session {
 }
 
 impl Session {
-    /// Open a session that can press keys: `CreateSession`, `SelectDevices`,
-    /// then `Start`, which shows the desktop's permission dialog.
+    /// Open a session that can press keys, and read the clipboard where that
+    /// is the way to read it: `CreateSession`, `SelectDevices`, perhaps
+    /// `RequestClipboard`, then `Start`, which shows the desktop's
+    /// permission dialog.
     async fn open() -> Result<Self> {
         let conn = zbus::Connection::session()
             .await
             .context("Failed to connect to session D-Bus")?;
-        // So the desktop's dialog names Super Voice.
+        // So the portal knows the caller as Super Voice.
         register(&conn).await;
         let remote_desktop = zbus::Proxy::new(&conn, PORTAL_BUS, PORTAL_PATH, REMOTE_DESKTOP_IFACE)
             .await
             .context("Failed to create RemoteDesktop proxy")?;
+        let wants_clipboard = wants_clipboard(&conn).await;
 
         let handle = create_session(&conn, &remote_desktop).await?;
         debug!("Portal session created: {handle}");
@@ -124,10 +215,27 @@ impl Session {
         .await?;
         debug!("Portal keyboard device selected");
 
+        // Listening before `Start` too, which is when the desktop first
+        // says who owns the clipboard. Without the clipboard the session
+        // still types.
+        let mut clipboard = None;
+        if wants_clipboard {
+            let asked = async {
+                let listening = Clipboard::listen(&conn, &handle).await?;
+                clipboard::request(&conn, &handle).await?;
+                anyhow::Ok(listening)
+            };
+            match asked.await {
+                Ok(listening) => clipboard = Some(listening),
+                Err(e) => warn!("Could not ask for the clipboard: {e:#}"),
+            }
+        }
+        let clipboard_asked = clipboard.is_some();
+
         let token = next_handle_token();
         let mut options = HashMap::<&str, Value<'_>>::new();
         options.insert("handle_token", Value::from(token.as_str()));
-        portal_call(
+        let (code, results) = portal_request(
             &conn,
             &remote_desktop,
             "Start",
@@ -136,11 +244,35 @@ impl Session {
             START_TIMEOUT_SECS,
         )
         .await?;
-        info!("Portal session started, keyboard input authorised (session: {handle})");
+        match code {
+            0 => {}
+            RESPONSE_CANCELLED | RESPONSE_ENDED => {
+                bail!("Super Voice was not allowed to control the desktop.")
+            }
+            code => bail!("Portal Start failed (response code {code})"),
+        }
+        let clipboard_allowed = results
+            .get("clipboard_enabled")
+            .and_then(|v| bool::try_from(v.try_clone().ok()?).ok())
+            .unwrap_or(false);
+        let clipboard = clipboard.filter(|_| clipboard_allowed);
+        if let Some(clipboard) = &clipboard {
+            clipboard.settle(SETTLE).await;
+        }
+        info!(
+            "Portal session started, keyboard input authorised{} (session: {handle})",
+            match (clipboard_asked, clipboard.is_some()) {
+                (true, true) => ", clipboard too",
+                (true, false) => ", clipboard switched off",
+                (false, _) => "",
+            }
+        );
 
         Ok(Self {
             remote_desktop,
             handle,
+            clipboard_asked,
+            clipboard,
             closed,
             watcher,
         })
@@ -149,6 +281,11 @@ impl Session {
     /// Whether the desktop has closed the session.
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Relaxed)
+    }
+
+    /// The session's clipboard, when the user allowed it.
+    pub(crate) fn clipboard(&self) -> Option<&Clipboard> {
+        self.clipboard.as_ref()
     }
 
     /// Press (`pressed`) or release a key, by the keysym it types.
@@ -166,6 +303,73 @@ impl Session {
             .await
             .map_err(|e| anyhow::anyhow!("NotifyKeyboardKeysym failed: {e}"))
     }
+
+    /// Press Ctrl+C, which copies in the focused app.
+    ///
+    /// Each key waits for the portal's reply before the next is sent. Sent
+    /// without waiting, the way typing sends them, two keys can swap on the
+    /// way to the compositor: in a nested GNOME a typed `Super Voice` came
+    /// out `Supe rVoice`. A C that overtook its Control would type a `c`
+    /// over the user's selection.
+    ///
+    /// # Errors
+    ///
+    /// When a key cannot be sent. Control is released even then.
+    pub(crate) async fn press_copy(&self) -> Result<()> {
+        self.press_in_order(KEYSYM_CONTROL, true).await?;
+        let copied = async {
+            self.press_in_order(KEYSYM_C, true).await?;
+            self.press_in_order(KEYSYM_C, false).await
+        }
+        .await;
+        let released = self.press_in_order(KEYSYM_CONTROL, false).await;
+        copied.and(released)
+    }
+
+    /// [`notify_keysym`](Self::notify_keysym), waiting for the reply.
+    async fn press_in_order(&self, keysym: i32, pressed: bool) -> Result<()> {
+        let options: HashMap<&str, Value<'_>> = HashMap::new();
+        self.remote_desktop
+            .call::<_, _, ()>(
+                "NotifyKeyboardKeysym",
+                &(self.handle.as_ref(), options, keysym, u32::from(pressed)),
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("NotifyKeyboardKeysym failed: {e}"))
+    }
+
+    /// Close the session. Its users open a new one when they next need it.
+    async fn close(&self) {
+        self.closed.store(true, Ordering::Relaxed);
+        let closed = async {
+            let session = zbus::Proxy::new(
+                self.remote_desktop.connection(),
+                PORTAL_BUS,
+                self.handle.as_ref(),
+                SESSION_IFACE,
+            )
+            .await?;
+            session.call::<_, _, ()>("Close", &()).await
+        };
+        if let Err(e) = closed.await {
+            debug!("Closing the portal session {}: {e}", self.handle);
+        }
+    }
+}
+
+/// Whether a new session should ask for the clipboard: when the portal
+/// offers it and the compositor has no data-control protocol, which reads
+/// the clipboard with no dialog. Elsewhere asking would only add a switch to
+/// the dialog that nothing uses.
+async fn wants_clipboard(conn: &zbus::Connection) -> bool {
+    if !clipboard::offered(conn).await {
+        return false;
+    }
+    let data_control = tokio::task::spawn_blocking(clipboard::compositor_has_data_control)
+        .await
+        .unwrap_or(true);
+    debug!("Compositor data-control protocol: {data_control}");
+    !data_control
 }
 
 /// A `session_handle_token` no other session from this process is using.

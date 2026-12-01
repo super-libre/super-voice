@@ -284,8 +284,10 @@ response. Every refusal is also shown as a desktop notification, unless the \
 notification setting is `off`: nothing to read, too much to read, the text could not \
 be read, and every failure `POST /speak` itself notifies.
 
-On Linux the text is read through Wayland's data-control protocol, so the daemon's \
-session needs a compositor that offers it. On a Mac the selection is asked of \
+On Linux the text is read through Wayland's data-control protocol where the \
+compositor offers it. Where it does not, as on GNOME, the clipboard is read through \
+the desktop portal, which asks the user once, and the selection is copied with Ctrl+C, \
+then the clipboard is put back. On a Mac the selection is asked of \
 Accessibility first; an app that does not answer is sent ⌘C, and the clipboard is put \
 back after. Without Device Control the request is refused with `409 not_allowed`, and \
 with secure keyboard entry on in another app with `409 secure_input`. Each refusal the \

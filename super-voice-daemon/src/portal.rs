@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What every XDG desktop portal call shares: the portal's bus name and
 //! object, and the `org.freedesktop.portal.Request` round trip a method
-//! answers through. The `RemoteDesktop` session ([`remote_desktop`]) and the
-//! `GlobalShortcuts` shortcuts (`shortcuts::portal`) both call through it.
+//! answers through. The `RemoteDesktop` session ([`remote_desktop`]), with
+//! its clipboard ([`clipboard`]), and the `GlobalShortcuts` shortcuts
+//! (`shortcuts::portal`) all call through it.
 
+pub(crate) mod clipboard;
 pub(crate) mod remote_desktop;
 
 use anyhow::{Context, Result};
@@ -28,8 +30,9 @@ pub const APP_ID: &str = "super-voice-app";
 /// any other portal call on it.
 ///
 /// The portal asks who is calling by app id, and the daemon, a service the
-/// host runs, has none. Registered, the desktop names Super Voice in its
-/// dialogs. A portal older than 1.21 has no registry and finds the id itself.
+/// host runs, has none. Registered, the desktop can name Super Voice in its
+/// dialogs, as the shortcuts dialogs of KDE and GNOME do. A portal older than
+/// 1.21 has no registry and finds the id itself.
 pub(crate) async fn register(conn: &zbus::Connection) {
     let registered = async {
         let registry = zbus::Proxy::new(conn, PORTAL_BUS, PORTAL_PATH, REGISTRY_IFACE).await?;
