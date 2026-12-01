@@ -193,7 +193,12 @@ fn save(
     };
     let mut contents = Contents::new();
     let mut left = SAVE_LIMIT;
-    for kind in types.iter().filter(|kind| holds_content(kind)) {
+    // Firefox lists some types twice. Each is read and offered once.
+    let mut seen = std::collections::HashSet::new();
+    for kind in types
+        .iter()
+        .filter(|kind| holds_content(kind) && seen.insert(kind.as_str()))
+    {
         match read(kind, left) {
             Ok(bytes) if !fits(&bytes, left) => {
                 debug!("The clipboard holds too much to keep");
@@ -228,6 +233,25 @@ mod tests {
             mime_types: types.map(|t| t.iter().map(ToString::to_string).collect()),
             ours,
         }
+    }
+
+    /// A type listed twice, as Firefox lists some, is read and kept once.
+    #[test]
+    fn a_type_listed_twice_is_kept_once() {
+        let mut asked = Vec::new();
+        let saved = save(
+            &owner(Some(&["text/plain", "text/html", "text/plain"]), false),
+            None,
+            |kind, _| {
+                asked.push(kind.to_string());
+                Ok(b"x".to_vec())
+            },
+        );
+        assert_eq!(asked, ["text/plain", "text/html"]);
+        let Saved::Known(contents) = saved else {
+            panic!("kept");
+        };
+        assert_eq!(contents.len(), 2);
     }
 
     /// Every type the owner offers is kept, X11's bookkeeping left out.
