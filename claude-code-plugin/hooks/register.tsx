@@ -116,6 +116,10 @@ let pendingAnswer: ((text: string | undefined) => void) | undefined
 /** Claude's running main turn, which sending the user's words stops first,
  * as their Ctrl+Enter does: a plugin's prompt otherwise waits for it to end. */
 let runningTurnId: string | undefined
+/** The user stopped Claude (Esc, Ctrl+C) and has sent nothing since. Claude
+ * Code refuses a plugin's prompt until they do, so words wait for their
+ * Enter. */
+let isStopHeld = false
 /** The background task Claude Code moved Talk's recording to, which Talk
  * stopped: its notification is kept from Claude. */
 let stoppedTask: string | undefined
@@ -538,6 +542,10 @@ async function fillAndCount($: EngineInterface, words: string) {
 /** Send the box as it stands once the countdown runs out, unless the user
  * starts editing first. */
 async function startCountdown($: EngineInterface, box: { text: string; cursor: number }) {
+  if (isStopHeld && pendingAnswer === undefined) {
+    await waitForEnter($)
+    return
+  }
   filled = { text: box.text, cursor: box.cursor }
   sendAt = (await $.clock.now()) + SEND_AFTER_MS
   await setTalk($, { phase: 'countdown', secondsLeft: Math.ceil(SEND_AFTER_MS / 1000) })
@@ -620,9 +628,24 @@ async function tick($: EngineInterface) {
     .catch(() => undefined)
   // The words are the user's own, so Claude reads them bare. Hooks and
   // permission checks still see this mod as the sender.
-  await $.prompt.submit({ text: box.text, asUser: true }).catch(() => {
-    $.ui.toast('Could not send.')
-  })
+  const sent = await $.prompt.submit({ text: box.text, asUser: true }).catch(() => undefined)
+  if (sent === undefined || sent.drop !== undefined) {
+    // Refused, as after a Stop: the words go back for the user's Enter, which
+    // still counts them as spoken.
+    isStopHeld = true
+    talked = box.text
+    await $.prompt.fill({ text: box.text })
+    await waitForEnter($)
+  }
+}
+
+/** Leave the words in the box for the user's Enter: Claude Code would refuse
+ * this plugin's prompt. Enter still sends them as spoken. */
+async function waitForEnter($: EngineInterface) {
+  countdownTimer?.cancel()
+  countdownTimer = undefined
+  filled = undefined
+  await setTalk($, { phase: 'held' })
 }
 
 async function stopCountdown($: EngineInterface) {
@@ -665,6 +688,16 @@ export const register: Register = on => {
   on('tool.offer', async ($, e, next) =>
     PLUGIN_TOOLS.has(e.tool) ? { isOffered: false } : next(e),
   )
+
+  // Claude Code holds this plugin's prompts from now until the user sends
+  // one. Noted before any await, as the Stop does not wait for this hook.
+  on('session.stop', async ($, e, next) => {
+    isStopHeld = true
+    if (phase === 'countdown' && pendingAnswer === undefined) {
+      await waitForEnter($)
+    }
+    return next(e)
+  })
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
@@ -776,7 +809,7 @@ export const register: Register = on => {
   // in as keys too, so once they stop the box is checked for them.
   on('prompt.edit', async ($, e, next) => {
     await setArmed($, false)
-    if (phase === 'countdown') {
+    if (phase === 'countdown' || phase === 'held') {
       await stopCountdown($)
     }
     draftTimer?.cancel()
@@ -786,7 +819,7 @@ export const register: Register = on => {
 
   // A recalled history entry, a clear, another plugin's fill.
   on('prompt.change', async ($, e, next) => {
-    if (phase === 'countdown' && !isOwnOrigin(e.origin)) {
+    if ((phase === 'countdown' || phase === 'held') && !isOwnOrigin(e.origin)) {
       await stopCountdown($)
     }
     return next(e)
@@ -809,6 +842,10 @@ export const register: Register = on => {
     if (e.origin.kind === 'composer' && (await read($, speaking))) {
       void stopSpeaking($)
     }
+    // The user's own prompt ends the hold a Stop put on this plugin's.
+    if (e.origin.kind === 'composer') {
+      isStopHeld = false
+    }
     if (e.origin.kind === 'composer' && pendingAnswer !== undefined) {
       // Enter on an answer to Claude's question: it goes to the waiting
       // `listen` call, not into the queue as a prompt.
@@ -823,7 +860,7 @@ export const register: Register = on => {
     // Enter before the countdown ended: the prompt is the user's, and still
     // spoken, so the talk goes on after the reply. Sent while Claude works,
     // it is delivered into that turn, whose reply answers it.
-    if (phase === 'countdown') {
+    if (phase === 'countdown' || phase === 'held') {
       await stopCountdown($)
     }
     // Spoken when it holds Talk's words, or ones the user dictated with Super
@@ -869,9 +906,10 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     // The user turned Talk off on the Assistants page: nothing here, and the
     // 0 key types a 0. A dictated prompt's countdown still shows, as it sends
-    // the prompt by itself.
+    // the prompt by itself, and so does the note that it waits for Enter.
     const state = await read($, talk)
-    if (e.props.hasSurvey || (!(await read($, showsTalk)) && state.phase !== 'countdown')) {
+    const isAboutSending = state.phase === 'countdown' || state.phase === 'held'
+    if (e.props.hasSurvey || (!(await read($, showsTalk)) && !isAboutSending)) {
       return next(e)
     }
     const { Box, Button, Text } = $.ui.resolve(e)
@@ -900,6 +938,9 @@ export const register: Register = on => {
           Enter to send now, or edit to stop.
         </Text>
       )
+    }
+    if (state.phase === 'held') {
+      return <Text dimColor>After a stop, press Enter to send.</Text>
     }
     if (state.phase === 'editing') {
       return <Text dimColor>Press Enter to answer Claude.</Text>

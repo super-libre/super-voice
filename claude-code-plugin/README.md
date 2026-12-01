@@ -37,7 +37,10 @@ terminal like any other window. Once it stops typing into Claude Code's prompt
 box, the plugin asks Super Voice whether the box holds what you just
 dictated. When it does, the box is sent as spoken after 5 seconds, as Talk's
 words are: editing it stops that, and Enter sends it at once. The countdown
-shows above the prompt even with Talk hidden. Turning off **Autosend dictated
+shows above the prompt even with Talk hidden. After you stop Claude with Esc,
+Claude Code takes no prompt from a plugin until you send one yourself, so
+dictated words and Talk's words wait in the box for your Enter. They still
+count as spoken. Turning off **Autosend dictated
 prompts** for Claude Code on Super Voice's Assistants page leaves it for your
 Enter. A prompt you send yourself within 90 seconds that holds what it typed
 counts as spoken too, even with a word or two you fixed by hand.

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
 import { TAIL_BYTES, WIDE_TAIL_BYTES } from './title'
@@ -289,4 +291,85 @@ test('only a prompt the user sends stops the reply being read', async ($, on) =>
   await $.prompt.submit({ text: 'Next.', wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(told).toContain('stop')
+})
+
+/** Talk hears `words`; Super Voice counts the prompt that holds them as
+ * spoken. What goes in the box and what is sent are kept. */
+function talkHears(on: On, words: string) {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.call', (_, e) => {
+    const answer =
+      e.tool === 'listen' ? words : JSON.stringify(e.tool === 'turn' ? { spoken: true } : {})
+    return { value: { content: [{ type: 'text' as const, text: answer }] } }
+  })
+  const box = { text: '', cursor: 0 }
+  on('prompt.read', () => ({ value: { ...box } }))
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    box.text = e.text
+    box.cursor = e.text.length
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  // As core echoes it.
+  on('session.stop', (_, e) => ({ isTurnRunning: e.isTurnRunning }))
+  return { filled }
+}
+
+async function pressTalk($: Engine) {
+  const ui = await $.ui.mount({
+    ...ABOVE_PROMPT,
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10 },
+  } as Parameters<typeof $.ui.mount>[0])
+  await ui.press({ key: 'talk' })
+  return ui
+}
+
+test("after the user's Stop, Talk's words wait for their Enter, and still count as spoken", async ($, on) => {
+  const clock = mock.clock(on)
+  const { filled } = talkHears(on, 'Fix the bug.')
+  const sent: { text: string; kind: string; context?: readonly string[] }[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push({ text: e.text, kind: e.origin.kind, context: e.context })
+    return { text: e.text, context: e.context, origin: e.origin }
+  })
+
+  await $.session.stop({ isTurnRunning: true })
+  const ui = await pressTalk($)
+  await clock.advance(10_000)
+
+  // Claude Code would refuse the plugin's prompt: the words stay in the box.
+  expect(sent).toEqual([])
+  expect(filled).toEqual(['Fix the bug.'])
+  expect(JSON.stringify(await ui.drawn())).toContain('press Enter to send')
+
+  await $.prompt.submit({ text: 'Fix the bug.', wait: false, origin: { kind: 'composer' } })
+
+  expect(sent).toEqual([{ text: 'Fix the bug.', kind: 'composer', context: [SPOKEN_NOTE] }])
+  await ui.unmount()
+})
+
+test('Talk\'s words that Claude Code refuses to send go back in the box for Enter', async ($, on) => {
+  const clock = mock.clock(on)
+  const { filled } = talkHears(on, 'Fix the bug.')
+  const sent: { text: string; kind: string; context?: readonly string[] }[] = []
+  on('prompt.submit', (_, e) => {
+    if (e.origin.kind === 'plugin') {
+      return { drop: 'A Stop stands.' }
+    }
+    sent.push({ text: e.text, kind: e.origin.kind, context: e.context })
+    return { text: e.text, context: e.context, origin: e.origin }
+  })
+
+  const ui = await pressTalk($)
+  await clock.advance(10_000)
+
+  expect(filled).toEqual(['Fix the bug.', '', 'Fix the bug.'])
+  expect(JSON.stringify(await ui.drawn())).toContain('press Enter to send')
+
+  await $.prompt.submit({ text: 'Fix the bug.', wait: false, origin: { kind: 'composer' } })
+
+  expect(sent).toEqual([{ text: 'Fix the bug.', kind: 'composer', context: [SPOKEN_NOTE] }])
+  await ui.unmount()
 })
