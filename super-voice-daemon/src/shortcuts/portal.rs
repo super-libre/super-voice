@@ -24,8 +24,10 @@
 //! shortcut settings. A portal older than 1.21 has no registry and finds the
 //! id itself.
 
+pub use crate::portal::APP_ID;
 use crate::portal::{
     PORTAL_BUS, PORTAL_PATH, RESPONSE_CANCELLED, RESPONSE_ENDED, next_handle_token, portal_request,
+    register,
 };
 use anyhow::{Context, Result, bail};
 use futures::StreamExt;
@@ -38,12 +40,7 @@ use super_voice_shared::models::shortcuts::ShortcutId;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const GLOBAL_SHORTCUTS_IFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
-const REGISTRY_IFACE: &str = "org.freedesktop.host.portal.Registry";
 const SESSION_IFACE: &str = "org.freedesktop.portal.Session";
-
-/// The app id the daemon registers: the app's, from its
-/// `super-voice-app.desktop`.
-pub const APP_ID: &str = "super-voice-app";
 
 /// How long a call may take, other than a bind.
 const TIMEOUT_SECS: u64 = 10;
@@ -298,21 +295,6 @@ pub async fn forget_on_kde(conn: &zbus::Connection, id: ShortcutId) -> Result<bo
     .context("KDE's shortcut service did not answer")?
     .context("KDE's shortcut service could not forget the shortcut")?;
     Ok(had)
-}
-
-/// Register [`APP_ID`] as who `conn` calls the portal for. Must come before
-/// any other portal call on it.
-async fn register(conn: &zbus::Connection) {
-    let registered = async {
-        let registry = zbus::Proxy::new(conn, PORTAL_BUS, PORTAL_PATH, REGISTRY_IFACE).await?;
-        registry
-            .call::<_, _, ()>("Register", &(APP_ID, HashMap::<&str, Value<'_>>::new()))
-            .await
-    };
-    match registered.await {
-        Ok(()) => debug!("GlobalShortcuts portal: registered as {APP_ID}"),
-        Err(e) => debug!("GlobalShortcuts portal: could not register as {APP_ID}: {e}"),
-    }
 }
 
 /// A `session_handle_token` no other session from this process is using.

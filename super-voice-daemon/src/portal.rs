@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What every XDG desktop portal call shares: the portal's bus name and
 //! object, and the `org.freedesktop.portal.Request` round trip a method
-//! answers through. The `RemoteDesktop` write method
-//! (`output::keyboard::xdg_portal_backend`) and the `GlobalShortcuts`
-//! shortcuts (`shortcuts::portal`) both call through it.
+//! answers through. The `RemoteDesktop` session ([`remote_desktop`]), with
+//! its clipboard ([`clipboard`]), and the `GlobalShortcuts` shortcuts
+//! (`shortcuts::portal`) all call through it.
+
+pub(crate) mod clipboard;
+pub(crate) mod remote_desktop;
 
 use anyhow::{Context, Result};
 use futures::StreamExt;
@@ -17,6 +20,34 @@ pub(crate) const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
 /// The one object every portal interface is on.
 pub(crate) const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const REQUEST_IFACE: &str = "org.freedesktop.portal.Request";
+const REGISTRY_IFACE: &str = "org.freedesktop.host.portal.Registry";
+
+/// The app id the daemon registers: the app's, from its
+/// `super-voice-app.desktop`.
+pub const APP_ID: &str = "super-voice-app";
+
+/// Register [`APP_ID`] as who `conn` calls the portal for. Must come before
+/// any other portal call on it.
+///
+/// The portal asks who is calling by app id, and the daemon, a service the
+/// host runs, has none. Registered, the desktop can name Super Voice in its
+/// dialogs, as the shortcuts dialogs of KDE and GNOME do. A portal older than
+/// 1.21 has no registry and finds the id itself.
+pub(crate) async fn register(conn: &zbus::Connection) {
+    let registered = async {
+        let registry = zbus::Proxy::new(conn, PORTAL_BUS, PORTAL_PATH, REGISTRY_IFACE).await?;
+        registry
+            .call::<_, _, ()>(
+                "Register",
+                &(APP_ID, HashMap::<&str, zbus::zvariant::Value<'_>>::new()),
+            )
+            .await
+    };
+    match registered.await {
+        Ok(()) => debug!("Portal: registered as {APP_ID}"),
+        Err(e) => debug!("Portal: could not register as {APP_ID}: {e}"),
+    }
+}
 
 /// A `handle_token` no other request from this process is using.
 pub(crate) fn next_handle_token() -> String {

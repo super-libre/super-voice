@@ -18,7 +18,6 @@ use crate::tts::daemon::types::SuperTTSDaemon;
 use crate::tts::input::screen_text::{self, ReadError};
 use crate::tts::output::notice::Failure;
 use log::{debug, warn};
-use std::time::Duration;
 use super_voice_shared::models::read_method::ReadMethod;
 use super_voice_shared::tts::models::protocol::{DaemonResponse, ErrorCode};
 
@@ -27,26 +26,11 @@ use super_voice_shared::tts::models::protocol::{DaemonResponse, ErrorCode};
 /// seen as too long rather than cut off.
 const MAX_READ_BYTES: u64 = MAX_TEXT_CHARS as u64 * 4 + 1;
 
-/// How long the app that owns the text has to hand it over. An app that never
-/// does would otherwise hold the request open for good.
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
-
 impl SuperTTSDaemon {
     /// Speak the text the read method names. See the [module docs](self).
     pub async fn handle_speak_read(&self) -> DaemonResponse {
         let method = self.config.read().await.synthesis.read_method;
-        let read = tokio::time::timeout(
-            READ_TIMEOUT,
-            tokio::task::spawn_blocking(move || screen_text::read(method, MAX_READ_BYTES)),
-        )
-        .await;
-        let read = match read {
-            Ok(Ok(read)) => read,
-            Ok(Err(e)) => Err(ReadError::Failed(e.to_string())),
-            Err(_) => Err(ReadError::Failed(
-                "the app holding the text did not hand it over".to_string(),
-            )),
-        };
+        let read = screen_text::read(method, MAX_READ_BYTES).await;
         self.speak_what_was_read(method, read).await
     }
 

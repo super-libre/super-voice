@@ -4,4 +4,6 @@
 
 #[cfg(target_os = "macos")]
 mod mac_screen;
+#[cfg(target_os = "linux")]
+mod portal_screen;
 pub mod screen_text;

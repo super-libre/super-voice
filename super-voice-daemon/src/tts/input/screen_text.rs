@@ -9,6 +9,17 @@
 //! both. The daemon's unit waits for `WAYLAND_DISPLAY`, so the session is there
 //! to connect to.
 //!
+//! GNOME offers no data-control protocol. There the clipboard is read through
+//! the desktop portal instead, on the daemon's `RemoteDesktop` session
+//! (`portal::remote_desktop`), which the user allows once, in the same dialog
+//! as typing. The portal has no primary selection, so the highlighted text is
+//! copied, the way a Mac's is: the clipboard is saved, Ctrl+Insert is
+//! pressed through the session, the copy is read, and the session puts the
+//! saved clipboard back by owning it with the same content. Ctrl+Insert, not
+//! Ctrl+C, which in a terminal interrupts the program running there. The
+//! session's keyboard is a virtual one, so the user's keyboard needs no
+//! Insert key (`portal::remote_desktop::Session::press_copy`).
+//!
 //! A Mac has no primary selection. The highlighted text is asked of
 //! Accessibility first: the focused element's selected text. Many apps
 //! (browsers, Electron apps) don't answer, so then it is copied: the
@@ -43,19 +54,48 @@ impl std::fmt::Display for ReadError {
     }
 }
 
+/// How long the app that owns the text has to hand it over. An app that never
+/// does would otherwise hold the request open for good.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Read the text `method` names, or `None` when there is none: nothing
 /// selected or copied, or only something that is not text, like an image.
 ///
 /// Reads at most `max_bytes`; the caller decides what more than that means.
-/// Blocks until the app that owns the text has written it, so call it off the
-/// async runtime.
+/// Through data-control where the compositor offers it, and through the
+/// desktop portal where it does not (see the module docs). The first read
+/// through the portal may wait on the desktop's permission dialog.
 ///
 /// # Errors
 ///
-/// When there is no Wayland session, the compositor offers no data-control
-/// protocol, or the transfer fails.
+/// When there is no way to read it here, the user did not allow the portal
+/// to, or the transfer fails.
 #[cfg(target_os = "linux")]
-pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
+pub async fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
+    match blocking(move || read_data_control(method, max_bytes)).await? {
+        Ok(text) => Ok(text),
+        Err(DataControl::Missing(why)) => {
+            log::debug!("No data-control protocol ({why}), reading through the desktop portal");
+            read_portal(method, max_bytes).await
+        }
+        Err(DataControl::Failed(why)) => Err(ReadError::Failed(why)),
+    }
+}
+
+/// Why data-control did not read the text.
+#[cfg(target_os = "linux")]
+enum DataControl {
+    /// The session has no data-control protocol, so the portal is tried.
+    Missing(String),
+    /// It has one, and the read failed.
+    Failed(String),
+}
+
+/// The text `method` names, through the data-control protocol. Blocks until
+/// the app that owns the text has written it.
+#[cfg(target_os = "linux")]
+fn read_data_control(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, DataControl> {
     use std::io::Read;
     use wl_clipboard_rs::paste::{self, ClipboardType, MimeType, Seat};
 
@@ -66,14 +106,40 @@ pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadEr
     let pipe = match paste::get_contents(clipboard, Seat::Unspecified, MimeType::Text) {
         Ok((pipe, _)) => pipe,
         Err(paste::Error::ClipboardEmpty | paste::Error::NoMimeType) => return Ok(None),
-        Err(e) => return Err(ReadError::Failed(e.to_string())),
+        Err(e) if crate::portal::clipboard::lacks_data_control(&e) => {
+            return Err(DataControl::Missing(e.to_string()));
+        }
+        Err(e) => return Err(DataControl::Failed(e.to_string())),
     };
     let mut bytes = Vec::new();
     pipe.take(max_bytes)
         .read_to_end(&mut bytes)
-        .map_err(|e| ReadError::Failed(e.to_string()))?;
+        .map_err(|e| DataControl::Failed(e.to_string()))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     Ok((!text.trim().is_empty()).then_some(text))
+}
+
+/// The text `method` names, through the desktop portal: the clipboard as it
+/// is, or the selection copied with Ctrl+Insert. See the module docs.
+#[cfg(target_os = "linux")]
+async fn read_portal(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
+    // Outside the read's own timeout: opening the session may wait on the
+    // user, in the desktop's dialog.
+    let session = crate::portal::remote_desktop::shared()
+        .clipboard_session()
+        .await
+        .map_err(|e| ReadError::Failed(e.to_string()))?;
+    let runtime = tokio::runtime::Handle::current();
+    let read = blocking(move || {
+        let screen = super::portal_screen::PortalScreen::new(session, runtime, max_bytes);
+        let _in_use = screen.begin();
+        match method {
+            ReadMethod::Selection => read_selection(&screen, PORTAL_COPY_WAIT),
+            ReadMethod::Clipboard => Ok(screen.clipboard_text().map(|text| (text, Way::Clipboard))),
+        }
+    })
+    .await??;
+    Ok(finish(method, read, max_bytes))
 }
 
 /// See the module docs: Accessibility first, then a copy, for the
@@ -85,7 +151,13 @@ pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadEr
 /// and Accessibility had no selected text, since then no key reaches the app
 /// to copy it; [`ReadError::NotAllowed`] when the daemon lacks Device Control.
 #[cfg(target_os = "macos")]
-pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
+pub async fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
+    blocking(move || read_mac(method, max_bytes)).await?
+}
+
+/// [`read`], blocking until the app that owns the text has written it.
+#[cfg(target_os = "macos")]
+fn read_mac(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
     let desktop = super::mac_screen::Desktop;
     let read = match method {
         // Without the permission Accessibility answers nothing and the key
@@ -96,14 +168,7 @@ pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadEr
         ReadMethod::Selection => read_selection(&desktop, COPY_WAIT)?,
         ReadMethod::Clipboard => desktop.clipboard_text().map(|text| (text, Way::Clipboard)),
     };
-    let Some((text, way)) = read else {
-        log::info!("Found no text in the {method}");
-        return Ok(None);
-    };
-    // Which way, never what: the text is the user's.
-    log::info!("Read the {method} {way}");
-    let text = at_most(text, max_bytes);
-    Ok((!text.trim().is_empty()).then_some(text))
+    Ok(finish(method, read, max_bytes))
 }
 
 /// Only Wayland and macOS have the selection and clipboard this reads.
@@ -112,10 +177,43 @@ pub fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadEr
 ///
 /// Always.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn read(_method: ReadMethod, _max_bytes: u64) -> Result<Option<String>, ReadError> {
+#[allow(
+    clippy::unused_async,
+    reason = "shares a signature with the platforms that read"
+)]
+pub async fn read(_method: ReadMethod, _max_bytes: u64) -> Result<Option<String>, ReadError> {
     Err(ReadError::Failed(
         "reading the screen's text is not supported on this platform".to_string(),
     ))
+}
+
+/// Run `work`, which blocks on the app that owns the text, off the async
+/// runtime, for at most [`READ_TIMEOUT`].
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ReadError> {
+    match tokio::time::timeout(READ_TIMEOUT, tokio::task::spawn_blocking(work)).await {
+        Ok(Ok(done)) => Ok(done),
+        Ok(Err(e)) => Err(ReadError::Failed(e.to_string())),
+        Err(_) => Err(ReadError::Failed(
+            "the app holding the text did not hand it over".to_string(),
+        )),
+    }
+}
+
+/// The text a copy or the clipboard gave, cut to `max_bytes`, and said in
+/// the log by which way it came. `None` for nothing, or only blanks.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn finish(method: ReadMethod, read: Option<(String, Way)>, max_bytes: u64) -> Option<String> {
+    let Some((text, way)) = read else {
+        log::info!("Found no text in the {method}");
+        return None;
+    };
+    // Which way, never what: the text is the user's.
+    log::info!("Read the {method} {way}");
+    let text = at_most(text, max_bytes);
+    (!text.trim().is_empty()).then_some(text)
 }
 
 /// How long the frontmost app has to answer ⌘C: what a person waits for a
@@ -124,8 +222,14 @@ pub fn read(_method: ReadMethod, _max_bytes: u64) -> Result<Option<String>, Read
 #[cfg(target_os = "macos")]
 const COPY_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
+/// [`COPY_WAIT`] through the portal. The key press and the news of the copy
+/// each pass through the portal and the compositor, three processes more
+/// than on a Mac.
+#[cfg(target_os = "linux")]
+const PORTAL_COPY_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// How often the clipboard is looked at while the copy is awaited.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 const COPY_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// What the daemon says when it lacks the permission the selection needs.
@@ -139,10 +243,11 @@ pub(crate) const NOT_ALLOWED: &str = "Super Voice is not allowed to read the sel
 pub(crate) const SECURE_INPUT: &str = "Another app has secure keyboard entry on, so nothing was copied. \
      Select the text in an app without it, or copy it and read the clipboard.";
 
-/// What a Mac's selection is read through: Accessibility, the general
-/// pasteboard and ⌘C. A trait so the order the daemon tries them in, and
-/// that the clipboard is put back, are tested on every platform.
-#[cfg(any(target_os = "macos", test))]
+/// What a selection is copied through: on a Mac Accessibility, the general
+/// pasteboard and ⌘C; on GNOME the portal's clipboard and Ctrl+Insert. A trait so
+/// the order the daemon tries them in, and that the clipboard is put back,
+/// are tested on every platform.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 pub(crate) trait Screen {
     /// What the clipboard held before a copy, to put back after it.
     type Saved;
@@ -159,7 +264,7 @@ pub(crate) trait Screen {
     fn restore_clipboard(&self, saved: Self::Saved);
     /// The clipboard's text, if it has any.
     fn clipboard_text(&self) -> Option<String>;
-    /// Send ⌘C to the frontmost app.
+    /// Send ⌘C (Ctrl+Insert on Linux) to the frontmost app.
     ///
     /// # Errors
     /// When the key press could not be made.
@@ -167,7 +272,7 @@ pub(crate) trait Screen {
 }
 
 /// The way the text came, for the log.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Way {
     /// Accessibility had it.
@@ -178,7 +283,7 @@ enum Way {
     Clipboard,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 impl std::fmt::Display for Way {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -191,7 +296,7 @@ impl std::fmt::Display for Way {
 
 /// The selection, and the way it came: Accessibility's selected text, or
 /// else a copy, unless secure keyboard entry would drop the ⌘C.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn read_selection<S: Screen>(
     screen: &S,
     wait: std::time::Duration,
@@ -214,13 +319,16 @@ fn read_selection<S: Screen>(
 /// held. `None` when the clipboard did not change within `wait`: nothing
 /// selected, or an app that copies nothing. What it held is put back only
 /// when something wrote to it, so a copy that never came leaves it as it was.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn copy_selection<S: Screen>(
     screen: &S,
     wait: std::time::Duration,
 ) -> Result<Option<String>, String> {
-    let before = screen.change_count();
     let saved = screen.save_clipboard();
+    // Counted after saving, just before the key: only a change after it is
+    // the copy. Through the portal, word of an earlier change can still be
+    // on its way while the clipboard is saved.
+    let before = screen.change_count();
     screen.post_copy()?;
     let deadline = std::time::Instant::now() + wait;
     let mut written = false;
@@ -247,7 +355,7 @@ fn copy_selection<S: Screen>(
 }
 
 /// `text`, cut to at most `max_bytes` where a character ends.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn at_most(mut text: String, max_bytes: u64) -> String {
     let mut end = usize::try_from(max_bytes)
         .unwrap_or(usize::MAX)
@@ -279,6 +387,9 @@ mod tests {
         posted: Cell<bool>,
         looks: Cell<u32>,
         restored: Cell<bool>,
+        /// Word of an earlier change arrives while the clipboard is saved,
+        /// as the portal's can.
+        late_change: bool,
     }
 
     impl FakeScreen {
@@ -313,6 +424,9 @@ mod tests {
             self.count.get()
         }
         fn save_clipboard(&self) -> Option<String> {
+            if self.late_change {
+                self.count.set(self.count.get() + 1);
+            }
             self.clipboard.borrow().clone()
         }
         fn restore_clipboard(&self, saved: Option<String>) {
@@ -391,6 +505,20 @@ mod tests {
         assert!(screen.posted.get());
         assert!(!screen.restored.get());
         assert_eq!(screen.clipboard_text().as_deref(), Some("before"));
+    }
+
+    /// A change heard of while the clipboard is saved came before the key,
+    /// so it is not the copy: with nothing selected, nothing is read, and
+    /// the clipboard is left alone.
+    #[test]
+    fn a_change_before_the_key_is_not_the_copy() {
+        let screen = FakeScreen {
+            late_change: true,
+            ..FakeScreen::with_clipboard("before")
+        };
+        assert_eq!(read_selection(&screen, WAIT), Ok(None));
+        assert!(screen.posted.get());
+        assert!(!screen.restored.get());
     }
 
     /// An empty clipboard is put back empty.

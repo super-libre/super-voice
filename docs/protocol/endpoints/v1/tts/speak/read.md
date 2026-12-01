@@ -25,8 +25,25 @@ shortcut that should fall silent on a second press reads `busy` on
 exactly that.
 
 On Linux the text is read through Wayland's data-control protocol
-(`ext_data_control_v1`, or `zwlr_data_control_v1`), so the daemon's session needs
-a compositor that offers it. COSMIC offers both.
+(`ext_data_control_v1`, or `zwlr_data_control_v1`) where the compositor offers
+it. COSMIC offers both, and so do KDE Plasma and wlroots compositors.
+
+GNOME offers neither. There the daemon reads the clipboard through the desktop
+portal (`org.freedesktop.portal.Clipboard`), on the `RemoteDesktop` session it
+also types through. The first read, or the first dictation that types, opens it,
+and GNOME asks the user once, in one dialog, to allow remote interaction and
+clipboard access. With clipboard access switched off, the request fails with
+`500`, and the next one asks again. The portal has no primary selection, so for
+`selection` the daemon saves the clipboard, presses Ctrl+Insert through the
+session, waits up to 500 ms for the copy, reads it, and puts the saved clipboard
+back: the daemon owns the clipboard with the same content and hands it to whoever
+pastes, until something else is copied. A clipboard of more than 32 MiB is not
+put back, and the copy stays on it.
+
+Ctrl+Insert, not Ctrl+C: it copies in GTK and Qt apps, Firefox and Chromium,
+and in a terminal it does not interrupt the program running there. The session
+presses it on a virtual keyboard of its own, so the user's keyboard needs no
+Insert key.
 
 On a Mac, `clipboard` is the general pasteboard's text. `selection` is asked of
 Accessibility first: the focused element's selected text. Many apps (browsers,
