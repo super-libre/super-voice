@@ -170,20 +170,7 @@ pub(crate) async fn run(
             sessions.set_spoken(who, spoken);
             prompt_answer(call.hook, spoken, again.is_none())
         })),
-        Tool::Turn(TurnEvent::Reply { text }) => {
-            sessions.replied(who, &text);
-            let read = sessions.spoken(who) == Some(true) && !text.trim().is_empty();
-            if read {
-                match speak(daemon, who, text, cancel).await {
-                    Some(Ok(_)) => {}
-                    other => return other,
-                }
-            }
-            Some(Ok(for_caller(
-                call,
-                serde_json::json!({ "read": read }).to_string(),
-            )))
-        }
+        Tool::Turn(TurnEvent::Reply { text }) => read_reply(daemon, call, text, cancel).await,
         Tool::Turn(TurnEvent::Draft { text }) => Some(Ok(serde_json::json!({
             "dictated": daemon
                 .assistants
@@ -340,15 +327,56 @@ async fn speak_in_turn(
     text: String,
     cancel: &CancellationToken,
 ) -> Option<Result<String, String>> {
+    if !turn_to_speak(daemon, who, cancel).await? {
+        return Some(Ok(NOT_SAID_STOPPED.to_string()));
+    }
+    speak(daemon, who, text, cancel).await
+}
+
+/// The reply to `call`'s turn, kept, and read aloud when the turn was
+/// spoken. Read once the session's own speech has ended, like the model's
+/// `speak`: a turn can end while the reply to the one before is still read,
+/// as when a background task's end starts one. Stopped meanwhile, it is not
+/// read.
+async fn read_reply(
+    daemon: &Arc<SuperSTTDaemon>,
+    call: &CallContext,
+    text: String,
+    cancel: &CancellationToken,
+) -> Option<Result<String, String>> {
+    let who = &call.who;
+    let sessions = &daemon.assistants.sessions;
+    sessions.replied(who, &text);
+    let mut read = sessions.spoken(who) == Some(true) && !text.trim().is_empty();
+    if read {
+        read = turn_to_speak(daemon, who, cancel).await?;
+    }
+    if read {
+        match speak(daemon, who, text, cancel).await {
+            Some(Ok(_)) => {}
+            other => return other,
+        }
+    }
+    Some(Ok(for_caller(
+        call,
+        serde_json::json!({ "read": read }).to_string(),
+    )))
+}
+
+/// Wait for `who`'s turn to speak: its own speech has ended. `false` when
+/// the user stopped that speech meanwhile, which asks for quiet, so what
+/// waited is not said; `None` when the call was cancelled first.
+async fn turn_to_speak(
+    daemon: &SuperSTTDaemon,
+    who: &Who,
+    cancel: &CancellationToken,
+) -> Option<bool> {
     let sessions = &daemon.assistants.sessions;
     let stops = sessions.stops(who);
     if !own_speech_ended(daemon, who, cancel).await {
         return None;
     }
-    if sessions.stops(who) != stops {
-        return Some(Ok(NOT_SAID_STOPPED.to_string()));
-    }
-    speak(daemon, who, text, cancel).await
+    Some(sessions.stops(who) == stops)
 }
 
 /// Stop `who`'s own speech, if it still plays, and end its own recording,
@@ -1060,6 +1088,55 @@ mod tests {
             .expect("the call runs to its end");
         // Ok, not the missing model's error: it never tried to speak.
         assert_eq!(outcome, Some(Ok(NOT_SAID_STOPPED.to_string())));
+    }
+
+    /// The reply to a turn waits for the session's own speech, like the
+    /// reply to the turn before, which a background task's turn can end
+    /// while it is still read. Stopped meanwhile, it is not read.
+    #[tokio::test]
+    async fn a_reply_waits_for_its_own_speech() {
+        let daemon = Arc::new(test_daemon().await);
+        let mine = call();
+        daemon.assistants.sessions.set_spoken(&mine.who, true);
+        let reply = || {
+            let daemon = Arc::clone(&daemon);
+            tokio::spawn(async move {
+                let reply = Tool::Turn(TurnEvent::Reply {
+                    text: "Done.".to_string(),
+                });
+                run(&daemon, reply, &call(), &CancellationToken::new()).await
+            })
+        };
+
+        let speech = tokio::spawn(std::future::pending::<SpeechResponse>());
+        daemon
+            .assistants
+            .sessions
+            .asked_to_speak(&mine.who, speech.abort_handle());
+        let reading = reply();
+        tokio::time::sleep(TICK * 3).await;
+        assert!(!reading.is_finished(), "it waits while the speech plays");
+        speech.abort();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), reading)
+            .await
+            .expect("it goes on once the speech ends")
+            .expect("the call runs to its end");
+        // There is no model to speak with: it tried.
+        assert!(matches!(outcome, Some(Err(_))), "{outcome:?}");
+
+        let speech = tokio::spawn(std::future::pending::<SpeechResponse>());
+        daemon
+            .assistants
+            .sessions
+            .asked_to_speak(&mine.who, speech.abort_handle());
+        let reading = reply();
+        tokio::time::sleep(TICK * 3).await;
+        assert_eq!(stop(&daemon, &mine.who).await, "Stopped its speech.");
+        let outcome = tokio::time::timeout(Duration::from_secs(5), reading)
+            .await
+            .expect("the stop ends the wait")
+            .expect("the call runs to its end");
+        assert_eq!(outcome, Some(Ok(r#"{"read":false}"#.to_string())));
     }
 
     /// A question whose `listen` was cancelled while it waited for the model
