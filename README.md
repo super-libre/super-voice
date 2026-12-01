@@ -123,7 +123,7 @@ The app, the `voice` command, the plugins and the panel applets all talk to the 
 - [`super-voice-shared/`](./super-voice-shared/): the client library the app and the command use.
 - [`super-voice-install/`](./super-voice-install/): the installer and updater.
 - [`registry/`](./registry/), [`super-voice-registry-types/`](./super-voice-registry-types/) and [`super-voice-indexer/`](./super-voice-indexer/): the list of backends, their manifest format, and the tool that builds the catalog.
-- [`claude-code-plugin/`](./claude-code-plugin/), [`codex-plugin/`](./codex-plugin/), [`opencode-plugin/`](./opencode-plugin/) and [`antigravity-plugin/`](./antigravity-plugin/): the AI assistant plugins.
+- [`assistants/`](./assistants/): the AI assistant plugins, for Claude Code, Codex, OpenCode and the Antigravity CLI.
 - [`docs/`](./docs/): the protocol, the security model and design notes.
 
 Elsewhere:
