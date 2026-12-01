@@ -13,7 +13,7 @@ pub mod host;
 pub mod ws_host;
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
@@ -363,13 +363,28 @@ impl Transcribe for WasmBackend {
                 .transcribe_via_realtime(audio, sample_rate, extra)
                 .await;
         }
+        // Each step is timed into the log: a slow cloud take is otherwise one
+        // number. The engine times the component's own steps and its requests.
+        let encoding = Instant::now();
         let body = crate::stt_models::v1::build_transcribe_body(audio, sample_rate, language)?;
+        let encoded = encoding.elapsed();
+        let body_len = body.len();
         let headers = self.v1_headers(extra);
+        let invoking = Instant::now();
         let (status, resp) = self
             .component
             .invoke("POST", "/v1/transcribe", &headers, body)
             .await?;
-        crate::stt_models::v1::parse_transcribe_response(status, &resp)
+        let invoked = invoking.elapsed();
+        let parsing = Instant::now();
+        let parsed = crate::stt_models::v1::parse_transcribe_response(status, &resp);
+        log::debug!(
+            "{}: {} samples encoded as {body_len} bytes in {encoded:?}; the backend answered {status} in {invoked:?}; read in {:?}",
+            self.model_id,
+            audio.len(),
+            parsing.elapsed()
+        );
+        parsed
     }
 
     async fn process_text(
