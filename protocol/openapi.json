@@ -2694,7 +2694,7 @@
           "settings"
         ],
         "summary": "Set the macOS shortcut's keys (scope: settings)",
-        "description": "Sets the binding the macOS shortcut listener listens for, which starts and stops dictation. The listener follows the change at once.\n\nA binding is modifiers and one key joined by `+`, modifiers first: `ctrl`, `alt`, `shift`, `cmd`, then a key by its `keyboard-types` `Code` name (`Space`, `KeyR`, `Digit1`, `F5`) or its short form (`r`, `1`). One the listener could not register is refused with `400 invalid_value` and the reason: a key a Mac has no key code for, a media key, or a key that types something held with no modifier (only an F key may go alone). The answer is the binding as stored, written the one way the daemon writes it (`shift+cmd+KeyR`).",
+        "description": "Sets the binding the macOS shortcut listener listens for, which starts and stops dictation. The listener follows the change at once.\n\nA binding is modifiers and one key joined by `+`, modifiers first: `ctrl`, `alt`, `shift`, `cmd`, then a key by its `keyboard-types` `Code` name (`Space`, `KeyR`, `Digit1`, `F5`) or its short form (`r`, `1`). One the listener could not register is refused with `400 invalid_value` and the reason: a key a Mac has no key code for, a media key, or a key that types something held with no modifier (only an F key may go alone), or the keys Read aloud has (`/settings/read_aloud_hotkey`). The answer is the binding as stored, written the one way the daemon writes it (`shift+cmd+KeyR`).",
         "operationId": "set_hotkey",
         "requestBody": {
           "content": {
@@ -2771,7 +2771,7 @@
           "settings"
         ],
         "summary": "Reset the macOS shortcut's keys (scope: settings)",
-        "description": "Goes back to the default binding, `ctrl+alt+space` (⌃⌥Space).",
+        "description": "Goes back to the default binding, `ctrl+alt+space` (⌃⌥Space). Refused with `400 invalid_value` while Read aloud has those keys.",
         "operationId": "clear_hotkey",
         "responses": {
           "200": {
@@ -2780,6 +2780,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HotkeyState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_value`: Read aloud has the default keys, so they cannot be Dictate's too.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -3430,6 +3440,209 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PreviewTypingState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/settings/read_aloud_hotkey": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read the macOS read-aloud shortcut's keys (scope: settings)",
+        "description": "Answers with the binding the macOS shortcut listener reads aloud with: the one set, or `ctrl+alt+shift+space` (⌃⌥⇧Space) when none is.",
+        "operationId": "get_read_aloud_hotkey",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadAloudHotkeyState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set the macOS read-aloud shortcut's keys (scope: settings)",
+        "description": "Sets the binding the macOS shortcut listener reads aloud with: a press speaks the text `POST /tts/speak/read` reads, or stops the speech playing. The listener follows the change at once.\n\nA binding is written as for `/settings/hotkey`, and refused with `400 invalid_value` and the reason for the same keys, and for the keys Dictate has: the listener could not tell the two apart. The answer is the binding as stored, written the one way the daemon writes it (`ctrl+alt+shift+Space`).",
+        "operationId": "set_read_aloud_hotkey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetReadAloudHotkeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadAloudHotkeyState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The value was rejected — out of range, or not one of the accepted tokens.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Reset the macOS read-aloud shortcut's keys (scope: settings)",
+        "description": "Goes back to the default binding, `ctrl+alt+shift+space` (⌃⌥⇧Space). Refused with `400 invalid_value` while Dictate has those keys.",
+        "operationId": "clear_read_aloud_hotkey",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadAloudHotkeyState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_value`: Dictate has the default keys, so they cannot be Read aloud's too.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -4398,6 +4611,179 @@
         ]
       }
     },
+    "/v1/shortcuts/pause": {
+      "get": {
+        "tags": [
+          "shortcuts"
+        ],
+        "summary": "Whether the macOS shortcut listener is paused (scope: settings)",
+        "description": "Whether the macOS shortcut listener (`voice hotkey`) is paused because a client is recording a shortcut's new keys, and how many seconds the pause lasts unless it is renewed. The listener reads this whenever it reaches the daemon, so a pause that began while it could not hear the events is not missed.",
+        "operationId": "get_shortcut_pause",
+        "responses": {
+          "200": {
+            "description": "Whether it is paused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortcutPause"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "shortcuts"
+        ],
+        "summary": "Pause the macOS shortcut listener while keys are recorded (scope: settings)",
+        "description": "Pauses the macOS shortcut listener, or renews the pause: it lets go of the keys it holds for every shortcut, so a client recording a shortcut's new keys gets every key press, those of Dictate and Read aloud too. No request body.\n\nA pause lasts 30 seconds unless it is renewed: a client renews it every 10 seconds while it records, and ends it with `DELETE` when it is done. A client that stops renewing, by crashing or quitting, leaves the shortcuts off for no longer than that. A pause that begins is announced on `daemon_status_changed` as `shortcuts_paused`, and its end as `shortcuts_resumed`. Linux has no listener: there the desktop holds the shortcuts, and a pause changes nothing for them.",
+        "operationId": "pause_shortcuts",
+        "responses": {
+          "200": {
+            "description": "Paused until `seconds_left` have passed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortcutPause"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "shortcuts"
+        ],
+        "summary": "End the macOS shortcut listener's pause (scope: settings)",
+        "description": "Ends the pause: the listener takes its keys again, and the end is announced as `shortcuts_resumed`. Ending a pause that is not on changes nothing and succeeds.",
+        "operationId": "resume_shortcuts",
+        "responses": {
+          "200": {
+            "description": "Not paused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortcutPause"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/shortcuts/{id}": {
       "post": {
         "tags": [
@@ -4592,7 +4978,7 @@
           "health"
         ],
         "summary": "Each feature's model and device (scope: status)",
-        "description": "A snapshot of what the daemon is running, one part per feature: which model is loaded, on which accelerator, and whether the feature is at work — a recording cycle for `stt`, an utterance for `tts`.\n\nSubscriber introspection and other operator detail are not exposed here — see `GET /stt/pipeline/1` and `GET /tts/pipeline/1`, which need the `settings` scope.",
+        "description": "A snapshot of what the daemon is running, one part per feature: which model is loaded, on which accelerator, and whether the feature is at work — a recording cycle for `stt`, an utterance for `tts`. `stt.can_type` says whether the daemon may type into other apps (macOS: Device Control, called Accessibility before macOS 27); it is absent where the daemon can't tell without trying. `stt.can_record` says whether it may record from the microphone (macOS: the Microphone permission), absent where it can't tell. `commit` is the git commit the daemon was built from, absent when its build didn't know it.\n\nSubscriber introspection and other operator detail are not exposed here — see `GET /stt/pipeline/1` and `GET /tts/pipeline/1`, which need the `settings` scope.",
         "operationId": "status",
         "responses": {
           "200": {
@@ -9621,7 +10007,7 @@
           "speak"
         ],
         "summary": "Speak the selected or copied text (scope: speak)",
-        "description": "Reads text from the screen and speaks it like `POST /speak`. Where it reads from is the user's read method, `GET /settings/read_method`: `selection`, the highlighted text, or `clipboard`, the text last copied. The request has no body. Which text is read is the user's choice, like the voice.\n\nThis is what a read-aloud keyboard shortcut runs, so nobody is looking at the response. Every refusal is also shown as a desktop notification, unless the notification setting is `off`: nothing to read, too much to read, the text could not be read, and every failure `POST /speak` itself notifies.\n\nThe text is read through Wayland's data-control protocol, so the daemon's session needs a compositor that offers it. Elsewhere every request fails with `500`.\n\nIt is not a toggle. Like `POST /speak`, it interrupts whatever is playing. A shortcut that should stop the speech on a second press checks `GET /status` first and calls `POST /speak/stop` instead.",
+        "description": "Reads text from the screen and speaks it like `POST /speak`. Where it reads from is the user's read method, `GET /settings/read_method`: `selection`, the highlighted text, or `clipboard`, the text last copied. The request has no body. Which text is read is the user's choice, like the voice.\n\nThis is what a read-aloud keyboard shortcut runs, so nobody is looking at the response. Every refusal is also shown as a desktop notification, unless the notification setting is `off`: nothing to read, too much to read, the text could not be read, and every failure `POST /speak` itself notifies.\n\nOn Linux the text is read through Wayland's data-control protocol, so the daemon's session needs a compositor that offers it. On a Mac the selection is asked of Accessibility first; an app that does not answer is sent ⌘C, and the clipboard is put back after. Without Device Control the request is refused with `409 not_allowed`, and with secure keyboard entry on in another app with `409 secure_input`. Each refusal the user can fix says how in `message`, fit to show as it is. Elsewhere every request fails with `500`.\n\nIt is not a toggle. Like `POST /speak`, it interrupts whatever is playing. A shortcut that should stop the speech on a second press checks `GET /status` first and calls `POST /speak/stop` instead.",
         "operationId": "tts_speak_read",
         "responses": {
           "202": {
@@ -9665,7 +10051,7 @@
             }
           },
           "409": {
-            "description": "Nothing selected or copied (`nothing_to_read`), no model is loaded (`model_not_loaded`), or the model speaks only in a voice the user chooses and none is chosen (`voice_required`).",
+            "description": "Nothing selected or copied (`nothing_to_read`), on a Mac the daemon may not read the selection (`not_allowed`: Device Control is off) or another app has secure keyboard entry on (`secure_input`), no model is loaded (`model_not_loaded`), the model speaks only in a voice the user chooses and none is chosen (`voice_required`), or a recording is capturing (`recording_in_progress`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -10876,6 +11262,14 @@
             "type": "boolean",
             "description": "It is recording the user."
           },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name, as the assistant shows it, like the title of a Claude Code\nsession, when its plugin says. A list names the session by it, and by\nits folder's last part when it is absent.",
+            "example": "Super Voice macOS"
+          },
           "speaking": {
             "type": "boolean",
             "description": "Speech it started is playing."
@@ -11758,6 +12152,20 @@
           "busy": {
             "type": "boolean",
             "description": "Whether the feature is at work right now. See [`VoiceStatus`]."
+          },
+          "can_record": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Speech to text only: whether the daemon may record from the\nmicrophone. On macOS, whether macOS lets it (`AVCaptureDevice`'s\nauthorization for audio): `false` while the user said no, something\nelse restricts it, or macOS hasn't asked yet. Absent where the daemon\ncan't tell (Linux), from `tts`, and from a daemon older than the\nfield."
+          },
+          "can_type": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Speech to text only: whether the daemon may type into other apps. On\nmacOS, whether it holds Device Control (Accessibility before macOS 27).\nAbsent where the daemon can't tell without trying (Linux, where the\nfirst dictation builds the keyboard), from `tts`, and from a daemon\nolder than the field. A dictation that can't be typed is copied to the\nclipboard instead."
           },
           "current_model": {
             "type": [
@@ -12709,6 +13117,25 @@
           }
         }
       },
+      "ReadAloudHotkeyState": {
+        "type": "object",
+        "description": "The keys the macOS shortcut listener reads aloud with.",
+        "required": [
+          "status",
+          "read_aloud_hotkey"
+        ],
+        "properties": {
+          "read_aloud_hotkey": {
+            "type": "string",
+            "description": "The binding: the one set, or `ctrl+alt+shift+space` when none is.",
+            "example": "ctrl+alt+shift+space"
+          },
+          "status": {
+            "type": "string",
+            "example": "success"
+          }
+        }
+      },
       "ReadMethodState": {
         "type": "object",
         "description": "Where the read-aloud shortcut takes its text from.",
@@ -13307,6 +13734,19 @@
           }
         }
       },
+      "SetReadAloudHotkeyBody": {
+        "type": "object",
+        "description": "Set the macOS read-aloud shortcut's keys",
+        "required": [
+          "read_aloud_hotkey"
+        ],
+        "properties": {
+          "read_aloud_hotkey": {
+            "type": "string",
+            "description": "The binding, such as `ctrl+alt+shift+space` or `cmd+shift+KeyE`."
+          }
+        }
+      },
       "SetReadMethodBody": {
         "type": "object",
         "description": "Choose where the read-aloud shortcut reads from",
@@ -13453,6 +13893,33 @@
           "portal",
           "manual"
         ]
+      },
+      "ShortcutPause": {
+        "type": "object",
+        "description": "What `/shortcuts/pause` answers with: whether the macOS shortcut listener\nis paused, so a client recording new keys gets every key press.",
+        "required": [
+          "status",
+          "paused",
+          "seconds_left"
+        ],
+        "properties": {
+          "paused": {
+            "type": "boolean",
+            "description": "Whether the listener holds no keys now."
+          },
+          "seconds_left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long the pause lasts unless it is renewed, in whole seconds. `0`\nwhen not paused.",
+            "example": 30,
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "description": "Always `success`.",
+            "example": "success"
+          }
+        }
       },
       "ShortcutState": {
         "type": "string",
@@ -14023,6 +14490,8 @@
           "nothing_to_read",
           "voice_required",
           "recording_in_progress",
+          "not_allowed",
+          "secure_input",
           "invalid_model",
           "invalid_backend",
           "cuda_unavailable",
@@ -14559,6 +15028,14 @@
           "tts"
         ],
         "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The git commit the daemon was built from, in full. Absent when the\nbuild didn't know it, and from a daemon older than the field.\n\nThe macOS app compares it with its own: a daemon launchd started from\nthe bundle before it was replaced still runs the old binary, and the\napp restarts it.",
+            "example": "463baaf27f0c3d9e1b2a4c5d6e7f8091a2b3c4d5"
+          },
           "status": {
             "type": "string",
             "description": "Always `success`.",
