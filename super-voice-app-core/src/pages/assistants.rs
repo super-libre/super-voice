@@ -94,6 +94,17 @@ pub enum Notice {
     CouldNotRemoveKey(String),
 }
 
+impl Notice {
+    /// Whether the notice is about what a dialog over the page is doing, and
+    /// so is said in it: Connect, or making a key. Anything else, such as the
+    /// list read every two seconds failing, is said in a toast and leaves the
+    /// dialog as it is.
+    #[must_use]
+    pub const fn belongs_in_dialog(&self) -> bool {
+        matches!(self, Self::CouldNotConnect(..) | Self::CouldNotCreateKey(_))
+    }
+}
+
 /// What an input came to.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
@@ -143,6 +154,20 @@ pub fn update(state: &mut AssistantsState, input: Input) -> Outcome {
     match input {
         Input::Refresh => Outcome::effect(Effect::List),
         Input::Loaded(Ok(list)) | Input::FlagSaved(_, Ok(list)) | Input::KeyRemoved(Ok(list)) => {
+            if state.list.as_ref() != Some(&list) {
+                let connected = list
+                    .assistants
+                    .iter()
+                    .filter(|a| {
+                        a.state == super_voice_shared::models::assistants::AssistantState::Connected
+                    })
+                    .count();
+                log::debug!(
+                    "assistants: {connected} of {} connected, {} keys made by hand",
+                    list.assistants.len(),
+                    list.custom_keys.len()
+                );
+            }
             state.list = Some(list);
             Outcome::default()
         }
@@ -362,7 +387,21 @@ pub const fn flag_on(
     }
 }
 
-/// The last part of a session's folder, which names it.
+/// What names a session: the name its assistant shows it by, like a Claude
+/// Code session's title, else the last part of its folder. `None` when the
+/// assistant says neither.
+#[must_use]
+pub fn session_name(
+    session: &super_voice_shared::models::assistants::AssistantSession,
+) -> Option<String> {
+    session
+        .name
+        .clone()
+        .or_else(|| session.folder.as_deref().map(folder_name))
+}
+
+/// The last part of a session's folder, which names it when it has no name
+/// of its own.
 #[must_use]
 pub fn folder_name(folder: &str) -> String {
     std::path::Path::new(folder).file_name().map_or_else(
@@ -410,8 +449,59 @@ pub fn used_ago(last_used_at: Option<&str>, now: DateTime<Utc>) -> Option<Ago> {
     })
 }
 
+/// [`used_ago`], as of now.
+#[must_use]
+pub fn used_ago_now(last_used_at: Option<&str>) -> Option<Ago> {
+    used_ago(last_used_at, Utc::now())
+}
+
+/// When a key was made, as the page says it: today or yesterday at a time,
+/// or the date and time for anything older, in the viewer's time zone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MadeOn {
+    /// Today, at this time (`09:42`).
+    Today(String),
+    /// Yesterday, at this time.
+    Yesterday(String),
+    /// Before then: `2026-11-16 11:03`.
+    Earlier(String),
+    /// Not a time the page can read: the daemon's words, as they came.
+    Unread(String),
+}
+
+/// When a key made at `created_at` (RFC 3339) was made, as of `now`.
+#[must_use]
+pub fn made_on<Tz: chrono::TimeZone>(created_at: &str, now: &DateTime<Tz>) -> MadeOn {
+    let Ok(at) = DateTime::parse_from_rfc3339(created_at) else {
+        return MadeOn::Unread(created_at.to_string());
+    };
+    let at = at.with_timezone(&now.timezone()).naive_local();
+    let today = now.naive_local().date();
+    let time = at.format("%H:%M").to_string();
+    if at.date() == today {
+        MadeOn::Today(time)
+    } else if today.pred_opt() == Some(at.date()) {
+        MadeOn::Yesterday(time)
+    } else {
+        MadeOn::Earlier(at.format("%Y-%m-%d %H:%M").to_string())
+    }
+}
+
+/// [`made_on`], as of now in the viewer's time zone.
+#[must_use]
+pub fn made_on_now(created_at: &str) -> MadeOn {
+    made_on(created_at, &chrono::Local::now())
+}
+
+///
+/// Said at trace, as the page reads it every 2 s while shown; a list that
+/// changed is said at debug when it is taken in.
 pub async fn run_list() -> Input {
-    Input::Loaded(client::list_assistants().await.map_err(|e| e.to_string()))
+    Input::Loaded(
+        crate::daemon::client::quietly(client::list_assistants())
+            .await
+            .map_err(|e| e.to_string()),
+    )
 }
 
 pub async fn run_connect(id: AssistantId) -> Input {

@@ -112,15 +112,38 @@ pub struct ShortcutsConfig {
     /// [`DEFAULT_BINDING`](super_voice_shared::models::hotkey::DEFAULT_BINDING).
     #[serde(default)]
     pub hotkey: Option<String>,
+    /// The keys the macOS shortcut listener reads aloud with, written as
+    /// `hotkey` is. `None` is the default,
+    /// [`DEFAULT_READ_ALOUD_BINDING`](super_voice_shared::models::hotkey::DEFAULT_READ_ALOUD_BINDING).
+    #[serde(default)]
+    pub read_aloud_hotkey: Option<String>,
 }
 
 impl ShortcutsConfig {
-    /// The keys the macOS shortcut listener listens for.
+    /// The keys the macOS shortcut listener listens for, for `shortcut`: the
+    /// ones set, or its default.
     #[must_use]
-    pub fn hotkey(&self) -> &str {
-        self.hotkey
-            .as_deref()
-            .unwrap_or(super_voice_shared::models::hotkey::DEFAULT_BINDING)
+    pub fn hotkey_for(&self, shortcut: ShortcutId) -> &str {
+        self.stored_hotkey(shortcut).unwrap_or(
+            super_voice_shared::models::hotkey::default_binding_for(shortcut),
+        )
+    }
+
+    /// The keys set for `shortcut`, `None` for its default.
+    #[must_use]
+    pub fn stored_hotkey(&self, shortcut: ShortcutId) -> Option<&str> {
+        match shortcut {
+            ShortcutId::Dictate => self.hotkey.as_deref(),
+            ShortcutId::ReadAloud => self.read_aloud_hotkey.as_deref(),
+        }
+    }
+
+    /// [`stored_hotkey`](Self::stored_hotkey), to change.
+    pub const fn stored_hotkey_mut(&mut self, shortcut: ShortcutId) -> &mut Option<String> {
+        match shortcut {
+            ShortcutId::Dictate => &mut self.hotkey,
+            ShortcutId::ReadAloud => &mut self.read_aloud_hotkey,
+        }
     }
 
     /// The shortcuts added through the portal on `desktop`.
@@ -391,7 +414,7 @@ impl PostProcessorConfig {
 /// Dictation contexts: what the user is dictating, and which one is in force.
 ///
 /// Contract: `docs/protocol/endpoints/v1/context.md`. The contexts themselves
-/// are [`DictationContext`], shared with the settings app.
+/// are [`DictationContext`], shared with the app.
 ///
 /// A `Vec` rather than a map keyed by id, because the list is ordered and the
 /// user sees that order. It is also what keeps the config file still: [`DaemonConfig::load`]

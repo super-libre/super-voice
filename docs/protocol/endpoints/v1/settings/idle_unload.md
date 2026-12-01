@@ -5,8 +5,9 @@ Defaults to `0`, which keeps models loaded.
 
 With a value set:
 
-- No stage's selected model is loaded at startup: not transcription's,
-  post-processing's or synthesis's.
+- Each stage's selected model still loads at startup, in the background, as
+  it does with no value set, so the first request after a start finds it in
+  memory. The timer then unloads it once it has gone unused for that long.
 - A request that needs a stage loads its model first and proceeds once it has
   —
   [`POST /stt/transcribe`](../transcribe.md),

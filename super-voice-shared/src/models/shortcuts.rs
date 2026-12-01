@@ -107,3 +107,28 @@ pub struct ShortcutList {
     /// Every shortcut, in [`ShortcutId::ALL`]'s order.
     pub shortcuts: Vec<Shortcut>,
 }
+
+/// How long a pause of the shortcut listener lasts unless it is renewed:
+/// what `POST /shortcuts/pause` gives. A client that stops renewing it, by
+/// crashing or quitting, leaves the shortcuts off for no longer than this.
+pub const PAUSE_SECONDS: u64 = 30;
+
+/// How often a client renews its pause, well inside [`PAUSE_SECONDS`], so one
+/// late renewal does not let the shortcuts back on while keys are recorded.
+pub const PAUSE_RENEW_SECONDS: u64 = 10;
+
+/// What `/shortcuts/pause` answers with: whether the macOS shortcut listener
+/// is paused, so a client recording new keys gets every key press.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ShortcutPause {
+    /// Always `success`.
+    #[cfg_attr(feature = "openapi", schema(example = "success"))]
+    pub status: String,
+    /// Whether the listener holds no keys now.
+    pub paused: bool,
+    /// How long the pause lasts unless it is renewed, in whole seconds. `0`
+    /// when not paused.
+    #[cfg_attr(feature = "openapi", schema(example = 30))]
+    pub seconds_left: u64,
+}

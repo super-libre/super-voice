@@ -76,6 +76,7 @@ const SETTINGS_READS: &[(&str, &str)] = &[
     ("/settings/language", "language"),
     ("/settings/notification_method", "notification_method"),
     ("/settings/preview_typing", "preview_typing_enabled"),
+    ("/settings/read_aloud_hotkey", "read_aloud_hotkey"),
     ("/settings/read_method", "read_method"),
     ("/settings/recording_stop_mode", "recording_stop_mode"),
     ("/settings/update_beta_optin", "update_beta_optin"),

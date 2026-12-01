@@ -11,8 +11,10 @@ use super_engine_protocol::wire_enum_strings;
 /// reaches the voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ReadMethod {
-    /// The highlighted text, Wayland's primary selection: whatever was last
-    /// highlighted, in any app, with nothing copied.
+    /// The highlighted text. On Wayland the primary selection: whatever was
+    /// last highlighted, in any app, with nothing copied. On a Mac the
+    /// frontmost app's selected text, which the daemon asks Accessibility
+    /// for, or else copies and then puts the clipboard back.
     #[default]
     Selection,
     /// The clipboard: whatever was last copied.

@@ -469,7 +469,8 @@ fn said(answer: &Answer) -> String {
         .to_string()
 }
 
-/// Each session of an assistant is its own: listed apart, with its folder.
+/// Each session of an assistant is its own: listed apart, with its folder,
+/// and its name when its plugin says one.
 /// The plugin's tools are offered to Claude Code and Codex, for the app
 /// alone; `announce` says nothing once the user turns announcing off; and a
 /// session ends when its plugin says so, or its assistant is disconnected.
@@ -513,7 +514,7 @@ async fn an_assistants_sessions_are_its_own() {
     }
 
     let one = json!({ "id": "s1", "folder": "/home/me/app" });
-    let two = json!({ "id": "s2" });
+    let two = json!({ "id": "s2", "name": "Release notes" });
     let started = post(
         &via,
         &key,
@@ -536,6 +537,8 @@ async fn an_assistants_sessions_are_its_own() {
     assert_eq!(open.as_array().map(Vec::len), Some(2), "{list}");
     assert_eq!(open[0]["id"], "s1");
     assert_eq!(open[0]["folder"], "/home/me/app");
+    assert!(open[0].get("name").is_none(), "{list}");
+    assert_eq!(open[1]["name"], "Release notes");
     assert_eq!(open[1]["speaking"], false);
 
     let status = post(&via, &key, &call(5, "status", json!({ "session": one }))).await;

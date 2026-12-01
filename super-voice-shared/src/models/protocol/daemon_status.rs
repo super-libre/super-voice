@@ -109,6 +109,15 @@ pub enum DaemonStatusEvent {
     /// A self-update check found a newer release. Clients refetch
     /// `GET /v1/update` for the full status including the installer asset.
     UpdateAvailable { latest_version: String },
+
+    /// A client began recording a shortcut's new keys
+    /// (`POST /v1/shortcuts/pause`): the macOS shortcut listener lets go of
+    /// every key it holds, so the key presses reach that client.
+    ShortcutsPaused,
+
+    /// The pause ended: the client is done recording, or stopped renewing the
+    /// pause. The listener takes its keys again.
+    ShortcutsResumed,
 }
 
 #[cfg(test)]
@@ -144,6 +153,18 @@ mod tests {
         .unwrap();
         assert_eq!(json["status"], "update_available");
         assert_eq!(json["latest_version"], "v0.2.3-beta.1");
+    }
+
+    /// The listener's pause is two statuses with nothing else in them.
+    #[test]
+    fn shortcut_pause_wire_shape() {
+        let paused = serde_json::to_value(DaemonStatusEvent::ShortcutsPaused).unwrap();
+        assert_eq!(paused, serde_json::json!({ "status": "shortcuts_paused" }));
+        let resumed = serde_json::to_value(DaemonStatusEvent::ShortcutsResumed).unwrap();
+        assert_eq!(
+            resumed,
+            serde_json::json!({ "status": "shortcuts_resumed" })
+        );
     }
 
     /// An extra `timestamp` key (injected by the publish path) is ignored on

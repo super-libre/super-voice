@@ -13,6 +13,6 @@ python3 brand/icon/linux/build.py
 python3 brand/icon/windows/src/build.py
 
 # The app installs the Linux icon theme from its own resources.
-cp -r brand/icon/linux/hicolor/. super-voice-app/resources/icons/hicolor/
+cp -r brand/icon/linux/hicolor/. super-voice-gpui/resources/icons/hicolor/
 find brand/icon -name __pycache__ -prune -exec rm -rf {} +
 echo "✓ Rebuilt the master, macOS, Linux and Windows icons"

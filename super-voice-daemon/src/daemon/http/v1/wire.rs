@@ -225,6 +225,27 @@ impl FromDaemon for HotkeyState {
     }
 }
 
+/// The keys the macOS shortcut listener reads aloud with.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct ReadAloudHotkeyState {
+    #[schema(example = "success")]
+    status: &'static str,
+    /// The binding: the one set, or `ctrl+alt+shift+space` when none is.
+    #[schema(example = "ctrl+alt+shift+space")]
+    read_aloud_hotkey: String,
+}
+
+impl FromDaemon for ReadAloudHotkeyState {
+    fn from_daemon(resp: DaemonResponse) -> Self {
+        Self {
+            status: "success",
+            read_aloud_hotkey: resp.read_aloud_hotkey.unwrap_or_else(|| {
+                super_voice_shared::models::hotkey::DEFAULT_READ_ALOUD_BINDING.to_string()
+            }),
+        }
+    }
+}
+
 /// Whether the periodic update check runs.
 #[derive(Serialize, ToSchema)]
 pub(crate) struct UpdateCheckEnabledState {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The keys the macOS shortcut listener (`voice hotkey`) listens for, as one
-//! binding: modifiers and one key joined by `+`, such as `ctrl+alt+space` or
-//! `cmd+shift+KeyR`.
+//! The keys the macOS shortcut listener (`voice hotkey`) listens for, one
+//! binding for each shortcut (Dictate and Read aloud): modifiers and one key
+//! joined by `+`, such as `ctrl+alt+space` or `cmd+shift+KeyR`.
 //!
 //! The listener reads a binding with `global-hotkey`'s parser
 //! (`HotKey::from_str`). [`Binding::parse`] reads exactly the grammar that
@@ -26,7 +26,9 @@
 
 use std::fmt;
 
-/// The binding the listener uses until one is set: ⌃⌥Space. The obvious
+use crate::models::shortcuts::ShortcutId;
+
+/// The binding the listener dictates with until one is set: ⌃⌥Space. The obvious
 /// candidates are taken: ⌘Space is Spotlight, ⌃Space switches input sources,
 /// and ⌥Space is the `ChatGPT` app's default.
 pub const DEFAULT_BINDING: &str = "ctrl+alt+space";
@@ -34,6 +36,51 @@ pub const DEFAULT_BINDING: &str = "ctrl+alt+space";
 /// The setting's name: what `settings_changed` names when it changes, and its
 /// path under `/settings`.
 pub const SETTING: &str = "hotkey";
+
+/// The binding the listener reads aloud with until one is set: ⌃⌥⇧Space,
+/// Dictate's keys with Shift, as Linux has Super+Shift+Space beside
+/// Super+Space.
+pub const DEFAULT_READ_ALOUD_BINDING: &str = "ctrl+alt+shift+space";
+
+/// The read-aloud binding's setting: what `settings_changed` names when it
+/// changes, and its path under `/settings`.
+pub const READ_ALOUD_SETTING: &str = "read_aloud_hotkey";
+
+/// The binding `shortcut` has until one is set.
+#[must_use]
+pub const fn default_binding_for(shortcut: ShortcutId) -> &'static str {
+    match shortcut {
+        ShortcutId::Dictate => DEFAULT_BINDING,
+        ShortcutId::ReadAloud => DEFAULT_READ_ALOUD_BINDING,
+    }
+}
+
+/// The setting that holds `shortcut`'s binding. It is also the setting's path
+/// under `/settings`, the field a `POST` sends it in and the field every
+/// answer carries it in.
+#[must_use]
+pub const fn setting_for(shortcut: ShortcutId) -> &'static str {
+    match shortcut {
+        ShortcutId::Dictate => SETTING,
+        ShortcutId::ReadAloud => READ_ALOUD_SETTING,
+    }
+}
+
+/// The shortcut whose setting is `setting`, if it is one of theirs.
+#[must_use]
+pub fn shortcut_with_setting(setting: &str) -> Option<ShortcutId> {
+    ShortcutId::ALL
+        .into_iter()
+        .find(|shortcut| setting_for(*shortcut) == setting)
+}
+
+/// The shortcut's name in the daemon's messages.
+const fn name_of(shortcut: ShortcutId) -> &'static str {
+    match shortcut {
+        ShortcutId::Dictate => "Dictate",
+        ShortcutId::ReadAloud => "Read aloud",
+    }
+}
 
 /// Which modifiers a binding holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -376,6 +423,8 @@ pub enum BindingError {
     NotOnMac(String),
     /// A media key, which the listener could only watch with Input Monitoring.
     MediaKey(String),
+    /// Another of the listener's shortcuts already has these keys.
+    HeldBy(ShortcutId),
 }
 
 impl fmt::Display for BindingError {
@@ -394,6 +443,7 @@ impl fmt::Display for BindingError {
                 f,
                 "The {key} key needs Input Monitoring, which the shortcut listener does not have"
             ),
+            Self::HeldBy(shortcut) => write!(f, "{} already uses these keys", name_of(*shortcut)),
         }
     }
 }
@@ -465,6 +515,21 @@ impl Binding {
     #[must_use]
     pub fn is_default(&self) -> bool {
         *self == Self::default_binding()
+    }
+
+    /// The binding `shortcut` has until one is set.
+    ///
+    /// # Panics
+    /// Never: every default parses, as a test holds them to.
+    #[must_use]
+    pub fn default_for(shortcut: ShortcutId) -> Self {
+        Self::parse(default_binding_for(shortcut)).expect("every default binding parses")
+    }
+
+    /// Whether this is `shortcut`'s default.
+    #[must_use]
+    pub fn is_default_for(&self, shortcut: ShortcutId) -> bool {
+        *self == Self::default_for(shortcut)
     }
 
     /// Every spelling of a key the grammar reads, upper-cased: `SPACE`,
@@ -545,13 +610,57 @@ pub fn validate(binding: &str) -> Result<Binding, BindingError> {
     Ok(parsed)
 }
 
-/// Whether a daemon event says the binding changed: a `daemon_status_changed`
-/// whose `settings_changed` names [`SETTING`].
+/// [`validate`], for `shortcut`, while the listener's other shortcuts have
+/// `others`: keys one of them has already are refused, since the listener
+/// could not tell the two apart.
+///
+/// # Errors
+/// When [`validate`] says no, or another shortcut has these keys.
+pub fn validate_for(
+    shortcut: ShortcutId,
+    binding: &str,
+    others: &[(ShortcutId, &str)],
+) -> Result<Binding, BindingError> {
+    let parsed = validate(binding)?;
+    let held_by = others.iter().find(|(other, keys)| {
+        *other != shortcut && Binding::parse(keys).is_ok_and(|keys| keys == parsed)
+    });
+    match held_by {
+        Some((other, _)) => Err(BindingError::HeldBy(*other)),
+        None => Ok(parsed),
+    }
+}
+
+/// Which shortcut's binding a daemon event says changed: a
+/// `daemon_status_changed` whose `settings_changed` names [`SETTING`] or
+/// [`READ_ALOUD_SETTING`].
 #[must_use]
-pub fn changed_in(event_name: &str, payload: &serde_json::Value) -> bool {
-    event_name == "daemon_status_changed"
-        && payload.get("status").and_then(serde_json::Value::as_str) == Some("settings_changed")
-        && payload.get("setting").and_then(serde_json::Value::as_str) == Some(SETTING)
+pub fn changed_in(event_name: &str, payload: &serde_json::Value) -> Option<ShortcutId> {
+    if event_name != "daemon_status_changed"
+        || payload.get("status").and_then(serde_json::Value::as_str) != Some("settings_changed")
+    {
+        return None;
+    }
+    payload
+        .get("setting")
+        .and_then(serde_json::Value::as_str)
+        .and_then(shortcut_with_setting)
+}
+
+/// Whether a daemon event pauses the listener (`Some(true)`), resumes it
+/// (`Some(false)`), or says nothing about it: a `daemon_status_changed` of
+/// `shortcuts_paused` or `shortcuts_resumed`. While paused it holds no keys,
+/// so a client recording new ones gets every key press.
+#[must_use]
+pub fn paused_in(event_name: &str, payload: &serde_json::Value) -> Option<bool> {
+    if event_name != "daemon_status_changed" {
+        return None;
+    }
+    match payload.get("status").and_then(serde_json::Value::as_str) {
+        Some("shortcuts_paused") => Some(true),
+        Some("shortcuts_resumed") => Some(false),
+        _ => None,
+    }
 }
 
 fn modifier_named(part: &str) -> Option<Modifiers> {
@@ -748,11 +857,97 @@ mod tests {
     }
 
     #[test]
-    fn only_a_hotkey_change_names_the_hotkey() {
+    fn only_a_hotkey_change_names_a_hotkey() {
         let changed = serde_json::json!({"status": "settings_changed", "setting": "hotkey"});
-        assert!(changed_in("daemon_status_changed", &changed));
-        assert!(!changed_in("download_progress", &changed));
+        assert_eq!(
+            changed_in("daemon_status_changed", &changed),
+            Some(ShortcutId::Dictate)
+        );
+        assert_eq!(changed_in("download_progress", &changed), None);
+        let read =
+            serde_json::json!({"status": "settings_changed", "setting": "read_aloud_hotkey"});
+        assert_eq!(
+            changed_in("daemon_status_changed", &read),
+            Some(ShortcutId::ReadAloud)
+        );
         let other = serde_json::json!({"status": "settings_changed", "setting": "volume"});
-        assert!(!changed_in("daemon_status_changed", &other));
+        assert_eq!(changed_in("daemon_status_changed", &other), None);
+    }
+
+    /// The daemon's own events pause and resume the listener, as it sends
+    /// them; nothing else does.
+    #[test]
+    fn only_the_pause_events_pause_the_listener() {
+        use crate::models::protocol::DaemonStatusEvent;
+        let wire = |event| serde_json::to_value(event).unwrap();
+        assert_eq!(
+            paused_in(
+                "daemon_status_changed",
+                &wire(DaemonStatusEvent::ShortcutsPaused)
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            paused_in(
+                "daemon_status_changed",
+                &wire(DaemonStatusEvent::ShortcutsResumed)
+            ),
+            Some(false)
+        );
+        let paused = wire(DaemonStatusEvent::ShortcutsPaused);
+        assert_eq!(paused_in("download_progress", &paused), None);
+        let changed = serde_json::json!({"status": "settings_changed", "setting": "hotkey"});
+        assert_eq!(paused_in("daemon_status_changed", &changed), None);
+        assert_eq!(changed_in("daemon_status_changed", &paused), None);
+    }
+
+    /// Read aloud's default is Dictate's with Shift, and the two differ, so
+    /// the listener can hold both from the start.
+    #[test]
+    fn the_read_aloud_default_is_dictates_with_shift() {
+        let read = Binding::default_for(ShortcutId::ReadAloud);
+        assert_eq!(read.symbols(), "⌃⌥⇧Space");
+        assert_eq!(read.to_string(), "ctrl+alt+shift+Space");
+        assert!(read.is_default_for(ShortcutId::ReadAloud));
+        assert!(!read.is_default_for(ShortcutId::Dictate));
+        assert_eq!(validate(DEFAULT_READ_ALOUD_BINDING), Ok(read));
+        assert_ne!(read, Binding::default_for(ShortcutId::Dictate));
+        assert_eq!(
+            Binding::default_for(ShortcutId::Dictate),
+            Binding::default()
+        );
+    }
+
+    /// Each shortcut's setting names it back.
+    #[test]
+    fn each_shortcut_has_its_own_setting() {
+        for shortcut in ShortcutId::ALL {
+            assert_eq!(shortcut_with_setting(setting_for(shortcut)), Some(shortcut));
+        }
+        assert_eq!(shortcut_with_setting("volume"), None);
+    }
+
+    /// Keys another shortcut has are refused, however they are spelled; a
+    /// shortcut's own keys, and keys nobody has, are not.
+    #[test]
+    fn keys_another_shortcut_has_are_refused() {
+        let others = [
+            (ShortcutId::Dictate, "ctrl+alt+Space"),
+            (ShortcutId::ReadAloud, "ctrl+alt+shift+Space"),
+        ];
+        assert_eq!(
+            validate_for(ShortcutId::ReadAloud, "Option+Control+space", &others),
+            Err(BindingError::HeldBy(ShortcutId::Dictate))
+        );
+        assert_eq!(
+            BindingError::HeldBy(ShortcutId::Dictate).to_string(),
+            "Dictate already uses these keys"
+        );
+        assert!(validate_for(ShortcutId::ReadAloud, "ctrl+alt+shift+space", &others).is_ok());
+        assert!(validate_for(ShortcutId::Dictate, "cmd+shift+r", &others).is_ok());
+        assert_eq!(
+            validate_for(ShortcutId::Dictate, "r", &others),
+            Err(BindingError::NoModifier)
+        );
     }
 }

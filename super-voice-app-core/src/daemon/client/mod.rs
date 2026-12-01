@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Daemon-facing operations for the settings app.
+//! Daemon-facing operations for the app.
 //!
 //! Mirrors the daemon's server `v1/` tree: one module per endpoint
-//! family under [`v1`], built on the shared Unix-socket transport
-//! (`super_voice_shared::daemon::http_client::transport`) and the cached
-//! `settings`-scope token ([`internal::session`]).
+//! family under [`v1`], built on the shared Unix-socket transport, which
+//! [`internal::transport`] wraps to say each request in the log, and the
+//! cached `settings`-scope token ([`internal::session`]).
 
 #[cfg(test)]
 mod path_contract;
@@ -29,9 +29,11 @@ pub use v1::backends::secrets::{clear_backend_secret, list_backend_secrets, set_
 // the handler that makes it does.
 pub(crate) use internal::session::app_name;
 pub use internal::session::{SETTINGS_SCOPES, app_id, set_identity, use_scene_token};
+pub use internal::transport::quietly;
 pub use v1::contexts::backend::{BackendContext, ContextMode};
 pub use v1::gpu_info::get_gpu_info;
 pub use v1::ping::{ping_daemon, test_daemon_connection};
+pub use v1::status::{Permissions, get_permissions, get_status};
 pub use v1::transcribe::{RecordEvent, record_command_stream, stop_record_command};
 
 pub use v1::pipeline::backend::list_stage_backends;

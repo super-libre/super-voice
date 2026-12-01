@@ -23,6 +23,18 @@ pub struct VoiceStatus {
     /// Text to speech. `busy` while an utterance is being synthesized or
     /// played.
     pub tts: FeatureStatus,
+    /// The git commit the daemon was built from, in full. Absent when the
+    /// build didn't know it, and from a daemon older than the field.
+    ///
+    /// The macOS app compares it with its own: a daemon launchd started from
+    /// the bundle before it was replaced still runs the old binary, and the
+    /// app restarts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "463baaf27f0c3d9e1b2a4c5d6e7f8091a2b3c4d5")
+    )]
+    pub commit: Option<String>,
 }
 
 /// One feature's part of a [`VoiceStatus`].
@@ -58,4 +70,20 @@ pub struct FeatureStatus {
     pub model_state: Option<ModelState>,
     /// Whether the feature is at work right now. See [`VoiceStatus`].
     pub busy: bool,
+    /// Speech to text only: whether the daemon may type into other apps. On
+    /// macOS, whether it holds Device Control (Accessibility before macOS 27).
+    /// Absent where the daemon can't tell without trying (Linux, where the
+    /// first dictation builds the keyboard), from `tts`, and from a daemon
+    /// older than the field. A dictation that can't be typed is copied to the
+    /// clipboard instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_type: Option<bool>,
+    /// Speech to text only: whether the daemon may record from the
+    /// microphone. On macOS, whether macOS lets it (`AVCaptureDevice`'s
+    /// authorization for audio): `false` while the user said no, something
+    /// else restricts it, or macOS hasn't asked yet. Absent where the daemon
+    /// can't tell (Linux), from `tts`, and from a daemon older than the
+    /// field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_record: Option<bool>,
 }

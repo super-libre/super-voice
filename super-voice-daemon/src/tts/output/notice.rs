@@ -133,6 +133,29 @@ impl Failure {
         }
     }
 
+    /// The daemon may not read the selection: Device Control (Accessibility
+    /// before macOS 27) is switched off for it. The body says where to switch
+    /// it on.
+    pub(crate) fn not_allowed() -> Self {
+        Self {
+            summary: "Not allowed to read the selected text",
+            body: "Switch on Super Voice under Device Control (called Accessibility \
+                   before macOS 27), in System Settings › Privacy & Security."
+                .to_string(),
+        }
+    }
+
+    /// Another app has secure keyboard entry on, so the selection could not
+    /// be copied.
+    pub(crate) fn secure_input() -> Self {
+        Self {
+            summary: "Could not copy the selected text",
+            body: "Another app has secure keyboard entry on. Select the text in an app \
+                   without it, or copy it and read the clipboard."
+                .to_string(),
+        }
+    }
+
     /// The selection or the clipboard could not be read at all.
     pub(crate) fn could_not_read(method: ReadMethod, detail: &str) -> Self {
         Self {
@@ -215,6 +238,8 @@ mod tests {
             Failure::too_much_to_read(ReadMethod::Clipboard),
             Failure::could_not_read(ReadMethod::Selection, "d"),
             Failure::could_not_read(ReadMethod::Clipboard, "d"),
+            Failure::not_allowed(),
+            Failure::secure_input(),
         ]
     }
 

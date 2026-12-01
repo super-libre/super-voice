@@ -155,6 +155,7 @@ knowing them means most paths can be guessed rather than looked up:
 | `/v1/status` | `GET` | `status` | [status.md](./endpoints/v1/status.md) |
 | `/v1/gpu_info` | `GET` | `settings` | [gpu_info.md](./endpoints/v1/gpu_info.md) |
 | `/v1/shortcuts` | `GET` | `settings` | [shortcuts.md](./endpoints/v1/shortcuts.md) |
+| `/v1/shortcuts/pause` | `GET`, `POST`, `DELETE` | `settings` | [shortcuts.md](./endpoints/v1/shortcuts.md#shortcutspause) |
 | `/v1/shortcuts/{id}` | `POST`, `DELETE` | `settings` | [shortcuts.md](./endpoints/v1/shortcuts.md) |
 | `/v1/update` | `GET` | `settings` | [update.md](./endpoints/v1/update.md) |
 | `/v1/update/check` | `POST` | `settings` | [update/check.md](./endpoints/v1/update/check.md) |
@@ -162,7 +163,7 @@ knowing them means most paths can be guessed rather than looked up:
 ### AI assistants
 
 Super Voice's MCP server, and the assistants the daemon connects to it. "Own
-clients only" is Super Voice's own settings app, applet and CLI, installed
+clients only" is Super Voice's own app, applet and CLI, installed
 beside the daemon: those routes make a key or show one.
 
 | Path | Methods | Scope | Reference |
@@ -236,6 +237,7 @@ path needs the `settings` scope:
 | `/v1/settings/language/list` | `GET` | `settings` | [settings/language/list.md](./endpoints/v1/settings/language/list.md) |
 | `/v1/settings/notification_method` | `GET`, `POST` | `settings` | [settings/notification_method.md](./endpoints/v1/settings/notification_method.md) |
 | `/v1/settings/preview_typing` | `GET`, `POST` | `settings` | [settings/preview_typing.md](./endpoints/v1/settings/preview_typing.md) |
+| `/v1/settings/read_aloud_hotkey` | `GET`, `POST`, `DELETE` | `settings` | [settings/read_aloud_hotkey.md](./endpoints/v1/settings/read_aloud_hotkey.md) |
 | `/v1/settings/read_method` | `GET`, `POST` | `settings` | [settings/read_method.md](./endpoints/v1/settings/read_method.md) |
 | `/v1/settings/recording_stop_mode` | `GET`, `POST` | `settings` | [settings/recording_stop_mode.md](./endpoints/v1/settings/recording_stop_mode.md) |
 | `/v1/settings/update_beta_optin` | `GET`, `POST` | `settings` | [settings/update_beta_optin.md](./endpoints/v1/settings/update_beta_optin.md) |

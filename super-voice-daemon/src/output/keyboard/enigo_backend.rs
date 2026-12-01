@@ -17,29 +17,12 @@ impl EnigoBackend {
     /// exposing `zwp_virtual_keyboard_manager_v1` on Linux, no Accessibility
     /// grant or no window server on macOS.
     pub fn new() -> Result<Self> {
-        // `false`: never put the macOS Accessibility prompt on screen from
-        // here. This runs on the recording path, where the user has just
-        // finished speaking and is waiting for text — a modal dialog stealing
-        // focus at that moment lands in whatever window they were dictating
-        // into. The prompt belongs at startup, where nothing is in flight;
-        // that is what `probe_accessibility_permission` is for. On Linux the
-        // flag is ignored (enigo documents it as macOS-only).
-        Self::build(false)
-    }
-
-    /// Open a connection purely to find out whether macOS will allow it,
-    /// letting the system's Accessibility prompt appear if it will not.
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    #[cfg(target_os = "macos")]
-    pub fn probe_accessibility_permission() -> Result<()> {
-        Self::build(true).map(drop)
-    }
-
-    fn build(open_prompt_to_get_permissions: bool) -> Result<Self> {
+        // Never ask for the macOS Accessibility prompt: the daemon runs as a
+        // background agent, which macOS doesn't let prompt. The app asks for
+        // it instead. On Linux the flag is ignored (enigo documents it as
+        // macOS-only).
         let settings = Settings {
-            open_prompt_to_get_permissions,
+            open_prompt_to_get_permissions: false,
             ..Settings::default()
         };
         let enigo = Enigo::new(&settings).map_err(describe_connection_failure)?;
@@ -74,7 +57,7 @@ impl EnigoBackend {
     /// (`CGEventKeyboardSetUnicodeString`) needs no layout lookup; see
     /// `type_character`. enigo's `text()` attaches strings too, but packs up
     /// to 20 characters into each event: a native text field inserts them
-    /// all, while iced's — the settings app's own typing test — inserts the
+    /// all, while iced's — the app's own typing test — inserts the
     /// first of each and drops the rest. Neither Linux objection applies: it
     /// is an ordinary keyboard event posted to the same HID event tap as the
     /// backspaces, not an input-method commit, and no terminal treats it as a
@@ -200,18 +183,24 @@ fn restart_instruction() -> String {
 /// recording-failure notice, so it is their whole explanation.
 fn describe_connection_failure(e: NewConError) -> anyhow::Error {
     if matches!(e, NewConError::NoPermission) {
-        let exe = std::env::current_exe().map_or_else(
-            |_| "the Super Voice daemon".to_string(),
-            |p| p.display().to_string(),
-        );
+        // The switch is the app's, not the daemon binary's: macOS decides
+        // for the daemon by the app it runs inside.
         #[cfg(target_os = "macos")]
         return anyhow::anyhow!(
-            "Super Voice is not allowed to control your keyboard. Add {exe} under \
-             System Settings › Privacy & Security › Accessibility, then {}.",
+            "Super Voice is not allowed to control your keyboard. Switch on Super Voice \
+             under System Settings › Privacy & Security › Device Control (called \
+             Accessibility before macOS 27). If it isn't in the list, press + and choose \
+             Super Voice in Applications. Then {}.",
             restart_instruction()
         );
         #[cfg(not(target_os = "macos"))]
-        return anyhow::anyhow!("{exe} was refused permission to simulate input: {e}");
+        {
+            let exe = std::env::current_exe().map_or_else(
+                |_| "the Super Voice daemon".to_string(),
+                |p| p.display().to_string(),
+            );
+            return anyhow::anyhow!("{exe} was refused permission to simulate input: {e}");
+        }
     }
     anyhow::anyhow!("Failed to initialize enigo: {e}")
 }

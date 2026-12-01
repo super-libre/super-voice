@@ -5,6 +5,7 @@ use crate::daemon::types::test_daemon;
 use super_engine_daemon::stage::StageExt;
 use super_voice_shared::models::protocol::ErrorCode;
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
+use super_voice_shared::models::shortcuts::ShortcutId;
 use super_voice_shared::theme::AudioTheme;
 use tokio::time::{Duration, timeout};
 
@@ -3139,9 +3140,8 @@ async fn write_method_test_refuses_while_recording() {
 ///
 /// The configured method is ydotool, not the default `auto`, so a regression
 /// fails fast and harmlessly instead of reaching the live desktop. Its
-/// availability probe types an empty string. Either way the old code shows:
-/// ydotool missing fails the request with "Keyboard simulator failed" instead
-/// of `model_not_loaded`, and ydotool present leaves a simulator in the cache.
+/// availability probe types an empty string. With ydotool present the old
+/// code leaves a simulator in the cache.
 #[tokio::test]
 async fn a_recording_without_write_mode_builds_no_keyboard() {
     let daemon = test_daemon().await;
@@ -3677,17 +3677,22 @@ async fn a_recording_keeps_post_processing_loaded() {
     drop(recording);
 }
 
-/// With models unloaded on idle, a start loads no stage: post-processing is
-/// left to the first transcript, as transcription is to the first request.
+/// With models unloaded on idle, a start still loads each stage's selected
+/// model once, so the first dictation finds it in memory; the idle timer puts
+/// it to sleep later. A load that fails leaves the daemon running, and the
+/// stage says it holds nothing.
 #[tokio::test]
-async fn a_start_loads_no_stage_when_models_unload_on_idle() {
+async fn a_start_loads_every_stage_when_models_unload_on_idle() {
     use crate::daemon::events::Topic;
     let daemon = daemon_with_post_processing_on_demand().await;
     let mut rx = daemon.events.subscribe(Topic::DaemonStatusChanged);
 
-    daemon.all_stages().load_at_startup().await;
+    daemon.load_at_startup().await.await.expect("the loads end");
 
-    assert!(statuses_after(&mut rx).await.is_empty());
+    assert_eq!(
+        statuses_after(&mut rx).await,
+        [("loading_model".to_string(), 2), ("ready".to_string(), 2)]
+    );
 }
 
 /// A transcript loads post-processing on demand when it is unloaded on idle.
@@ -3867,11 +3872,16 @@ async fn every_settings_write_announces_itself() {
         .await;
     let _ = daemon.handle_set_write_method(WriteMethod::Auto).await;
     let _ = daemon.handle_set_preview_typing(true).await;
-    let _ = daemon.handle_set_hotkey("cmd+shift+r").await;
+    let _ = daemon
+        .handle_set_hotkey(ShortcutId::Dictate, "cmd+shift+r")
+        .await;
     let _ = daemon
         .handle_set_recording_stop_mode(RecordingStopMode::ManualOnly)
         .await;
     let _ = daemon.handle_set_read_method(ReadMethod::Clipboard).await;
+    let _ = daemon
+        .handle_set_hotkey(ShortcutId::ReadAloud, "cmd+shift+e")
+        .await;
 
     let mut announced = Vec::new();
     for rx in [&mut rx, &mut tts_rx] {
@@ -3895,6 +3905,7 @@ async fn every_settings_write_announces_itself() {
         ("hotkey", Some("stt")),
         ("recording_stop_mode", Some("stt")),
         ("read_method", Some("tts")),
+        ("read_aloud_hotkey", Some("tts")),
     ]
     .into_iter()
     .map(|(setting, feature)| (setting.to_string(), feature.map(str::to_string)))
@@ -3906,9 +3917,13 @@ async fn every_settings_write_announces_itself() {
 /// them, stored the one way they are written, and the default stored as none.
 #[tokio::test]
 async fn the_hotkey_is_checked_and_stored_as_written() {
+    use ShortcutId::Dictate;
     let daemon = test_daemon().await;
     let read = |resp: DaemonResponse| resp.hotkey.expect("answers with the binding");
-    assert_eq!(read(daemon.handle_get_hotkey().await), "ctrl+alt+space");
+    assert_eq!(
+        read(daemon.handle_get_hotkey(Dictate).await),
+        "ctrl+alt+space"
+    );
 
     for refused in [
         "r",
@@ -3917,28 +3932,100 @@ async fn the_hotkey_is_checked_and_stored_as_written() {
         "ctrl+BrowserBack",
         "ctrl+banana",
     ] {
-        let resp = daemon.handle_set_hotkey(refused).await;
+        let resp = daemon.handle_set_hotkey(Dictate, refused).await;
         assert_eq!(resp.status, "error", "{refused}");
         assert_eq!(resp.error_code, Some(ErrorCode::InvalidValue), "{refused}");
     }
     assert_eq!(daemon.config.read().await.shortcuts.hotkey, None);
 
-    let resp = daemon.handle_set_hotkey("Cmd+Shift+r").await;
+    let resp = daemon.handle_set_hotkey(Dictate, "Cmd+Shift+r").await;
     assert_eq!(read(resp), "shift+cmd+KeyR");
     assert_eq!(
         daemon.config.read().await.shortcuts.hotkey.as_deref(),
         Some("shift+cmd+KeyR")
     );
-    assert_eq!(read(daemon.handle_get_hotkey().await), "shift+cmd+KeyR");
+    assert_eq!(
+        read(daemon.handle_get_hotkey(Dictate).await),
+        "shift+cmd+KeyR"
+    );
 
     // The default, however it is spelled, is no binding set.
-    let resp = daemon.handle_set_hotkey("option+control+SPACE").await;
+    let resp = daemon
+        .handle_set_hotkey(Dictate, "option+control+SPACE")
+        .await;
     assert_eq!(read(resp), "ctrl+alt+space");
     assert_eq!(daemon.config.read().await.shortcuts.hotkey, None);
 
-    let _ = daemon.handle_set_hotkey("ctrl+F5").await;
-    assert_eq!(read(daemon.handle_clear_hotkey().await), "ctrl+alt+space");
+    let _ = daemon.handle_set_hotkey(Dictate, "ctrl+F5").await;
+    assert_eq!(
+        read(daemon.handle_clear_hotkey(Dictate).await),
+        "ctrl+alt+space"
+    );
     assert_eq!(daemon.config.read().await.shortcuts.hotkey, None);
+}
+
+/// Read aloud's keys are kept apart from Dictate's: a default of their own,
+/// and neither shortcut may take the other's keys, by a change or a reset.
+#[tokio::test]
+async fn the_read_aloud_keys_are_their_own() {
+    use ShortcutId::{Dictate, ReadAloud};
+    let daemon = test_daemon().await;
+    let read = |resp: DaemonResponse| {
+        resp.read_aloud_hotkey
+            .expect("answers with the read-aloud binding")
+    };
+    let resp = daemon.handle_get_hotkey(ReadAloud).await;
+    assert_eq!(resp.hotkey, None, "Dictate's field stays empty");
+    assert_eq!(read(resp), "ctrl+alt+shift+space");
+
+    let resp = daemon.handle_set_hotkey(ReadAloud, "alt+ctrl+Space").await;
+    assert_eq!(resp.error_code, Some(ErrorCode::InvalidValue));
+    assert!(
+        resp.message
+            .as_deref()
+            .is_some_and(|m| m.contains("Dictate already uses these keys")),
+        "{:?}",
+        resp.message
+    );
+
+    let resp = daemon.handle_set_hotkey(ReadAloud, "cmd+shift+e").await;
+    assert_eq!(read(resp), "shift+cmd+KeyE");
+    assert_eq!(
+        daemon
+            .config
+            .read()
+            .await
+            .shortcuts
+            .read_aloud_hotkey
+            .as_deref(),
+        Some("shift+cmd+KeyE")
+    );
+    assert_eq!(daemon.config.read().await.shortcuts.hotkey, None);
+
+    // Dictate takes Read aloud's default; Read aloud cannot go back to it.
+    let _ = daemon
+        .handle_set_hotkey(Dictate, "ctrl+alt+shift+space")
+        .await;
+    let resp = daemon.handle_clear_hotkey(ReadAloud).await;
+    assert_eq!(resp.error_code, Some(ErrorCode::InvalidValue));
+    assert_eq!(
+        daemon
+            .config
+            .read()
+            .await
+            .shortcuts
+            .read_aloud_hotkey
+            .as_deref(),
+        Some("shift+cmd+KeyE"),
+        "a refused reset changes nothing"
+    );
+
+    let _ = daemon.handle_clear_hotkey(Dictate).await;
+    assert_eq!(
+        read(daemon.handle_clear_hotkey(ReadAloud).await),
+        "ctrl+alt+shift+space"
+    );
+    assert_eq!(daemon.config.read().await.shortcuts.read_aloud_hotkey, None);
 }
 
 /// When a recording ends every stage's idle time starts again, so a model
@@ -3954,4 +4041,43 @@ async fn the_end_of_a_take_restarts_every_stages_idle_time() {
 
     assert!(daemon.model.idle_for() < Duration::from_secs(5));
     assert!(daemon.post_processor.idle_for() < Duration::from_secs(5));
+}
+
+/// A dictation that could not be typed keeps its words: they go to the
+/// clipboard, the app hears `typing_failed` with them, and the user gets the
+/// notice that says how to paste them.
+#[tokio::test]
+async fn words_that_could_not_be_typed_go_to_the_clipboard() {
+    use crate::daemon::events::Topic;
+    use crate::output::typer::{NotTyped, Untyped};
+
+    let daemon = test_daemon().await;
+    let (notifier, sent) = crate::output::notification::Notifier::fake(false);
+    *daemon.notifier.lock().await = notifier;
+    let mut rx = daemon.events.subscribe(Topic::TypingFailed);
+    let words = "Call the landlord about the heater before Friday. (a test of the copy)";
+
+    daemon
+        .recover_untyped(NotTyped {
+            why: Untyped::NoKeyboard("not allowed".to_string()),
+            text: words.to_string(),
+        })
+        .await;
+
+    assert!(
+        crate::output::clipboard::copied()
+            .iter()
+            .any(|c| c == words)
+    );
+    let (_topic, event) = timeout(Duration::from_secs(5), rx.recv_json())
+        .await
+        .expect("a typing_failed event")
+        .expect("the event stream is open");
+    assert_eq!(event["text"], words);
+    assert_eq!(event["copied"], true);
+    // Linux can't tell whether it may type, so the reason is the plain one.
+    assert_eq!(event["reason"], "failed");
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, "Couldn't type");
 }

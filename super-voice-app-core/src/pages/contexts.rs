@@ -164,12 +164,12 @@ fn editor<B: TextBuffer>(state: &mut ContextsState<B>, input: Input, out: &mut O
             out.effects.push(Effect::CloseEditor);
         }
         Input::Save => save(state, out),
+        // The context saved stays open, and selected, over what the daemon
+        // stored: a new one is now one to edit. Its row changes at once,
+        // rather than after the list is read again; reading it again picks
+        // up anything else the save moved.
         Input::Saved(Ok(stored)) => {
-            state.draft = None;
-            out.effects.push(Effect::CloseEditor);
-            // The row changes as the editor closes, rather than after the
-            // list is read again; reading it again picks up anything else the
-            // save moved.
+            state.draft = Some(ContextDraft::editing(&stored));
             state.upsert(stored);
             reload(state, out);
         }
@@ -271,6 +271,80 @@ pub const fn reach_of(accepting: usize, total: usize) -> Option<Reach> {
     }
 }
 
+/// What a [`Reach`] says, in the app's language.
+#[must_use]
+pub fn reach_text(reach: Reach) -> String {
+    match reach {
+        Reach::Nothing => crate::i18n::text("none-of-your-installed-backends-can-use", &[]),
+        Reach::Partly { accepting, total } => crate::i18n::text(
+            "context-supported-count",
+            &[
+                ("accepting", &accepting.to_string()),
+                ("value0", &total.to_string()),
+            ],
+        )
+        .replace(['\u{2068}', '\u{2069}'], ""),
+    }
+}
+
+/// How many of a context's words its row in the list shows.
+const ROW_TERMS: usize = 3;
+
+/// A context's row in the list, under its name: its first words, or that it
+/// has only a prompt, or nothing at all.
+#[must_use]
+pub fn row_summary(context: &DictationContext) -> String {
+    if !context.vocabulary.is_empty() {
+        let head = context
+            .vocabulary
+            .iter()
+            .take(ROW_TERMS)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return match context.vocabulary.len().saturating_sub(ROW_TERMS) {
+            0 => head,
+            rest => crate::i18n::text(
+                "context-more-terms",
+                &[("head", &head), ("rest", &rest.to_string())],
+            )
+            .replace(['\u{2068}', '\u{2069}'], ""),
+        };
+    }
+    if context.prompt.trim().is_empty() {
+        crate::i18n::text("context-sends-nothing", &[])
+    } else {
+        crate::i18n::text("context-prompt-only", &[])
+    }
+}
+
+/// Whether `event` may change how far a context reaches: a backend install
+/// that finished. Not its progress, which comes many times a second while it
+/// downloads; and an uninstall sends no event, so the page reads the reach
+/// again when it is shown.
+#[must_use]
+pub fn changes_reach(event: &crate::events::Event) -> bool {
+    matches!(
+        event,
+        crate::events::Event::Install(
+            super_voice_shared::registry::events::RegistryEvent::Completed { .. }
+        )
+    )
+}
+
+/// How far a context reaches among the installed backends, read from the
+/// daemon: `None` when there is nothing to say.
+///
+/// # Errors
+///
+/// When the daemon can't list its backends.
+pub async fn run_read_reach() -> Result<Option<Reach>, String> {
+    crate::daemon::client::v1::backends::list_backends()
+        .await
+        .map(|backends| reach(&backends))
+        .map_err(|e| e.to_string())
+}
+
 /// Read the list.
 pub async fn run_list() -> Input {
     Input::Loaded(list_contexts().await.map_err(|e| e.to_string()))
@@ -301,6 +375,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_finished_install_changes_the_reach() {
+        use crate::events::Event;
+        use super_voice_shared::registry::events::{InstallPhase, RegistryEvent};
+        let progress = Event::Install(RegistryEvent::Progress {
+            install_id: "1".into(),
+            source: "kokoro".into(),
+            phase: InstallPhase::Downloading,
+            bytes_done: Some(9),
+            bytes_total: Some(90),
+        });
+        let completed = Event::Install(RegistryEvent::Completed {
+            install_id: "1".into(),
+            source: "kokoro".into(),
+            version: "0.2.1".into(),
+        });
+        assert!(!changes_reach(&progress));
+        assert!(changes_reach(&completed));
+        assert!(!changes_reach(&Event::MicrophoneLevel {
+            level: 0.5,
+            is_speech: true
+        }));
+    }
+
+    #[test]
     fn the_reach_is_said_only_when_some_backend_misses_out() {
         assert_eq!(reach_of(0, 0), None);
         assert_eq!(reach_of(2, 2), None);
@@ -311,6 +409,38 @@ mod tests {
                 accepting: 1,
                 total: 3
             })
+        );
+    }
+
+    #[test]
+    fn a_row_names_its_first_words_or_what_it_holds() {
+        let context = |prompt: &str, words: &[&str]| DictationContext {
+            id: "coding".into(),
+            name: "Coding".into(),
+            prompt: prompt.into(),
+            vocabulary: words.iter().map(|w| (*w).to_string()).collect(),
+        };
+        assert_eq!(
+            row_summary(&context("", &["Rust", "GPUI", "cargo"])),
+            "Rust, GPUI, cargo"
+        );
+        let more = row_summary(&context("", &["Rust", "GPUI", "cargo", "tokio", "serde"]));
+        assert!(
+            more.starts_with("Rust, GPUI, cargo") && more.contains('2'),
+            "{more}"
+        );
+        assert!(!more.contains('\u{2068}'), "no isolation marks");
+        assert_ne!(
+            row_summary(&context("Be terse.", &[])),
+            row_summary(&context("  ", &[])),
+            "a prompt alone is not nothing"
+        );
+        assert!(
+            !reach_text(Reach::Partly {
+                accepting: 1,
+                total: 3
+            })
+            .contains('\u{2068}')
         );
     }
 
@@ -392,9 +522,13 @@ mod tests {
         assert_eq!(context.vocabulary, ["kubectl", "rebase"]);
 
         let out = update(&mut state, Input::Saved(Ok(context.clone())));
-        assert_eq!(out.effects, [Effect::CloseEditor, Effect::List]);
-        assert!(state.draft.is_none());
+        assert_eq!(out.effects, [Effect::List]);
         assert!(state.get(&context.id).is_some());
+        let draft = state.draft.as_ref().expect("still open");
+        assert_eq!(draft.id, context.id, "the one saved");
+        assert!(!draft.is_new, "now one to edit");
+        assert!(!draft.saving);
+        assert_eq!(draft.name, "Coding");
     }
 
     #[test]

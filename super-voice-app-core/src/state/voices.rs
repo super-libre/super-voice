@@ -79,7 +79,7 @@ pub struct VoicesState {
     pub recorder: Option<crate::audio::recorder::Recorder>,
     /// Seconds captured so far, refreshed by the recording tick.
     pub recording_seconds: f32,
-    /// Peak input level, `0.0`–`1.0`, for the meter.
+    /// The input level for the meter, `0.0`–`1.0`, on the daemon's meter scale.
     pub recording_level: f32,
     /// The sample waiting to be saved.
     pub pending: Option<PendingSample>,
@@ -93,6 +93,9 @@ pub struct VoicesState {
     pub renaming: Option<(String, String)>,
     /// Voice ids with a delete in flight, so the row can grey out.
     pub deleting: Vec<String>,
+    /// The voice whose Delete was pressed, waiting for the answer to "Delete
+    /// it?".
+    pub confirming_delete: Option<String>,
     /// The `voice_id` the daemon says it is preparing, from `/events`.
     ///
     /// Distinct from [`Self::previewing`], which is this window's own request:

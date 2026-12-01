@@ -4,7 +4,7 @@
 //! with the download and the load shown as they go.
 //!
 //! A card stages a model and a device first, then Load commits both, as the
-//! settings app's cards do. What the card shows as running comes from the
+//! app's cards do. What the card shows as running comes from the
 //! daemon's view of the stage, read again whenever the daemon says a stage
 //! changed: the daemon is the one that knows.
 //!
@@ -47,7 +47,9 @@ pub const STAGES: [Stage; 3] = [
 pub const STALL_TIMEOUT: Duration = Duration::from_mins(5);
 
 mod heard;
+mod summary;
 pub use heard::heard;
+pub use summary::{Memory, memory, stage_status};
 
 /// A framework picked for a stage's model whose backend doesn't have that
 /// build installed.
@@ -731,6 +733,24 @@ fn progressed(cards: &mut ModelsState, stage: Stage, progress: &DownloadProgress
     {
         cards.operations.set_ready(stage);
     }
+}
+
+/// The installed backends a filled step can switch to: those that fit it,
+/// other than the one it has, in the catalog's order. Empty while its
+/// backends are unread, and for a step no backend fills (it offers Select a
+/// backend… instead).
+#[must_use]
+pub fn switch_targets(cards: &ModelsState, stage: Stage) -> Vec<&BackendInfo> {
+    let Some(current) = cards.views.get(&stage).and_then(|v| v.source.as_deref()) else {
+        return Vec::new();
+    };
+    cards
+        .catalog
+        .backends(stage)
+        .unwrap_or_default()
+        .iter()
+        .filter(|backend| backend.source != current)
+        .collect()
 }
 
 fn pick_backend(cards: &mut ModelsState, stage: Stage, source: Option<String>) -> Outcome {

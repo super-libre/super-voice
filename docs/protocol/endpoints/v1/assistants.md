@@ -75,7 +75,7 @@ than at its next request.
 - Tokens without the `settings` scope get `403 scope_denied`.
 - The routes that make a key or show one, `POST /assistants/{id}/connect`,
   `POST /assistants/keys` and `GET /assistants/{id}/key`, are for Super Voice's
-  own clients alone: the settings app, the applet and the CLI, installed beside
+  own clients alone: the app, the applet and the CLI, installed beside
   the daemon. Any other caller gets `403 auth_denied` with reason
   `not_official_client`, whatever scopes it holds. An assistant must not be
   able to make itself another key, and neither must any other program the user
@@ -98,7 +98,7 @@ Authorization: Bearer …64hex…
       "id": "claude-code", "state": "connected", "announce_when_needed": false, "conversation_context": true, "show_talk": true, "autosend_dictated_prompts": true,
       "sessions": [
         {
-          "id": "4f1c…", "folder": "/home/me/super-voice", "agents": 0,
+          "id": "4f1c…", "folder": "/home/me/super-voice", "name": "Super Voice macOS", "agents": 0,
           "speaking": true, "listening": false,
           "started_at": "2026-11-20T09:15:00Z", "last_used_at": "2026-11-20T09:42:10Z"
         }
@@ -136,6 +136,9 @@ others keep it on and make nothing of it. On until the user turns it off.
 `sessions` are the assistant's, or the key's, open sessions, oldest first: one
 conversation each, as [the MCP server tells them apart](../../mcp.md#sessions).
 `id` is absent when the client names none; `folder` when it doesn't say;
+`name`, the session's own as its assistant shows it, like a Claude Code
+session's title, when nothing says it yet: the app then names it by its
+folder's last part;
 `agents` counts the agents besides the session's own that have made calls;
 `speaking` is whether speech it started is playing. `last_used_at` is when it
 last spoke or listened, absent until it does: a call that only checks in, like

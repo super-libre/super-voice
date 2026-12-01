@@ -21,6 +21,9 @@ pub enum Input {
     Failed(HttpError),
     /// The keep-alive timer: ping again while connected.
     Tick,
+    /// The event stream dropped: the daemon may have stopped. Ping now,
+    /// while connected, rather than at the next keep-alive.
+    StreamDropped,
     /// The wait after a failure is over: try again.
     Retry,
     /// The status was asked for again (the Settings page's refresh), and this
@@ -36,6 +39,9 @@ pub enum Input {
     Register,
     /// Open Login Items was pressed.
     OpenLoginItems,
+    /// The daemon said which commit it was built from: `None` when it
+    /// doesn't know, or is older than the field.
+    DaemonBuild(Option<String>),
 }
 
 /// What the app should do.
@@ -55,6 +61,13 @@ pub enum Effect {
     RegisterAgents,
     /// Open System Settings at Login Items.
     OpenLoginItems,
+    /// Ask the daemon which commit it was built from ([`run_read_build`]).
+    /// Only the macOS app, from its bundle, has anything to do with the
+    /// answer.
+    ReadDaemonBuild,
+    /// Restart the daemon's and the shortcut's agents
+    /// ([`restart_agents`]): they run a build other than the app's.
+    RestartAgents,
 }
 
 /// What an input came to.
@@ -75,21 +88,72 @@ impl Outcome {
     }
 }
 
-/// Take in `input`, and say what to do.
+/// Take in `input`, and say what to do. A change in whether the daemon
+/// answers, or in why it doesn't, is said at info.
 pub fn update(state: &mut ConnectionState, input: Input) -> Outcome {
+    let was_connected = state.is_connected();
+    let was_failure = state.failure.clone();
+    let outcome = decide(state, input);
+    if state.is_connected() != was_connected || state.failure != was_failure {
+        say_status(state, was_connected);
+    }
+    outcome
+}
+
+/// Say what the connection now is, at info.
+fn say_status(state: &ConnectionState, was_connected: bool) {
+    match (&state.failure, state.is_connected()) {
+        (None, true) if was_connected => {}
+        (None, true) => log::info!("The daemon answers"),
+        (Some(DaemonStatus::Error(why)), _) if was_connected => {
+            log::info!("The daemon stopped answering: {why}");
+        }
+        (Some(DaemonStatus::Error(why)), _) => log::info!("The daemon can't be reached: {why}"),
+        (Some(DaemonStatus::Blocked(why)), _) => log::info!("The daemon refused the app: {why}"),
+        (_, _) => log::info!("The daemon's connection is {:?}", state.status),
+    }
+}
+
+fn decide(state: &mut ConnectionState, input: Input) -> Outcome {
     match input {
         Input::Reached => {
             let reconnected = !state.is_connected();
             state.status = DaemonStatus::Connected;
+            state.failure = None;
             // The next drop starts again from the short first wait.
             state.retry.reset();
+            // Once per launch, the first time it answers: is it this build?
+            let mut effects = Vec::new();
+            if !state.build_compared && !state.app_commit.is_empty() {
+                state.build_compared = true;
+                effects.push(Effect::ReadDaemonBuild);
+            }
             Outcome {
-                effects: Vec::new(),
+                effects,
                 reconnected,
+            }
+        }
+        Input::DaemonBuild(daemon) => {
+            if builds_differ(&state.app_commit, daemon.as_deref()) {
+                match daemon.as_deref() {
+                    Some(build) => log::info!(
+                        "The daemon runs build {build}, the app {}: restarting the daemon and the shortcut",
+                        state.app_commit
+                    ),
+                    None => log::info!(
+                        "The daemon doesn't say its build, so it's older than the app ({}): restarting the daemon and the shortcut",
+                        state.app_commit
+                    ),
+                }
+                Outcome::effects(vec![Effect::RestartAgents])
+            } else {
+                log::debug!("The daemon runs the app's build");
+                Outcome::default()
             }
         }
         Input::Failed(error) => {
             state.status = classify(error);
+            state.failure = Some(state.status.clone());
             if matches!(state.status, DaemonStatus::Blocked(_)) {
                 log::warn!(
                     "Daemon access blocked by user denial; auto-retry suppressed: {:?}",
@@ -101,23 +165,28 @@ pub fn update(state: &mut ConnectionState, input: Input) -> Outcome {
             state.retry.should_retry();
             Outcome::effects(vec![Effect::RetryAfter(delay)])
         }
-        Input::Tick if state.is_connected() => Outcome::effects(vec![Effect::Ping]),
-        Input::Tick => Outcome::default(),
+        Input::Tick | Input::StreamDropped if state.is_connected() => {
+            Outcome::effects(vec![Effect::Ping])
+        }
+        Input::Tick | Input::StreamDropped => Outcome::default(),
         Input::Retry => {
             state.status = DaemonStatus::Connecting;
             Outcome::effects(vec![Effect::Ping])
         }
         Input::Checked(Ok(())) => {
             state.status = DaemonStatus::Connected;
+            state.failure = None;
             Outcome::default()
         }
         Input::Checked(Err(error)) => {
             state.status = classify(error);
+            state.failure = Some(state.status.clone());
             Outcome::default()
         }
         Input::Refused(reason) => {
             log::warn!("Event stream blocked ({reason}); halting auto-retry");
             state.status = DaemonStatus::Blocked(reason);
+            state.failure = Some(state.status.clone());
             Outcome::default()
         }
         Input::RetryAuthorization => {
@@ -155,6 +224,21 @@ pub fn classify(error: HttpError) -> DaemonStatus {
     }
 }
 
+/// Whether `text`, a failure's words, says the daemon could not be reached:
+/// its socket missing or refusing, or the connection dropped mid-call. While
+/// the Connection page says so, an app needn't say it again for each call.
+#[must_use]
+pub fn says_unreachable(text: &str) -> bool {
+    // The client's own words for each (super-engine-client's transport).
+    const UNREACHABLE: [&str; 4] = [
+        "Daemon HTTP listener not running",
+        "Connection failed: ",
+        "HTTP handshake failed: ",
+        "Request failed: ",
+    ];
+    UNREACHABLE.iter().any(|words| text.contains(words))
+}
+
 /// What the page offers to fix the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fix {
@@ -177,7 +261,12 @@ pub enum Fix {
 /// is registered and switched on, which a command fixes neither of.
 #[must_use]
 pub fn fix(state: &ConnectionState) -> Option<Fix> {
-    match &state.status {
+    // While it tries again, the fix is still the failure's.
+    let status = match (&state.status, &state.failure) {
+        (DaemonStatus::Connecting, Some(failure)) => failure,
+        (status, _) => status,
+    };
+    match status {
         DaemonStatus::Disconnected | DaemonStatus::Error(_) => Some(match state.agent {
             Some(AgentStatus::RequiresApproval) => Fix::TurnOn,
             Some(AgentStatus::NotRegistered) => Fix::Register,
@@ -236,6 +325,14 @@ fn launchd_target() -> String {
     )
 }
 
+/// Whether the daemon runs a build other than the app's: its commit differs
+/// from `app`, or it doesn't say one (it is older than the field). Never when
+/// the app doesn't know its own.
+#[must_use]
+pub fn builds_differ(app: &str, daemon: Option<&str>) -> bool {
+    !app.is_empty() && daemon != Some(app)
+}
+
 /// The socket the app reaches the daemon on, as the page shows it.
 #[must_use]
 pub fn socket_path() -> String {
@@ -253,18 +350,203 @@ pub fn socket_path() -> String {
 /// user's choice, and only they can undo it. Outside the bundle there is no
 /// agent to register, and nothing is done.
 ///
+/// First it stops the agents an older Super Voice.app left running under the
+/// old labels (see [`retire_old_agents`]), which a drag-install over that app
+/// never stops. An enabled agent launchd refuses to start is registered again
+/// ([`register_again_if_refused`]).
+///
 /// Blocking (`ServiceManagement` answers over XPC), so it runs off the UI
 /// thread.
 #[cfg(target_os = "macos")]
 pub fn register_agents() {
     use super_voice_shared::launch_agents::{Agent, Status};
+    retire_old_agents();
     for agent in Agent::ALL {
-        if agent.status() != Status::NotRegistered {
+        match agent.status() {
+            Status::NotRegistered => match agent.register() {
+                Ok(()) => log::info!("registered {}", agent.label()),
+                Err(e) => log::warn!("{e:#}"),
+            },
+            Status::Enabled => register_again_if_refused(agent),
+            _ => {}
+        }
+    }
+}
+
+/// Register `agent` again when launchd holds it and won't start it.
+///
+/// After a switch between differently signed builds (ad hoc to team signed),
+/// `ServiceManagement` says the agent is registered and enabled, and launchd
+/// kills the job each time it starts with "Launch Constraint Violation"
+/// (exit 78, "needs LWCR update"). Registering it again changes nothing; only
+/// unregistering it first does. So an agent launchd reports not running, and
+/// still not running a few seconds later, with that exit or that state, is
+/// unregistered and registered once.
+///
+/// One `launchctl print` on a normal launch, which says the job is running.
+#[cfg(target_os = "macos")]
+fn register_again_if_refused(agent: super_voice_shared::launch_agents::Agent) {
+    use std::process::Command;
+    use std::time::Instant;
+
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let job = format!("gui/{uid}/{}", agent.label());
+    let print = || {
+        Command::new("/bin/launchctl")
+            .args(["print", job.as_str()])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let Some(mut shown) = print() else {
+        return;
+    };
+    // launchd may be starting it, or waiting out its throttle: a few seconds.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !job_running(&shown) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        match print() {
+            Some(again) => shown = again,
+            None => return,
+        }
+    }
+    if job_running(&shown) || !refused_at_launch(&shown) {
+        return;
+    }
+    log::warn!("launchd won't start {job} (a launch constraint, exit 78); registering it again");
+    if let Err(e) = agent.unregister() {
+        log::warn!("{e:#}");
+        return;
+    }
+    match agent.register() {
+        Ok(()) => log::info!("registered {} again", agent.label()),
+        Err(e) => log::warn!("{e:#}"),
+    }
+}
+
+/// Whether `launchctl print` says the job is running.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn job_running(print: &str) -> bool {
+    print
+        .lines()
+        .any(|line| line.trim().replace(' ', "") == "state=running")
+}
+
+/// Whether `launchctl print` says launchd refused to run the job for its
+/// launch constraints: exit 78 (`EX_CONFIG`, what a constraint violation
+/// leaves), or the "needs LWCR update" state.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn refused_at_launch(print: &str) -> bool {
+    let print = print.to_ascii_lowercase();
+    print.contains("lwcr")
+        || print.contains("launch constraint")
+        || print.lines().any(|line| {
+            line.trim()
+                .strip_prefix("last exit code")
+                .and_then(|rest| rest.trim_start().strip_prefix('='))
+                .is_some_and(|code| {
+                    code.trim_start()
+                        .split(|c: char| !c.is_ascii_digit())
+                        .next()
+                        == Some("78")
+                })
+        })
+}
+
+/// Boot out each agent launchd still holds under an old label, and wait up to
+/// 5 s for launchd to let go of them: until then the old daemon still holds
+/// the socket. Labels launchd doesn't have are skipped, so this costs one
+/// `launchctl print` per label on a Mac with no old install. Files in
+/// `~/Library/LaunchAgents` are left alone; the old plists lived inside the
+/// old bundle.
+#[cfg(target_os = "macos")]
+fn retire_old_agents() {
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+    use super_voice_shared::launch_agents::OLD_LABELS;
+
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let loaded = |job: &str| {
+        Command::new("/bin/launchctl")
+            .args(["print", job])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+
+    let old: Vec<String> = OLD_LABELS
+        .into_iter()
+        .map(|label| format!("gui/{uid}/{label}"))
+        .filter(|job| loaded(job))
+        .collect();
+    if old.is_empty() {
+        return;
+    }
+    for job in &old {
+        log::info!("stopping {job}, an agent an older Super Voice or Super STT left running");
+        match Command::new("/bin/launchctl")
+            .args(["bootout", job.as_str()])
+            .output()
+        {
+            Ok(out) if !out.status.success() => log::warn!(
+                "launchctl bootout {job}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Ok(_) => {}
+            Err(e) => log::warn!("could not run launchctl bootout {job}: {e}"),
+        }
+    }
+    // The new daemon can't serve while the old one holds the socket, so wait
+    // until launchd lets go of it, as `just install-macos` does.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while old.iter().any(|job| loaded(job)) {
+        if Instant::now() >= deadline {
+            log::warn!("launchd still runs an older Super Voice's agents after 5 s");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    log::info!("stopped the agents an older Super Voice left running");
+}
+
+/// Restart each of the bundle's agents launchd runs, with `launchctl
+/// kickstart -k`, which stops the running job and starts it again from its
+/// plist's program. After the user drags a new Super Voice.app over the old
+/// one, launchd keeps running the old daemon and shortcut binaries until
+/// then: they keep what they knew, such as the answer that they may not
+/// type. An agent switched off or never registered is left alone.
+///
+/// Blocking (`ServiceManagement` answers over XPC, and launchctl stops the
+/// old job before it returns), so it runs off the UI thread.
+#[cfg(target_os = "macos")]
+pub fn restart_agents() {
+    use std::process::Command;
+    use super_voice_shared::launch_agents::{Agent, Status};
+
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    for agent in Agent::ALL {
+        if agent.status() != Status::Enabled {
             continue;
         }
-        match agent.register() {
-            Ok(()) => log::info!("registered {}", agent.label()),
-            Err(e) => log::warn!("{e:#}"),
+        let job = format!("gui/{uid}/{}", agent.label());
+        match Command::new("/bin/launchctl")
+            .args(["kickstart", "-k", job.as_str()])
+            .output()
+        {
+            Ok(out) if out.status.success() => log::info!("restarted {job}"),
+            Ok(out) => log::warn!(
+                "launchctl kickstart -k {job}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(e) => log::warn!("could not run launchctl kickstart -k {job}: {e}"),
         }
     }
 }
@@ -286,10 +568,25 @@ pub fn open_login_items() {
 }
 
 /// Ping the daemon.
+///
+/// Its request is said at trace: the app pings every few seconds, and a
+/// change of status is said at info.
 pub async fn run_ping() -> Input {
-    match crate::daemon::client::ping_daemon().await {
+    match crate::daemon::client::quietly(crate::daemon::client::ping_daemon()).await {
         Ok(_) => Input::Reached,
         Err(error) => Input::Failed(error),
+    }
+}
+
+/// Ask the daemon which commit it was built from. `None` when it can't be
+/// asked: the next launch asks again.
+pub async fn run_read_build() -> Option<Input> {
+    match crate::daemon::client::quietly(crate::daemon::client::get_status()).await {
+        Ok(status) => Some(Input::DaemonBuild(status.commit)),
+        Err(e) => {
+            log::debug!("could not read the daemon's build: {e}");
+            None
+        }
     }
 }
 
@@ -318,6 +615,39 @@ mod tests {
 
     fn refused() -> HttpError {
         auth_denied("user_denied")
+    }
+
+    /// What `launchctl print` shows of an agent killed for its launch
+    /// constraints, and of one running.
+    const REFUSED: &str = "gui/501/org.superlibre.super-voice = {
+\tactive count = 0
+\tpath = /Applications/Super Voice.app/Contents/Library/LaunchAgents/org.superlibre.super-voice.plist
+\tstate = not running
+\tlast exit code = 78: EX_CONFIG
+\tjob state = exited
+\tproperties = needs LWCR update | inferred program
+}";
+    const RUNNING: &str = "gui/501/org.superlibre.super-voice = {
+\tactive count = 1
+\tstate = running
+\tpid = 4242
+\tlast exit code = (never exited)
+}";
+
+    #[test]
+    fn an_agent_refused_for_its_launch_constraints_is_told_apart() {
+        assert!(!job_running(REFUSED));
+        assert!(refused_at_launch(REFUSED));
+        assert!(job_running(RUNNING));
+        assert!(!refused_at_launch(RUNNING));
+        // Exit 78 alone is enough; another exit is not.
+        assert!(refused_at_launch(
+            "\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n"
+        ));
+        assert!(!refused_at_launch(
+            "\tstate = not running\n\tlast exit code = 1\n"
+        ));
+        assert!(!refused_at_launch("\tlast exit code = 780\n"));
     }
 
     #[test]
@@ -364,6 +694,31 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_stream_pings_at_once_while_connected() {
+        let mut state = ConnectionState::default();
+        update(&mut state, Input::Reached);
+        assert_eq!(
+            update(&mut state, Input::StreamDropped).effects,
+            [Effect::Ping]
+        );
+        state.status = DaemonStatus::Error("gone".into());
+        assert!(update(&mut state, Input::StreamDropped).effects.is_empty());
+    }
+
+    #[test]
+    fn a_failure_that_says_the_daemon_is_gone_is_told_apart() {
+        assert!(says_unreachable(
+            "The clip could not be made: Daemon HTTP listener not running. Start the daemon first."
+        ));
+        assert!(says_unreachable(
+            "Connection failed: connection reset by peer"
+        ));
+        assert!(says_unreachable("Request failed: connection closed"));
+        assert!(!says_unreachable("The note could not be saved: disk full"));
+        assert!(!says_unreachable("Unknown voice"));
+    }
+
+    #[test]
     fn a_passing_failure_is_tried_again_and_a_refusal_is_not() {
         let mut state = ConnectionState::default();
         let failed = update(
@@ -391,6 +746,37 @@ mod tests {
         let retry = update(&mut state, Input::Retry);
         assert_eq!(state.status, DaemonStatus::Connecting);
         assert_eq!(retry.effects, [Effect::Ping]);
+    }
+
+    /// The window shows the Connection page from the first failure until the
+    /// daemon answers, and not while it tries again in between.
+    #[test]
+    fn the_daemon_is_down_from_a_failure_until_it_answers() {
+        let mut state = ConnectionState::default();
+        assert!(!state.is_down(), "not before the first answer");
+        update(&mut state, Input::Retry);
+        assert!(!state.is_down());
+        update(
+            &mut state,
+            Input::Failed(HttpError::Other("no socket".into())),
+        );
+        assert!(state.is_down());
+        update(&mut state, Input::Retry);
+        assert_eq!(state.status, DaemonStatus::Connecting);
+        assert!(state.is_down(), "trying again doesn't bring the pages back");
+        update(&mut state, Input::Reached);
+        assert!(!state.is_down());
+        update(&mut state, Input::Refused("user_denied".into()));
+        assert!(state.is_down());
+        update(&mut state, Input::RetryAuthorization);
+        assert!(state.is_down());
+        update(&mut state, Input::Checked(Ok(())));
+        assert!(!state.is_down());
+        update(
+            &mut state,
+            Input::Checked(Err(HttpError::Other("gone".into()))),
+        );
+        assert!(state.is_down());
     }
 
     #[test]
@@ -448,6 +834,56 @@ mod tests {
         assert_eq!(fix(&state), None);
         state.status = DaemonStatus::Connected;
         assert_eq!(fix(&state), None);
+
+        // While it tries again after a refusal, the fix is the refusal's.
+        let mut state = ConnectionState::default();
+        update(&mut state, Input::Refused("user_denied".into()));
+        update(&mut state, Input::RetryAuthorization);
+        assert_eq!(state.status, DaemonStatus::Connecting);
+        assert!(matches!(fix(&state), Some(Fix::Reauthorize { .. })));
+    }
+
+    /// The first answer asks for the daemon's build, once per launch, and a
+    /// build other than the app's restarts the agents.
+    #[test]
+    fn a_daemon_of_another_build_is_restarted_once() {
+        let mut state = ConnectionState {
+            app_commit: "aaa".into(),
+            ..ConnectionState::default()
+        };
+        assert_eq!(
+            update(&mut state, Input::Reached).effects,
+            [Effect::ReadDaemonBuild]
+        );
+        assert!(update(&mut state, Input::Reached).effects.is_empty());
+        update(&mut state, Input::Failed(refused()));
+        assert!(
+            update(&mut state, Input::Reached).effects.is_empty(),
+            "once per launch, not per reconnection"
+        );
+        assert_eq!(
+            update(&mut state, Input::DaemonBuild(Some("bbb".into()))).effects,
+            [Effect::RestartAgents]
+        );
+        assert_eq!(
+            update(&mut state, Input::DaemonBuild(None)).effects,
+            [Effect::RestartAgents],
+            "older than the field"
+        );
+        assert!(
+            update(&mut state, Input::DaemonBuild(Some("aaa".into())))
+                .effects
+                .is_empty()
+        );
+    }
+
+    /// An app that doesn't know its own build asks nothing.
+    #[test]
+    fn an_app_of_unknown_build_compares_nothing() {
+        let mut state = ConnectionState::default();
+        assert!(update(&mut state, Input::Reached).effects.is_empty());
+        assert!(!builds_differ("", Some("bbb")));
+        assert!(!builds_differ("", None));
     }
 
     #[test]

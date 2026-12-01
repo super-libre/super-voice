@@ -231,7 +231,7 @@ pub enum ModelStatus {
     /// No backend is selected. Gray.
     None,
     /// A backend is selected but at least one required secret/option is unset.
-    /// Red.
+    /// Yellow: it needs setting up, nothing failed.
     Blocked,
     /// Backend selected and fully configured, but no model is up yet: none
     /// loaded, or one still downloading or loading. Yellow.
@@ -245,9 +245,32 @@ pub enum ModelStatus {
     /// come up, or the last load failed. Red.
     Failed,
     /// The synthesis model is loaded, or loads on its next use, but has no
-    /// voice to speak in: a cloning model before a voice is chosen. Red, as
-    /// [`Self::Blocked`] is: the next use would fail.
+    /// voice to speak in: a cloning model before a voice is chosen. Red: the
+    /// next use would fail.
     NoVoice,
+}
+
+impl ModelStatus {
+    /// The colour of its dot, as every status dot and pill draws it.
+    #[must_use]
+    pub const fn dot(self) -> Dot {
+        match self {
+            Self::None => Dot::Grey,
+            Self::NotLoaded | Self::Blocked => Dot::Yellow,
+            Self::Ready | Self::Idle => Dot::Green,
+            Self::Failed | Self::NoVoice => Dot::Red,
+        }
+    }
+}
+
+/// The colour of a status dot. The app draws each in its theme's colour:
+/// green ready or idle, yellow no model loaded, red failed, grey no backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dot {
+    Green,
+    Yellow,
+    Red,
+    Grey,
 }
 
 /// The [`ModelStatus`] of transcription, from only what the rule depends on.
@@ -350,7 +373,7 @@ pub const fn not_ready(stage: Stage, status: ModelStatus) -> Option<NotReady> {
 /// ([`Ready`](ModelStatus::Ready)), asleep ([`Idle`](ModelStatus::Idle)), and
 /// for a stage with a switch, on but not running
 /// ([`Failed`](ModelStatus::Failed)). It can't see a backend left unset or a
-/// voice missing: [`stage_status`] can, from the fuller state the settings app
+/// voice missing: [`stage_status`] can, from the fuller state the app
 /// holds.
 #[must_use]
 pub fn stage_block_status(

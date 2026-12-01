@@ -11,7 +11,7 @@
 //!
 //! `SMAppService` finds a plist through the calling process's main bundle,
 //! so these calls mean something only from an executable inside the bundle —
-//! the settings app, or `Contents/MacOS/super-voice-cli`. From a bare binary in
+//! the app, or `Contents/MacOS/super-voice-cli`. From a bare binary in
 //! `target/` every agent is [`Status::NotInBundle`].
 
 use anyhow::{Result, anyhow};
@@ -45,6 +45,19 @@ pub enum Status {
     NotInBundle,
 }
 
+/// The labels earlier installs gave their agents: Super Voice's before its IDs
+/// moved to superlibre.org, and Super STT's, which Super Voice replaces. An
+/// older app registered its agents under these, and launchd keeps running
+/// them after the app is replaced, so a second daemon holds the socket and a
+/// second shortcut listener runs. The justfile's `old_launchd_labels` lists
+/// the same Super Voice two; `install-macos` retires Super STT's beside them.
+pub const OLD_LABELS: [&str; 4] = [
+    "ai.menjivar.super-voice",
+    "ai.menjivar.super-voice.hotkey",
+    "ai.menjivar.super-stt",
+    "ai.menjivar.super-stt.hotkey",
+];
+
 impl Agent {
     pub const ALL: [Self; 2] = [Self::Daemon, Self::Hotkey];
 
@@ -52,8 +65,8 @@ impl Agent {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Daemon => "ai.menjivar.super-voice",
-            Self::Hotkey => "ai.menjivar.super-voice.hotkey",
+            Self::Daemon => "org.superlibre.super-voice",
+            Self::Hotkey => "org.superlibre.super-voice.hotkey",
         }
     }
 

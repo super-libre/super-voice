@@ -863,3 +863,263 @@ backends-could-not-load = Impossible de lire les moteurs : { $error }
 # The window: its Connection page and About
 authorization-denied-restart = L’accès a été refusé. Redémarrez le service ({ $command }) pour qu’il oublie cette réponse, puis appuyez sur Redemander l’autorisation.
 about-super-voice = À propos de Super Voice
+
+# The app's window: the sidebar's groups and the status bar
+general = Général
+daemon-connected = Service connecté
+daemon-connecting = Connexion au service…
+daemon-not-answering = Le service ne répond pas : { $reason }
+daemon-access-refused = L’accès a été refusé : { $reason }
+
+# The window: each feature's readiness, the command palette, the drawer
+readiness-unknown = Inconnu
+readiness-no-backend = Aucun moteur
+go-to-or-run = Aller à ou lancer…
+palette-commands = Commandes
+palette-go-to = Aller à
+palette-nothing-matches = Rien ne correspond.
+palette-to-move = pour se déplacer
+palette-to-run = pour lancer
+show-pages = Afficher les pages
+hide-pages = Masquer les pages
+back-to = Retour à { $page }
+unload-all-models = Décharger tous les modèles
+palette-load-model = Charger { $model }
+
+# The Connection page, in place of the pages while the daemon can't be reached
+status-access-refused = Accès refusé
+status-daemon-not-running = Service arrêté
+connection-refused-title = L’accès a été refusé
+connection-refused-body = L’app a demandé l’accès au service, qui a répondu non. Le service garde cette réponse jusqu’à son redémarrage.
+connection-restart-the-daemon = Redémarrez le service
+connection-ask-again = Redemandez, puis acceptez dans la fenêtre qui s’ouvre
+connection-not-running-title = Le service ne tourne pas
+connection-not-running-body = Le service fait tourner les modèles de chaque fonction. L’app continue d’essayer de le joindre.
+connection-start-the-daemon = Démarrez le service
+connection-try-now = Ou réessayez maintenant
+connection-switched-off-title = Le service est désactivé
+connection-not-registered-title = Le service n’est pas enregistré
+socket = Socket
+copy-command = Copier la commande
+
+# The About page
+about-tagline = Dictez dans n’importe quelle app, et écoutez n’importe quel texte lu à voix haute.
+about-app = App
+about-daemon = Service
+about-daemon-reading = Lecture…
+about-daemon-unknown = Inconnue
+about-commit = Commit
+about-system = Système
+about-license-body = Super Voice est un logiciel libre, sous la licence publique générale GNU, version 3.
+about-source-code = Code source
+about-report-a-problem = Signaler un problème
+about-read-the-license = Lire la licence
+about-notices = Mentions des logiciels tiers
+about-copied = Les détails de version sont dans le presse-papiers.
+about-copy-details = Copier les détails
+
+# The General pages: Shortcuts, Assistants, Settings and Updates
+shortcuts-description = Les touches qui dictent ou lisent à voix haute, depuis n'importe quelle app.
+shortcut-change-keys = Changer les touches du raccourci
+connect-ellipsis = Connecter…
+disconnect-ellipsis = Déconnecter…
+disconnect-assistant-question = Déconnecter { $name } ?
+create-key-ellipsis = Créer une clé…
+remove-ellipsis = Retirer…
+remove-key-question = Retirer la clé « { $name } » ?
+remove-key-description = L'assistant qui l'utilise ne pourra plus joindre Super Voice.
+update-ready-to-install = Super Voice { $tag } est prêt à être installé.
+open-updates = Ouvrir Mises à jour
+update-no-installer-caption = Aucun installateur n'a été publié pour cet ordinateur. Pour l'installer depuis un terminal, lancez :
+install-command-caption = Pour l'installer hors de l'app, lancez :
+
+# Speech to text's Notes, Contexts and Behavior pages
+take-elapsed = { $elapsed } sur { $limit }
+adding-to-this-note = Ajout à cette note
+search-notes = Rechercher dans les notes
+no-notes-match = Aucune note ne correspond à votre recherche.
+no-note-open = Aucune note ouverte
+open-a-note = Ouvrez une note pour la lire, la modifier, y dicter la suite ou l'exporter.
+listening = Écoute…
+more-actions = Plus d'actions
+delete-ellipsis = Supprimer…
+delete-note-title = Supprimer « { $name } » ?
+delete-note-body = Son fichier est supprimé de cet ordinateur.
+note-exported = Note exportée
+no-context-sends-nothing = Rien n'est envoyé
+context-sends-nothing = Vide. Rien n'est envoyé pour celui-ci.
+context-prompt-only = Des instructions, et aucun mot
+contexts-add-a-word = Ajouter un mot…
+remove-word = Retirer ce mot
+context-prompt-description = Des instructions, pour un modèle qui les suit. La plupart des modèles de parole ne le font pas. Pour eux, ce sont les mots ci-dessus qui aident.
+context-name-placeholder = Développement, E-mail, Noms
+context-pick-one = Choisissez un contexte pour modifier ses mots.
+contexts-add-one = Ajoutez-en un pour ce que vous dictez le plus : du code, des e-mails, un nom que le modèle comprend mal.
+delete-context-title = Supprimer « { $name } » ?
+delete-context-body = Ses mots et ses instructions sont supprimés. Un enregistrement fait avec lui n'envoie plus rien à la place.
+use-context = Utiliser { $name }
+put-in-use = L'utiliser
+behavior-description = Comment un enregistrement s'arrête, comment ses mots sont saisis, et les sons qui l'entourent.
+sounds-could-not-save = Impossible d'enregistrer les sons : { $error }
+hearing-speech = Parole entendue
+hearing-silence = Silence
+microphone-closed = Pas d'enregistrement
+test-transcript-shows-here = Les mots d'un enregistrement de test s'affichent ici.
+typing-countdown = Saisie dans { $secs }…
+
+# Text to speech's pages: Clips, Voices and Behavior
+test-the-speech = Tester la parole
+stop-speaking = Arrêter la lecture
+read-aloud-now = Lire à voix haute maintenant
+speech-speaking = Lecture en cours
+speech-starting = Démarrage
+speech-not-speaking = Silencieux
+speech-output-level = Niveau de sortie
+tts-behavior-description = Choisissez ce que lit « Lire à voix haute », et écoutez la voix.
+tts-behavior-description-test-only = Saisissez un texte pour entendre la voix.
+clip-actions = Plus pour cet extrait
+delete-clip-ellipsis = Supprimer…
+delete-clip-named = Supprimer « { $name } » ?
+delete-clip-description = Son audio est supprimé de cet ordinateur.
+stop-the-clip = Arrêter l’extrait
+position-in-the-clip = Position dans l’extrait
+spoken-in = Lu avec la voix { $voice }.
+change-the-voice = Changer la voix
+voices-description = Des voix clonées à partir d’un enregistrement, pour un modèle qui clone.
+voices-no-script = Pas de texte. Lisez vos propres mots.
+voices-read-the-script = Lisez le texte à votre rythme habituel, dans un endroit calme. L’enregistrement s’arrête de lui-même après deux minutes.
+voices-transcript-optional = Facultatif. Certains modèles clonent à partir des mots autant que du son : une voix avec ses mots fonctionne aussi avec eux.
+voices-script-language = { $blurb } Ce texte est en { $script_language }, et le démon parle { $speak_language }. Une voix se clone mieux dans la langue qu’elle parlera.
+voices-script-too-long = { $pace } Ce modèle n’en entend que { $budget } s. Choisissez un texte plus court, ou arrêtez de lire à { $budget } secondes.
+record-a-voice = Enregistrer une voix
+voices-stop-recording = Arrêter l’enregistrement
+voice-actions = Plus pour cette voix
+delete-voice-ellipsis = Supprimer…
+delete-voice-named = Supprimer la voix « { $name } » ?
+delete-voice-description = Son enregistrement est supprimé de la bibliothèque du démon. Les applications ne peuvent plus parler avec elle.
+
+# The Models pages: each feature's steps, and a backend's Configure sheet
+models-stt-description = Ce que traverse votre voix, du micro à l’app où vous écrivez.
+models-tts-description = Ce que traverse le texte, de l’app qui l’envoie à vos haut-parleurs.
+typed-with-the-write-method = Dans votre app, avec la méthode de saisie choisie dans Comportement.
+text-from-your-app-or-assistant = De votre app, d’un assistant ou de la lecture à voix haute
+configure-backend = Configurer…
+select-a-backend-menu = Choisir un moteur…
+show-in-library = Afficher dans la bibliothèque
+step-more-actions = Plus d’actions pour { $step }
+status-needs-setup = À configurer
+status-no-voice = Aucune voix
+model-uses-memory = Utilise environ { $size } de mémoire.
+model-fits = Il tient : { $free } libres.
+model-may-not-fit = Il risque de ne pas tenir : { $free } libres sur le GPU.
+model-idle-note = Hors de la mémoire jusqu’à sa prochaine utilisation.
+provision-model = { $verb } { $model } ({ $file }/{ $files })
+model-loads-after-download = Le modèle se charge une fois le téléchargement terminé.
+percent-value = { $value } %
+build-moves-the-model = Le modèle passe sur { $framework } une fois le téléchargement terminé.
+palette-unload-model = Décharger { $model }
+palette-reload-model = Recharger { $model }
+models-step-detail = { $feature } · { $step }
+not-set = Non défini
+configure-required = Obligatoire
+configure-options = Options
+chip-gpu = GPU
+chip-cpu = CPU
+
+# The Library page
+library-all-features = Toutes les fonctions
+library-all-kinds = Tous les types
+library-local-or-cloud = Local ou en ligne
+library-more = Plus
+library-configure = Configurer…
+library-uninstall = Désinstaller…
+library-runs = Fonctionne
+library-state = État
+library-available = Disponibles
+library-update-ready = Mise à jour prête
+library-cannot-run-here = Ne fonctionne pas ici
+library-version = Version { $version }
+library-count = { $count ->
+    [one] 1 moteur.
+   *[other] { $count } moteurs.
+}
+library-filters = Filtres
+library-filters-count = Filtres ({ $count })
+library-clear-filters = Effacer les filtres
+library-no-match-title = Aucun moteur ne correspond
+library-empty-title = Aucun moteur pour l'instant
+library-empty-body = Aucun n'est installé, et le catalogue n'en liste aucun. Installez-en un depuis un dépôt ou un dossier.
+library-nothing-picked = Aucun moteur choisi
+library-nothing-picked-body = Choisissez-en un dans le tableau pour voir comment il fonctionne, ce qu'il contacte et ses modèles.
+library-installed = { $backend } est installé.
+library-install-failed = Impossible d'installer { $backend }
+library-update-backend = Mettre à jour { $backend } vers { $version }
+library-configure-backend = Configurer { $backend }…
+library-folder-path = Un dossier qui contient un backend.toml
+library-install-manually-body = Installez un moteur absent du catalogue, depuis la dernière version d'un dépôt git ou depuis un dossier de cet ordinateur.
+library-check-failed = Impossible de le lire
+
+# Clips: the player
+pause = Mettre en pause
+paused-position = En pause · { $position } sur { $length }
+
+# Models: a filled step's "…" menu
+switch-to-backend = Passer à
+
+# Settings: Failure notices on macOS
+how-recording-and-speech-failures-are-reported-mac = Définit comment signaler les erreurs d’enregistrement et de parole.
+
+# The menu bar on macOS
+menu-settings = Paramètres…
+menu-hide-app = Masquer Super Voice
+menu-hide-others = Masquer les autres
+menu-show-all = Tout afficher
+menu-quit-app = Quitter Super Voice
+menu-edit = Édition
+menu-undo = Annuler
+menu-redo = Rétablir
+menu-cut = Couper
+menu-paste = Coller
+menu-select-all = Tout sélectionner
+menu-window = Fenêtre
+menu-minimize = Placer dans le Dock
+menu-zoom = Réduire/agrandir
+menu-close = Fermer
+
+# Typing into other apps on macOS: the Typed card, Finish setup, the toast
+typing-not-allowed = Super Voice ne peut pas écrire dans les autres apps tant que macOS ne l'autorise pas. D'ici là, vos mots vont dans le presse-papiers.
+typing-open-pane = Ouvrez { $pane } dans Confidentialité et sécurité.
+typing-open-pane-button = Ouvrir { $pane }
+typing-pane-device-control = Contrôle de l'appareil
+typing-pane-accessibility = Accessibilité
+typing-switch-on = Activez Super Voice dans la liste. S'il n'y est pas, appuyez sur + et choisissez Super Voice dans Applications.
+typing-readd = Déjà activé et rien ne s'écrit ? Sélectionnez-le, appuyez sur −, puis ajoutez-le de nouveau.
+typing-checking = Vérification… Ceci disparaît une fois activé.
+typing-allowed = Super Voice peut écrire dans les autres apps.
+typing-allowed-folds = Cette carte se replie dans quelques secondes.
+typing-failed-title = Impossible d'écrire
+typing-failed-body = Vos mots sont dans le presse-papiers. Appuyez sur { $keys } pour les coller.
+typing-failed-not-copied = Vos mots n'ont pas pu être mis dans le presse-papiers non plus.
+allow-typing = Autoriser l'écriture
+macos-notifications = Notifications de macOS
+macos-notifications-off = macOS n'affiche pas les notifications de Super Voice. Les échecs ne s'affichent que dans cette app.
+macos-notifications-wanted = Le Signalement des erreurs passe par les notifications, mais macOS n'affiche pas celles de Super Voice.
+macos-notifications-on = macOS affiche les notifications de Super Voice.
+open-notifications = Ouvrir Notifications
+status-on = Activé
+status-off = Désactivé
+finish-setup = Terminer la configuration
+finish-setup-description = Super Voice a besoin de votre autorisation dans macOS pour utiliser le micro et écrire dans les autres apps. Cette page quitte la barre latérale dès qu'il a les deux.
+finish-setup-notifications-description = Le micro et l'écriture sont activés. Activez les notifications pour savoir quand quelque chose échoue. Cette page quitte la barre latérale une fois qu'elles sont activées, ou si vous choisissez une autre manière pour le Signalement des erreurs dans Paramètres.
+finish-setup-done-description = Le micro et l'écriture sont activés. Les notifications sont à votre choix. Cette page quitte la barre latérale quand vous allez sur une autre page.
+type-into-other-apps = Écrire dans les autres apps
+
+# Finish setup and Models: the microphone
+use-the-microphone = Utiliser le micro
+microphone-not-allowed = Super Voice ne vous entend pas tant que macOS ne lui permet pas d'utiliser le micro.
+microphone-allowed = Super Voice peut utiliser le micro.
+allow-microphone = Autoriser le micro
+microphone-said-no = Vous avez refusé avant ? Le bouton ouvre alors Micro dans Confidentialité et sécurité. Activez-y Super Voice.
+
+# Shortcuts on macOS: Dictate and Read aloud keep keys of their own
+shortcut-keys-held = Ces touches servent déjà au raccourci « { $shortcut } ».

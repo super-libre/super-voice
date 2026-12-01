@@ -284,8 +284,13 @@ response. Every refusal is also shown as a desktop notification, unless the \
 notification setting is `off`: nothing to read, too much to read, the text could not \
 be read, and every failure `POST /speak` itself notifies.
 
-The text is read through Wayland's data-control protocol, so the daemon's session \
-needs a compositor that offers it. Elsewhere every request fails with `500`.
+On Linux the text is read through Wayland's data-control protocol, so the daemon's \
+session needs a compositor that offers it. On a Mac the selection is asked of \
+Accessibility first; an app that does not answer is sent ⌘C, and the clipboard is put \
+back after. Without Device Control the request is refused with `409 not_allowed`, and \
+with secure keyboard entry on in another app with `409 secure_input`. Each refusal the \
+user can fix says how in `message`, fit to show as it is. Elsewhere every request fails \
+with `500`.
 
 It is not a toggle. Like `POST /speak`, it interrupts whatever is playing. A \
 shortcut that should stop the speech on a second press checks `GET /status` first \
@@ -296,7 +301,7 @@ and calls `POST /speak/stop` instead.",
         (status = 400, description = "More text than one utterance may be (`text_too_long`).", body = ErrorEnvelope),
         (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
         (status = 403, description = "The token lacks the `speak` scope.", body = ErrorEnvelope),
-        (status = 409, description = "Nothing selected or copied (`nothing_to_read`), no model is loaded (`model_not_loaded`), or the model speaks only in a voice the user chooses and none is chosen (`voice_required`).", body = ErrorEnvelope),
+        (status = 409, description = "Nothing selected or copied (`nothing_to_read`), on a Mac the daemon may not read the selection (`not_allowed`: Device Control is off) or another app has secure keyboard entry on (`secure_input`), no model is loaded (`model_not_loaded`), the model speaks only in a voice the user chooses and none is chosen (`voice_required`), or a recording is capturing (`recording_in_progress`).", body = ErrorEnvelope),
         (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
         (status = 500, description = "The text could not be read, the backend failed, or the output device could not be opened. `message` carries the reason.", body = ErrorEnvelope),
     ),

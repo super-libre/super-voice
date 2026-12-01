@@ -4,7 +4,7 @@ use std::path::Path;
 
 use chrono::{TimeZone, Utc};
 use super_voice_shared::models::assistants::{
-    Assistant, AssistantId, AssistantList, AssistantState,
+    Assistant, AssistantId, AssistantList, AssistantSession, AssistantState,
 };
 
 use super::*;
@@ -153,6 +153,33 @@ fn a_key_is_made_once_and_kept_until_closed() {
     assert!(state.key.is_none());
 }
 
+/// The list read every two seconds leaves an open dialog as it is: the key
+/// shown once stays until it is closed, and a failed read is not the
+/// dialog's to say.
+#[test]
+fn reading_the_list_again_leaves_an_open_dialog_alone() {
+    let mut state = AssistantsState::default();
+    update(&mut state, Input::AskKey);
+    let key = NewKey {
+        id: "k1".into(),
+        name: "Zed".into(),
+        key: "secret".into(),
+        address: "http://127.0.0.1:7300/v1/mcp".into(),
+    };
+    update(&mut state, Input::KeyCreated(Ok(key.clone())));
+    assert_eq!(update(&mut state, Input::Refresh).effects, [Effect::List]);
+    update(
+        &mut state,
+        Input::Loaded(Ok(list(AssistantState::Connected))),
+    );
+    assert_eq!(state.key, Some(KeyDialog::Made(key)));
+    let failed = update(&mut state, Input::Loaded(Err("rate_limited".into())));
+    assert!(state.key.is_some());
+    assert!(!failed.notice.expect("said").belongs_in_dialog());
+    assert!(Notice::CouldNotCreateKey("no".into()).belongs_in_dialog());
+    assert!(Notice::CouldNotConnect(AssistantId::Codex, "no".into()).belongs_in_dialog());
+}
+
 #[test]
 fn each_assistant_has_its_own_switches() {
     assert_eq!(
@@ -187,6 +214,35 @@ fn a_session_shows_its_folder() {
     assert_eq!(shown_folder("/srv/site", None), "/srv/site");
 }
 
+/// A session is named by the name its assistant shows it by, else by its
+/// folder's last part, as an older plugin's is.
+#[test]
+fn a_session_shows_its_name_else_its_folder() {
+    let session = |name: Option<&str>, folder: Option<&str>| AssistantSession {
+        id: Some("s1".into()),
+        folder: folder.map(Into::into),
+        name: name.map(Into::into),
+        agents: 0,
+        speaking: false,
+        listening: false,
+        started_at: "2026-11-25T09:15:00Z".into(),
+        last_used_at: None,
+    };
+    assert_eq!(
+        session_name(&session(
+            Some("Super Voice macOS"),
+            Some("/home/me/super-stt")
+        ))
+        .as_deref(),
+        Some("Super Voice macOS")
+    );
+    assert_eq!(
+        session_name(&session(None, Some("/home/me/super-stt"))).as_deref(),
+        Some("super-stt")
+    );
+    assert_eq!(session_name(&session(None, None)), None);
+}
+
 /// When a session last spoke or listened reads as now, minutes or hours,
 /// and as nothing before it has.
 #[test]
@@ -204,4 +260,29 @@ fn a_session_shows_when_it_last_spoke_or_listened() {
     assert_eq!(used_ago(Some("2026-11-20T10:00:05Z"), now), Some(Ago::Now));
     assert_eq!(used_ago(None, now), None);
     assert_eq!(used_ago(Some("soon"), now), None);
+}
+
+/// A key says when it was made: today or yesterday at a time, the date
+/// before that, and the daemon's own words when they are not a time.
+#[test]
+fn a_key_says_when_it_was_made() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-11-25T15:00:00Z")
+        .expect("a time")
+        .with_timezone(&chrono::Utc);
+    assert_eq!(
+        made_on("2026-11-25T09:42:10Z", &now),
+        MadeOn::Today("09:42".into())
+    );
+    assert_eq!(
+        made_on("2026-11-24T22:25:00Z", &now),
+        MadeOn::Yesterday("22:25".into())
+    );
+    assert_eq!(
+        made_on("2026-11-16T11:03:00Z", &now),
+        MadeOn::Earlier("2026-11-16 11:03".into())
+    );
+    assert_eq!(
+        made_on("last week", &now),
+        MadeOn::Unread("last week".into())
+    );
 }

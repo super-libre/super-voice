@@ -6,7 +6,7 @@ Antigravity CLI can speak to the user and hear them. It is one server for every 
 on the daemon's TCP listener: `http://127.0.0.1:7300/v1/mcp`, or the port
 `http.tcp.port` names in `daemon.ron`.
 
-The user connects an assistant on the Assistants page of the settings app,
+The user connects an assistant on the Assistants page of the app,
 which asks the daemon ([`/assistants`](./endpoints/v1/assistants.md)) to make
 the assistant a key and write Super Voice into its config. An MCP client that is
 not one of those assistants gets a key made by hand there, with the address.
@@ -85,6 +85,12 @@ Assistants page (`conversation_context` on
 turn it off. Off, a `listen` is heard with the user's context alone, as if it
 brought none. A key made by hand has no switch: its client chose to send it.
 
+The daemon logs each `listen` at info as it arrives, before anything records:
+the assistant, its session (by name, as the Assistants page shows it, and
+id), whether the model or the user asked, and the `question`, the `context`'s
+`prompt` and its `vocabulary` whole, as the client sent them, one line each.
+It never logs a key or a token.
+
 A tool that cannot do its work answers with a result whose `isError` is `true`
 and whose text says why, so the model can tell the user: no model loaded, a
 recording in the way, and so on. Silence is not an error: `listen` answers
@@ -126,13 +132,21 @@ The daemon tells apart the sessions of one assistant: one Claude Code session,
 one Codex thread. A tool call names its session by what the client says of
 itself, first match wins:
 
-1. The argument `session`, `{"id", "agent", "folder"}`. No tool declares
-   it, and it is not a tool's own argument. Super Voice's plugins add it to
-   every call they make themselves. OpenCode's and the Antigravity CLI's set
-   it on the model's calls too, over anything the model put there. Claude
-   Code's leaves the model's calls as they are, since auto mode approves a
-   call only as the model made it, and refuses one that fills `session`. The
-   daemon names the model's calls by their connection, item 3.
+1. The argument `session`, `{"id", "agent", "folder", "name"?}`. No tool
+   declares it, and it is not a tool's own argument. `name` is the
+   session's name as its assistant shows it: the title of a Claude Code or
+   OpenCode session, or an Antigravity CLI conversation, which their plugins
+   send. Codex's hooks can't say a thread's name, so for a Codex call that
+   names none the daemon reads it from Codex's own `session_index.jsonl`, by
+   the session's id. The daemon keeps the last one said, so the model's
+   calls, which send none, keep it. The session is named by it, or by its
+   folder's last part when no call has said one, as with an older plugin.
+   Super Voice's plugins add `session` to every call they make themselves.
+   OpenCode's and the Antigravity CLI's set it on the model's calls too, over
+   anything the model put there. Claude Code's leaves the model's calls as
+   they are, since auto mode approves a call only as the model made it, and
+   refuses one that fills `session`. The daemon names the model's calls by
+   their connection, item 3.
 2. `_meta`: Claude Code's `claudecode/sessionId` and `claudecode/agentId`;
    Codex's `sessionId` (the conversation) and `threadId` (an agent's thread,
    when it differs), with the folder from the first git root in

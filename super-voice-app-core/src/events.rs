@@ -3,8 +3,9 @@
 //! [`Event`]s.
 //!
 //! The stream heals itself: a dropped connection, an idle one, or a revoked
-//! token is reconnected with backoff, so an app only hears that the stream is
-//! live again ([`Event::Connected`]) or that the user refused it for good
+//! token is reconnected with backoff. An app hears that the stream dropped
+//! ([`Event::Disconnected`]: the daemon may be gone), that it is live again
+//! ([`Event::Connected`]), or that the user refused it for good
 //! ([`Event::Blocked`]).
 
 use futures_util::{Stream, StreamExt};
@@ -27,7 +28,13 @@ use crate::daemon::client::SETTINGS_SCOPES;
 /// `speaking_state` the speaking badge (`playback_events`),
 /// `playback_frequency_bands` the playback meter (`audio_visualization`), and
 /// `daemon_status_changed` / `download_progress` / `registry_install` the
-/// model-switch progress and the Library's install cards (`daemon_status`).
+/// model-switch progress and the Library's install cards (`daemon_status`),
+/// and `typing_failed` the toast for a dictation that went to the clipboard
+/// (`global_transcriptions`, since it carries the words).
+///
+/// Oldest first: a new topic goes at the end. A daemon older than the app
+/// refuses a topic it doesn't know (`400 invalid_topic`), and [`subscribe`]
+/// then asks again without the newest ones.
 pub const TOPICS: &[&str] = &[
     "recording_state",
     "frequency_bands",
@@ -36,6 +43,7 @@ pub const TOPICS: &[&str] = &[
     "daemon_status_changed",
     "download_progress",
     "registry_install",
+    "typing_failed",
 ];
 
 /// Something the daemon said, or the stream itself.
@@ -44,6 +52,9 @@ pub enum Event {
     /// The stream is live, first or again. What happened while it was down
     /// was missed, so anything shown from it is read again.
     Connected,
+    /// The stream dropped, and is being reconnected. The daemon may have
+    /// stopped: an app asks it at once rather than at its next keep-alive.
+    Disconnected,
     /// The user refused this app; the stream has ended.
     Blocked(String),
     /// The microphone opened or closed.
@@ -66,35 +77,225 @@ pub enum Event {
     Status(NotificationEvent),
     /// A backend install moved on, finished or failed.
     Install(RegistryEvent),
+    /// A dictation was transcribed and could not be typed.
+    TypingFailed(TypingFailed),
+}
+
+/// A dictation the daemon could not type: why, whether its words are on the
+/// clipboard, and the words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypingFailed {
+    pub reason: TypingFailure,
+    pub copied: bool,
+    pub text: String,
+}
+
+/// Why a dictation was not typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypingFailure {
+    /// The daemon may not type: Device Control (Accessibility) is off.
+    NotAllowed,
+    /// Another app held secure keyboard entry.
+    SecureInput,
+    /// Anything else.
+    Failed,
+}
+
+impl TypingFailure {
+    /// The reason the daemon names; one this app doesn't know is
+    /// [`Self::Failed`].
+    #[must_use]
+    pub fn from_wire(reason: &str) -> Self {
+        match reason {
+            "not_allowed" => Self::NotAllowed,
+            "secure_input" => Self::SecureInput,
+            _ => Self::Failed,
+        }
+    }
 }
 
 /// The daemon's `/events` stream, as [`Event`]s, until the user refuses this
 /// app.
+///
+/// A daemon older than the app refuses the whole stream for a topic it
+/// doesn't know, so the stream is asked for again without the newest topic,
+/// one at a time, until the daemon takes it. When that stream drops later
+/// (the daemon may have been updated), every topic is asked for again.
 pub fn subscribe() -> impl Stream<Item = Event> + Send + 'static {
-    let config = WidgetSubscriptionConfig::new(
-        crate::daemon::client::app_id(),
-        crate::daemon::client::app_name(),
-        SETTINGS_SCOPES,
-        TOPICS,
-    );
-    run_widget_subscription(get_http_socket_path(), config).filter_map(|update| async move {
-        match update {
-            WidgetSubscriptionUpdate::Connected => Some(Event::Connected),
-            WidgetSubscriptionUpdate::Event(event) => parse(&event),
-            WidgetSubscriptionUpdate::Disconnected { reason } => {
-                warn!("/events disconnected ({reason}); reconnecting");
-                None
-            }
-            WidgetSubscriptionUpdate::NeedsReauth { reason } => {
-                warn!("/events needs a new token ({reason}); asking again on the next attempt");
-                None
-            }
-            WidgetSubscriptionUpdate::Blocked { reason } => {
-                warn!("/events refused by the user ({reason}); the stream has ended");
-                Some(Event::Blocked(reason))
-            }
-        }
+    subscribe_with(|topics| {
+        let config = WidgetSubscriptionConfig::new(
+            crate::daemon::client::app_id(),
+            crate::daemon::client::app_name(),
+            SETTINGS_SCOPES,
+            topics,
+        );
+        run_widget_subscription(get_http_socket_path(), config)
     })
+}
+
+/// A subscription's updates, boxed so a new one can take its place.
+type Updates = std::pin::Pin<Box<dyn Stream<Item = WidgetSubscriptionUpdate> + Send>>;
+
+/// [`subscribe`], with `open` starting the subscription to the topics given.
+fn subscribe_with<S>(
+    open: impl Fn(&'static [&'static str]) -> S + Send + 'static,
+) -> impl Stream<Item = Event> + Send + 'static
+where
+    S: Stream<Item = WidgetSubscriptionUpdate> + Send + 'static,
+{
+    let first: Updates = Box::pin(open(TOPICS));
+    futures_util::stream::unfold(
+        (first, TOPICS.len(), open, Said::default()),
+        |(mut updates, mut kept, open, mut said)| async move {
+            loop {
+                let update = updates.next().await?;
+                match &update {
+                    WidgetSubscriptionUpdate::Connected if kept < TOPICS.len() => log::info!(
+                        "/events connected, without the {} topics the daemon doesn't know",
+                        TOPICS.len() - kept
+                    ),
+                    WidgetSubscriptionUpdate::Connected => log::info!("/events connected"),
+                    WidgetSubscriptionUpdate::Event(event) => said.say(event),
+                    _ => {}
+                }
+                if let WidgetSubscriptionUpdate::Disconnected { reason } = &update {
+                    if let Some(fewer) = fewer_topics(reason, kept) {
+                        warn!(
+                            "The daemon is older than the app: it doesn't know the event topic `{}`; \
+                             subscribing without it",
+                            TOPICS[fewer]
+                        );
+                        kept = fewer;
+                        updates = Box::pin(open(&TOPICS[..kept]));
+                        continue;
+                    }
+                    if kept < TOPICS.len() {
+                        kept = TOPICS.len();
+                        updates = Box::pin(open(TOPICS));
+                    }
+                }
+                if let Some(event) = from_update(update) {
+                    return Some((event, (updates, kept, open, said)));
+                }
+            }
+        },
+    )
+}
+
+/// How many of [`TOPICS`] to ask for next, when the stream asking for the
+/// first `kept` dropped for `reason`: one fewer when the daemon refused a
+/// topic it doesn't know, or `None` to ask for the same again. Never none:
+/// the daemon refuses an empty list too.
+fn fewer_topics(reason: &str, kept: usize) -> Option<usize> {
+    (reason.starts_with("invalid_topic") && kept > 1).then(|| kept - 1)
+}
+
+/// What the stream's `update` tells an app, or `None` for one it needn't hear.
+fn from_update(update: WidgetSubscriptionUpdate) -> Option<Event> {
+    match update {
+        WidgetSubscriptionUpdate::Connected => Some(Event::Connected),
+        WidgetSubscriptionUpdate::Event(event) => parse(&event),
+        WidgetSubscriptionUpdate::Disconnected { reason } => {
+            log::info!("/events disconnected ({reason}); reconnecting");
+            Some(Event::Disconnected)
+        }
+        WidgetSubscriptionUpdate::NeedsReauth { reason } => {
+            warn!("/events needs a new token ({reason}); asking again on the next attempt");
+            None
+        }
+        WidgetSubscriptionUpdate::Blocked { reason } => {
+            warn!("/events refused by the user ({reason}); the stream has ended");
+            Some(Event::Blocked(reason))
+        }
+    }
+}
+
+/// What the events say in the log: each one's topic and a few of its fields,
+/// at debug. The meters, and a download's or an install's ticks within one
+/// phase, come many times a second, and are said at trace.
+#[derive(Default)]
+struct Said {
+    /// Each download's or install's last phase, by what it is for.
+    phases: std::collections::HashMap<String, String>,
+}
+
+/// The fields an event is said with. Never `text`, the dictated words: only
+/// their length.
+const SAID_FIELDS: &[&str] = &[
+    "type",
+    "feature",
+    "stage",
+    "status",
+    "setting",
+    "model",
+    "model_name",
+    "source",
+    "phase",
+    "version",
+    "error",
+    "reason",
+    "is_recording",
+    "is_speaking",
+    "utterance_id",
+    "copied",
+    "percentage",
+];
+
+impl Said {
+    fn say(&mut self, event: &WidgetEvent) {
+        let level = self.level(event);
+        if log::log_enabled!(level) {
+            log::log!(level, "event {}: {}", event.name, summary(&event.payload));
+        }
+    }
+
+    fn level(&mut self, event: &WidgetEvent) -> log::Level {
+        let p = &event.payload;
+        let text = |key: &str| p.get(key).map_or_default(ToString::to_string);
+        let phase = match event.name.as_str() {
+            "frequency_bands" | "playback_frequency_bands" => return log::Level::Trace,
+            "download_progress" => Some((
+                format!("{}/{}", text("feature"), text("stage")),
+                text("status"),
+            )),
+            "registry_install" => Some((text("install_id"), text("phase"))),
+            _ => None,
+        };
+        match phase {
+            Some((what, phase)) if self.phases.get(&what) == Some(&phase) => log::Level::Trace,
+            Some((what, phase)) => {
+                self.phases.insert(what, phase);
+                log::Level::Debug
+            }
+            None => log::Level::Debug,
+        }
+    }
+}
+
+/// An event's payload in a few words: its [`SAID_FIELDS`], and the length of
+/// its words, if it carries any.
+fn summary(payload: &Value) -> String {
+    let mut parts: Vec<String> = SAID_FIELDS
+        .iter()
+        .filter_map(|&key| {
+            let value = payload.get(key)?;
+            let value = match value {
+                Value::String(s) => s.clone(),
+                Value::Number(n) if n.is_f64() => format!("{:.1}", n.as_f64().unwrap_or_default()),
+                Value::Null | Value::Array(_) | Value::Object(_) => return None,
+                other => other.to_string(),
+            };
+            Some(format!("{key}={value}"))
+        })
+        .collect();
+    if let Some(text) = payload.get("text").and_then(Value::as_str) {
+        parts.push(format!("text={} chars", text.chars().count()));
+    }
+    if parts.is_empty() {
+        "no details".to_string()
+    } else {
+        parts.join(", ")
+    }
 }
 
 /// The event `event` is, or `None` for one an app doesn't show.
@@ -128,6 +329,15 @@ pub fn parse(event: &WidgetEvent) -> Option<Event> {
         {
             notification(event).map(Event::Status)
         }
+        "typing_failed" => Some(Event::TypingFailed(TypingFailed {
+            reason: TypingFailure::from_wire(p.get("reason").and_then(Value::as_str).unwrap_or("")),
+            copied: flag(p, "copied"),
+            text: p
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        })),
         "registry_install" => match serde_json::from_value::<RegistryEvent>(p.clone()) {
             Ok(RegistryEvent::RefreshCompleted { .. } | RegistryEvent::RefreshFailed { .. }) => {
                 None

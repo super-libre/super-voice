@@ -154,3 +154,185 @@ fn a_settings_change_names_its_setting() {
     assert_eq!(setting_changed(&ready), None);
     assert_eq!(setting_changed(&Event::Connected), None);
 }
+
+/// A dropped stream is heard, so an app can ask the daemon at once whether
+/// it is gone; a token asked for again is not.
+#[test]
+fn a_dropped_stream_is_heard() {
+    assert!(matches!(
+        from_update(WidgetSubscriptionUpdate::Disconnected {
+            reason: "connection reset".into()
+        }),
+        Some(Event::Disconnected)
+    ));
+    assert!(matches!(
+        from_update(WidgetSubscriptionUpdate::Connected),
+        Some(Event::Connected)
+    ));
+    assert!(
+        from_update(WidgetSubscriptionUpdate::NeedsReauth {
+            reason: "expired".into()
+        })
+        .is_none()
+    );
+}
+
+/// A dictation that went to the clipboard reaches the app with its words and
+/// why; a reason this app doesn't know is the plain one.
+#[test]
+fn a_dictation_that_was_not_typed_is_heard() {
+    let e = event(
+        "typing_failed",
+        serde_json::json!({
+            "client_id": "daemon_recorder",
+            "timestamp": "2026-11-26T10:00:00Z",
+            "reason": "not_allowed",
+            "copied": true,
+            "text": "Call the landlord about the heater before Friday.",
+        }),
+    );
+    assert_eq!(
+        parse(&e).map(|e| match e {
+            Event::TypingFailed(failed) => Some(failed),
+            _ => None,
+        }),
+        Some(Some(TypingFailed {
+            reason: TypingFailure::NotAllowed,
+            copied: true,
+            text: "Call the landlord about the heater before Friday.".to_string(),
+        }))
+    );
+    assert_eq!(
+        TypingFailure::from_wire("secure_input"),
+        TypingFailure::SecureInput
+    );
+    assert_eq!(
+        TypingFailure::from_wire("a reason from later"),
+        TypingFailure::Failed
+    );
+}
+
+#[test]
+fn only_an_unknown_topic_drops_one() {
+    assert_eq!(fewer_topics("invalid_topic (HTTP 400)", 8), Some(7));
+    assert_eq!(
+        fewer_topics("invalid_topic: unknown topic (HTTP 400)", 3),
+        Some(2)
+    );
+    assert_eq!(fewer_topics("stream ended", 8), None);
+    assert_eq!(fewer_topics("scope_denied (HTTP 403)", 8), None);
+    // The daemon refuses an empty list too: the last topic stays.
+    assert_eq!(fewer_topics("invalid_topic (HTTP 400)", 1), None);
+}
+
+/// A daemon that knows every topic but the newest: it refuses the full list,
+/// and takes the rest. Each subscription's topics are kept in `asked`; the
+/// first one it takes drops once, as when the daemon restarts.
+fn older_daemon(
+    asked: std::sync::Arc<std::sync::Mutex<Vec<Vec<&'static str>>>>,
+) -> impl Fn(
+    &'static [&'static str],
+) -> futures_util::stream::BoxStream<'static, WidgetSubscriptionUpdate>
++ Send
++ 'static {
+    move |topics| {
+        let mut asked = asked.lock().expect("the list of subscriptions");
+        asked.push(topics.to_vec());
+        let taken = asked.iter().filter(|t| t.len() < TOPICS.len()).count();
+        let updates = if topics.contains(&"typing_failed") {
+            vec![WidgetSubscriptionUpdate::Disconnected {
+                reason: "invalid_topic (HTTP 400)".to_string(),
+            }]
+        } else {
+            let mut updates = vec![
+                WidgetSubscriptionUpdate::Connected,
+                WidgetSubscriptionUpdate::Event(event(
+                    "recording_state",
+                    serde_json::json!({ "is_recording": true }),
+                )),
+            ];
+            if taken == 1 {
+                updates.push(WidgetSubscriptionUpdate::Disconnected {
+                    reason: "stream ended".to_string(),
+                });
+            }
+            updates
+        };
+        futures_util::stream::iter(updates)
+            .chain(futures_util::stream::pending())
+            .boxed()
+    }
+}
+
+#[tokio::test]
+async fn an_older_daemon_is_subscribed_to_without_the_newest_topic() {
+    let asked = std::sync::Arc::default();
+    let events: Vec<Event> = subscribe_with(older_daemon(std::sync::Arc::clone(&asked)))
+        .take(2)
+        .collect()
+        .await;
+
+    assert!(matches!(events[0], Event::Connected), "{events:?}");
+    assert!(matches!(events[1], Event::Recording(true)), "{events:?}");
+    let asked = asked.lock().expect("the list of subscriptions");
+    assert_eq!(asked[0], TOPICS);
+    assert_eq!(asked[1], TOPICS[..TOPICS.len() - 1]);
+    assert_eq!(asked.len(), 2);
+}
+
+#[tokio::test]
+async fn a_dropped_stream_asks_for_every_topic_again() {
+    let asked = std::sync::Arc::default();
+    let events: Vec<Event> = subscribe_with(older_daemon(std::sync::Arc::clone(&asked)))
+        .take(5)
+        .collect()
+        .await;
+
+    assert!(matches!(events[2], Event::Disconnected), "{events:?}");
+    assert!(matches!(events[3], Event::Connected), "{events:?}");
+    let asked = asked.lock().expect("the list of subscriptions");
+    let lengths: Vec<usize> = asked.iter().map(Vec::len).collect();
+    let all = TOPICS.len();
+    assert_eq!(lengths, [all, all - 1, all, all - 1]);
+}
+
+#[test]
+fn an_event_is_said_without_its_words() {
+    let said = summary(&serde_json::json!({
+        "reason": "not_allowed",
+        "copied": true,
+        "text": "Call the landlord about the heater before Friday.",
+        "timestamp": "2026-11-26T10:00:00Z",
+    }));
+    assert_eq!(said, "reason=not_allowed, copied=true, text=49 chars");
+    assert!(!said.contains("landlord"));
+    assert_eq!(
+        summary(&serde_json::json!({ "status": "downloading", "percentage": 42.857 })),
+        "status=downloading, percentage=42.9"
+    );
+    assert_eq!(summary(&serde_json::json!({})), "no details");
+}
+
+#[test]
+fn a_downloads_ticks_are_said_once_a_phase() {
+    let mut said = Said::default();
+    let tick = |status: &str, percentage: f64| {
+        event(
+            "download_progress",
+            serde_json::json!({ "feature": "stt", "stage": 1, "status": status, "percentage": percentage }),
+        )
+    };
+    assert_eq!(said.level(&tick("downloading", 1.0)), log::Level::Debug);
+    assert_eq!(said.level(&tick("downloading", 2.0)), log::Level::Trace);
+    assert_eq!(said.level(&tick("loading_model", 100.0)), log::Level::Debug);
+    let meter = event(
+        "frequency_bands",
+        serde_json::json!({ "total_energy": 0.01 }),
+    );
+    assert_eq!(said.level(&meter), log::Level::Trace);
+    let recording = event(
+        "recording_state",
+        serde_json::json!({ "is_recording": true }),
+    );
+    assert_eq!(said.level(&recording), log::Level::Debug);
+}

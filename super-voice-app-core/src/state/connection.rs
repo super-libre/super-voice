@@ -61,6 +61,17 @@ pub struct ConnectionState {
     /// so many clients reconnecting after a daemon restart don't all ask at
     /// once.
     pub retry: RetryStrategy,
+    /// Why the daemon is down: the last failure to answer, or the refusal,
+    /// when it hasn't answered since. The window shows the Connection page in
+    /// place of the pages that need the daemon while there is one. Trying
+    /// again doesn't clear it, so the window doesn't flicker back to a page
+    /// on every try.
+    pub failure: Option<DaemonStatus>,
+    /// The git commit the app was built from, empty when its build didn't
+    /// know it: compared with the daemon's the first time it answers.
+    pub app_commit: String,
+    /// The daemon's build was asked for, which happens once per launch.
+    pub build_compared: bool,
 }
 
 impl Default for ConnectionState {
@@ -69,6 +80,9 @@ impl Default for ConnectionState {
             status: DaemonStatus::default(),
             agent: None,
             retry: RetryStrategy::for_initial_connection(),
+            failure: None,
+            app_commit: String::new(),
+            build_compared: false,
         }
     }
 }
@@ -77,5 +91,12 @@ impl ConnectionState {
     #[must_use]
     pub fn is_connected(&self) -> bool {
         self.status == DaemonStatus::Connected
+    }
+
+    /// Whether the window shows the Connection page in place of the pages
+    /// that need the daemon: see [`Self::failure`].
+    #[must_use]
+    pub fn is_down(&self) -> bool {
+        self.failure.is_some()
     }
 }

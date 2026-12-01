@@ -297,6 +297,21 @@ impl Simulator {
     }
 }
 
+impl Simulator {
+    /// Whether another app holds secure keyboard entry, which drops every
+    /// key this simulator would send. The test backend types into a buffer,
+    /// so it never asks the machine it runs on.
+    #[must_use]
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    pub fn secure_input_on(&self) -> bool {
+        #[cfg(test)]
+        if matches!(self, Self::Capture(_)) {
+            return false;
+        }
+        secure_input_on()
+    }
+}
+
 #[cfg(test)]
 impl Simulator {
     /// A simulator that accumulates typed text instead of driving a keyboard.
@@ -341,32 +356,124 @@ mod tests {
     }
 }
 
-/// Ask macOS, once at daemon startup, whether the daemon may type — and let
-/// the system's Accessibility prompt appear if it may not.
+/// Say in the log at daemon startup whether macOS lets the daemon type.
 ///
-/// Without Accessibility the daemon transcribes perfectly and types nothing,
-/// which is the worst shape a failure can take: everything looks like it
-/// worked. The grant cannot be requested programmatically — only the user can
-/// give it, in System Settings — so the most the daemon can do is ask at a
-/// moment when asking is not disruptive, and say clearly what is wrong when
-/// the answer is no.
+/// Without Device Control (Accessibility before macOS 27) the daemon
+/// transcribes perfectly and types nothing; its words go to the clipboard
+/// instead. The daemon can't ask for it: it runs as a background agent, and
+/// macOS lets no background agent put up the prompt. macOS decides for the
+/// daemon by the app it runs inside, so the app asks, and the switch to turn
+/// on is Super Voice's.
 ///
-/// Startup is that moment. The alternative, prompting from the recording
-/// path, puts a modal dialog on screen in the instant between the user
-/// finishing a sentence and expecting it to appear, stealing focus from the
-/// window they were dictating into. So this is the one place that prompts,
-/// and [`EnigoBackend::new`] never does.
+/// Also removes the mark an earlier daemon left when it tried to prompt
+/// itself, which nothing reads any more.
 ///
 /// Advisory only: a `false` here does not stop the daemon. Transcription over
 /// the HTTP protocol works without ever typing anything, and a client that
 /// only reads transcripts has no use for the grant.
 #[cfg(target_os = "macos")]
 pub fn probe_accessibility_permission() {
-    match EnigoBackend::probe_accessibility_permission() {
-        Ok(()) => debug!("Accessibility permission granted; write mode can type"),
-        Err(e) => log::warn!(
-            "Write mode will not be able to type: {e} \
-             (transcription itself is unaffected)"
-        ),
+    forget_prompted_mark(&super_voice_shared::paths::state_dir());
+    if macos::is_trusted() {
+        debug!("Accessibility permission granted; write mode can type");
+    } else {
+        log::warn!(
+            "Write mode will not be able to type until Super Voice is switched on in System \
+             Settings › Privacy & Security › Device Control (Accessibility before macOS 27); \
+             the app asks macOS to list it there (dictations go to the clipboard meanwhile)"
+        );
+    }
+}
+
+/// Remove the `accessibility-prompted` mark from the state folder `dir`: an
+/// earlier daemon left it there to prompt only once. Not there is fine.
+#[cfg(any(target_os = "macos", test))]
+fn forget_prompted_mark(dir: &std::path::Path) {
+    match std::fs::remove_file(dir.join("accessibility-prompted")) {
+        Ok(()) => debug!("Removed the old accessibility-prompted mark"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => debug!("Could not remove the old accessibility-prompted mark: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    use super::forget_prompted_mark;
+
+    /// The mark an earlier daemon left is removed, and its absence is fine.
+    #[test]
+    fn the_old_prompted_mark_is_removed() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let mark = dir.path().join("accessibility-prompted");
+        std::fs::write(&mark, "/Applications/Super Voice.app").expect("a mark");
+        forget_prompted_mark(dir.path());
+        assert!(!mark.exists());
+        forget_prompted_mark(dir.path());
+    }
+}
+
+/// Whether the daemon may type into other apps, as far as it can tell
+/// without trying: on macOS, whether it holds Device Control (Accessibility
+/// before macOS 27). `None` elsewhere: a Linux keyboard is a compositor's
+/// global, a portal session or ydotool, and finding out means building one,
+/// which with the portal puts a dialog in front of the user.
+///
+/// Asked afresh on each call. It is what `GET /status` reports as
+/// `stt.can_type`, which the app reads every 2 s while it shows how to switch
+/// it on, so a switch flipped in System Settings shows at once.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn typing_allowed() -> Option<bool> {
+    Some(macos::is_trusted())
+}
+
+/// See the macOS one: elsewhere the daemon can't tell without trying.
+#[cfg(not(target_os = "macos"))]
+#[must_use]
+pub const fn typing_allowed() -> Option<bool> {
+    None
+}
+
+/// Whether another app holds secure keyboard entry (a password field, a
+/// terminal with Secure Keyboard Entry on): macOS then hands no synthetic key
+/// to anyone, and typing would drop every key without an error. Never on
+/// other platforms.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn secure_input_on() -> bool {
+    macos::secure_input_on()
+}
+
+/// See the macOS one: no other platform has secure keyboard entry.
+#[cfg(not(target_os = "macos"))]
+#[must_use]
+pub const fn secure_input_on() -> bool {
+    false
+}
+
+/// The two questions only macOS can answer, each one call.
+#[cfg(target_os = "macos")]
+mod macos {
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        /// `Boolean AXIsProcessTrusted(void)`: never prompts.
+        fn AXIsProcessTrusted() -> u8;
+    }
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        /// `Boolean IsSecureEventInputEnabled(void)`.
+        fn IsSecureEventInputEnabled() -> u8;
+    }
+
+    pub fn is_trusted() -> bool {
+        // SAFETY: no arguments and no preconditions; it reads the TCC entry
+        // of the calling process.
+        unsafe { AXIsProcessTrusted() != 0 }
+    }
+
+    pub fn secure_input_on() -> bool {
+        // SAFETY: no arguments and no preconditions.
+        unsafe { IsSecureEventInputEnabled() != 0 }
     }
 }

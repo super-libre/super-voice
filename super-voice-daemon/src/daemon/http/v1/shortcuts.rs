@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! `/shortcuts` — Super Voice's keyboard shortcuts on this desktop: list,
-//! add, remove. What they do and how they get onto the desktop is
-//! [`crate::shortcuts`]; the work is `daemon::shortcut_handlers`.
+//! add, remove, and pause the macOS listener's while new keys are recorded.
+//! What they do and how they get onto the desktop is [`crate::shortcuts`];
+//! the work is `daemon::shortcut_handlers`.
 //!
 //! Contract: `docs/protocol/endpoints/v1/shortcuts.md`.
 
@@ -11,7 +12,7 @@ use crate::shortcuts::Error;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
-use super_voice_shared::models::shortcuts::{ShortcutId, ShortcutList};
+use super_voice_shared::models::shortcuts::{ShortcutId, ShortcutList, ShortcutPause};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -157,8 +158,85 @@ pub(crate) async fn remove_shortcut(
     answer(state.daemon.remove_shortcut(id).await)
 }
 
+#[utoipa::path(
+    get,
+    path = "/shortcuts/pause",
+    tag = "shortcuts",
+    summary = "Whether the macOS shortcut listener is paused",
+    description = "\
+Whether the macOS shortcut listener (`voice hotkey`) is paused because a client is \
+recording a shortcut's new keys, and how many seconds the pause lasts unless it is \
+renewed. The listener reads this whenever it reaches the daemon, so a pause that \
+began while it could not hear the events is not missed.",
+    security(("session_token" = ["settings"])),
+    responses(
+        (status = 200, description = "Whether it is paused.", body = ShortcutPause),
+        (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
+        (status = 403, description = "The token lacks the `settings` scope.", body = ErrorEnvelope),
+        (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
+    ),
+)]
+pub(crate) async fn get_shortcut_pause(State(state): State<AppState>) -> Response {
+    axum::Json(state.daemon.shortcut_pause()).into_response()
+}
+
+#[utoipa::path(
+    post,
+    path = "/shortcuts/pause",
+    tag = "shortcuts",
+    summary = "Pause the macOS shortcut listener while keys are recorded",
+    description = "\
+Pauses the macOS shortcut listener, or renews the pause: it lets go of the keys it \
+holds for every shortcut, so a client recording a shortcut's new keys gets every key \
+press, those of Dictate and Read aloud too. No request body.
+
+A pause lasts 30 seconds unless it is renewed: a client renews it every 10 seconds \
+while it records, and ends it with `DELETE` when it is done. A client that stops \
+renewing, by crashing or quitting, leaves the shortcuts off for no longer than that. \
+A pause that begins is announced on `daemon_status_changed` as `shortcuts_paused`, \
+and its end as `shortcuts_resumed`. Linux has no listener: there the desktop holds \
+the shortcuts, and a pause changes nothing for them.",
+    security(("session_token" = ["settings"])),
+    responses(
+        (status = 200, description = "Paused until `seconds_left` have passed.", body = ShortcutPause),
+        (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
+        (status = 403, description = "The token lacks the `settings` scope.", body = ErrorEnvelope),
+        (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
+    ),
+)]
+pub(crate) async fn pause_shortcuts(State(state): State<AppState>) -> Response {
+    state.daemon.pause_shortcuts();
+    axum::Json(state.daemon.shortcut_pause()).into_response()
+}
+
+#[utoipa::path(
+    delete,
+    path = "/shortcuts/pause",
+    tag = "shortcuts",
+    summary = "End the macOS shortcut listener's pause",
+    description = "\
+Ends the pause: the listener takes its keys again, and the end is announced as \
+`shortcuts_resumed`. Ending a pause that is not on changes nothing and succeeds.",
+    security(("session_token" = ["settings"])),
+    responses(
+        (status = 200, description = "Not paused.", body = ShortcutPause),
+        (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
+        (status = 403, description = "The token lacks the `settings` scope.", body = ErrorEnvelope),
+        (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
+    ),
+)]
+pub(crate) async fn resume_shortcuts(State(state): State<AppState>) -> Response {
+    state.daemon.resume_shortcuts();
+    axum::Json(state.daemon.shortcut_pause()).into_response()
+}
+
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_shortcuts))
+        .routes(routes!(
+            get_shortcut_pause,
+            pause_shortcuts,
+            resume_shortcuts
+        ))
         .routes(routes!(add_shortcut, remove_shortcut))
 }
