@@ -5,8 +5,9 @@
 //!
 //! What it offers is core's (`super_voice_app_core::visualizer::menu`); this
 //! module draws it with `NSMenu`. It is built once, and brought up to date
-//! each time it opens (`menuNeedsUpdate:`) and after each pick, so the
-//! daemon's events cost it nothing while it is closed.
+//! each time it opens (`menuNeedsUpdate:`), after each pick, and on each
+//! phase event while it is open, so the daemon's events cost it nothing
+//! while it is closed.
 //!
 //! The items' target is [`MenuTarget`]. It runs on `AppKit`'s side, with no
 //! GPUI context, so it only sends what was picked ([`Action`]) down a
@@ -75,6 +76,9 @@ pub struct Ivars {
     items: OnceCell<Items>,
     /// The appearance and accent the swatches were last drawn for.
     swatched: Cell<Option<(Appearance, Rgba)>>,
+    /// Whether the menu is open, between `menuWillOpen:` and
+    /// `menuDidClose:`.
+    open: Cell<bool>,
 }
 
 define_class!(
@@ -88,12 +92,24 @@ define_class!(
     // SAFETY: `NSObject` conforms to `NSObjectProtocol`.
     unsafe impl NSObjectProtocol for MenuTarget {}
 
-    // SAFETY: the one method here matches the protocol's signature.
+    // SAFETY: each method here matches the protocol's signature.
     unsafe impl NSMenuDelegate for MenuTarget {
         /// The menu is about to open: show where each feature is now.
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, _menu: &NSMenu) {
             self.refresh();
+        }
+
+        /// The menu opened: phase events now refresh its status lines.
+        #[unsafe(method(menuWillOpen:))]
+        fn menu_will_open(&self, _menu: &NSMenu) {
+            self.ivars().open.set(true);
+        }
+
+        /// The menu closed: phase events no longer touch it.
+        #[unsafe(method(menuDidClose:))]
+        fn menu_did_close(&self, _menu: &NSMenu) {
+            self.ivars().open.set(false);
         }
     }
 
@@ -134,6 +150,7 @@ impl MenuTarget {
             view,
             items: OnceCell::new(),
             swatched: Cell::new(None),
+            open: Cell::new(false),
         });
         // SAFETY: `NSObject`'s designated initializer.
         unsafe { msg_send![super(this), init] }
@@ -244,6 +261,11 @@ impl Menu {
     /// Bring the checkmarks and the status lines up to date.
     pub fn refresh(&self) {
         self.target.refresh();
+    }
+
+    /// Whether the menu is open.
+    pub fn is_open(&self) -> bool {
+        self.target.ivars().open.get()
     }
 }
 
