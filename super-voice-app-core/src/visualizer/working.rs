@@ -91,7 +91,8 @@ const DROPLET_AMPLITUDE_SHARE: f32 = 0.30;
 /// (pt) from the ripple origin. `half_width` is the distance from the origin
 /// to the far edge of the animation, so the full width is `2 * half_width`.
 /// Pure and deterministic.
-#[allow(clippy::many_single_char_names)] // math variables: d, h, c, k are standard notation
+// reason: d, h, c and k are the wave equation's standard notation
+#[allow(clippy::many_single_char_names)]
 pub(crate) fn droplet_offset(d: f32, half_width: f32, elapsed_ms: f32, h: f32) -> f32 {
     if half_width <= 0.0 {
         return 0.0;

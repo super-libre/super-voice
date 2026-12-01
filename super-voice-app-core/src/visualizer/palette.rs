@@ -507,8 +507,9 @@ fn linear_to_rgba(rgb: [f64; 3]) -> Rgba {
 }
 
 /// Linear sRGB to Oklab, with Ottosson's published matrices.
-#[allow(clippy::unreadable_literal)] // published constants, kept as written
-#[allow(clippy::many_single_char_names)] // the color channels' standard names
+// reason: the published constants, kept as written so they can be checked
+// against the source, and the color channels' standard one-letter names
+#[allow(clippy::unreadable_literal, clippy::many_single_char_names)]
 pub(crate) fn linear_to_oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
     let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
     let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
@@ -521,8 +522,9 @@ pub(crate) fn linear_to_oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
 }
 
 /// Oklab to linear sRGB, with Ottosson's published matrices.
-#[allow(clippy::unreadable_literal)] // published constants, kept as written
-#[allow(clippy::many_single_char_names)] // the color channels' standard names
+// reason: the published constants, kept as written so they can be checked
+// against the source, and the color channels' standard one-letter names
+#[allow(clippy::unreadable_literal, clippy::many_single_char_names)]
 fn oklab_to_linear([l, a, b]: [f64; 3]) -> [f64; 3] {
     let l_ = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
     let m_ = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
