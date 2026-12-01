@@ -71,18 +71,14 @@ use objc2_quartz_core::{
 };
 use super_voice_app_core::events::Event;
 use super_voice_app_core::visualizer::Feature;
-use super_voice_app_core::visualizer::frame::{self, Frame, FrameInput, Glyph, REST_WIDTH, Scene};
+use super_voice_app_core::visualizer::frame::{
+    self, Frame, FrameInput, GLYPH_SIZE, Glyph, ITEM_HEIGHT, REST_WIDTH, Scene,
+};
+use super_voice_app_core::visualizer::menu::state_key;
 use super_voice_app_core::visualizer::palette::{self, Appearance, Gradient, Rgba, STOPS};
 use super_voice_app_core::visualizer::phase::{Activity, FeatureState, Showing};
 use super_voice_app_core::visualizer::settings::MenuBarSettings;
 use super_voice_app_core::visualizer::shapes::{Fill, Rect, Shape};
-
-/// The item's height in core's points: shapes are placed in a 24 pt tall
-/// item, which is centred in the button however tall the menu bar is.
-const ITEM_HEIGHT: CGFloat = 24.0;
-
-/// The template glyph's side, in points: the PDF's page.
-const GLYPH: CGFloat = 18.0;
 
 /// The display link's rates while the item moves: at least 15 frames a
 /// second, 30 when the system can.
@@ -240,23 +236,6 @@ impl State {
     }
 }
 
-/// The key of the word `VoiceOver` reads for `showing`.
-fn state_word(showing: Showing) -> &'static str {
-    match showing {
-        Showing::Rest => "menu-bar-state-ready",
-        Showing::Live(Feature::Stt) => "menu-bar-state-listening",
-        Showing::Working {
-            feature: Feature::Stt,
-            ..
-        } => "menu-bar-state-transcribing",
-        Showing::Working {
-            feature: Feature::Tts,
-            ..
-        } => "menu-bar-state-preparing",
-        Showing::Live(Feature::Tts) => "menu-bar-state-speaking",
-    }
-}
-
 /// The view's layers, made once.
 struct Layers {
     /// The glyph, filled with the label colour.
@@ -287,10 +266,8 @@ impl Layers {
     fn new() -> Self {
         let glyph = CALayer::new();
         let glyph_mask = CALayer::new();
-        glyph_mask.setFrame(CGRect::new(
-            CGPoint::new(0.0, 0.0),
-            CGSize::new(GLYPH, GLYPH),
-        ));
+        let side = CGFloat::from(GLYPH_SIZE);
+        glyph_mask.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(side, side)));
         // SAFETY: the mask is a new layer, with no superlayer and no other
         // owner.
         unsafe { glyph.setMask(Some(&glyph_mask)) };
@@ -336,7 +313,7 @@ impl Place {
     fn new(height: CGFloat) -> Self {
         Self {
             height,
-            top: ((height - ITEM_HEIGHT) / 2.0).floor(),
+            top: ((height - CGFloat::from(ITEM_HEIGHT)) / 2.0).floor(),
         }
     }
 
@@ -582,7 +559,7 @@ impl MeterView {
     /// borrow and lets it go before touching `AppKit`, which can call back
     /// into the view.
     fn retarget_after(&self, mut state: std::cell::RefMut<'_, State>, now: Instant) {
-        let word = state_word(state.showing(now));
+        let word = state_key(state.showing(now).state());
         let word = (word != state.word).then(|| {
             state.word = word;
             word
@@ -891,13 +868,11 @@ fn srgb(color: &NSColor) -> Option<Rgba> {
 /// Pose the glyph: `glyph.x` from the item's left, centred in the item's
 /// height, squeezed sideways about its centre.
 fn pose_glyph(layer: &CALayer, glyph: Glyph, place: Place) {
-    layer.setBounds(CGRect::new(
-        CGPoint::new(0.0, 0.0),
-        CGSize::new(GLYPH, GLYPH),
-    ));
+    let side = CGFloat::from(GLYPH_SIZE);
+    layer.setBounds(CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(side, side)));
     layer.setPosition(CGPoint::new(
-        CGFloat::from(glyph.x) + GLYPH / 2.0,
-        place.height - place.top - ITEM_HEIGHT / 2.0,
+        CGFloat::from(glyph.x) + side / 2.0,
+        place.height - place.top - CGFloat::from(ITEM_HEIGHT) / 2.0,
     ));
     layer.setAffineTransform(CGAffineTransform {
         a: CGFloat::from(glyph.scale_x),

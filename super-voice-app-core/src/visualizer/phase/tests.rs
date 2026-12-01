@@ -571,4 +571,42 @@ mod feature_state_tests {
             (FeatureState::Listening, FeatureState::Speaking)
         );
     }
+
+    /// What the item shows reads as the shown feature's state: the word
+    /// `VoiceOver` says.
+    #[test]
+    fn what_shows_reads_as_its_features_state() {
+        for (showing, state) in [
+            (Showing::Rest, FeatureState::Ready),
+            (Showing::Live(Feature::Stt), FeatureState::Listening),
+            (
+                Showing::Working {
+                    feature: Feature::Stt,
+                    elapsed_ms: 0.0,
+                },
+                FeatureState::Transcribing,
+            ),
+            (
+                Showing::Working {
+                    feature: Feature::Tts,
+                    elapsed_ms: 0.0,
+                },
+                FeatureState::Preparing,
+            ),
+            (Showing::Live(Feature::Tts), FeatureState::Speaking),
+        ] {
+            assert_eq!(showing.state(), state, "{showing:?}");
+        }
+    }
+
+    /// Shown alone, a feature reads as its own state.
+    #[test]
+    fn a_feature_shown_alone_reads_as_itself() {
+        let t = t0();
+        let mut activity = Activity::default();
+        activity.apply(&Event::Recording(true), t);
+        assert_eq!(activity.showing(t).state(), activity.state(Feature::Stt));
+        activity.apply(&Event::Recording(false), t);
+        assert_eq!(activity.showing(t).state(), activity.state(Feature::Stt));
+    }
 }

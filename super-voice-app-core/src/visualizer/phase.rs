@@ -330,6 +330,27 @@ pub enum Showing {
     Working { feature: Feature, elapsed_ms: f32 },
 }
 
+impl Showing {
+    /// The shown feature's state, [`FeatureState::Ready`] at rest: the word
+    /// `VoiceOver` reads for the item.
+    #[must_use]
+    pub fn state(self) -> FeatureState {
+        match self {
+            Self::Rest => FeatureState::Ready,
+            Self::Live(Feature::Stt) => FeatureState::Listening,
+            Self::Working {
+                feature: Feature::Stt,
+                ..
+            } => FeatureState::Transcribing,
+            Self::Working {
+                feature: Feature::Tts,
+                ..
+            } => FeatureState::Preparing,
+            Self::Live(Feature::Tts) => FeatureState::Speaking,
+        }
+    }
+}
+
 /// Where one feature is, whatever the item shows: what the menu's status
 /// lines say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

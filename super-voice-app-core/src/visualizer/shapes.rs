@@ -143,6 +143,15 @@ impl Shape {
     }
 }
 
+/// The gradient deep at the middle of `bounds`, light toward the top and
+/// bottom edges.
+pub(crate) fn center_out(bounds: Rect) -> Fill {
+    Fill::CenterOut {
+        center: (bounds.x + bounds.w / 2.0, bounds.y + bounds.h / 2.0),
+        radius: bounds.h / 2.0,
+    }
+}
+
 fn around(center: (f32, f32), radius: f32) -> Rect {
     Rect {
         x: center.0 - radius,

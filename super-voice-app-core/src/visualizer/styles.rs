@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use super::shapes::{Fill, Rect, Shape};
+use super::shapes::{Fill, Rect, Shape, center_out};
 
 #[cfg(test)]
 mod tests;
@@ -196,14 +196,6 @@ fn bottom_to_top(bounds: Rect) -> Fill {
     Fill::Along {
         from: (x, bounds.y + bounds.h),
         to: (x, bounds.y),
-    }
-}
-
-/// The gradient deep at the middle of `bounds`, light toward both edges.
-fn center_out(bounds: Rect) -> Fill {
-    Fill::CenterOut {
-        center: (bounds.x + bounds.w / 2.0, bounds.y + bounds.h / 2.0),
-        radius: bounds.h / 2.0,
     }
 }
 

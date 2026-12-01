@@ -18,7 +18,7 @@ use std::f32::consts::PI;
 use serde::{Deserialize, Serialize};
 
 use super::convert::usize_to_f32;
-use super::shapes::{Fill, Rect, Shape};
+use super::shapes::{Rect, Shape, center_out};
 
 #[cfg(test)]
 mod tests;
@@ -65,14 +65,6 @@ pub fn still(bounds: Rect) -> Vec<Shape> {
 pub(crate) fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let u = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     u * u * (3.0 - 2.0 * u)
-}
-
-/// The gradient deep at the middle of `bounds`, light toward both edges.
-fn center_out(bounds: Rect) -> Fill {
-    Fill::CenterOut {
-        center: (bounds.x + bounds.w / 2.0, bounds.y + bounds.h / 2.0),
-        radius: bounds.h / 2.0,
-    }
 }
 
 /// A circle that keeps to `bounds`: `None` when it would stick out.
