@@ -394,7 +394,9 @@ mod tests {
         assert!(changes_reach(&completed));
         assert!(!changes_reach(&Event::MicrophoneLevel {
             level: 0.5,
-            is_speech: true
+            is_speech: true,
+            bands: Vec::new(),
+            total_energy: 0.0,
         }));
     }
 
