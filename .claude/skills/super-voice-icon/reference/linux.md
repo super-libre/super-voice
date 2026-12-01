@@ -22,7 +22,7 @@ To rebuild everything here after the master changes, run
 | `symbolic/apps/super-voice-app-symbolic.svg` | `share/icons/hicolor/symbolic/apps/` | panels, trays, GNOME's small and high-contrast contexts, KDE `-symbolic` lookups |
 | `preview.png` (next to this file) | not installed | every size on light and dark, and the symbolic icon on panels |
 | `symbolic-check.png` | not installed | the master and the symbolic glyph, sharp and blurred, at 16/24/32 px |
-| `build.py`, `super-engine-installer-icons.patch` | not installed | the build, and the installer change (see "Wiring") |
+| `build.py` | not installed | the build |
 
 The icon name stays `super-voice-app`. It's the desktop entry's `Icon=`, the
 metainfo's `<icon type="stock">`, the daemon's notification `app_icon`, and the
@@ -130,13 +130,11 @@ loaded elements and 500,000 resolved references (`rsvg/src/limits.rs`).
   no `index.theme`, so without `-t` that refresh did nothing.
 - `super-voice-install`: what gets installed is decided in the
   `super-engine-installer` crate, in the super-engine repository, pinned by
-  rev. `super-engine-installer-icons.patch`, applied to rev `b565b31`, adds the
-  PNG sizes and the symbolic icon as optional manifest entries: each is
-  installed if the release carries it and skipped if not, so older releases
-  still install. Retired apps also get those files removed. The patch adds a
-  unit test, and `cargo test -p super-engine-installer` passes (138 tests).
-  Until that lands and the pin is bumped, the release installer installs only
-  the SVG, which still works everywhere GTK and libcosmic draw icons.
+  rev. Since super-engine #51 (`3c83088`), it installs the PNG sizes and the
+  symbolic icon as optional manifest entries: each is installed if the
+  release carries it and skipped if not, so older releases still install.
+  Retired apps also get those files removed. The release workflows copy
+  `super-voice-gpui/resources/*` into the archive, so releases carry them.
 - The `.desktop` and metainfo files need no change. `Icon=super-voice-app`
   is a bare theme name with no path or extension, as the spec asks, and the
   metainfo already has `<icon type="stock">super-voice-app</icon>`.

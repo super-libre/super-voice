@@ -54,7 +54,7 @@ The script then copies the Linux theme into `super-voice-gpui/resources/icons/hi
 - **Safe area:** following GNOME and Flathub, the tile sits at 416/512 with a transparent margin. At 16–32 px the margin is only 1–2 px.
 - **librsvg compatibility:** the scalable SVG has no nested `<svg>` elements, it expands `feDropShadow` into basic filter steps, and it uses `xlink:href`, so older librsvg draws it.
 - **Symbolic icon:** this is the shared small icon, cut for 2x and recoloured with `currentColor` and KDE's `ColorScheme-Text` class.
-- **Installing:** `just install-app` installs every size and runs `gtk-update-icon-cache`, and `uninstall.sh` removes them. The release installer lives in the super-engine repo; until `super-engine-installer-icons.patch` is applied there, it installs only the SVG.
+- **Installing:** `just install-app` installs every size and runs `gtk-update-icon-cache`, and `uninstall.sh` removes them. The release installer (the `super-engine-installer` crate, in the super-engine repo) installs every size and the symbolic icon too, from the release's `resources/icons/hicolor`; a release without them installs the SVG alone.
 - **Names:** the desktop entry and icon are named `super-voice-app`, and the metainfo and Wayland app ID are `org.superlibre.SuperVoice`. Flathub would need both renamed to the ID.
 
 ### Windows (`brand/icon/windows/`, research in `reference/windows.md`)
