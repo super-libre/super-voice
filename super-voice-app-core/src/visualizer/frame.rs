@@ -13,10 +13,13 @@ use super::shapes::{Fill, Rect, Shape};
 use super::styles::{self, Style};
 use super::working::{self, Animation};
 
-/// The width of the item at rest, in points.
-const REST_WIDTH: f32 = 24.0;
-/// The template glyph's width, in points.
-const GLYPH_WIDTH: f32 = 18.0;
+/// The width of the item at rest, in points: square.
+pub const REST_WIDTH: f32 = 24.0;
+/// The item's height, in points. The menu bar may be taller; the item is
+/// centred in it.
+pub const ITEM_HEIGHT: f32 = 24.0;
+/// The template glyph's side, in points: the PDF's page, square.
+pub const GLYPH_SIZE: f32 = 18.0;
 /// The drawing band's height, in points.
 const BAND_HEIGHT: f32 = 16.0;
 /// Space between the item's edge and the drawing band, in points.
@@ -95,6 +98,99 @@ impl Morph {
     }
 }
 
+/// What the item draws across the morph. While a feature is active, it
+/// draws what is shown now. Once nothing is, it keeps drawing the last
+/// activity, held still and at its width, while the glyph joins again, and
+/// rests only once the glyph is whole: the bars fold back rather than
+/// vanish, and the item narrows only when they are gone.
+#[derive(Debug, Clone, Copy)]
+pub struct Scene {
+    morph: Morph,
+    /// The last activity shown: [`Showing::Rest`] only before the first.
+    last: Showing,
+    /// Whether something is shown now, so the morph heads for 1.
+    active: bool,
+}
+
+impl Scene {
+    /// At rest: the glyph, whole.
+    #[must_use]
+    pub fn rest() -> Self {
+        Self {
+            morph: Morph::rest(),
+            last: Showing::Rest,
+            active: false,
+        }
+    }
+
+    /// Follow what the item shows at `now`. Returns whether it turned
+    /// between rest and activity, which re-aims the morph from wherever it
+    /// is.
+    pub fn follow(&mut self, showing: Showing, now: Instant) -> bool {
+        let active = showing != Showing::Rest;
+        if active {
+            self.last = showing;
+        }
+        let turned = active != self.active;
+        if turned {
+            self.active = active;
+            self.morph.toward(if active { 1.0 } else { 0.0 }, now);
+        }
+        turned
+    }
+
+    /// Whether something is shown, whatever the morph.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Whether the morph has arrived, so it owes no more frames.
+    #[must_use]
+    pub fn settled(&self, now: Instant) -> bool {
+        self.morph.settled(now)
+    }
+
+    /// Whether nothing is shown and the glyph is whole again.
+    #[must_use]
+    pub fn at_rest(&self, now: Instant) -> bool {
+        !self.active && self.morph.settled(now)
+    }
+
+    /// What to draw at `now`: what is shown, or while the glyph joins
+    /// again, the last activity.
+    #[must_use]
+    pub fn showing(&self, now: Instant) -> Showing {
+        if self.at_rest(now) {
+            Showing::Rest
+        } else {
+            self.last
+        }
+    }
+
+    /// The morph at `now`: 0 is the glyph, 1 the visualization.
+    #[must_use]
+    pub fn morph(&self, now: Instant) -> f32 {
+        self.morph.value(now)
+    }
+
+    /// The item's width at `now`, for `size`.
+    #[must_use]
+    pub fn width(&self, now: Instant, size: Size) -> f32 {
+        width(self.showing(now), size)
+    }
+}
+
+/// The item's width while it draws `showing`: [`REST_WIDTH`] at rest, and
+/// `size` while active.
+#[must_use]
+pub fn width(showing: Showing, size: Size) -> f32 {
+    match showing {
+        Showing::Rest => REST_WIDTH,
+        Showing::Live(_) | Showing::Working { .. } => size.points(),
+    }
+}
+
 /// What a frame is made of.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameInput<'a> {
@@ -109,7 +205,7 @@ pub struct FrameInput<'a> {
     pub reduce_motion: bool,
 }
 
-/// The 18 pt template glyph's pose, centred vertically.
+/// The template glyph's pose ([`GLYPH_SIZE`] square), centred vertically.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glyph {
     pub x: f32,
@@ -120,7 +216,7 @@ pub struct Glyph {
 /// One frame to paint.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
-    /// The item's width in points; its height is 24.
+    /// The item's width in points; its height is [`ITEM_HEIGHT`].
     pub width: f32,
     pub glyph: Glyph,
     pub shapes: Vec<Shape>,
@@ -136,9 +232,10 @@ pub fn frame(input: &FrameInput) -> Frame {
     } else {
         input.morph.clamp(0.0, 1.0)
     };
-    let (width, feature) = match input.showing {
-        Showing::Rest => (REST_WIDTH, None),
-        Showing::Live(f) | Showing::Working { feature: f, .. } => (input.size.points(), Some(f)),
+    let width = width(input.showing, input.size);
+    let feature = match input.showing {
+        Showing::Rest => None,
+        Showing::Live(f) | Showing::Working { feature: f, .. } => Some(f),
     };
     let bounds = Rect {
         x: BAND_INSET,
@@ -157,7 +254,7 @@ pub fn frame(input: &FrameInput) -> Frame {
             }
         }
     };
-    let glyph_x = (width - GLYPH_WIDTH) / 2.0;
+    let glyph_x = (width - GLYPH_SIZE) / 2.0;
     let (glyph, shapes) = if input.reduce_motion {
         (
             Glyph {

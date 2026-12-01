@@ -39,6 +39,10 @@
 //! (the activity, the morph, the newest bands, the settings, the colours),
 //! so a tick needs no GPUI context. It runs only while there is something to
 //! move, and stops itself once the item is back at rest.
+//!
+//! The view also sets the status item's length, since only it knows when the
+//! glyph is whole again: the item widens before the first frame of an
+//! activity, and narrows only once the bars have folded back into the glyph.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr;
@@ -51,7 +55,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{
     NSAccessibility, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSAutoresizingMaskOptions, NSColor, NSColorSpace, NSImage, NSResponder, NSStatusBarButton,
-    NSSystemColorsDidChangeNotification, NSView, NSWorkspace,
+    NSStatusItem, NSSystemColorsDidChangeNotification, NSView, NSWorkspace,
     NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 use objc2_core_foundation::{CFRetained, CGAffineTransform, CGFloat, CGPoint, CGRect, CGSize};
@@ -66,7 +70,7 @@ use objc2_quartz_core::{
 };
 use super_voice_app_core::events::Event;
 use super_voice_app_core::visualizer::Feature;
-use super_voice_app_core::visualizer::frame::{self, Frame, FrameInput, Glyph, Morph};
+use super_voice_app_core::visualizer::frame::{self, Frame, FrameInput, Glyph, REST_WIDTH, Scene};
 use super_voice_app_core::visualizer::palette::{self, Appearance, Gradient, Rgba, STOPS};
 use super_voice_app_core::visualizer::phase::{Activity, FeatureState, Showing};
 use super_voice_app_core::visualizer::settings::MenuBarSettings;
@@ -112,12 +116,11 @@ struct Colors {
 /// What the item shows, and everything a frame is made from.
 struct State {
     activity: Activity,
-    /// The glyph's split into the visualization, eased.
-    morph: Morph,
-    /// Where the morph is heading: the visualization, or the glyph.
-    active: bool,
-    /// Whether the item was last sized for activity, and at which size.
-    sized: (bool, frame::Size),
+    /// What the item draws, and the glyph's split into it, across the
+    /// morph.
+    scene: Scene,
+    /// The status item's length as last set, in points.
+    length: f32,
     /// The key of the state word last given to `VoiceOver`.
     word: &'static str,
     /// Each feature's newest bands and energy, by [`Feature`].
@@ -137,9 +140,8 @@ impl State {
         let settings = MenuBarSettings::default();
         let mut state = Self {
             activity: Activity::default(),
-            morph: Morph::rest(),
-            active: false,
-            sized: (false, settings.size),
+            scene: Scene::rest(),
+            length: REST_WIDTH,
             word: "",
             bands: [Vec::new(), Vec::new()],
             energy: [0.0; 2],
@@ -162,8 +164,8 @@ impl State {
         self.activity.showing(now)
     }
 
-    /// What the item draws: [`Self::showing`], unless the visualization is
-    /// turned off.
+    /// What the item shows: [`Self::showing`], unless the visualization is
+    /// turned off. The scene follows it.
     fn drawn(&self, now: Instant) -> Showing {
         if self.settings.show_visualization {
             self.showing(now)
@@ -187,9 +189,10 @@ impl State {
         }
     }
 
-    /// The frame to draw at `now`, in the colours to draw it in.
+    /// The frame to draw at `now`, in the colours to draw it in: the
+    /// scene's, which while the glyph joins again is the last activity.
     fn frame(&self, now: Instant) -> (Frame, Gradient) {
-        let showing = self.drawn(now);
+        let showing = self.scene.showing(now);
         let (bands, total_energy) = match showing {
             Showing::Live(feature) => (
                 self.bands[feature as usize].as_slice(),
@@ -199,7 +202,7 @@ impl State {
         };
         let frame = frame::frame(&FrameInput {
             showing,
-            morph: self.morph.value(now),
+            morph: self.scene.morph(now),
             bands,
             total_energy,
             style: self.settings.style,
@@ -211,19 +214,22 @@ impl State {
         (frame, gradient)
     }
 
-    /// The item's length for what it draws at `now`.
-    fn width(&self, now: Instant) -> f32 {
-        frame::frame(&FrameInput {
-            showing: self.drawn(now),
-            morph: 0.0,
-            bands: &[],
-            total_energy: 0.0,
-            style: self.settings.style,
-            animation: self.settings.animation,
-            size: self.settings.size,
-            reduce_motion: self.reduce_motion,
+    /// The status item's length at `now`, when it differs from the one last
+    /// set: the scene's width, which stays the active one until the glyph is
+    /// whole.
+    fn new_length(&mut self, now: Instant) -> Option<f32> {
+        let length = self.scene.width(now, self.settings.size);
+        ((length - self.length).abs() > f32::EPSILON).then(|| {
+            self.length = length;
+            length
         })
-        .width
+    }
+
+    fn clear_bands(&mut self) {
+        for bands in &mut self.bands {
+            bands.clear();
+        }
+        self.energy = [0.0; 2];
     }
 }
 
@@ -342,6 +348,8 @@ impl Place {
 
 /// [`MeterView`]'s instance variables.
 pub struct Ivars {
+    /// The status item, whose length the view sets.
+    item: Weak<NSStatusItem>,
     /// The button the view draws in, to hand its image back at rest.
     button: Weak<NSStatusBarButton>,
     /// The template glyph, the button's image at rest.
@@ -417,14 +425,17 @@ define_class!(
 );
 
 impl MeterView {
-    /// A view filling `button`, added to it, hidden until there is something
-    /// to show. `template` is the glyph, which the button shows at rest.
+    /// A view filling `button`, the button of `item`, added to it, hidden
+    /// until there is something to show. `template` is the glyph, which the
+    /// button shows at rest.
     pub fn new(
         mtm: MainThreadMarker,
+        item: &NSStatusItem,
         button: &NSStatusBarButton,
         template: Retained<NSImage>,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
+            item: Weak::new(item),
             button: Weak::new(button),
             template,
             layers: Layers::new(),
@@ -483,18 +494,20 @@ impl MeterView {
         this
     }
 
-    /// Fold `event` in. Returns the item's new length when it changes.
-    #[must_use]
-    pub fn heard(&self, event: &Event, low_power: bool) -> Option<f32> {
+    /// Fold `event` in.
+    pub fn heard(&self, event: &Event, low_power: bool) {
         let now = Instant::now();
         {
             let mut state = self.ivars().state.borrow_mut();
             state.low_power = low_power;
+            let was_active = state.scene.is_active();
             if state.activity.apply(event, now).visualization_stale {
-                for bands in &mut state.bands {
-                    bands.clear();
+                // Leaving, the glyph joins again over the last bands, held
+                // still; they are cleared once it rests.
+                let leaving = was_active && state.drawn(now) == Showing::Rest;
+                if !leaving {
+                    state.clear_bands();
                 }
-                state.energy = [0.0; 2];
             }
             let (feature, bands, total_energy) = match event {
                 Event::MicrophoneLevel {
@@ -509,21 +522,18 @@ impl MeterView {
                 } => (Feature::Tts, bands, *total_energy),
                 _ => return self.retarget_after(state, now),
             };
+            // Levels arrive many times a second and change no phase.
             state.bands[feature as usize].clone_from(bands);
             state.energy[feature as usize] = total_energy;
         }
-        // Levels arrive many times a second and change no phase.
-        None
     }
 
-    /// Draw with `settings` from now on. Returns the item's new length when
-    /// it changes.
-    #[must_use]
-    pub fn apply_settings(&self, settings: MenuBarSettings) -> Option<f32> {
+    /// Draw with `settings` from now on.
+    pub fn apply_settings(&self, settings: MenuBarSettings) {
         let mut state = self.ivars().state.borrow_mut();
         state.settings = settings;
         state.refresh_gradients();
-        self.retarget_after(state, Instant::now())
+        self.retarget_after(state, Instant::now());
     }
 
     /// The settings it draws with.
@@ -546,37 +556,43 @@ impl MeterView {
         (colors.appearance, colors.accent)
     }
 
-    /// After what the item shows may have changed: head the morph for it,
-    /// wake or settle the item, and tell `VoiceOver`. Takes the state's
+    /// After what the item shows may have changed: turn the scene for it,
+    /// size the item, wake it, and tell `VoiceOver`. Takes the state's
     /// borrow and lets it go before touching `AppKit`, which can call back
     /// into the view.
-    fn retarget_after(&self, mut state: std::cell::RefMut<'_, State>, now: Instant) -> Option<f32> {
+    fn retarget_after(&self, mut state: std::cell::RefMut<'_, State>, now: Instant) {
         let word = state_word(state.showing(now));
         let word = (word != state.word).then(|| {
             state.word = word;
             word
         });
-        let active = !matches!(state.drawn(now), Showing::Rest);
-        let turned = active != state.active;
-        if turned {
-            state.active = active;
-            state.morph.toward(if active { 1.0 } else { 0.0 }, now);
-        }
-        let sized = (active, state.settings.size);
-        let width = (sized != state.sized).then(|| {
-            state.sized = sized;
-            state.width(now)
-        });
+        let shown = state.drawn(now);
+        let turned = state.scene.follow(shown, now);
+        let active = state.scene.is_active();
+        // Wider at once for an activity (or a new size); narrower only once
+        // the glyph is whole, which `rest` does.
+        let length = state.new_length(now);
         let low_power = state.low_power;
         drop(state);
 
+        // Before the first frame, so none is posed for a width the button
+        // doesn't have yet.
+        if let Some(length) = length {
+            self.set_length(length);
+        }
         if let Some(word) = word {
             self.tell_state(word);
         }
         if turned {
             self.wake(active, now, low_power);
         }
-        width
+    }
+
+    /// Give the status item `length` points.
+    fn set_length(&self, length: f32) {
+        if let Some(item) = self.ivars().item.load() {
+            item.setLength(CGFloat::from(length));
+        }
     }
 
     /// Start the clock, to split the glyph into the visualization or join
@@ -601,8 +617,17 @@ impl MeterView {
         }
     }
 
-    /// Hand the glyph back to the button, and stop the clock.
+    /// Hand the glyph back to the button, narrow the item, and stop the
+    /// clock.
     fn rest(&self) {
+        let length = {
+            let mut state = self.ivars().state.borrow_mut();
+            state.clear_bands();
+            state.new_length(Instant::now())
+        };
+        if let Some(length) = length {
+            self.set_length(length);
+        }
         self.setHidden(true);
         if let Some(button) = self.ivars().button.load() {
             button.setImage(Some(&self.ivars().template));
@@ -615,10 +640,14 @@ impl MeterView {
     /// Draw the frame for `now`, or settle at rest once the glyph is whole.
     fn draw(&self, now: Instant) {
         let (frame, gradient, settled) = {
-            let state = self.ivars().state.borrow();
+            let mut state = self.ivars().state.borrow_mut();
+            // Keeps the scene's activity current: the working animation's
+            // clock, and which feature is in front. It never turns here:
+            // only an event or a setting turns it, through `retarget_after`.
+            let shown = state.drawn(now);
+            state.scene.follow(shown, now);
             let (frame, gradient) = state.frame(now);
-            let settled = !state.active && state.morph.settled(now);
-            (frame, gradient, settled)
+            (frame, gradient, state.scene.at_rest(now))
         };
         if settled {
             self.rest();

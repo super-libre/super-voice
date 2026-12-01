@@ -235,9 +235,14 @@ mod centered_bars_tests {
         assert!((middle - 10.5 / 32.0 * 160.0).abs() < 4.0, "at {middle}");
     }
 
+    /// A take starts before its first bands arrive, and malformed data
+    /// decodes to none: either way the item reads silence, and draws its row
+    /// of minimum bars.
     #[test]
-    fn no_bands_draw_no_bars() {
-        assert!(draw_bars(&[]).is_empty());
+    fn no_bands_draw_flat_bars() {
+        let bars = draw_bars(&[]);
+        assert_eq!(bars.len(), bar_count(STRIP.w));
+        assert_eq!(bars, draw_bars(&flat(32, 0.0)));
     }
 
     #[test]
@@ -617,6 +622,17 @@ fn nothing_leaves_the_bounds() {
                 }
             }
         }
+    }
+}
+
+/// No bands is silence in every style: the bars at their minimum, the pulse's
+/// thin line, the waveform flat on its baseline.
+#[test]
+fn no_bands_draw_each_style_silent() {
+    for style in STYLES {
+        let silent = draw(style, BAND, &flat(32, 0.0), 0.0);
+        assert!(!silent.is_empty(), "{style:?}");
+        assert_eq!(draw(style, BAND, &[], 0.0), silent, "{style:?}");
     }
 }
 

@@ -187,3 +187,172 @@ fn nothing_shows_at_zero() {
         }
     }
 }
+
+/// Every dictation starts before its first bands arrive: the bars are there
+/// at their minimum from the first frame, so the glyph has bars to split into.
+#[test]
+fn a_take_starts_with_flat_bars() {
+    for style in STYLES {
+        let mut i = input(&[], Showing::Live(Feature::Stt), 1.0);
+        i.style = style;
+        assert!(!frame(&i).shapes.is_empty(), "{style:?}");
+    }
+}
+
+#[test]
+fn the_width_is_the_size_while_active() {
+    assert_eq!(width(Showing::Rest, Size::Large), REST_WIDTH);
+    for size in SIZES {
+        assert_eq!(width(Showing::Live(Feature::Tts), size), size.points());
+        let working = Showing::Working {
+            feature: Feature::Stt,
+            elapsed_ms: 10.0,
+        };
+        assert_eq!(width(working, size), size.points());
+        assert_eq!(
+            frame(&input(&[], working, 0.5)).width,
+            width(working, Size::Medium)
+        );
+    }
+}
+
+mod scene_tests {
+    use super::*;
+
+    const WORKING: Showing = Showing::Working {
+        feature: Feature::Tts,
+        elapsed_ms: 700.0,
+    };
+
+    /// The frame `scene` draws at `now`.
+    fn drawn(scene: &Scene, bands: &[f32], style: Style, now: Instant) -> Frame {
+        let mut i = input(bands, scene.showing(now), scene.morph(now));
+        i.style = style;
+        frame(&i)
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn it_says_when_it_turns() {
+        let t = Instant::now();
+        let mut scene = Scene::rest();
+        assert!(!scene.follow(Showing::Rest, t));
+        assert!(scene.follow(Showing::Live(Feature::Stt), t));
+        assert!(!scene.follow(WORKING, t + ms(50)));
+        assert!(scene.is_active());
+        assert!(scene.follow(Showing::Rest, t + ms(100)));
+        assert!(!scene.follow(Showing::Rest, t + ms(150)));
+        assert!(!scene.is_active());
+    }
+
+    /// The feature stops mid-split: the drawing turns back from where it
+    /// is, with nothing jumping, rather than vanishing.
+    #[test]
+    fn stopping_mid_morph_reverses_with_no_jump() {
+        let b = bands();
+        for showing in [Showing::Live(Feature::Stt), WORKING] {
+            for style in STYLES {
+                let t0 = Instant::now();
+                let mut scene = Scene::rest();
+                scene.follow(showing, t0);
+                let t1 = t0 + ms(150);
+                let before = drawn(&scene, &b, style, t1);
+                assert!(scene.follow(Showing::Rest, t1));
+                let after = drawn(&scene, &b, style, t1);
+                assert_eq!(before, after, "{showing:?} {style:?}");
+                assert!(!after.shapes.is_empty(), "{showing:?} {style:?}");
+
+                // A frame later it has moved a little, not leapt.
+                let next = drawn(&scene, &b, style, t1 + ms(33));
+                assert_eq!(next.shapes.len(), after.shapes.len());
+                for (n, a) in next.shapes.iter().zip(&after.shapes) {
+                    let (nb, ab) = (n.bounds(), a.bounds());
+                    for (x, y) in [(nb.x, ab.x), (nb.y, ab.y), (nb.w, ab.w), (nb.h, ab.h)] {
+                        assert!(
+                            (x - y).abs() < 4.0,
+                            "{showing:?} {style:?}: {nb:?} vs {ab:?}"
+                        );
+                    }
+                    assert!((alpha(n) - alpha(a)).abs() < 0.3, "{showing:?} {style:?}");
+                }
+                assert!((next.glyph.opacity - after.glyph.opacity).abs() < 0.3);
+            }
+        }
+    }
+
+    /// Joining again, the item keeps its active width, and the last
+    /// activity's shapes, until the glyph is whole. Only then is it at rest.
+    #[test]
+    fn the_width_stays_active_until_the_morph_settles() {
+        let b = bands();
+        let t0 = Instant::now();
+        let mut scene = Scene::rest();
+        scene.follow(Showing::Live(Feature::Stt), t0);
+        let t1 = t0 + ms(400);
+        assert!((scene.morph(t1) - 1.0).abs() < 1e-6);
+        scene.follow(Showing::Rest, t1);
+        for later in [0, 100, 200, 299] {
+            let now = t1 + ms(later);
+            let f = drawn(&scene, &b, Style::CenteredBars, now);
+            assert_eq!(f.width, 40.0, "{later} ms");
+            assert_eq!(scene.width(now, Size::Medium), 40.0, "{later} ms");
+            assert_eq!(f.feature, Some(Feature::Stt), "{later} ms");
+            assert!(!f.shapes.is_empty(), "{later} ms");
+            assert!(!scene.at_rest(now), "{later} ms");
+        }
+        let end = t1 + ms(300);
+        assert!(scene.at_rest(end));
+        assert_eq!(scene.showing(end), Showing::Rest);
+        assert_eq!(scene.width(end, Size::Medium), REST_WIDTH);
+        let f = drawn(&scene, &b, Style::CenteredBars, end);
+        assert_eq!(f.width, REST_WIDTH);
+        assert!(f.shapes.is_empty());
+        assert_eq!(f.glyph.opacity, 1.0);
+    }
+
+    /// While active the scene draws what is shown now; once it leaves, the
+    /// last thing shown, held still.
+    #[test]
+    fn it_leaves_with_the_last_activity() {
+        let t0 = Instant::now();
+        let mut scene = Scene::rest();
+        scene.follow(WORKING, t0);
+        let later = Showing::Working {
+            feature: Feature::Tts,
+            elapsed_ms: 900.0,
+        };
+        scene.follow(later, t0 + ms(200));
+        assert_eq!(scene.showing(t0 + ms(200)), later);
+        scene.follow(Showing::Rest, t0 + ms(400));
+        assert_eq!(scene.showing(t0 + ms(500)), later);
+    }
+
+    /// Activity coming back mid-join splits the glyph again from where it is.
+    #[test]
+    fn coming_back_mid_reverse_turns_again() {
+        let t0 = Instant::now();
+        let mut scene = Scene::rest();
+        scene.follow(Showing::Live(Feature::Stt), t0);
+        scene.follow(Showing::Rest, t0 + ms(400));
+        let t2 = t0 + ms(550);
+        let m = scene.morph(t2);
+        assert!(m > 0.0 && m < 1.0);
+        assert!(scene.follow(Showing::Live(Feature::Tts), t2));
+        assert!((scene.morph(t2) - m).abs() < 1e-6);
+        assert_eq!(scene.showing(t2), Showing::Live(Feature::Tts));
+        assert!((scene.morph(t2 + ms(300)) - 1.0).abs() < 1e-6);
+        assert!(!scene.at_rest(t2 + ms(1000)));
+    }
+
+    #[test]
+    fn a_new_scene_is_at_rest() {
+        let scene = Scene::rest();
+        let now = Instant::now();
+        assert_eq!(scene.showing(now), Showing::Rest);
+        assert_eq!(scene.width(now, Size::Large), REST_WIDTH);
+        assert!(!scene.is_active());
+    }
+}

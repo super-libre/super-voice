@@ -26,6 +26,7 @@ use objc2::{AllocAnyThread as _, MainThreadMarker};
 use objc2_app_kit::{NSAccessibility, NSImage, NSStatusBar, NSStatusItem, NSStatusItemBehavior};
 use objc2_foundation::{NSData, NSString};
 use super_voice_app_core::events::Event;
+use super_voice_app_core::visualizer::frame::REST_WIDTH;
 use super_voice_app_core::visualizer::settings::{self, MenuBarSettings};
 
 use self::menu::{Action, Menu};
@@ -41,11 +42,11 @@ const TEMPLATE: &[u8] =
 /// the user removed it.
 const AUTOSAVE_NAME: &str = "org.superlibre.SuperVoice.menu-bar";
 
-/// The item's length at rest, in points: square.
-const REST_LENGTH: f64 = 24.0;
-
 /// The menu bar item, while the app runs.
 pub struct MenuBar {
+    // reason: only held. The menu bar keeps its items weakly, so the item
+    // lives as long as this does; the view sets its length.
+    #[allow(dead_code)]
     item: Retained<NSStatusItem>,
     view: Retained<MeterView>,
     menu: Menu,
@@ -65,19 +66,15 @@ impl MenuBar {
 
     /// Draw with `settings` from now on.
     pub fn apply_settings(&mut self, settings: MenuBarSettings) {
-        if let Some(width) = self.view.apply_settings(settings) {
-            self.item.setLength(f64::from(width));
-        }
+        self.view.apply_settings(settings);
         self.menu.refresh();
     }
 
-    /// Fold one of the daemon's events in. The item's length changes only
-    /// when it goes between rest and activity, never per frame: each change
-    /// is a layout pass of the menu bar.
+    /// Fold one of the daemon's events in. The view sets the item's length,
+    /// only when it goes between rest and activity, never per frame: each
+    /// change is a layout pass of the menu bar.
     fn heard(&mut self, event: &Event, low_power: bool) {
-        if let Some(width) = self.view.heard(event, low_power) {
-            self.item.setLength(f64::from(width));
-        }
+        self.view.heard(event, low_power);
     }
 }
 
@@ -97,7 +94,7 @@ pub fn install(cx: &mut App, events: &Entity<DaemonEvents>) {
     template.setTemplate(true);
 
     let bar = NSStatusBar::systemStatusBar();
-    let item = bar.statusItemWithLength(REST_LENGTH);
+    let item = bar.statusItemWithLength(f64::from(REST_WIDTH));
     item.setAutosaveName(Some(&NSString::from_str(AUTOSAVE_NAME)));
     item.setBehavior(NSStatusItemBehavior::RemovalAllowed);
     let Some(button) = item.button(mtm) else {
@@ -108,7 +105,7 @@ pub fn install(cx: &mut App, events: &Entity<DaemonEvents>) {
     button.setImage(Some(&template));
     button.setAccessibilityLabel(Some(&NSString::from_str(&t("menu-bar-label"))));
 
-    let view = MeterView::new(mtm, &button, template);
+    let view = MeterView::new(mtm, &item, &button, template);
     let (actions, mut asked) = tokio::sync::mpsc::unbounded_channel();
     let menu = Menu::new(mtm, view.clone(), actions);
     item.setMenu(Some(menu.menu()));

@@ -213,8 +213,10 @@ fn center_out(bounds: Rect) -> Fill {
 /// bar takes the colors of the heights it reaches.
 fn bars(config: &Config, from_bottom: bool, bounds: Rect, bands: &[f32]) -> Vec<Shape> {
     let effective = config.effective_bounds(bounds);
-    // Nothing to draw (malformed data decoded to zero bands, or no room).
-    if bands.is_empty() || effective.w <= 0.0 || effective.h <= 0.0 {
+    // No room, nothing to draw. No bands (a take before its first ones
+    // arrive, or malformed data) is silence: `bar_level` reads them as 0, so
+    // every bar stands at its minimum.
+    if effective.w <= 0.0 || effective.h <= 0.0 {
         return Vec::new();
     }
 
