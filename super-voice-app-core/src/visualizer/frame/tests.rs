@@ -216,6 +216,64 @@ fn the_width_is_the_size_while_active() {
     }
 }
 
+/// The vertical axis a fill lays the gradient along: its kind, and the y of
+/// its two ends. `None` when it isn't vertical.
+fn vertical_axis(fill: Fill) -> Option<(u8, f32, f32)> {
+    match fill {
+        Fill::Along { from, to } => ((from.0 - to.0).abs() < 1e-3).then_some((0, from.1, to.1)),
+        Fill::CenterOut { center, radius } => Some((1, center.1 - radius, center.1 + radius)),
+        Fill::Solid => Some((2, 0.0, 0.0)),
+    }
+}
+
+fn fill(shape: &Shape) -> Fill {
+    match shape {
+        Shape::RoundedRect { fill, .. }
+        | Shape::Circle { fill, .. }
+        | Shape::Ring { fill, .. }
+        | Shape::Wave { fill, .. }
+        | Shape::Polygon { fill, .. } => *fill,
+    }
+}
+
+/// The front end paints every shape of a frame through one gradient layer,
+/// so their fills share one vertical axis, whatever is drawn and however far
+/// the glyph has split. The macOS view asserts it in debug builds.
+#[test]
+fn every_frame_shares_one_vertical_fill() {
+    let b = bands();
+    let working = Showing::Working {
+        feature: Feature::Tts,
+        elapsed_ms: 900.0,
+    };
+    for reduce_motion in [false, true] {
+        for morph in [0.1, 0.5, 0.9, 1.0] {
+            let mut inputs = Vec::new();
+            for style in Style::all() {
+                let mut i = input(&b, Showing::Live(Feature::Stt), morph);
+                i.style = style;
+                inputs.push(i);
+            }
+            for animation in Animation::all() {
+                let mut i = input(&b, working, morph);
+                i.animation = animation;
+                inputs.push(i);
+            }
+            for mut i in inputs {
+                i.reduce_motion = reduce_motion;
+                let shapes = frame(&i).shapes;
+                let axes: Vec<_> = shapes.iter().map(|s| vertical_axis(fill(s))).collect();
+                assert!(
+                    axes.iter().all(|a| a.is_some() && *a == axes[0]),
+                    "{:?} {:?} at {morph}: {axes:?}",
+                    i.style,
+                    i.animation,
+                );
+            }
+        }
+    }
+}
+
 mod scene_tests {
     use super::*;
 
