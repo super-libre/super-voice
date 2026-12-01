@@ -24,12 +24,15 @@ export type SuperVoiceIsClaudeWorking = boolean
 export type SuperVoiceShowsTalk = boolean
 
 /** Where the Talk button is: waiting, recording, transcribing, counting down
- * to send, or waiting for Enter on an answer the user is editing. */
+ * to send, waiting for Enter on words Claude Code would not take from the
+ * plugin after a Stop, or waiting for Enter on an answer the user is
+ * editing. */
 export type SuperVoiceTalk =
   | { phase: 'idle' }
   | { phase: 'recording' }
   | { phase: 'transcribing' }
   | { phase: 'countdown'; secondsLeft: number }
+  | { phase: 'held' }
   | { phase: 'editing' }
 
 declare module 'claude-code' {
