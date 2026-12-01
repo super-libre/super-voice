@@ -110,12 +110,12 @@ Want a model that isn't there? Anyone can [publish one](./docs/protocol/README.m
 
 <table>
 <tr>
-<td align="center"><strong>Models</strong><br>Pick a model for each feature, and where it runs.<br><img src=".github/assets/screenshots/models.png" width="400"></td>
-<td align="center"><strong>Library</strong><br>Install backends, local or cloud.<br><img src=".github/assets/screenshots/library.png" width="400"></td>
+<td align="center"><strong>Speech to text</strong><br>Pick a model for transcription, and one to tidy the text.<br><img src=".github/assets/screenshots/speech-to-text.png" width="400" alt="The Speech to text Models page, with Deepgram for transcription and S1-mini for post-processing, both ready"></td>
+<td align="center"><strong>Text to speech</strong><br>Pick a model and a voice.<br><img src=".github/assets/screenshots/text-to-speech.png" width="400" alt="The Text to speech Models page, with Kokoro ready and a voice picked"></td>
 </tr>
 <tr>
-<td align="center"><strong>Contexts</strong><br>Teach it the words you use.<br><img src=".github/assets/screenshots/contexts.png" width="400"></td>
-<td align="center"><strong>Voices</strong><br>Clone a voice from a short recording.<br><img src=".github/assets/screenshots/voices.png" width="400"></td>
+<td align="center"><strong>Assistants</strong><br>Connect Claude Code, Codex, OpenCode or the Antigravity CLI.<br><img src=".github/assets/screenshots/assistants.png" width="400" alt="The Assistants page, with Claude Code connected and one session listed"></td>
+<td align="center"><strong>Library</strong><br>Install backends, local or cloud.<br><img src=".github/assets/screenshots/library.png" width="400" alt="The Library, listing ten backends with Whisper's details open"></td>
 </tr>
 </table>
 
