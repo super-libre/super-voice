@@ -48,7 +48,10 @@ in. So the daemon keeps the ones the user added in its config, by desktop
 (`XDG_CURRENT_DESKTOP`), and binds them again at every start on that desktop.
 One added on another desktop is left for that one: binding it would have this
 desktop ask the user about it, unasked. It registers as the app, `super-voice-app`, so
-the desktop names Super Voice in its dialog and its shortcut settings.
+the desktop names Super Voice in its dialog and its shortcut settings. The portal
+registers that id only when it finds `super-voice-app.desktop`, and the program it
+runs on the portal's own `PATH`. Otherwise it finds an id itself, from the systemd
+unit the daemon runs in, and the daemon logs a warning naming that id.
 
 1. The desktop may ask the user before it binds one, in a dialog of its own,
    and may put it on other keys than it asked for. `keys` are the desktop's

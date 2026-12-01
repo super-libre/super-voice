@@ -32,8 +32,9 @@ pub const APP_ID: &str = "super-voice-app";
 /// The portal asks who is calling by app id, and the daemon, a service the
 /// host runs, has none. Registered, the desktop can name Super Voice in its
 /// dialogs, as the shortcuts dialogs of KDE and GNOME do. A portal older than
-/// 1.21 has no registry and finds the id itself.
-pub(crate) async fn register(conn: &zbus::Connection) {
+/// 1.21 has no registry and finds the id itself. Answers whether the portal
+/// registered it.
+pub(crate) async fn register(conn: &zbus::Connection) -> zbus::Result<()> {
     let registered = async {
         let registry = zbus::Proxy::new(conn, PORTAL_BUS, PORTAL_PATH, REGISTRY_IFACE).await?;
         registry
@@ -43,10 +44,12 @@ pub(crate) async fn register(conn: &zbus::Connection) {
             )
             .await
     };
-    match registered.await {
+    let registered = registered.await;
+    match &registered {
         Ok(()) => debug!("Portal: registered as {APP_ID}"),
         Err(e) => debug!("Portal: could not register as {APP_ID}: {e}"),
     }
+    registered
 }
 
 /// A `handle_token` no other request from this process is using.

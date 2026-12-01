@@ -194,7 +194,8 @@ impl Session {
             .await
             .context("Failed to connect to session D-Bus")?;
         // So the portal knows the caller as Super Voice.
-        register(&conn).await;
+        // Unregistered, the portal finds an id itself; nothing to do here.
+        let _ = register(&conn).await;
         let remote_desktop = zbus::Proxy::new(&conn, PORTAL_BUS, PORTAL_PATH, REMOTE_DESKTOP_IFACE)
             .await
             .context("Failed to create RemoteDesktop proxy")?;
