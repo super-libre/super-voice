@@ -16,6 +16,7 @@
 //! pass surfaces them, the one-shot reports an empty success.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use super_voice_shared::models::contexts::ExtraContext;
 
 use crate::daemon::types::SharedLoadedModel;
@@ -47,6 +48,7 @@ pub(crate) async fn dispatch_transcription(
     language: Option<String>,
     extra: Option<ExtraContext>,
 ) -> Result<String, DispatchError> {
+    let waiting = Instant::now();
     let is_online = {
         let guard = model.read().await;
         guard
@@ -57,6 +59,7 @@ pub(crate) async fn dispatch_transcription(
     if is_online {
         // Online (API) models: await directly on the runtime.
         let mut guard = model.write().await;
+        log_model_wait(waiting.elapsed());
         let Some(loaded) = guard.get_mut() else {
             return Err(DispatchError::NotLoaded);
         };
@@ -77,6 +80,7 @@ pub(crate) async fn dispatch_transcription(
         tokio::task::spawn_blocking(move || {
             let handle = tokio::runtime::Handle::current();
             let mut guard = model.blocking_write();
+            log_model_wait(waiting.elapsed());
             let Some(loaded) = guard.get_mut() else {
                 return Err(DispatchError::NotLoaded);
             };
@@ -92,6 +96,13 @@ pub(crate) async fn dispatch_transcription(
         .await
         .map_err(DispatchError::Join)?
     }
+}
+
+/// Say how long a transcription waited for the model slot: another pass, or a
+/// load, may hold it, and that wait is part of what the take's transcription
+/// time reports.
+fn log_model_wait(waited: Duration) {
+    log::debug!("Transcription waited {waited:?} for the model");
 }
 
 /// Run one post-processing pass against the loaded post-processor.

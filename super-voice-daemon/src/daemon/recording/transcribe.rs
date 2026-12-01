@@ -138,11 +138,17 @@ impl SuperSTTDaemon {
         request_language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> std::result::Result<String, FinalFailure> {
+        let processing = std::time::Instant::now();
         let processed_audio = self
             .audio_processor
             .process_audio(audio_data, 16000)
             .context("Failed to process audio")
             .map_err(FinalFailure::daemon)?;
+        debug!(
+            "Processed {} samples for the final decode in {:?}",
+            audio_data.len(),
+            processing.elapsed()
+        );
 
         let language = self.resolve_active_language(request_language).await;
         let start_time = std::time::Instant::now();
