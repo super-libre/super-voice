@@ -4790,7 +4790,7 @@
           "shortcuts"
         ],
         "summary": "Add a keyboard shortcut (scope: settings)",
-        "description": "Adds the shortcut on its own keys. Adding one that is set up already changes nothing and succeeds. Answers the whole list, as `GET /shortcuts` does.\n\nIt is never added on keys another shortcut holds: that is `409 shortcut_keys_taken`, and the user binds `command` to other keys instead. On a desktop the daemon has no method for, it is `409 shortcuts_unsupported`.\n\nThrough the portal the desktop may ask the user first, in a dialog, and the request waits on the answer, up to 60 seconds. The desktop may put it on other keys than it asked for. When the user says no, it is `409 shortcut_refused`.",
+        "description": "Adds the shortcut on its own keys. Adding one that is set up already changes nothing and succeeds. Answers the whole list, as `GET /shortcuts` does.\n\nIt is never added on keys another shortcut holds: that is `409 shortcut_keys_taken`, and the user binds `command` to other keys instead. On a desktop the daemon has no method for, it is `409 shortcuts_unsupported`.\n\nThrough the portal the desktop may ask the user first, in a dialog, and the request waits on the answer, up to 60 seconds. The desktop may put it on other keys than it asked for. When the user says no, it is `409 shortcut_refused`. Hyprland's portal binds no keys: there the daemon binds them in Hyprland's config, in a file of its own the config loads, and has Hyprland reload it. Where it cannot change the config, `user_binds_keys` says so.",
         "operationId": "add_shortcut",
         "parameters": [
           {
@@ -4888,7 +4888,7 @@
           "shortcuts"
         ],
         "summary": "Remove a keyboard shortcut (scope: settings)",
-        "description": "Removes the shortcut, from whatever keys it is on. Removing one that is not set up changes nothing and succeeds. Answers the whole list, as `GET /shortcuts` does.\n\nOn COSMIC, removing `dictate` hands Super+Space back to COSMIC's own binding for it, switching the input source. Through the portal on KDE Plasma, KDE's shortcut service is told to forget it too, so it leaves KDE's settings, and on GNOME it is taken out of GNOME's record of the app's shortcuts, so it leaves GNOME's Settings. Through the portal elsewhere, it only stops Super Voice binding it: the desktop keeps it in its own settings until the user removes it there, and `removable` is false.",
+        "description": "Removes the shortcut, from whatever keys it is on. Removing one that is not set up changes nothing and succeeds. Answers the whole list, as `GET /shortcuts` does.\n\nOn COSMIC, removing `dictate` hands Super+Space back to COSMIC's own binding for it, switching the input source. Through the portal on KDE Plasma, KDE's shortcut service is told to forget it too, so it leaves KDE's settings, and on GNOME it is taken out of GNOME's record of the app's shortcuts, so it leaves GNOME's Settings. On Hyprland, its bind leaves Hyprland's config. Through the portal elsewhere, it only stops Super Voice binding it: the desktop keeps it in its own settings until the user removes it there, and `removable` is false.",
         "operationId": "remove_shortcut",
         "parameters": [
           {
@@ -13829,12 +13829,28 @@
             "description": "What the shortcut runs, for binding it by hand.",
             "example": "voice speak --read"
           },
+          "config_line": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The line that binds its own keys to [`Shortcut::global_shortcut`] in\nthe desktop's config, for the user to paste where\n[`ShortcutList::user_binds_keys`]. Present with `global_shortcut`.",
+            "example": "hl.bind(\"SUPER + space\", hl.dsp.global(\"super-voice-app:dictate\"), { description = \"super-voice-app:dictate\" })"
+          },
+          "global_shortcut": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The global shortcut the desktop registers it as, which keys are bound\nto in the desktop's config: `<app id>:<id>`, such as\n`super-voice-app:dictate`. Only on Hyprland, and only once the daemon\nknows the app id the portal registers it under. Absent otherwise, and\nfrom a daemon older than this field.",
+            "example": "super-voice-app:dictate"
+          },
           "id": {
             "$ref": "#/components/schemas/ShortcutId"
           },
           "keys": {
             "type": "string",
-            "description": "The keys, as people write them. `installed`: the keys it is on, which\nmay be others than its own if the user rebound it. Otherwise the keys\nit would take, or that another shortcut holds.",
+            "description": "The keys, as people write them. `installed`: the keys it is on, which\nmay be others than its own if the user rebound it, and empty when the\ndesktop does not say. Otherwise the keys it would take, or that\nanother shortcut holds.",
             "example": "Super+Shift+Space"
           },
           "state": {
@@ -13870,7 +13886,7 @@
           },
           "removable": {
             "type": "boolean",
-            "description": "Whether `DELETE /shortcuts/{id}` takes a shortcut off the desktop, so\na client offers to remove one: on COSMIC, and through the portal on\nKDE Plasma and GNOME. Through the portal elsewhere it only stops Super\nVoice binding it, and the desktop keeps it until the user removes it\nin its own settings."
+            "description": "Whether `DELETE /shortcuts/{id}` takes a shortcut off the desktop, so\na client offers to remove one: on COSMIC, and through the portal on\nKDE Plasma, GNOME and Hyprland. Through the portal elsewhere it only\nstops Super Voice binding it, and the desktop keeps it until the user\nremoves it in its own settings."
           },
           "shortcuts": {
             "type": "array",
@@ -13883,6 +13899,10 @@
             "type": "string",
             "description": "Always `success`.",
             "example": "success"
+          },
+          "user_binds_keys": {
+            "type": "boolean",
+            "description": "Whether the user binds the keys in the desktop's config. Hyprland's\nportal registers each shortcut as a global shortcut,\n[`Shortcut::global_shortcut`], and binds no keys: the daemon binds\nthem in Hyprland's config, and where it cannot, as when the config is\na link into a dotfiles repository or cannot be written, this is true.\nAn `installed` shortcut with no bind has empty `keys`, and does\nnothing until keys are bound to it, as [`Shortcut::config_line`]\ndoes. Absent, from a daemon older than this field, is false."
           }
         }
       },
