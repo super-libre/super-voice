@@ -6,6 +6,8 @@
 
 pub mod palette;
 pub mod phase;
+pub mod shapes;
+pub mod styles;
 
 use serde::{Deserialize, Serialize};
 
