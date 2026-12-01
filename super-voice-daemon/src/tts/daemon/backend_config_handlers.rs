@@ -182,51 +182,43 @@ impl SuperTTSDaemon {
     /// value is stored, so nothing else would tell the user the backend is not
     /// using it.
     pub(crate) async fn reconfigure_if_source_active(&self, source: &str) -> Option<String> {
-        #[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
-        {
-            let active = self
-                .model
-                .read()
-                .await
-                .as_ref()
-                .map(|l| l.definition.source.clone());
-            if active.as_deref() != Some(source) {
-                return None;
-            }
-            let backend = {
-                let backends = self.backends.read().await;
-                backends.iter().find(|b| b.source == source).cloned()
-            };
-            // Loaded from a backend that is not in the catalog: there is no
-            // manifest to resolve a context against, so the value is stored and
-            // undelivered — which is the caller's to report, exactly like a
-            // context that fails to resolve below.
-            let Some(backend) = backend else {
-                return Some(format!("{source} is not installed"));
-            };
-            // Resolved without the model slot held. It reads config and the
-            // secrets, and the speak path holds that same slot for a whole
-            // synthesis.
-            let context = match self.backend_context(&backend).await {
-                Ok(context) => context,
-                Err(e) => return Some(e.to_string()),
-            };
-            let guard = self.model.read().await;
-            match guard.as_ref() {
-                // Re-checked, because the slot was unlocked while the context
-                // resolved: pushing settings into whatever is loaded *now*
-                // would hand one backend another backend's configuration.
-                Some(loaded) if loaded.definition.source == source => {
-                    loaded.instance.reconfigure(context);
-                    None
-                }
-                _ => None,
-            }
+        let active = self
+            .model
+            .read()
+            .await
+            .as_ref()
+            .map(|l| l.definition.source.clone());
+        if active.as_deref() != Some(source) {
+            return None;
         }
-        #[cfg(not(any(feature = "wasm-backends", feature = "subprocess-backends")))]
-        {
-            let _ = source;
-            None
+        let backend = {
+            let backends = self.backends.read().await;
+            backends.iter().find(|b| b.source == source).cloned()
+        };
+        // Loaded from a backend that is not in the catalog: there is no
+        // manifest to resolve a context against, so the value is stored and
+        // undelivered — which is the caller's to report, exactly like a
+        // context that fails to resolve below.
+        let Some(backend) = backend else {
+            return Some(format!("{source} is not installed"));
+        };
+        // Resolved without the model slot held. It reads config and the
+        // secrets, and the speak path holds that same slot for a whole
+        // synthesis.
+        let context = match self.backend_context(&backend).await {
+            Ok(context) => context,
+            Err(e) => return Some(e.to_string()),
+        };
+        let guard = self.model.read().await;
+        match guard.as_ref() {
+            // Re-checked, because the slot was unlocked while the context
+            // resolved: pushing settings into whatever is loaded *now*
+            // would hand one backend another backend's configuration.
+            Some(loaded) if loaded.definition.source == source => {
+                loaded.instance.reconfigure(context);
+                None
+            }
+            _ => None,
         }
     }
 

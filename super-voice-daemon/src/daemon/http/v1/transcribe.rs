@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::daemon::device_management::PipelineStage;
 use crate::daemon::http::internal::helpers::dispatch::{
     build_request, build_transcribe_request, dispatch, json_response, narrowed,
 };
@@ -7,11 +8,7 @@ use crate::daemon::http::internal::helpers::responses::{
 };
 use crate::daemon::http::state::AppState;
 use crate::daemon::http::wire::{Ack, ErrorEnvelope, ReasonEnvelope};
-// Only the wasm-backends realtime handler references the daemon type / bare
-// `Response`; gated so the subprocess-only and no-backend builds stay warning-clean.
-use crate::daemon::device_management::PipelineStage;
 use crate::daemon::types::PreviewFrame;
-#[cfg(feature = "wasm-backends")]
 use crate::daemon::types::SuperSTTDaemon;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -25,23 +22,19 @@ use super_voice_shared::models::protocol::{Command, DaemonResponse, ErrorCode};
 /// During an active session the client streams audio continuously, so an idle
 /// gap this large means the connection is dead (half-open TCP, etc.). Aborting
 /// drops the session future and releases the model read lock.
-#[cfg(feature = "wasm-backends")]
 const REALTIME_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(1);
 
 /// Maximum concurrent realtime WS sessions. Each holds the model read lock and a
 /// bounded input buffer; without a cap, any authorized transcribe-scope client
 /// could open sessions without limit (memory + lock pressure). A new connection
 /// beyond this is rejected with `503` before the upgrade (audit 2 Tier 1 #7).
-#[cfg(feature = "wasm-backends")]
 const MAX_REALTIME_SESSIONS: usize = 4;
 
 /// Permits for [`MAX_REALTIME_SESSIONS`]. `try_acquire` in the handler rejects
 /// excess connections rather than queueing them.
-#[cfg(feature = "wasm-backends")]
 static REALTIME_SESSIONS: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(MAX_REALTIME_SESSIONS);
 
-#[cfg(feature = "wasm-backends")]
 #[utoipa::path(
     get,
     path = "/transcribe/realtime",
@@ -88,7 +81,6 @@ pub(crate) async fn realtime_ws_handler(
 /// Drive one realtime session: split the consumer socket, bridge each half to
 /// the guest's consumer-stream channels, and invoke `realtime_session` while
 /// holding the model read lock.
-#[cfg(feature = "wasm-backends")]
 async fn run_realtime_session(
     socket: axum::extract::ws::WebSocket,
     daemon: Arc<SuperSTTDaemon>,
@@ -764,13 +756,10 @@ pub(crate) async fn transcribe_stop(State(s): State<AppState>) -> Response {
     })
 }
 
-/// Client-scope transcription routes. The realtime WebSocket route is
-/// registered only under the `wasm-backends` feature.
+/// Client-scope transcription routes, the realtime WebSocket among them.
 pub(crate) fn routes() -> utoipa_axum::router::OpenApiRouter<AppState> {
-    let router = utoipa_axum::router::OpenApiRouter::new()
+    utoipa_axum::router::OpenApiRouter::new()
         .routes(utoipa_axum::routes!(transcribe))
-        .routes(utoipa_axum::routes!(transcribe_stop));
-    #[cfg(feature = "wasm-backends")]
-    let router = router.routes(utoipa_axum::routes!(realtime_ws_handler));
-    router
+        .routes(utoipa_axum::routes!(transcribe_stop))
+        .routes(utoipa_axum::routes!(realtime_ws_handler))
 }

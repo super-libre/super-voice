@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Host-side driver for STT backends shipped as `wasi:http` proxy components
-//! (experimental — gated behind the `wasm-backends` feature).
+//! Host-side driver for STT backends shipped as `wasi:http` proxy components.
 //!
 //! A [`WasmBackend`] is a `super_engine_daemon::wasm::WasmComponent`, presented
 //! through the daemon's [`Transcribe`] trait. Secrets and options are injected
@@ -234,7 +233,6 @@ impl WasmBackend {
     /// the final `done` transcript *after* it returns. The feeder captures no
     /// `self`, so this stays valid even from the synchronous (`block_on`)
     /// `transcribe_audio` call sites.
-    #[cfg(feature = "wasm-backends")]
     #[allow(clippy::cast_possible_truncation)] // intentional f32 -> i16 PCM clamp
     async fn transcribe_via_realtime(
         &self,
@@ -408,7 +406,6 @@ impl Transcribe for WasmBackend {
     /// # Errors
     /// Returns an error if the backend is not realtime-capable, instantiation
     /// fails, or the guest's handler returns a `ws-error`.
-    #[cfg(feature = "wasm-backends")]
     async fn realtime_session(
         &self,
         transport: ws_host::ConsumerStreamTransport,

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Host for TTS backends shipped as sandboxed native subprocesses
-//! (experimental — gated behind the `subprocess-backends` feature).
+//! Host for TTS backends shipped as sandboxed native subprocesses.
 //!
 //! [`SubprocessBackend`] provisions a backend's model files (downloading from
 //! `HuggingFace` into the per-backend directory), has

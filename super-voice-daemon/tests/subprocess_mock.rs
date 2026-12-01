@@ -7,7 +7,7 @@
 //!
 //! Run: `SUPER_VOICE_TEST_SUBPROCESS=1` cargo test -p super-voice-daemon \
 //!        --features test-fixtures --test `subprocess_mock` -- --nocapture
-#![cfg(all(feature = "subprocess-backends", feature = "test-fixtures"))]
+#![cfg(feature = "test-fixtures")]
 
 use super_voice_daemon::stt_models::subprocess::SubprocessBackend;
 use super_voice_daemon::stt_models::transcribe::Transcribe;

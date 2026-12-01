@@ -12,7 +12,6 @@
 //! round-trip test below fails exactly that way if the call is ever lost again.
 //!
 //! Uses `SUPER_VOICE_AUTO_APPROVE=1` (no GUI), so it runs in the default `cargo test` flow.
-#![cfg(feature = "wasm-backends")]
 
 mod common;
 

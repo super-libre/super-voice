@@ -20,7 +20,6 @@
 //! guest can wait on its consumer and its upstream at once; one that instead
 //! forwards all audio before draining transcripts still delivers its previews
 //! in a burst after the take ends.
-#![cfg(feature = "wasm-backends")]
 
 use std::time::Duration;
 

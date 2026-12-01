@@ -197,7 +197,6 @@ pub trait Synthesize: ModelState {
     /// consumer and an upstream until the session ends. Default:
     /// unsupported. Only WASM backends serving a `realtime` model override
     /// this.
-    #[cfg(feature = "wasm-backends")]
     async fn realtime_session(
         &self,
         transport: crate::tts::tts_models::wasm::ws_host::ConsumerStreamTransport,

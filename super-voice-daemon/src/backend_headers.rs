@@ -7,7 +7,6 @@
 //! same value under their feature's prefix, `x-stt-<name>` or `x-tts-<name>`,
 //! so the daemon sends every header under both names.
 
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 use super_voice_shared::models::contexts::DictationContext;
 
 /// The prefix of every header the daemon hands a backend.
@@ -44,7 +43,6 @@ pub fn push(headers: &mut Vec<(String, String)>, feature: Feature, name: &str, v
 /// Add `context`'s two context headers to `headers`, each only when its half
 /// has something in it: a backend reading one and not the other should not
 /// have to tell "absent" from "empty".
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 pub(crate) fn push_context(headers: &mut Vec<(String, String)>, context: &DictationContext) {
     if !context.prompt.trim().is_empty() {
         push(
@@ -66,14 +64,12 @@ pub(crate) fn push_context(headers: &mut Vec<(String, String)>, context: &Dictat
 
 /// The two context headers' names, without a prefix: the prompt and the
 /// vocabulary.
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 const CONTEXT_HEADERS: [&str; 2] = ["prompt", "vocabulary"];
 
 /// `headers`, an instance's set, with one dictation's context in place of the
 /// instance's: its context headers, under either name, left out, and
 /// `context`'s added. A WASM backend's: a subprocess backend's engine
 /// replaces them itself.
-#[cfg(feature = "wasm-backends")]
 pub(crate) fn with_context(
     mut headers: Vec<(String, String)>,
     context: &DictationContext,
@@ -106,7 +102,6 @@ pub(crate) fn with_context(
 /// context silently going missing for some users and not others. Escaping to
 /// `\uXXXX` keeps the value inside the visible-ASCII range `to_str` will
 /// return.
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 fn json_ascii(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
@@ -123,7 +118,6 @@ fn json_ascii(value: &str) -> String {
 /// consumer splits it differently and a term containing the delimiter —
 /// `"Menjivar, Jorge"` — would be ambiguous in a flat one. Sharing the escaper
 /// with [`json_ascii`] is what keeps the two headers decodable the same way.
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 fn json_ascii_array(values: &[String]) -> String {
     let mut out = String::with_capacity(values.iter().map(|v| v.len() + 3).sum::<usize>() + 2);
     out.push('[');
@@ -142,7 +136,6 @@ fn json_ascii_array(values: &[String]) -> String {
 /// Anything outside `0x20..=0x7e` goes out as `\uXXXX`, astral characters as
 /// the surrogate pair JSON spells them with — which is what `encode_utf16`
 /// produces, so the two agree without a special case.
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 fn escape_ascii_into(c: char, out: &mut String) {
     use std::fmt::Write as _;
     match c {
@@ -196,7 +189,6 @@ mod tests {
 
     /// One dictation's context goes in place of the instance's, under both
     /// names of each half, and every other header stays.
-    #[cfg(feature = "wasm-backends")]
     #[test]
     fn a_dictations_context_replaces_the_instances() {
         use super_voice_shared::models::contexts::{DictationContext, ExtraContext};

@@ -6,7 +6,6 @@
 //!
 //! Requires the fixture to be built first:
 //!   just build-mock-wasm-backend
-#![cfg(feature = "wasm-backends")]
 
 use std::path::PathBuf;
 use std::time::Duration;

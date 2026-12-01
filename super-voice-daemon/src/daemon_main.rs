@@ -116,7 +116,6 @@ pub async fn run() -> Result<()> {
     // daemon's PID, so a restarted daemon can't reach it via the regular
     // unload path — sweeping at startup is the only deterministic way to
     // recover from that. Only meaningful with the subprocess transport.
-    #[cfg(feature = "subprocess-backends")]
     crate::stt_models::subprocess::cleanup_orphan_units().await;
 
     // Say in the log whether macOS will let the daemon type. Advisory: a

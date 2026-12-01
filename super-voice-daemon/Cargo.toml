@@ -34,7 +34,7 @@
         features = ["json", "query", "tokio", "ws"]
     }
     base64 = "0.23.1"
-    bytes = { version = "1.11.1", optional = true }
+    bytes = "1.11.1"
     chrono.workspace = true
     clap.workspace = true
     cpal.workspace = true
@@ -42,7 +42,7 @@
     futures = "0.3"
     hex = "0.4.3"
     hound.workspace = true
-    http-body = { version = "1.0.1", optional = true }
+    http-body = "1.0.1"
     http-body-util = "0.1"
     hyper = { version = "1", features = ["http1", "server"] }
     # OpenCode's `opencode.jsonc`, edited in place with its comments and
@@ -71,7 +71,9 @@
     serde_json = { workspace = true, features = ["preserve_order"] }
     strum.workspace = true
     strum_macros.workspace = true
-    super-engine-daemon = { workspace = true, features = ["beeper"] }
+    # Backends run as sandboxed native subprocesses or as sandboxed WASM
+    # components; every build has both.
+    super-engine-daemon = { workspace = true, features = ["beeper", "subprocess", "wasm"] }
     super-engine-forge.workspace = true
     # `fs::write_atomic_private`, for a cloned voice's clip and metadata.
     super-engine-spec.workspace = true
@@ -184,20 +186,8 @@
     zbus.workspace = true
 
 [features]
-    # Models are served by out-of-tree backends; both transports are on by
-    # default. GPU residency now lives in the backend, so the daemon no longer
-    # has cuda/cudnn/flash-attn features.
-    default = ["subprocess-backends", "wasm-backends"]
-    # Spawn backends as sandboxed native subprocesses.
-    subprocess-backends = [
-        "dep:bytes",
-        "dep:http-body",
-        "super-engine-daemon/subprocess",
-    ]
     # Build the mock_backend test fixture binary (used by tests/subprocess_mock.rs).
     test-fixtures = ["hyper-util/service"]
-    # Load backends as sandboxed WASM components.
-    wasm-backends = ["dep:bytes", "dep:http-body", "super-engine-daemon/wasm"]
 
 [lints]
     workspace = true

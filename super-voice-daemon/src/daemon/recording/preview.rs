@@ -84,7 +84,6 @@ impl SuperSTTDaemon {
         let force_preview_support = definition
             .as_ref()
             .is_some_and(|d| d.product.force_preview_support);
-        #[cfg(feature = "wasm-backends")]
         let realtime = definition.as_ref().is_some_and(|d| d.realtime);
 
         let actually_typed = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
@@ -132,7 +131,6 @@ impl SuperSTTDaemon {
                 recorder_handle,
                 model_processing_interval,
                 force_preview_support,
-                #[cfg(feature = "wasm-backends")]
                 realtime,
                 preview_typing,
                 actually_typed,
@@ -533,7 +531,6 @@ mod tests {
             recorder_handle: tokio::spawn(std::future::pending()),
             model_processing_interval: Duration::from_secs(2),
             force_preview_support: true,
-            #[cfg(feature = "wasm-backends")]
             realtime: false,
             preview_typing: true,
             actually_typed: Arc::new(std::sync::Mutex::new(String::new())),

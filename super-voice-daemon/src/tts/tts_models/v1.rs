@@ -197,7 +197,6 @@ impl CollectingSink {
 /// Returns an error when the headers do not describe usable audio, the frame
 /// stream is malformed or exceeds its caps, the body errors mid-read, or the
 /// backend sent an `error` frame.
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 pub async fn pump_synthesis<B>(
     headers: &hyper::http::HeaderMap,
     body: B,
@@ -241,7 +240,6 @@ where
 
 /// Pull the human-readable message out of an `error` frame payload, falling
 /// back to a fixed string when it is not the documented shape.
-#[cfg(any(feature = "wasm-backends", feature = "subprocess-backends"))]
 fn error_frame_message(payload: &[u8]) -> String {
     serde_json::from_slice::<serde_json::Value>(payload)
         .ok()

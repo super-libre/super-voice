@@ -27,7 +27,6 @@
 //!   just build-mock-wasm-backend
 //!
 //! Uses `SUPER_VOICE_AUTO_APPROVE=1` (no GUI), so it runs in the default flow.
-#![cfg(feature = "wasm-backends")]
 
 mod common;
 

@@ -8,7 +8,6 @@
 //! — and no audio device is needed, which is what lets this run in CI.
 //!
 //! Requires the fixture: `just build-mock-wasm-backend`.
-#![cfg(feature = "wasm-backends")]
 
 use std::path::PathBuf;
 use std::sync::Arc;
