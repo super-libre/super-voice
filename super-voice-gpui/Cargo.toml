@@ -67,7 +67,7 @@
     serde_json.workspace = true
 
 # `--notify`: posting the daemon's banners as Super Voice
-# (src/macos/notifier.rs).
+# (src/macos/notifier.rs), and the menu bar item (src/macos/menu_bar/).
 # objc2 and its framework crates at the versions GPUI's macOS platform
 # already builds.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -75,10 +75,87 @@
     objc2 = "0.6"
     objc2-app-kit.version = "0.3"
     objc2-app-kit.default-features = false
-    objc2-app-kit.features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"]
+    objc2-app-kit.features = [
+        "std",
+        "NSApplication",
+        "NSResponder",
+        "NSRunningApplication",
+        # `NSAppearance::performAsCurrentDrawingAppearance`, which takes a
+        # block.
+        "block2",
+        # The menu bar item.
+        "NSStatusBar",
+        "NSStatusItem",
+        "NSStatusBarButton",
+        "NSButton",
+        "NSControl",
+        "NSView",
+        "NSImage",
+        # Its menu: the items, their checkmarks (`NSControlStateValue`), and
+        # the color swatches, drawn as gradients in a rounded clip.
+        "NSMenu",
+        "NSMenuItem",
+        "NSCell",
+        "NSGradient",
+        "NSBezierPath",
+        # Its colors, resolved for the menu bar's appearance, and the
+        # accessibility settings it follows.
+        "NSAppearance",
+        "NSColor",
+        # The accent color in sRGB.
+        "NSColorSpace",
+        "NSWorkspace",
+        "NSAccessibility",
+        # The button's accessibility label and value.
+        "NSAccessibilityProtocols",
+        "objc2-quartz-core",
+        "objc2-core-foundation",
+        # `NSColor::CGColor`, for the layers.
+        "objc2-core-graphics",
+    ]
     objc2-foundation.version = "0.3"
     objc2-foundation.default-features = false
-    objc2-foundation.features = ["std", "block2", "NSBundle", "NSError", "NSString"]
+    objc2-foundation.features = [
+        "std",
+        "block2",
+        "NSBundle",
+        "NSError",
+        "NSString",
+        # The menu bar item: the gradient's colors and stops, the template
+        # glyph's bytes, the display link's run loop, and the notifications
+        # it follows.
+        "NSArray",
+        "NSData",
+        "NSValue",
+        "NSRunLoop",
+        "NSObjCRuntime",
+        "NSNotification",
+        "NSGeometry",
+    ]
+    # The menu bar item's drawing: layers, their paths and colors, and the
+    # display link that drives them.
+    objc2-quartz-core.version = "0.3"
+    objc2-quartz-core.default-features = false
+    objc2-quartz-core.features = [
+        "std",
+        "CALayer",
+        "CAShapeLayer",
+        "CAGradientLayer",
+        "CATransaction",
+        "CADisplayLink",
+        # `CADisplayLink::setPreferredFrameRateRange`.
+        "CAFrameRateRange",
+        "objc2-core-graphics",
+        # Layer geometry (`CGRect`, `CGPoint`, `CGAffineTransform`).
+        "objc2-core-foundation",
+    ]
+    objc2-core-graphics.version = "0.3"
+    objc2-core-graphics.default-features = false
+    objc2-core-graphics.features = ["std", "CGPath", "CGColor", "CGColorSpace"]
+    # `CGFloat`, `CGRect`, `CGPoint` and `CGAffineTransform`.
+    objc2-core-foundation.version = "0.3"
+    objc2-core-foundation.default-features = false
+    objc2-core-foundation.features = ["std", "CFCGTypes"]
     objc2-user-notifications.version = "0.3"
     objc2-user-notifications.default-features = false
     objc2-user-notifications.features = [

@@ -239,7 +239,7 @@ fn older_daemon(
         let mut asked = asked.lock().expect("the list of subscriptions");
         asked.push(topics.to_vec());
         let taken = asked.iter().filter(|t| t.len() < TOPICS.len()).count();
-        let updates = if topics.contains(&"typing_failed") {
+        let updates = if topics.contains(&TOPICS[TOPICS.len() - 1]) {
             vec![WidgetSubscriptionUpdate::Disconnected {
                 reason: "invalid_topic (HTTP 400)".to_string(),
             }]
@@ -335,4 +335,86 @@ fn a_downloads_ticks_are_said_once_a_phase() {
         serde_json::json!({ "is_recording": true }),
     );
     assert_eq!(said.level(&recording), log::Level::Debug);
+}
+
+/// `bands_b64` as the daemon sends it: the bands' little-endian f32s, in base64.
+fn bands_payload(bands: &[f32]) -> Value {
+    use base64::Engine as _;
+    let bytes: Vec<u8> = bands.iter().flat_map(|b| b.to_le_bytes()).collect();
+    serde_json::json!({
+        "bands_b64": base64::engine::general_purpose::STANDARD.encode(bytes),
+        "total_energy": 0.005,
+    })
+}
+
+#[test]
+fn bands_are_decoded() {
+    let payload = bands_payload(&[0.5, 1.0, 2.0]);
+    let Some(Event::MicrophoneLevel {
+        level,
+        bands,
+        total_energy,
+        ..
+    }) = parse(&event("frequency_bands", payload.clone()))
+    else {
+        panic!("not a microphone level");
+    };
+    assert_eq!(bands, vec![0.5, 1.0, 2.0]);
+    assert!((total_energy - 0.005).abs() < f32::EPSILON);
+    assert!((level - level_percent(0.005)).abs() < f32::EPSILON);
+    let Some(Event::PlaybackLevel {
+        level,
+        bands,
+        total_energy,
+        ..
+    }) = parse(&event("playback_frequency_bands", payload))
+    else {
+        panic!("not a playback level");
+    };
+    assert_eq!(bands, vec![0.5, 1.0, 2.0]);
+    assert!((total_energy - 0.005).abs() < f32::EPSILON);
+    assert!((level - level_percent(0.005)).abs() < f32::EPSILON);
+}
+
+#[test]
+fn bad_bands_are_empty() {
+    use base64::Engine as _;
+    let five = base64::engine::general_purpose::STANDARD.encode([1_u8; 5]);
+    for payload in [
+        serde_json::json!({ "total_energy": 0.005 }),
+        serde_json::json!({ "bands_b64": "not base64!" }),
+        serde_json::json!({ "bands_b64": five }),
+    ] {
+        let Some(Event::MicrophoneLevel { bands, .. }) = parse(&event("frequency_bands", payload))
+        else {
+            panic!("not a microphone level");
+        };
+        assert!(bands.is_empty());
+    }
+}
+
+#[test]
+fn transcription_is_heard() {
+    let say = |name| parse(&event(name, serde_json::json!({})));
+    assert!(matches!(
+        say("transcribing_started"),
+        Some(Event::Transcribing(true))
+    ));
+    assert!(matches!(
+        say("transcribing_stopped"),
+        Some(Event::Transcribing(false))
+    ));
+}
+
+#[test]
+fn speech_progress_is_heard() {
+    let say = |payload| parse(&event("speech_progress", payload));
+    assert!(matches!(
+        say(serde_json::json!({ "spoken_ms": 120 })),
+        Some(Event::SpeechProgress { spoken_ms: 120 })
+    ));
+    assert!(matches!(
+        say(serde_json::json!({})),
+        Some(Event::SpeechProgress { spoken_ms: 0 })
+    ));
 }

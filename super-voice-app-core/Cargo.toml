@@ -26,12 +26,16 @@
     log.workspace = true
     serde.workspace = true
     serde_json.workspace = true
+    # The frequency bands arrive as base64 f32s, as the daemon encodes them.
+    base64 = "0.23.1"
     # What a backend says it supports, for the rules behind the capability chips.
     super-voice-registry-types = { path = "../super-voice-registry-types" }
     super-voice-shared = { path = "../super-voice-shared" }
     # The self-updater downloads the installer with the engine's HTTP client.
     super-engine-forge.workspace = true
     tokio.workspace = true
+    # The menu bar's settings file, in the format the applet keeps its own in.
+    ron = "0.12.0"
     urlencoding = "2.1.3"
 
 # The daemon's launchd target names the user's id.

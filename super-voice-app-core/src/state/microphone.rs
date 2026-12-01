@@ -29,7 +29,9 @@ impl Microphone {
             // A stream live again missed what happened while it was down, so
             // nothing is taken to be recording until the daemon says so.
             Event::Recording(false) | Event::Connected => Self::default(),
-            Event::MicrophoneLevel { level, is_speech } => Self {
+            Event::MicrophoneLevel {
+                level, is_speech, ..
+            } => Self {
                 level,
                 speech: is_speech,
                 ..*self
@@ -54,6 +56,8 @@ mod tests {
         assert!(microphone.follow(&Event::MicrophoneLevel {
             level: 0.6,
             is_speech: true,
+            bands: Vec::new(),
+            total_energy: 0.0,
         }));
         assert_eq!(
             microphone,
@@ -73,6 +77,8 @@ mod tests {
         let reading = Event::MicrophoneLevel {
             level: 0.2,
             is_speech: false,
+            bands: Vec::new(),
+            total_energy: 0.0,
         };
         assert!(microphone.follow(&reading));
         assert!(!microphone.follow(&reading));

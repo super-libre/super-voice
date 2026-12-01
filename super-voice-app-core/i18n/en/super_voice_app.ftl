@@ -1133,3 +1133,43 @@ microphone-said-no = Said no before? Then the button opens Microphone in Privacy
 
 # Shortcuts on macOS: Dictate and Read aloud keep keys of their own
 shortcut-keys-held = { $shortcut } already uses these keys.
+
+# The menu bar item on macOS: its menu, and the words VoiceOver reads
+menu-bar-stt-status = Speech to text: { $state }
+menu-bar-tts-status = Text to speech: { $state }
+menu-bar-state-ready = Ready
+menu-bar-state-listening = Listening
+menu-bar-state-transcribing = Transcribing
+menu-bar-state-preparing = Preparing speech
+menu-bar-state-speaking = Speaking
+menu-bar-style = Visualization style
+menu-bar-style-centered-bars = Centered bars
+menu-bar-style-equalizer = Equalizer
+menu-bar-style-pulse = Pulse
+menu-bar-style-waveform = Waveform
+menu-bar-animation = Loading animation
+menu-bar-animation-droplet = Droplet
+menu-bar-animation-comet = Comet
+menu-bar-animation-dots = Dots
+menu-bar-colors = Colors
+menu-bar-palette-accent = Accent
+menu-bar-palette-sunset = Sunset
+menu-bar-palette-synthwave = Synthwave
+menu-bar-palette-nebula = Nebula
+menu-bar-palette-aurora = Aurora
+menu-bar-palette-candy = Candy
+menu-bar-palette-glacier = Glacier
+menu-bar-palette-rose = Rosé
+menu-bar-palette-ember-and-ash = Ember & Ash
+menu-bar-palette-citrus-and-sea = Citrus & Sea
+menu-bar-palette-harbor = Harbor
+menu-bar-palette-fern-and-plum = Fern & Plum
+menu-bar-palette-graphite = Graphite
+menu-bar-size = Size
+menu-bar-size-small = Small
+menu-bar-size-medium = Medium
+menu-bar-size-large = Large
+menu-bar-show-visualization = Show visualization
+menu-bar-open = Open Super Voice
+menu-bar-quit = Quit Super Voice
+menu-bar-label = Super Voice

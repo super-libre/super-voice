@@ -31,6 +31,9 @@ use crate::daemon::client::SETTINGS_SCOPES;
 /// model-switch progress and the Library's install cards (`daemon_status`),
 /// and `typing_failed` the toast for a dictation that went to the clipboard
 /// (`global_transcriptions`, since it carries the words).
+/// `transcribing_started` / `transcribing_stopped` say the daemon is turning
+/// a take into words (`recording_events`), and `speech_progress` how much of
+/// an utterance has been spoken (`playback_events`).
 ///
 /// Oldest first: a new topic goes at the end. A daemon older than the app
 /// refuses a topic it doesn't know (`400 invalid_topic`), and [`subscribe`]
@@ -44,6 +47,9 @@ pub const TOPICS: &[&str] = &[
     "download_progress",
     "registry_install",
     "typing_failed",
+    "transcribing_started",
+    "transcribing_stopped",
+    "speech_progress",
 ];
 
 /// Something the daemon said, or the stream itself.
@@ -59,18 +65,34 @@ pub enum Event {
     Blocked(String),
     /// The microphone opened or closed.
     Recording(bool),
-    /// How loud the microphone is, 0 to 1, and whether that sounds like
-    /// speech.
-    MicrophoneLevel { level: f32, is_speech: bool },
+    /// How loud the microphone is, 0 to 1, whether that sounds like speech,
+    /// the energy in each frequency band (empty when the daemon sent none),
+    /// and the raw energy the level is read from.
+    MicrophoneLevel {
+        level: f32,
+        is_speech: bool,
+        bands: Vec<f32>,
+        total_energy: f32,
+    },
+    /// The daemon started or finished turning a take into words.
+    Transcribing(bool),
+    /// How much of the utterance being spoken has played, in milliseconds.
+    SpeechProgress { spoken_ms: u64 },
     /// The daemon started or stopped speaking, and the utterance, when it
     /// names one. It speaks for whoever asked, not only this app.
     Speaking {
         is_speaking: bool,
         utterance_id: Option<String>,
     },
-    /// How loud what the daemon says is, 0 to 1, and whether sound is
-    /// reaching the speaker.
-    PlaybackLevel { level: f32, is_speech: bool },
+    /// How loud what the daemon says is, 0 to 1, whether sound is reaching
+    /// the speaker, the energy in each frequency band (empty when the daemon
+    /// sent none), and the raw energy the level is read from.
+    PlaybackLevel {
+        level: f32,
+        is_speech: bool,
+        bands: Vec<f32>,
+        total_energy: f32,
+    },
     /// A feature's model, or a download, moved on; or the daemon's own news,
     /// such as a shared setting changed. In the shape the daemon's older
     /// event list had.
@@ -305,8 +327,13 @@ pub fn parse(event: &WidgetEvent) -> Option<Event> {
     match event.name.as_str() {
         "recording_state" => Some(Event::Recording(flag(p, "is_recording"))),
         "frequency_bands" => {
-            let (level, is_speech) = level(p);
-            Some(Event::MicrophoneLevel { level, is_speech })
+            let (level, is_speech, total_energy) = level(p);
+            Some(Event::MicrophoneLevel {
+                level,
+                is_speech,
+                bands: bands(p),
+                total_energy,
+            })
         }
         "speaking_state" => Some(Event::Speaking {
             is_speaking: flag(p, "is_speaking"),
@@ -316,9 +343,19 @@ pub fn parse(event: &WidgetEvent) -> Option<Event> {
                 .map(str::to_owned),
         }),
         "playback_frequency_bands" => {
-            let (level, is_speech) = level(p);
-            Some(Event::PlaybackLevel { level, is_speech })
+            let (level, is_speech, total_energy) = level(p);
+            Some(Event::PlaybackLevel {
+                level,
+                is_speech,
+                bands: bands(p),
+                total_energy,
+            })
         }
+        "transcribing_started" => Some(Event::Transcribing(true)),
+        "transcribing_stopped" => Some(Event::Transcribing(false)),
+        "speech_progress" => Some(Event::SpeechProgress {
+            spoken_ms: p.get("spoken_ms").and_then(Value::as_u64).unwrap_or(0),
+        }),
         // Both features publish these, each naming itself in `feature`, and
         // the daemon's own news names none. The apps show both features, so
         // they take all three; a feature they don't know isn't theirs.
@@ -356,9 +393,9 @@ fn flag(payload: &Value, key: &str) -> bool {
     payload.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// A meter's level from the energy an event carries, and whether that much
-/// is speech.
-fn level(payload: &Value) -> (f32, bool) {
+/// A meter's level from the energy an event carries, whether that much is
+/// speech, and the energy itself.
+fn level(payload: &Value) -> (f32, bool, f32) {
     // reason: audio energy is a small positive float, well within f32; a
     // meter loses nothing to the cast.
     #[allow(clippy::cast_possible_truncation)]
@@ -366,7 +403,25 @@ fn level(payload: &Value) -> (f32, bool) {
         .get("total_energy")
         .and_then(Value::as_f64)
         .unwrap_or(0.0) as f32;
-    (level_percent(energy), energy > 0.0001)
+    (level_percent(energy), energy > 0.0001, energy)
+}
+
+/// The bands an event carries: little-endian f32s in `bands_b64`. Empty when
+/// the field is missing, isn't base64, or isn't a whole number of f32s, so a
+/// broken payload draws nothing rather than something made up.
+fn bands(payload: &Value) -> Vec<f32> {
+    use base64::Engine as _;
+    let Some(encoded) = payload.get("bands_b64").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+        return Vec::new();
+    };
+    let (samples, trailing) = bytes.as_chunks::<4>();
+    if !trailing.is_empty() {
+        return Vec::new();
+    }
+    samples.iter().copied().map(f32::from_le_bytes).collect()
 }
 
 /// An event in the shape of the daemon's older event list, which the apps'

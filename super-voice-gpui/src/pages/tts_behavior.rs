@@ -161,7 +161,9 @@ impl PageView for TtsBehaviorPage {
                 window,
                 cx,
             ),
-            Event::PlaybackLevel { level, is_speech } => self.send(
+            Event::PlaybackLevel {
+                level, is_speech, ..
+            } => self.send(
                 In::Speech(speech::Input::Level {
                     level: *level,
                     is_speech: *is_speech,

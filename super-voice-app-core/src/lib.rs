@@ -19,3 +19,4 @@ pub mod pages;
 pub mod rules;
 pub mod state;
 pub mod updater;
+pub mod visualizer;
