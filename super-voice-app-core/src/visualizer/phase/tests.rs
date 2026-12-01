@@ -70,6 +70,11 @@ mod recording_phase_tests {
         RecordingPhase,
     };
     use super::t0;
+    use std::time::Duration;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
 
     /// The three events that close a cycle, in the order the daemon publishes
     /// them. Each is its own topic, so any permutation can reach the menu bar item.
@@ -109,9 +114,9 @@ mod recording_phase_tests {
     /// A phase that has just seen `recording_state{is_recording:true}`.
     fn recording() -> RecordingPhase {
         let mut phase = RecordingPhase::default();
-        let change = phase.apply(RecordingFlag(true), t0());
+        phase.apply(RecordingFlag(true), t0());
         assert!(phase.is_recording());
-        assert!(!change.animation_restarted);
+        assert!(phase.animation_elapsed_ms(t0()).is_none());
         phase
     }
 
@@ -127,10 +132,8 @@ mod recording_phase_tests {
             [TranscribingStarted, RecordingFlag(false)],
         ] {
             let mut phase = recording();
-            let restarts = order
-                .iter()
-                .filter(|event| phase.apply(**event, t0()).animation_restarted)
-                .count();
+            phase.apply(order[0], t0() + ms(10));
+            phase.apply(order[1], t0() + ms(20));
 
             assert!(
                 phase.is_transcribing(),
@@ -144,7 +147,12 @@ mod recording_phase_tests {
                 !phase.is_recording(),
                 "{order:?} kept drawing the audio visualization",
             );
-            assert_eq!(restarts, 1, "{order:?} restarted the animation {restarts}x");
+            // The clock started with the first event, and the second kept it.
+            let elapsed = phase.animation_elapsed_ms(t0() + ms(30)).unwrap_or(0.0);
+            assert!(
+                (elapsed - 20.0).abs() < 0.5,
+                "{order:?} restarted the animation: {elapsed} ms",
+            );
         }
     }
 
@@ -190,7 +198,7 @@ mod recording_phase_tests {
         let change = phase.apply(TranscribingStarted, t0());
 
         assert!(!phase.is_transcribing(), "a closed cycle came back to life");
-        assert!(!change.animation_restarted);
+        assert_eq!(change, super::super::PhaseChange::default());
         assert!(phase.animation_elapsed_ms(t0()).is_none());
     }
 
@@ -215,12 +223,14 @@ mod recording_phase_tests {
             phase.apply(event, t0());
         }
 
-        phase.apply(RecordingFlag(true), t0());
-        let change = phase.apply(TranscribingStarted, t0());
+        let second = t0() + ms(1000);
+        phase.apply(RecordingFlag(true), second);
+        phase.apply(TranscribingStarted, second);
 
+        let elapsed = phase.animation_elapsed_ms(second + ms(50)).unwrap_or(0.0);
         assert!(
-            change.animation_restarted,
-            "the second cycle reused the first cycle's animation clock",
+            (elapsed - 50.0).abs() < 0.5,
+            "the second cycle reused the first cycle's animation clock: {elapsed} ms",
         );
     }
 
@@ -241,13 +251,13 @@ mod speech_phase_tests {
         SpeechEvent, SpeechEvent::Progress, SpeechEvent::SpeakingFlag, SpeechPhase,
     };
     use super::t0;
+    use std::time::Duration;
 
     #[test]
     fn an_accepted_utterance_waits_for_audio_before_the_visualizer() {
         let mut phase = SpeechPhase::default();
-        let change = phase.apply(SpeakingFlag(true), t0());
+        phase.apply(SpeakingFlag(true), t0());
         assert!(phase.is_synthesizing());
-        assert!(change.animation_restarted);
         assert!(phase.animation_elapsed_ms(t0()).is_some());
 
         // Progress with nothing played yet is still the gap.
@@ -299,9 +309,12 @@ mod speech_phase_tests {
     fn a_repeated_start_does_not_restart_the_animation() {
         let mut phase = SpeechPhase::default();
         phase.apply(SpeakingFlag(true), t0());
-        let change = phase.apply(SpeakingFlag(true), t0());
-        assert!(!change.animation_restarted);
+        phase.apply(SpeakingFlag(true), t0() + Duration::from_millis(100));
         assert!(phase.is_synthesizing());
+        let elapsed = phase
+            .animation_elapsed_ms(t0() + Duration::from_millis(200))
+            .unwrap_or(0.0);
+        assert!((elapsed - 200.0).abs() < 0.5, "restarted: {elapsed} ms");
     }
 
     #[test]
@@ -310,69 +323,6 @@ mod speech_phase_tests {
         let change = phase.apply(SpeechEvent::Progress { spoken_ms: 40 }, t0());
         assert!(!phase.is_speaking() && !phase.is_synthesizing());
         assert_eq!(change, super::super::PhaseChange::default());
-    }
-}
-
-#[cfg(test)]
-mod phase_tests {
-    //! [`Phase`] is what the panel asks of either product: live audio to
-    //! draw, a wait to animate, or neither. Each product's stages have to map
-    //! onto the same three answers.
-    use super::super::{CycleEvent, Phase, RecordingPhase, SpeechEvent, SpeechPhase};
-    use super::t0;
-
-    /// (live audio, working, active, animation clock running)
-    fn answers(phase: &Phase) -> (bool, bool, bool, bool) {
-        (
-            phase.has_live_audio(),
-            phase.is_working(),
-            phase.is_active(),
-            phase.animation_elapsed_ms(t0()).is_some(),
-        )
-    }
-
-    fn recording(events: &[CycleEvent]) -> Phase {
-        let mut phase = RecordingPhase::default();
-        for event in events {
-            phase.apply(*event, t0());
-        }
-        Phase::Recording(phase)
-    }
-
-    fn speech(events: &[SpeechEvent]) -> Phase {
-        let mut phase = SpeechPhase::default();
-        for event in events {
-            phase.apply(*event, t0());
-        }
-        Phase::Speech(phase)
-    }
-
-    #[test]
-    fn an_idle_product_asks_for_nothing() {
-        assert_eq!(answers(&recording(&[])), (false, false, false, false));
-        assert_eq!(answers(&speech(&[])), (false, false, false, false));
-    }
-
-    #[test]
-    fn recording_and_speaking_are_live_audio() {
-        let recording = recording(&[CycleEvent::RecordingFlag(true)]);
-        let speaking = speech(&[
-            SpeechEvent::SpeakingFlag(true),
-            SpeechEvent::Progress { spoken_ms: 40 },
-        ]);
-        assert_eq!(answers(&recording), (true, false, true, false));
-        assert_eq!(answers(&speaking), (true, false, true, false));
-    }
-
-    #[test]
-    fn transcribing_and_synthesizing_are_a_wait_with_a_running_clock() {
-        let transcribing = recording(&[
-            CycleEvent::RecordingFlag(true),
-            CycleEvent::RecordingFlag(false),
-        ]);
-        let synthesizing = speech(&[SpeechEvent::SpeakingFlag(true)]);
-        assert_eq!(answers(&transcribing), (false, true, true, true));
-        assert_eq!(answers(&synthesizing), (false, true, true, true));
     }
 }
 

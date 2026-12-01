@@ -51,9 +51,6 @@ pub enum CycleEvent {
 /// which the phase itself knows nothing about.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PhaseChange {
-    /// The animation clock just started, so the working-animation component
-    /// has to be reset before it draws its first frame.
-    pub animation_restarted: bool,
     /// Live audio has stopped, so the visualization is holding stale bars.
     pub visualization_stale: bool,
 }
@@ -118,23 +115,25 @@ impl RecordingPhase {
                 // not `transcribing_started` already moved us to Processing.
                 let visualization_stale = !is_recording && self.state != RecordingState::Idle;
                 let next = self.state.with_recording_flag(is_recording);
-                let mut change = self.enter(next, now);
-                change.visualization_stale = visualization_stale;
-                change
+                self.enter(next, now);
+                PhaseChange {
+                    visualization_stale,
+                }
             }
             CycleEvent::TranscribingStarted => {
                 // The mirror of the race handled in `with_recording_flag`:
                 // only enter Processing mid-cycle, never resurrect it after
                 // `transcribing_stopped` already returned us to Idle.
-                if self.state == RecordingState::Idle {
-                    return PhaseChange::default();
+                if self.state != RecordingState::Idle {
+                    self.enter(RecordingState::Processing, now);
                 }
-                self.enter(RecordingState::Processing, now)
+                PhaseChange::default()
             }
             CycleEvent::TranscribingStopped => {
-                let mut change = self.enter(RecordingState::Idle, now);
-                change.visualization_stale = true;
-                change
+                self.enter(RecordingState::Idle, now);
+                PhaseChange {
+                    visualization_stale: true,
+                }
             }
         }
     }
@@ -142,18 +141,13 @@ impl RecordingPhase {
     /// Move to `next`, starting or stopping the animation clock with it. The
     /// clock survives a Processing → Processing transition, so a second event
     /// that lands in the same phase doesn't restart the animation mid-cycle.
-    fn enter(&mut self, next: RecordingState, now: Instant) -> PhaseChange {
-        let mut change = PhaseChange::default();
+    fn enter(&mut self, next: RecordingState, now: Instant) {
         if next == RecordingState::Processing {
-            if self.animation_start.is_none() {
-                self.animation_start = Some(now);
-                change.animation_restarted = true;
-            }
+            self.animation_start.get_or_insert(now);
         } else {
             self.animation_start = None;
         }
         self.state = next;
-        change
     }
 }
 
@@ -239,83 +233,33 @@ impl SpeechPhase {
         match event {
             SpeechEvent::SpeakingFlag(true) => {
                 if self.state == SpeechState::Idle {
-                    self.enter(SpeechState::Synthesizing, now)
-                } else {
-                    PhaseChange::default()
+                    self.enter(SpeechState::Synthesizing, now);
                 }
+                PhaseChange::default()
             }
             SpeechEvent::SpeakingFlag(false) => {
                 let visualization_stale = self.state == SpeechState::Speaking;
-                let mut change = self.enter(SpeechState::Idle, now);
-                change.visualization_stale = visualization_stale;
-                change
+                self.enter(SpeechState::Idle, now);
+                PhaseChange {
+                    visualization_stale,
+                }
             }
             SpeechEvent::Progress { spoken_ms } => {
                 if spoken_ms > 0 && self.state == SpeechState::Synthesizing {
-                    self.enter(SpeechState::Speaking, now)
-                } else {
-                    PhaseChange::default()
+                    self.enter(SpeechState::Speaking, now);
                 }
+                PhaseChange::default()
             }
         }
     }
 
-    fn enter(&mut self, next: SpeechState, now: Instant) -> PhaseChange {
-        let mut change = PhaseChange::default();
+    fn enter(&mut self, next: SpeechState, now: Instant) {
         if next == SpeechState::Synthesizing {
-            if self.animation_start.is_none() {
-                self.animation_start = Some(now);
-                change.animation_restarted = true;
-            }
+            self.animation_start.get_or_insert(now);
         } else {
             self.animation_start = None;
         }
         self.state = next;
-        change
-    }
-}
-
-/// A feature's activity: speech to text records and then transcribes, Super TTS
-/// synthesizes and then speaks. Either way there is a phase with live audio,
-/// drawn as the visualization, and a phase of waiting, drawn as the working
-/// animation.
-#[derive(Debug)]
-pub enum Phase {
-    Recording(RecordingPhase),
-    Speech(SpeechPhase),
-}
-
-impl Phase {
-    /// Live audio: the microphone while recording, the speakers while
-    /// speaking.
-    #[must_use]
-    pub fn has_live_audio(&self) -> bool {
-        match self {
-            Self::Recording(p) => p.is_recording(),
-            Self::Speech(p) => p.is_speaking(),
-        }
-    }
-
-    /// Waiting on the model: transcribing, or synthesizing the first audio.
-    #[must_use]
-    pub fn is_working(&self) -> bool {
-        match self {
-            Self::Recording(p) => p.is_transcribing(),
-            Self::Speech(p) => p.is_synthesizing(),
-        }
-    }
-
-    #[must_use]
-    pub fn is_active(&self) -> bool {
-        self.has_live_audio() || self.is_working()
-    }
-
-    #[must_use]
-    pub fn animation_elapsed_ms(&self, now: Instant) -> Option<f32> {
-        match self {
-            Self::Recording(p) => p.animation_elapsed_ms(now),
-            Self::Speech(p) => p.animation_elapsed_ms(now),
-        }
     }
 }
 
@@ -404,7 +348,6 @@ impl Activity {
                 let was_live = self.has_live_audio();
                 *self = Self::default();
                 return PhaseChange {
-                    animation_restarted: false,
                     visualization_stale: was_live,
                 };
             }
