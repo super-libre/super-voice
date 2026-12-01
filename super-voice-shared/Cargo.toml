@@ -40,6 +40,14 @@
     utoipa = { workspace = true, optional = true }
     uuid.workspace = true
 
+# `hyprland_shortcuts`: asking whether Hyprland's config can be written
+# without opening it, which would make Hyprland reload it.
+[target.'cfg(unix)'.dependencies]
+    libc.workspace = true
+
+[dev-dependencies]
+    tempfile = "3.27.0"
+
 # `launch_agents`: registering the app bundle's LaunchAgents with launchd.
 [target.'cfg(target_os = "macos")'.dependencies]
     objc2 = "0.6"
