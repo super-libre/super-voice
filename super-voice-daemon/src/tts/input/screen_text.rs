@@ -13,10 +13,12 @@
 //! the desktop portal instead, on the daemon's `RemoteDesktop` session
 //! (`portal::remote_desktop`), which the user allows once, in the same dialog
 //! as typing. The portal has no primary selection, so the highlighted text is
-//! copied, the way a Mac's is: the clipboard is saved, Ctrl+C is pressed
-//! through the session, the copy is read, and the session puts the saved
-//! clipboard back by owning it with the same content. Ctrl+C is not ⌘C: in a
-//! terminal it copies nothing and interrupts the program running there.
+//! copied, the way a Mac's is: the clipboard is saved, Ctrl+Insert is
+//! pressed through the session, the copy is read, and the session puts the
+//! saved clipboard back by owning it with the same content. Ctrl+Insert, not
+//! Ctrl+C, which in a terminal interrupts the program running there. The
+//! session's keyboard is a virtual one, so the user's keyboard needs no
+//! Insert key (`portal::remote_desktop::Session::press_copy`).
 //!
 //! A Mac has no primary selection. The highlighted text is asked of
 //! Accessibility first: the focused element's selected text. Many apps
@@ -118,7 +120,7 @@ fn read_data_control(method: ReadMethod, max_bytes: u64) -> Result<Option<String
 }
 
 /// The text `method` names, through the desktop portal: the clipboard as it
-/// is, or the selection copied with Ctrl+C. See the module docs.
+/// is, or the selection copied with Ctrl+Insert. See the module docs.
 #[cfg(target_os = "linux")]
 async fn read_portal(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
     // Outside the read's own timeout: opening the session may wait on the
@@ -242,7 +244,7 @@ pub(crate) const SECURE_INPUT: &str = "Another app has secure keyboard entry on,
      Select the text in an app without it, or copy it and read the clipboard.";
 
 /// What a selection is copied through: on a Mac Accessibility, the general
-/// pasteboard and ⌘C; on GNOME the portal's clipboard and Ctrl+C. A trait so
+/// pasteboard and ⌘C; on GNOME the portal's clipboard and Ctrl+Insert. A trait so
 /// the order the daemon tries them in, and that the clipboard is put back,
 /// are tested on every platform.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
@@ -262,7 +264,7 @@ pub(crate) trait Screen {
     fn restore_clipboard(&self, saved: Self::Saved);
     /// The clipboard's text, if it has any.
     fn clipboard_text(&self) -> Option<String>;
-    /// Send ⌘C (Ctrl+C on Linux) to the frontmost app.
+    /// Send ⌘C (Ctrl+Insert on Linux) to the frontmost app.
     ///
     /// # Errors
     /// When the key press could not be made.

@@ -52,8 +52,16 @@ const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// `Control_L`.
 const KEYSYM_CONTROL: i32 = 0xFFE3;
-/// `c`.
-const KEYSYM_C: i32 = 0x0063;
+/// `KEY_INSERT`, the Insert key's evdev keycode.
+const EVDEV_INSERT: i32 = 110;
+
+/// A key the session presses: by the keysym it types, or by its evdev
+/// keycode. See [`Session::press_copy`] for when each.
+#[derive(Debug, Clone, Copy)]
+enum Key {
+    Keysym(i32),
+    Keycode(i32),
+}
 
 /// Where the daemon keeps its session.
 pub(crate) struct RemoteDesktop {
@@ -304,38 +312,62 @@ impl Session {
             .map_err(|e| anyhow::anyhow!("NotifyKeyboardKeysym failed: {e}"))
     }
 
-    /// Press Ctrl+C, which copies in the focused app.
+    /// Press Ctrl+Insert, which copies in the focused app.
+    ///
+    /// Not Ctrl+C: in a terminal that interrupts the program running there.
+    /// Ctrl+Insert copies in GTK, Qt, Firefox and Chromium, and a terminal
+    /// gets an escape sequence from it, not an interrupt.
+    ///
+    /// The keys are the session's own virtual keyboard, not the user's, so a
+    /// keyboard without an Insert key (a laptop, a compact or a Mac keyboard)
+    /// does not matter. Each is sent the way that can't miss:
+    /// 1. Control by its keysym. GNOME looks the keysym up in the keymap and
+    ///    presses whichever key has it, which with `ctrl:swapcaps` is Caps
+    ///    Lock: the Control key's own keycode would toggle Caps Lock there.
+    /// 2. Insert by its evdev keycode, which needs no lookup: GNOME drops a
+    ///    keysym it finds on no key of the current layout. xkb's `pc` symbols,
+    ///    which every layout's keymap includes, put Insert on that key. So it
+    ///    was in each keymap tried: us, de, fr and gb, their Mac variants, the
+    ///    Mac models, and us plus ru.
     ///
     /// Each key waits for the portal's reply before the next is sent. Sent
     /// without waiting, the way typing sends them, two keys can swap on the
     /// way to the compositor: in a nested GNOME a typed `Super Voice` came
-    /// out `Supe rVoice`. A C that overtook its Control would type a `c`
-    /// over the user's selection.
+    /// out `Supe rVoice`. An Insert that overtook its Control would switch
+    /// the app to overwrite mode instead of copying.
     ///
     /// # Errors
     ///
     /// When a key cannot be sent. Control is released even then.
     pub(crate) async fn press_copy(&self) -> Result<()> {
-        self.press_in_order(KEYSYM_CONTROL, true).await?;
+        self.press_in_order(Key::Keysym(KEYSYM_CONTROL), true)
+            .await?;
         let copied = async {
-            self.press_in_order(KEYSYM_C, true).await?;
-            self.press_in_order(KEYSYM_C, false).await
+            self.press_in_order(Key::Keycode(EVDEV_INSERT), true)
+                .await?;
+            self.press_in_order(Key::Keycode(EVDEV_INSERT), false).await
         }
         .await;
-        let released = self.press_in_order(KEYSYM_CONTROL, false).await;
+        let released = self
+            .press_in_order(Key::Keysym(KEYSYM_CONTROL), false)
+            .await;
         copied.and(released)
     }
 
-    /// [`notify_keysym`](Self::notify_keysym), waiting for the reply.
-    async fn press_in_order(&self, keysym: i32, pressed: bool) -> Result<()> {
+    /// Press or release `key`, waiting for the portal's reply.
+    async fn press_in_order(&self, key: Key, pressed: bool) -> Result<()> {
         let options: HashMap<&str, Value<'_>> = HashMap::new();
+        let (method, code) = match key {
+            Key::Keysym(keysym) => ("NotifyKeyboardKeysym", keysym),
+            Key::Keycode(keycode) => ("NotifyKeyboardKeycode", keycode),
+        };
         self.remote_desktop
             .call::<_, _, ()>(
-                "NotifyKeyboardKeysym",
-                &(self.handle.as_ref(), options, keysym, u32::from(pressed)),
+                method,
+                &(self.handle.as_ref(), options, code, u32::from(pressed)),
             )
             .await
-            .map_err(|e| anyhow::anyhow!("NotifyKeyboardKeysym failed: {e}"))
+            .map_err(|e| anyhow::anyhow!("{method} failed: {e}"))
     }
 
     /// Close the session. Its users open a new one when they next need it.

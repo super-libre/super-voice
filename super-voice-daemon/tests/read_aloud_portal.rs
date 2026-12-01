@@ -3,7 +3,7 @@
 //! daemon on a session with no data-control protocol, as on GNOME, and a fake
 //! portal on a session bus of their own. The fake answers `RemoteDesktop`
 //! and `Clipboard` the way GNOME's portal does, and plays the focused app:
-//! Ctrl+C copies its selection.
+//! Ctrl+Insert, with Insert pressed by its keycode, copies its selection.
 //!
 //! The daemon's `WAYLAND_DISPLAY` names no compositor, so it reads nobody's
 //! real clipboard, and the bus is a `dbus-daemon` with a config of the
@@ -32,7 +32,15 @@ const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const CLIPBOARD_IFACE: &str = "org.freedesktop.portal.Clipboard";
 const TEXT: &str = "text/plain;charset=utf-8";
 const CONTROL_L: i32 = 0xFFE3;
-const KEY_C: i32 = 0x63;
+/// `KEY_INSERT`, by evdev keycode.
+const INSERT: i32 = 110;
+
+/// A key the daemon pressed, and how it named it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Key {
+    Keysym(i32),
+    Keycode(i32),
+}
 
 /// More than one utterance may be: a read that gets it answers
 /// `text_too_long`, which nothing else does.
@@ -103,8 +111,8 @@ impl Drop for Bus {
 enum Owner {
     /// An app, with its content by type.
     App(Vec<(String, Vec<u8>)>),
-    /// The daemon's session, offering these types.
-    Session(Vec<String>),
+    /// The daemon's session, after it put the clipboard back.
+    Session,
 }
 
 /// What the fake desktop was asked, and what it holds.
@@ -126,10 +134,10 @@ struct Desktop {
     /// real GNOME.
     owner_after_start: bool,
     clipboard: Option<Owner>,
-    /// What the focused app copies on Ctrl+C, if anything is selected.
+    /// What the focused app copies on Ctrl+Insert, if anything is selected.
     selection: Option<String>,
     control_down: bool,
-    keys: Vec<(i32, u32)>,
+    keys: Vec<(Key, u32)>,
     /// The types of each `SetSelection`.
     offered: Vec<Vec<String>>,
     /// The read end of each `SelectionWrite`'s pipe, by serial, and what
@@ -325,22 +333,35 @@ impl RemoteDesktop {
         Ok(OwnedObjectPath::try_from(request).expect("path"))
     }
 
-    /// The focused app copies its selection on Ctrl+C.
-    async fn notify_keyboard_keysym(
+    /// Control, by keysym, as the daemon presses it.
+    fn notify_keyboard_keysym(
+        &self,
+        _session: OwnedObjectPath,
+        _options: HashMap<String, OwnedValue>,
+        keysym: i32,
+        state: u32,
+    ) {
+        let mut desktop = self.0.lock().unwrap();
+        desktop.keys.push((Key::Keysym(keysym), state));
+        if keysym == CONTROL_L {
+            desktop.control_down = state == 1;
+        }
+    }
+
+    /// Insert, by evdev keycode: with Control down the focused app copies
+    /// its selection.
+    async fn notify_keyboard_keycode(
         &self,
         session: OwnedObjectPath,
         _options: HashMap<String, OwnedValue>,
-        keysym: i32,
+        keycode: i32,
         state: u32,
         #[zbus(connection)] conn: &zbus::Connection,
     ) {
         let copy = {
             let mut desktop = self.0.lock().unwrap();
-            desktop.keys.push((keysym, state));
-            if keysym == CONTROL_L {
-                desktop.control_down = state == 1;
-            }
-            if keysym == KEY_C && state == 1 && desktop.control_down {
+            desktop.keys.push((Key::Keycode(keycode), state));
+            if keycode == INSERT && state == 1 && desktop.control_down {
                 desktop.selection.clone().map(|text| {
                     let content = copied(&text);
                     desktop.clipboard = Some(Owner::App(content.clone()));
@@ -383,7 +404,7 @@ impl Clipboard {
                     .find(|(kind, _)| *kind == mime_type)
                     .map(|(_, bytes)| bytes.clone())
                     .unwrap_or_default(),
-                Some(Owner::Session(_)) => {
+                Some(Owner::Session) => {
                     return Err(zbus::fdo::Error::Failed(
                         "Tried to read own selection".into(),
                     ));
@@ -415,7 +436,7 @@ impl Clipboard {
             let mut desktop = self.0.lock().unwrap();
             desktop.calls.push("SetSelection".into());
             desktop.offered.push(types.clone());
-            desktop.clipboard = Some(Owner::Session(types.clone()));
+            desktop.clipboard = Some(Owner::Session);
             desktop.daemon.clone().expect("the daemon")
         };
         owner_changed(conn, &daemon, session.as_str(), types, true).await;
@@ -573,7 +594,7 @@ fn position(calls: &[String], call: &str) -> usize {
 
 // ---------- the tests --------------------------------------------------------
 
-/// The selection is copied with Ctrl+C through the one session, which asked
+/// The selection is copied with Ctrl+Insert through the one session, which asked
 /// for the clipboard before it started, and the clipboard is put back: the
 /// session then hands what it held before to whoever pastes.
 #[tokio::test]
@@ -610,8 +631,13 @@ async fn the_selection_is_copied_and_the_clipboard_put_back() {
     );
     assert_eq!(
         keys,
-        [(CONTROL_L, 1), (KEY_C, 1), (KEY_C, 0), (CONTROL_L, 0)],
-        "Ctrl+C, and nothing else"
+        [
+            (Key::Keysym(CONTROL_L), 1),
+            (Key::Keycode(INSERT), 1),
+            (Key::Keycode(INSERT), 0),
+            (Key::Keysym(CONTROL_L), 0),
+        ],
+        "Ctrl+Insert, Control by keysym and Insert by keycode, and nothing else"
     );
     // What it held is read before the copy, the copy after it.
     assert!(
@@ -681,7 +707,7 @@ async fn the_clipboard_is_read_as_it_is() {
     assert!(desktop.offered.is_empty(), "{:?}", desktop.offered);
 }
 
-/// Nothing selected: Ctrl+C copies nothing, the clipboard is left as it
+/// Nothing selected: Ctrl+Insert copies nothing, the clipboard is left as it
 /// was, and the user is told there is nothing to read.
 #[tokio::test]
 async fn nothing_selected_leaves_the_clipboard_alone() {

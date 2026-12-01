@@ -34,12 +34,16 @@ also types through. The first read, or the first dictation that types, opens it,
 and GNOME asks the user once, in one dialog, to allow remote interaction and
 clipboard access. With clipboard access switched off, the request fails with
 `500`, and the next one asks again. The portal has no primary selection, so for
-`selection` the daemon saves the clipboard, presses Ctrl+C through the session,
-waits up to 500 ms for the copy, reads it, and puts the saved clipboard back: the
-daemon owns the clipboard with the same content and hands it to whoever pastes,
-until something else is copied. A clipboard of more than 32 MiB is not put back,
-and the copy stays on it. In a terminal, Ctrl+C does not copy: it interrupts the
-program running there.
+`selection` the daemon saves the clipboard, presses Ctrl+Insert through the
+session, waits up to 500 ms for the copy, reads it, and puts the saved clipboard
+back: the daemon owns the clipboard with the same content and hands it to whoever
+pastes, until something else is copied. A clipboard of more than 32 MiB is not
+put back, and the copy stays on it.
+
+Ctrl+Insert, not Ctrl+C: it copies in GTK and Qt apps, Firefox and Chromium,
+and in a terminal it does not interrupt the program running there. The session
+presses it on a virtual keyboard of its own, so the user's keyboard needs no
+Insert key.
 
 On a Mac, `clipboard` is the general pasteboard's text. `selection` is asked of
 Accessibility first: the focused element's selected text. Many apps (browsers,

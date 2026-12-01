@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The desktop portal's half of [`super::screen_text`], for a compositor with
 //! no data-control protocol (GNOME): the clipboard of the daemon's
-//! `RemoteDesktop` session, and Ctrl+C pressed through it.
+//! `RemoteDesktop` session, and Ctrl+Insert pressed through it.
 //!
 //! The portal has no primary selection and no Accessibility to ask, so the
 //! selection is always copied. Putting the clipboard back means the session
