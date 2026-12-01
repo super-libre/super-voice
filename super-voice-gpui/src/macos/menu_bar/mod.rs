@@ -31,7 +31,7 @@ use super_voice_app_core::visualizer::settings::{self, MenuBarSettings};
 use self::menu::{Action, Menu};
 use self::view::MeterView;
 use crate::daemon_events::{DaemonEvent, DaemonEvents};
-use crate::{shell, t};
+use crate::{menus, shell, t};
 
 /// The glyph, as a template PDF: black on clear, which the menu bar tints.
 const TEMPLATE: &[u8] =
@@ -157,6 +157,9 @@ fn act(action: Action, cx: &mut App) {
             // With no window open, there is none to bring forward.
             shell::with_current(cx, |_, window, _| window.activate_window());
         }
-        Action::Quit => cx.quit(),
+        // As the app's own Quit: the window closes as its close button
+        // does, so a take being recorded is saved first, and closing it
+        // quits the app.
+        Action::Quit => menus::close(cx),
     }
 }
