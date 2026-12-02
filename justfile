@@ -407,7 +407,7 @@ linux-only-gui:
 # recognising them for the grants they hold; then the bundle, which signs the
 # app and seals everything else. With SUPER_VOICE_SIGN_IDENTITY unset the
 # signature is ad hoc: enough to run on this Mac, and nothing more. See
-# `codesign-macos`. Notarizing for other Macs is not done here.
+# `codesign-macos`. `package-macos` notarizes it for other Macs.
 #
 # The shortcut's keys are not part of the bundle: the listener reads them from
 # the daemon, and the app's Shortcuts page changes them (default ⌃⌥Space).
@@ -459,12 +459,22 @@ bundle-macos:
         echo "          See CONTRIBUTING.md, \"Sign your local builds\"." >&2
         identity="-"
     fi
-    codesign --force --sign "$identity" --identifier {{ macos_sign_prefix }}-daemon \
+    # The hardened runtime, which notarizing needs, on every bundle, so a local
+    # bundle meets the same limits as a release. Each binary's entitlements
+    # list what it needs past them. A timestamp needs a real certificate.
+    sign=(codesign --force --sign "$identity" --options runtime)
+    if [ "$identity" = "-" ]; then
+        sign+=(--timestamp=none)
+    else
+        sign+=(--timestamp)
+    fi
+    "${sign[@]}" --identifier {{ macos_sign_prefix }}-daemon \
+        --entitlements {{ macos_resources }}/daemon.entitlements \
         "$contents/MacOS/{{ daemon_bin_name }}"
     for cli in "$contents/MacOS/{{ cli_name }}" "$contents/Helpers/{{ cli_name }}"; do
-        codesign --force --sign "$identity" --identifier {{ macos_sign_prefix }}-cli "$cli"
+        "${sign[@]}" --identifier {{ macos_sign_prefix }}-cli "$cli"
     done
-    codesign --force --sign "$identity" "$bundle"
+    "${sign[@]}" --entitlements {{ macos_resources }}/app.entitlements "$bundle"
     codesign --verify --strict "$bundle"
 
     echo "✓ Built $bundle ($version)"
