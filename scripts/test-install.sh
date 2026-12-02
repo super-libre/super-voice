@@ -54,6 +54,15 @@ if command -v jq >/dev/null 2>&1; then
     HAVE_JQ=1
 fi
 
+echo "== macOS disk image names (macos_dmg_asset) =="
+# These must match what the release workflows upload.
+assert_eq "a beta release's disk image has the -beta suffix" \
+    "super-voice-aarch64-apple-darwin-beta.dmg" \
+    "$(macos_dmg_asset v0.3.0-beta.8 aarch64-apple-darwin beta)"
+assert_eq "a stable release's disk image has no suffix" \
+    "super-voice-aarch64-apple-darwin.dmg" \
+    "$(macos_dmg_asset v0.3.0 aarch64-apple-darwin stable)"
+
 echo "== platform detection (detect_triple) =="
 assert_eq "linux x86_64 maps to the gnu triple" \
     "x86_64-unknown-linux-gnu" "$(detect_triple Linux x86_64)"

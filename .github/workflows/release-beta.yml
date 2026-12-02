@@ -175,9 +175,74 @@ jobs:
             super-voice-${{ matrix.target }}-beta.tar.gz
             super-voice-install-${{ matrix.target }}
 
+  # The Mac release: Super Voice.app, signed with the Developer ID in this
+  # repo's secrets and notarized, in a disk image that install.sh installs.
+  # Apple silicon only. The bundle carries the daemon and the CLI, so there is
+  # no installer binary for a Mac.
+  build-macos:
+    name: Build macOS app (Beta)
+    needs: config-compat
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: taiki-e/install-action@v2.90.5
+        with:
+          tool: just
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: aarch64-apple-darwin-beta-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      # A keychain of its own for the Developer ID, gone with the runner.
+      - name: Import the Developer ID
+        env:
+          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(openssl rand -base64 24)
+          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" \
+            -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/developer-id.p12"
+
+      - name: Build, sign and notarize
+        env:
+          SUPER_VOICE_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          NOTARY_API_KEY_P8: ${{ secrets.NOTARY_API_KEY_P8 }}
+          NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          NOTARY_API_ISSUER: ${{ secrets.NOTARY_API_ISSUER }}
+        run: |
+          export NOTARY_API_KEY_PATH="$RUNNER_TEMP/notary-key.p8"
+          printf '%s' "$NOTARY_API_KEY_P8" | base64 --decode > "$NOTARY_API_KEY_PATH"
+          just package-macos super-voice-aarch64-apple-darwin-beta.dmg
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: super-voice-aarch64-apple-darwin-beta
+          path: super-voice-aarch64-apple-darwin-beta.dmg
+
   create-release:
     name: Create Beta Release
-    needs: build
+    needs: [build, build-macos]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
 
@@ -204,6 +269,7 @@ jobs:
         with:
           files: |
             artifacts/**/*.tar.gz
+            artifacts/**/*.dmg
             artifacts/**/super-voice-install-*
             SHA256SUMS
           draft: false
