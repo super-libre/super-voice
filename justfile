@@ -505,10 +505,11 @@ package-macos out:
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
 
-    # Submit `$1` and wait for Apple's verdict. On anything but Accepted, print
+    # Submit `$1` and wait for Apple's verdict, usually minutes. A Developer
+    # ID's first submissions can take hours. On anything but Accepted, print
     # Apple's log, which names each binary it refused and why.
     notarize() {
-        xcrun notarytool submit "$1" --wait --timeout 30m --output-format json \
+        xcrun notarytool submit "$1" --wait --timeout 1h --output-format json \
             --key "$NOTARY_API_KEY_PATH" --key-id "$NOTARY_API_KEY_ID" \
             --issuer "$NOTARY_API_ISSUER" > "$tmp/notary.json" || true
         local status id

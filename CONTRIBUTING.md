@@ -230,8 +230,10 @@ Always Trust). Until then `find-identity` without `-v` reports it as
 `CSSMERR_TP_NOT_TRUSTED` and signing fails.
 
 Either way this is the development loop only. Neither signature is
-notarized, so neither says anything to Gatekeeper on someone else's machine;
-shipping is separate work.
+notarized, so neither says anything to Gatekeeper on someone else's machine.
+Releases are signed and notarized by the release workflows' `build-macos` job,
+through `just package-macos`, with the Developer ID and the notary key in the
+repository's secrets.
 
 After signing for the first time, remove the stale Device Control entry with
 `-` and re-add the binary — the recorded requirement is only rewritten on
