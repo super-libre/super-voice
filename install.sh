@@ -283,6 +283,15 @@ install_macos_app() {
     rm -rf "$MACOS_APP"
     ditto "$src" "$MACOS_APP"
 
+    # launchd finds the agents' programs in whichever copy of the app
+    # LaunchServices has on record for its bundle ID. That can be the copy
+    # installed from, a mounted disk image or a build folder, and the agents
+    # then fail to start once it is gone, with launchd's "Could not find
+    # and/or execute program". So forget that copy, and record this one.
+    local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    "$lsregister" -u "$src" >/dev/null 2>&1 || true
+    "$lsregister" -f "$MACOS_APP" >/dev/null 2>&1 || true
+
     print_info "Creating $MACOS_BIN_DIR/voice"
     local wrapper
     wrapper=$(mktemp)
