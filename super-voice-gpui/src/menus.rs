@@ -145,8 +145,7 @@ fn show(page: Page, cx: &mut App) {
 
 /// Close the window as its close button does, which quits the app; quit at
 /// once when no window is open. Deferred, like [`on_shell`]. Quit and Close
-/// here, and the menu bar item's Quit on macOS, all come this way, so a take
-/// being recorded is saved first.
+/// here both come this way, so a take being recorded is saved first.
 pub(crate) fn close(cx: &mut App) {
     cx.defer(|cx| {
         if !shell::with_current(cx, Shell::close_window) {

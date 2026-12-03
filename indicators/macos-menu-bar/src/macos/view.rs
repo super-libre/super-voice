@@ -37,7 +37,7 @@
 //! run loop in its common modes, so the item keeps moving while its menu is
 //! open. The link targets the view, whose ivars hold everything a frame needs
 //! (the activity, the morph, the newest bands, the settings, the colors),
-//! so a tick needs no GPUI context. It runs only while there is something to
+//! so a tick needs nothing else. It runs only while there is something to
 //! move: it stops itself once the item is back at rest, and while live audio
 //! sends no bands. A frame equal to the last one painted commits nothing.
 //!
@@ -348,7 +348,7 @@ pub struct Ivars {
     template: Retained<NSImage>,
     layers: Layers,
     /// The clock. It targets the view, and the view keeps it: the two live
-    /// as long as the app.
+    /// as long as the helper.
     link: OnceCell<Retained<CADisplayLink>>,
     state: RefCell<State>,
 }
@@ -473,7 +473,7 @@ impl MeterView {
         // `displayOptionsChanged:` with a method that takes the
         // notification. The names are constants AppKit defines. Observers
         // need no removing since macOS 10.11, and this view lives as long as
-        // the app anyway.
+        // the helper anyway.
         unsafe {
             NSWorkspace::sharedWorkspace()
                 .notificationCenter()
@@ -886,7 +886,7 @@ impl MeterView {
         let Some(button) = self.ivars().button.load() else {
             return;
         };
-        let word = NSString::from_str(&crate::t(key));
+        let word = NSString::from_str(&crate::i18n::t(key));
         let word: &AnyObject = &word;
         // SAFETY: a button's accessibility value may be a string.
         unsafe { button.setAccessibilityValue(Some(word)) };

@@ -4,10 +4,8 @@
 //! the UI thread as a GPUI event of this model's.
 //!
 //! The window starts it once the daemon answers and hands each event to
-//! every page (`PageView::heard`), so a page never subscribes itself. On
-//! macOS the menu bar item starts it sooner, at launch, and listens too.
-//! Starting it again is a no-op. The
-//! stream heals itself; it ends only when the user refuses the app, and
+//! every page (`PageView::heard`), so a page never subscribes itself.
+//! Starting it again is a no-op. The stream heals itself; it ends only when the user refuses the app, and
 //! [`DaemonEvents::restart`] starts it again after Retry authorization. A
 //! stream that drops says so ([`Event::Disconnected`]), as does one that ends
 //! any other way, so the window asks the daemon at once whether it is gone.

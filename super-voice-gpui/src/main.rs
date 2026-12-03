@@ -91,8 +91,6 @@ fn run() {
                 events: cx.new(|_| DaemonEvents::new()),
                 setup: cx.new(|_| setup::Setup::new()),
             };
-            #[cfg(target_os = "macos")]
-            macos::menu_bar::install(cx, &services.events);
             let opened = gpui_kit::open_window(window_options(cx), cx, |window, cx| {
                 cx.new(|cx| Shell::new(Page::SttModels, services, true, window, cx))
             });

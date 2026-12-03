@@ -10,6 +10,8 @@
 //! "Show in the menu bar" setting is on.
 
 #[cfg(target_os = "macos")]
+mod i18n;
+#[cfg(target_os = "macos")]
 mod macos;
 
 #[cfg(target_os = "macos")]
