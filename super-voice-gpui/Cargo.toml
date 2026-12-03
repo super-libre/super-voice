@@ -67,7 +67,8 @@
     serde_json.workspace = true
 
 # `--notify`: posting the daemon's banners as Super Voice
-# (src/macos/notifier.rs), and the menu bar item (src/macos/menu_bar/).
+# (src/macos/notifier.rs), and answering the quit Apple event
+# (src/macos/quit.rs).
 # objc2 and its framework crates at the versions GPUI's macOS platform
 # already builds.
 [target.'cfg(target_os = "macos")'.dependencies]

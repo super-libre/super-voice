@@ -65,8 +65,9 @@ pub enum Effect {
     /// Only the macOS app, from its bundle, has anything to do with the
     /// answer.
     ReadDaemonBuild,
-    /// Restart the daemon's and the shortcut's agents
-    /// ([`restart_agents`]): they run a build other than the app's.
+    /// Restart the bundle's agents, the daemon's, the shortcut's and
+    /// the menu bar item's ([`restart_agents`]): they run a build other than
+    /// the app's.
     RestartAgents,
 }
 

@@ -55,8 +55,8 @@ moot.
 The app (`super-voice-gpui`) is the same on both platforms: GPUI draws it with
 Metal here. `just bundle-macos` bundles it with the daemon, the CLI and the menu
 bar item (`super-voice-menu-bar`, in a helper app of its own with no Dock
-icon), and `just
-run-app` and `just run-menu-bar` run them bare from `target/`.
+icon), and `just run-app` and `just run-menu-bar` run them bare from
+`target/`.
 
 So a plain `cargo build`/`cargo test` over the workspace still fails on macOS
 by design — use the platform-scoped recipes, which select the members that do
