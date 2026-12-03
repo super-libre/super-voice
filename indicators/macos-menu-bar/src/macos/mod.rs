@@ -27,7 +27,7 @@ use objc2::rc::Retained;
 use objc2::{AllocAnyThread as _, MainThreadMarker};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSApplicationActivationPolicy, NSImage, NSRunningApplication,
-    NSStatusBar, NSStatusItem, NSStatusItemBehavior, NSWorkspace,
+    NSStatusBar, NSStatusItem, NSWorkspace,
 };
 use objc2_foundation::{NSData, NSProcessInfo, NSString, NSURL};
 use super_voice_app_core::events::Event;
@@ -44,9 +44,8 @@ use crate::i18n::t;
 const TEMPLATE: &[u8] =
     include_bytes!("../../../../brand/icon/macos/menubar/MenuBarIconTemplate.pdf");
 
-/// The name macOS keeps the item's place in the menu bar under, and whether
-/// the user removed it. The same as when the app drew the item, so it keeps
-/// its place.
+/// The name macOS keeps the item's place in the menu bar under, in the
+/// helper app's own defaults (`org.superlibre.super-voice-menu-bar`).
 const AUTOSAVE_NAME: &str = "org.superlibre.SuperVoice.menu-bar";
 
 /// The id the helper keeps its token under, and the name the daemon shows.
@@ -136,7 +135,13 @@ fn make(mtm: MainThreadMarker) -> Option<MenuBar> {
     let bar = NSStatusBar::systemStatusBar();
     let item = bar.statusItemWithLength(f64::from(REST_WIDTH));
     item.setAutosaveName(Some(&NSString::from_str(AUTOSAVE_NAME)));
-    item.setBehavior(NSStatusItemBehavior::RemovalAllowed);
+    // Hidden from Settings › Menu bar, which stops the helper, not by
+    // Command-dragging it out (no `RemovalAllowed`): macOS 15 would keep a
+    // dragged-out item hidden at every login while that switch still says
+    // it shows. Shown even if an earlier build let it be dragged out. From
+    // macOS 26 a drag turns Super Voice off in System Settings › Menu Bar
+    // instead, which no app can undo; only the user can turn it back on.
+    item.setVisible(true);
     let Some(button) = item.button(mtm) else {
         log::warn!("the menu bar item has no button; there is no menu bar item");
         bar.removeStatusItem(&item);
