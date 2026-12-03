@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The menu bar item's settings: what it draws, and how big.
 //!
-//! They live in `menu-bar.ron` in the app's config directory. A file is
-//! read leniently, as the applet reads its own: a missing field, or a name
-//! this version doesn't know, takes that field's default and keeps the rest.
+//! They live in `menu-bar.ron` in Super Voice's config directory, a file only
+//! the menu bar item reads and writes. A file is read leniently, as the
+//! applet reads its own: a missing field, or a name this version doesn't
+//! know, takes that field's default and keeps the rest.
 
 use super::frame::Size;
 use super::palette::Palette;
@@ -95,50 +96,25 @@ pub fn path() -> PathBuf {
 /// not parse, gives the defaults.
 #[must_use]
 pub fn load_from(path: &Path) -> MenuBarSettings {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) => {
-            if e.kind() != io::ErrorKind::NotFound {
-                warn!("Cannot read {}: {e}", path.display());
-            }
-            return MenuBarSettings::default();
-        }
-    };
-    ron::from_str(&text).unwrap_or_else(|e| {
-        warn!("Cannot parse {}: {e}; using the defaults", path.display());
-        MenuBarSettings::default()
-    })
+    crate::ron_file::load_or_default(path)
 }
 
-/// Write `settings` to `path`, through a temp file in the same directory, so
-/// a file is never left half written. The directory is made if it is missing.
+/// Write `settings` to `path`, whole.
 ///
 /// # Errors
 ///
 /// When the directory or the file cannot be written.
 pub fn save_to(path: &Path, settings: &MenuBarSettings) -> io::Result<()> {
-    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
-    if let Some(dir) = dir {
-        std::fs::create_dir_all(dir)?;
-    }
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
-    let text = ron::ser::to_string_pretty(settings, ron::ser::PrettyConfig::default())
-        .map_err(io::Error::other)?;
-    let staged = path.with_file_name(format!(".{name}.saving"));
-    std::fs::write(&staged, text)?;
-    std::fs::rename(&staged, path)
+    crate::ron_file::save(path, settings)
 }
 
-/// The settings in the app's own file.
+/// The settings in the item's own file.
 #[must_use]
 pub fn load() -> MenuBarSettings {
     load_from(&path())
 }
 
-/// Keep `settings` in the app's own file.
+/// Keep `settings` in the item's own file.
 ///
 /// # Errors
 ///
