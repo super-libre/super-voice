@@ -1564,8 +1564,8 @@ start-daemon:
             had_menu_bar=""
             launchctl print {{ launchd_target }}.menu-bar >/dev/null 2>&1 && had_menu_bar=1
             "{{ macos_bundle_cli }}" service unregister
-            "{{ macos_bundle_cli }}" service register
-            [ -z "$had_menu_bar" ] || "{{ macos_bundle_cli }}" service register menu-bar
+            "{{ macos_bundle_cli }}" service register || exit
+            [ -z "$had_menu_bar" ] || exec "{{ macos_bundle_cli }}" service register menu-bar
             exit
         fi
         # `kickstart` rather than `launchctl start`: it works whether or not
