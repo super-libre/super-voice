@@ -1527,8 +1527,14 @@ start-daemon:
         # refuses a plist that names its program with `BundleProgram`, as the
         # bundle's do. Registering again is what loads it.
         if ! launchctl print {{ launchd_target }} >/dev/null 2>&1; then
+            # The menu bar item's agent is the app's to register; put it back
+            # only if it was there.
+            had_menu_bar=""
+            launchctl print {{ launchd_target }}.menu-bar >/dev/null 2>&1 && had_menu_bar=1
             "{{ macos_bundle_cli }}" service unregister
-            exec "{{ macos_bundle_cli }}" service register
+            "{{ macos_bundle_cli }}" service register
+            [ -z "$had_menu_bar" ] || "{{ macos_bundle_cli }}" service register menu-bar
+            exit
         fi
         # `kickstart` rather than `launchctl start`: it works whether or not
         # the agent is currently running, which is what "start" should mean.
@@ -1563,7 +1569,7 @@ enable-daemon:
 disable-daemon:
     #!/usr/bin/env bash
     if [ "$(uname -s)" = "Darwin" ]; then
-        # Stops both agents and keeps them from starting at login, which
+        # Stops every agent and keeps them from starting at login, which
         # survives a reboot, unlike `stop-daemon`. Opening the app registers
         # them again.
         exec "{{ macos_bundle_cli }}" service unregister

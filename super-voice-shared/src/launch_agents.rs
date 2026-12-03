@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The two `LaunchAgent`s inside the macOS app bundle, and their registration
-//! with launchd through `SMAppService`.
+//! The three `LaunchAgent`s inside the macOS app bundle, and their
+//! registration with launchd through `SMAppService`.
 //!
-//! The daemon and the shortcut listener run as `LaunchAgent`s whose plists
-//! ship in `Super Voice.app/Contents/Library/LaunchAgents/`. Nothing copies them
+//! The daemon, the shortcut listener and the menu bar item run as
+//! `LaunchAgent`s whose plists ship in
+//! `Super Voice.app/Contents/Library/LaunchAgents/`. Nothing copies them
 //! into `~/Library/LaunchAgents`: registering them through `ServiceManagement`
 //! is what has launchd load them from the bundle, list them under System
 //! Settings › General › Login Items as part of Super STT, and drop them when
@@ -29,6 +30,9 @@ pub enum Agent {
     Daemon,
     /// `super-voice-cli hotkey`, the global shortcut.
     Hotkey,
+    /// `super-voice-menu-bar`, the menu bar item. Only the app registers it,
+    /// and only while its "Show in the menu bar" setting is on.
+    MenuBar,
 }
 
 /// What launchd and the Login Items settings say about an agent.
@@ -59,7 +63,7 @@ pub const OLD_LABELS: [&str; 4] = [
 ];
 
 impl Agent {
-    pub const ALL: [Self; 2] = [Self::Daemon, Self::Hotkey];
+    pub const ALL: [Self; 3] = [Self::Daemon, Self::Hotkey, Self::MenuBar];
 
     /// The launchd label, which is also the plist's file stem.
     #[must_use]
@@ -67,6 +71,7 @@ impl Agent {
         match self {
             Self::Daemon => "org.superlibre.super-voice",
             Self::Hotkey => "org.superlibre.super-voice.hotkey",
+            Self::MenuBar => "org.superlibre.super-voice.menu-bar",
         }
     }
 
@@ -176,4 +181,27 @@ fn code_is(error: &NSError, code: std::ffi::c_uint) -> bool {
 pub fn open_login_items_settings() {
     // SAFETY: a class method with no arguments.
     unsafe { SMAppService::openSystemSettingsLoginItems() };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Agent;
+
+    /// Each agent's plist is in the repo under its label, where
+    /// `bundle-macos` copies it from.
+    #[test]
+    fn every_agent_has_a_plist_named_for_its_label() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap();
+        for agent in Agent::ALL {
+            let dir = match agent {
+                Agent::Daemon => "super-voice-daemon/launchd",
+                Agent::Hotkey => "super-voice-cli/launchd",
+                Agent::MenuBar => "indicators/macos-menu-bar/launchd",
+            };
+            let plist = root.join(dir).join(agent.plist_name());
+            assert!(plist.is_file(), "{} is missing", plist.display());
+        }
+    }
 }

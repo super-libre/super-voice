@@ -113,14 +113,14 @@ uninstall_macos() {
     # Unregistering stops the agents and drops them from Login Items. It has
     # to be asked of the CLI inside the app, so before the app goes.
     if [ -x "$cli" ]; then
-        print_info "Stopping the daemon and the shortcut"
+        print_info "Stopping the daemon, the shortcut and the menu bar item"
         "$cli" service unregister || true
     fi
 
     # Agents loaded some other way: an install from before the app bundle,
     # with loose plists under the same labels, the labels from before the IDs
     # moved to superlibre.org, and Super STT's, which Super Voice replaced.
-    for target in "$label.hotkey" "$label" ai.menjivar.super-voice.hotkey ai.menjivar.super-voice \
+    for target in "$label.menu-bar" "$label.hotkey" "$label" ai.menjivar.super-voice.hotkey ai.menjivar.super-voice \
         ai.menjivar.super-stt.hotkey ai.menjivar.super-stt; do
         launchctl bootout "$domain/$target" 2>/dev/null || true
         rm -f "$agents/$target.plist"

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The menu bar item: `super-voice-menu-bar`, from login.
+
+  A helper of its own rather than part of the app. An app with a Dock icon
+  (activation policy regular) can't show a status item's menu over another
+  app's full-screen Space: the menu opens, but not on that Space. The helper
+  runs with the accessory policy, so it has no Dock icon and its menu shows
+  everywhere. It also keeps running after the app quits, as the COSMIC applet
+  does on Linux.
+
+  Like the other agents it ships inside the app bundle and is registered with
+  SMAppService; see super-voice-daemon/launchd/ for what that means for this
+  file. Only the app registers it, and only while its "Show in the menu bar"
+  setting is on (app.ron); `voice service register` leaves it alone, so an
+  install never brings back an item the user hid.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>org.superlibre.super-voice.menu-bar</string>
+
+    <!--
+      In Contents/Helpers, as the shortcut listener is. A process that runs an
+      AppKit event loop from Contents/MacOS registers with macOS as the app
+      itself, so opening Super Voice would activate it instead. The daemon
+      trusts Super Voice's own clients here as it does beside itself.
+    -->
+    <key>BundleProgram</key>
+    <string>Contents/Helpers/super-voice-menu-bar</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>super-voice-menu-bar</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!--
+      Started again after a crash, but not after the user quits it from its
+      menu: it stays gone until the app opens or the next login.
+    -->
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+
+    <!-- It draws what the microphone hears as it hears it. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>RUST_LOG</key>
+        <string>info</string>
+        <!-- See the daemon's agent for why this is not StandardErrorPath. -->
+        <key>SUPER_VOICE_LOG_FILE</key>
+        <string>Library/Logs/super-voice/menu-bar.log</string>
+    </dict>
+</dict>
+</plist>
