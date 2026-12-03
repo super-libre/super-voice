@@ -4,142 +4,144 @@
 
 # Super Voice
 
-**Speak into any app on Linux, and hear any text read aloud.**
-
-*One shortcut to dictate anywhere • Natural voices, or clone your own • Any model from a growing library • An open protocol any app can build on • Built in Rust*
-
-[![coverage](https://img.shields.io/endpoint?url=https://super-libre.github.io/super-voice/coverage/coverage.json)](https://super-libre.github.io/super-voice/coverage/)
+Dictate into any app and hear text read aloud, on Linux and macOS.
 
 </div>
 
-https://github.com/user-attachments/assets/bbbe20c3-6802-4797-afc8-aa81d1b48415
+Super Voice is speech to text and text to speech for Linux and macOS. Press a shortcut and speak to type into any app. Select text in any app and press another shortcut to hear it read aloud.
 
-## 🚀 Installation
+You choose the models. Local ones run on your computer, on the CPU or a GPU (Metal on macOS; CUDA, ROCm or Vulkan on Linux). Cloud ones use your API key for that service. A background service, the daemon, keeps your models loaded for the app, the `voice` command and the AI assistant plugins.
 
-**Quick install** - detects your system and downloads pre-built binaries:
+<img src=".github/assets/screenshots/speech-to-text.png" width="800" alt="The Speech to text Models page, with Deepgram for transcription and S1-mini for post-processing, both ready">
+
+<details>
+<summary>More screenshots</summary>
+
+<img src=".github/assets/screenshots/text-to-speech.png" width="800" alt="The Text to speech Models page, with Kokoro ready and a voice picked">
+
+<img src=".github/assets/screenshots/assistants.png" width="800" alt="The Assistants page, with Claude Code connected and one session listed">
+
+<img src=".github/assets/screenshots/library.png" width="800" alt="The Library, listing ten backends with Whisper's details open">
+
+</details>
+
+## Install
+
+You need macOS 15 or later on Apple silicon, or Linux (x86_64 or ARM64) with systemd.
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/super-libre/super-voice/main/install.sh | bash
 ```
 
-Append `-s -- --beta` for the latest beta.
+This installs the app, the daemon and the `voice` command, in Applications on macOS or `/usr/local/bin` on Linux, and starts the daemon. For the latest beta, add `-s -- --beta`. Stable releases don't include macOS, so on a Mac add `-s -- --beta`.
 
-## What is Super Voice?
-Super Voice is speech-to-text and text-to-speech for Linux, with any model you want. Dictate into any app, hear text read aloud, and swap models anytime, local or cloud, on CPU or GPU.
-
-Under the hood it's two things:
-
-- **A model-agnostic engine.** A background daemon installs speech models from a **library** of backends (local or cloud), loads one, and keeps it warm for instant transcription. You pick the model that fits your hardware and swap it whenever you like.
-- **An open protocol.** The daemon speaks a documented HTTP protocol over a local socket, so *any* app, in any language, can request transcriptions, stream live audio visualizations, or drive recording, with per-app consent. Super Voice's own desktop apps, CLI, COSMIC applet and GNOME Shell extension are just the first clients. See [Developers](#-developers).
-
-## Features?
-- Speech-to-Text support.
-- Text-to-Speech support.
-- High performance. Built in Rust. Supports GPU acceleration for both STT and TTS.
-- Native support for Linux.
-- Bind a shortcut (Super+Space by convention), speak, and your words are typed straight into whatever app is focused, e.g. your editor, browser, chat, terminal. No copy-paste, no fiddling.
-- Select or copy text in any app and press another shortcut (Super+Shift+Space by convention) to hear it read aloud.
-- It allows you to speak text (synthesize) high quality audio using state-of-the-art models without any extra setup.
-- Clone your own voice and use it to speak text.
-- You can choose the model to use from a growing library of backends. You can [create and use your own backend](./docs/protocol/README.md#add-your-own-model) too.
-
-
-## ⌨️ Using it
-
-Open **Super Voice** from your app launcher. Everything starts there:
-
-1. **Models:** pick a model for speech to text and one for text to speech, or install one from **Library → Browse**.
-2. **Speech to text → Behavior:** press **Test Recording**, speak, and the transcription appears in the app.
-3. **Text to speech → Behavior:** type something and press **Speak** to hear it.
-4. **Text to speech → Voices:** record your voice, or import a recording, to clone it.
-5. **Speech to text → Contexts:** say what you're dictating and list the words it should get right, like names and product terms.
-
-### Dictate anywhere with a shortcut
-
-Press **Super+Space**, speak, and your words are typed into whatever app is focused: your editor, browser, chat or terminal. Add it from the app's **Shortcuts** page, on COSMIC or on a desktop with the GlobalShortcuts portal, such as KDE Plasma, GNOME or Hyprland. On any other, such as Sway, the page shows the command to bind yourself: `voice record --write`.
-
-1. The shortcut asks the daemon to start transcribing from your mic.
-2. You speak, and the daemon transcribes your audio.
-3. When you stop, on silence or by pressing the shortcut again, it types the transcription into the focused app.
-
-### Read text aloud
-
-Select text in any app and press **Super+Shift+Space** to hear it read aloud with your text to speech model. Press it again to stop. To read what you copy instead, set **Read from** to **Clipboard** in **Text to speech → Behavior**. Add it from the app's **Shortcuts** page, on COSMIC or on a desktop with the GlobalShortcuts portal, such as KDE Plasma, GNOME or Hyprland. On any other, such as Sway, the page shows the command to bind yourself: `voice speak --read`.
-
-It reads the text through Wayland's data-control protocol, which COSMIC, KDE Plasma and wlroots compositors such as Sway and Hyprland offer. GNOME does not, so there Super Voice reads through the desktop portal. The first time, GNOME asks you to allow remote interaction and clipboard access. To read the selected text there, Super Voice presses Ctrl+Insert, which copies it without interrupting a terminal, and then puts your clipboard back. Your keyboard doesn't need an Insert key.
-
-### See it in the top bar
-
-The installer adds what shows Super Voice at work in your panel: your microphone while you dictate, the speech while it plays, and an animation while it transcribes or prepares speech.
-
-- **COSMIC:** [Super Applet](https://github.com/super-libre/super-cosmic-applet). Add it to a panel in COSMIC Settings.
-- **GNOME:** the [Super Voice extension](https://github.com/super-libre/super-gnome-shell-extension), around the clock. The installer turns it on, and it appears after you log out and back in. The first time, Super Voice asks whether to let GNOME Shell see what it's doing.
-
-### From the command line
-
-The shortcut runs the `voice` command, which you can also use directly:
+To uninstall:
 
 ```bash
-voice record --write   # Record and transcribe. Types the result after silence, or when you run it again.
-voice speak "Hello"    # Speak text with the loaded model. `voice speak stop` stops it.
-voice speak --read     # Speak the selected or copied text. Run it again while it speaks to stop it.
+curl -sSL https://raw.githubusercontent.com/super-libre/super-voice/main/uninstall.sh | bash
 ```
 
-Manage the daemon with the usual systemd controls:
+To build from source, see [CONTRIBUTING.md](./CONTRIBUTING.md).
 
-```bash
-systemctl --user start super-voice      # or: enable / status / restart
-journalctl --user -u super-voice -f     # follow logs
-```
+## Get started
 
-## 🤖 Models
+1. Open **Super Voice**.
+2. On **Library**, install a backend for speech to text and one for text to speech. Local backends run on your computer; cloud backends ask for your API key.
+3. On **Speech to text → Models** and **Text to speech → Models**, select the backend, pick a model, and press **Load model**. The first load downloads the model.
+4. On **Shortcuts**, set the keys to dictate and to read aloud. [By desktop](#by-desktop) shows the default keys and how each desktop sets them.
 
-Models come from a **library** of backends you install on demand. Open the app, go to **Library → Browse**, install a backend, and it appears in the model selector. Some run **locally** (your audio never leaves your machine); others are **online** providers you reach with your own API key.
+Then, in any app:
 
-> **GPU acceleration** is a property of the model, not a separate build of the app. Install a GPU-capable backend (like Voxtral or Qwen3-ASR) and the daemon downloads the build matched to your GPU automatically. You just need an up-to-date driver.
+- **To dictate**, press the dictate shortcut and speak. Your words are typed when you stop talking, or when you press the shortcut again.
+- **To hear text**, select it and press the read-aloud shortcut. Press it again to stop.
 
-### Free a model's memory when idle
+Allow the microphone and typing when your system asks.
 
-By default a selected model stays loaded, so every request is answered at once. To keep it in memory only while you use it, turn on **Settings → Memory → Sleep when idle** in the app and pick how long a model may sit unused.
+## What you can do
 
-The speech-to-text and text-to-speech models are then unloaded after that long without use, and loaded again by the next recording or `voice speak`, which waits for the load. Unloading a model yourself still switches it off until you load it again.
+- **Pick a model for each step**: transcription, an optional post-processing step that cleans up the text, and synthesis.
+- **Use local or cloud backends.** Whisper, Voxtral, Qwen ASR, S1-mini, Tidy, Kokoro and Qwen TTS run on your computer. Deepgram, OpenAI and Mistral send your audio or text to their service.
+- **Read what you copy** instead of the selection: set **Read from** on **Text to speech → Behavior**.
+- **Clone a voice** from a short recording on **Text to speech → Voices**, with Qwen TTS or Mistral.
+- **Teach it your words**: list names and terms in a context on **Speech to text → Contexts**.
+- **Dictate notes** on **Speech to text → Notes**. Each note is a Markdown file.
+- **Keep spoken audio** to play again or export, on **Text to speech → Clips**.
+- **Free memory when idle**: turn on **Settings → Memory → Sleep when idle**.
+- **See it at work** in your panel on COSMIC and GNOME: your microphone while you dictate, and the speech while it plays.
+- **Use the command line**:
 
-Want a model that isn't there? Anyone can [publish one](./docs/protocol/README.md#add-your-own-model).
+  ```bash
+  voice record --write   # Record, then type the words. Run it again to stop.
+  voice speak "Hello"    # Speak text. Stop with: voice speak stop
+  voice speak --read     # Speak the selected or copied text.
+  ```
 
-## 🖼️ Screenshots
+### AI assistants (preview)
 
-<table>
-<tr>
-<td align="center"><strong>Speech to text</strong><br>Pick a model for transcription, and one to tidy the text.<br><img src=".github/assets/screenshots/speech-to-text.png" width="400" alt="The Speech to text Models page, with Deepgram for transcription and S1-mini for post-processing, both ready"></td>
-<td align="center"><strong>Text to speech</strong><br>Pick a model and a voice.<br><img src=".github/assets/screenshots/text-to-speech.png" width="400" alt="The Text to speech Models page, with Kokoro ready and a voice picked"></td>
-</tr>
-<tr>
-<td align="center"><strong>Assistants</strong><br>Connect Claude Code, Codex, OpenCode or the Antigravity CLI.<br><img src=".github/assets/screenshots/assistants.png" width="400" alt="The Assistants page, with Claude Code connected and one session listed"></td>
-<td align="center"><strong>Library</strong><br>Install backends, local or cloud.<br><img src=".github/assets/screenshots/library.png" width="400" alt="The Library, listing ten backends with Whisper's details open"></td>
-</tr>
-</table>
+On **Assistants**, connect Claude Code, Codex, OpenCode or the Antigravity CLI. In Codex, also trust the plugin's hooks with `/hooks`. A prompt you speak gets a short reply, read aloud. To hear you right, Super Voice uses the names and terms from your conversation (**Use the conversation as context**).
 
-## 🩺 Troubleshooting
+| | Speak a prompt | Hands-free conversation | Stop the reading | Hear a reply again | Says when it needs your permission |
+|---|---|---|---|---|---|
+| **Antigravity CLI** | Your dictate shortcut, then Enter | No: answer with your dictate shortcut, then Enter | `/read` | `/read` | — |
+| **Claude Code** | Press **0** in an empty prompt, or your dictate shortcut. It's sent after 5 seconds. | Yes: the microphone opens again after each spoken reply | **0**, or 🔇 under the reply | 🔊 under the reply | Yes |
+| **Codex** | Your dictate shortcut, then Enter | No: answer with your dictate shortcut, then Enter | `$read` | `$read` | Yes |
+| **OpenCode** | Press **0** in an empty prompt; it's sent when you stop talking. Or your dictate shortcut, then Enter. | Yes: the microphone opens again after each spoken reply | **0**, or `/read` | `/read` | Yes |
 
-- **`voice: command not found`**: binaries are installed system-wide and are on `PATH` by default — restart your terminal so it rehashes, and check the installer finished without errors.
-- **Daemon won't start / misbehaves**: check `journalctl --user -u super-voice -n 50`.
-- **Transcriptions seem less accurate than they should be**: your microphone input volume may be set too high or too low. Adjust the mic volume in your system sound settings and try again.
-- **Typing doesn't work in some apps**: [`ydotool`](https://github.com/ReimuNotMoe/ydotool) types reliably across virtually all apps. Install it via your package manager, then try it out first by running `sudo ydotoold --socket-path="$HOME/.ydotool_socket" --socket-own="$(id -u):$(id -g)"` in a terminal and setting the write method to **ydotool** in Settings. If that fixes typing, make it permanent by enabling the service (e.g. `systemctl --user enable --now ydotool`).
+Your read-aloud shortcut also stops any reading.
 
-## 🧑‍💻 Developers
+Share feedback in [issues](https://github.com/super-libre/super-voice/issues).
 
-Super Voice is built to be built on. The details live in developer-facing docs:
+## By desktop
 
-- **Build a client** — get transcriptions, event streams, or recording control into your own app, in any language, over the documented HTTP protocol → **[docs/protocol/](./docs/protocol/)**, with every endpoint in the **[API reference](https://super-libre.github.io/super-voice/protocol/)**
-- **Add your own model** — package a speech model as a backend the daemon can install and run, then publish it to the catalog → **[docs/protocol/](./docs/protocol/)** and **[registry/README.md](./registry/README.md)**
-- **Contribute** — build from source, workspace layout, and the PR workflow → **[CONTRIBUTING.md](./CONTRIBUTING.md)**
+| | Dictate | Read aloud | To turn them on | Panel |
+|---|---|---|---|---|
+| **COSMIC** | **Super+Space** | **Super+Shift+Space** | Press **Add shortcut** on **Shortcuts** | [Super Applet](https://github.com/super-libre/super-cosmic-applet), installed with Super Voice. Add it to a panel in COSMIC Settings. |
+| **GNOME** | **Super+Space** | **Super+Shift+Space** | Press **Add shortcut** on **Shortcuts**, then confirm GNOME's dialog | [Super Voice extension](https://github.com/super-libre/super-gnome-shell-extension), installed with Super Voice, for GNOME 50 and 51. It appears after you log out and back in. |
+| **Hyprland** | **Super+Space** | **Super+Shift+Space** | Press **Add shortcut** on **Shortcuts** | — |
+| **KDE Plasma** | **Super+Space** | **Super+Shift+Space** | Press **Add shortcut** on **Shortcuts**, then confirm KDE's dialog | — |
+| **macOS** | **Control+Option+Space** | **Control+Option+Shift+Space** | On from the start; change them on **Shortcuts** | Super Voice's menu bar item, part of the app. It shows your microphone while you dictate and the speech while it plays. |
+| **Sway and others** | Your choice | Your choice | Bind `voice record --write` and `voice speak --read` in your config | — |
 
-Architecture and the security model live in **[docs/](./docs/)**.
+- On Linux, your desktop may ask once to let Super Voice type.
+- On macOS, Super Voice asks for the **Microphone**, **Device Control** (Accessibility before macOS 27) to type and read the selection, and optionally **Notifications**. **Finish setup**, at the top of the sidebar, shows what's left to allow.
 
----
+## Troubleshooting
 
-<div align="center">
+- **The daemon doesn't start**: read its log, with `journalctl --user -u super-voice` on Linux, or in `~/Library/Logs/super-voice/daemon.log` on macOS.
+- **Nothing is typed**: allow typing. On macOS, open **Finish setup**. On Linux, accept your desktop's prompt.
+- **Words come out wrong**: check your microphone's input volume in your system's sound settings.
+- **An app doesn't take typed text on Linux**: install [`ydotool`](https://github.com/ReimuNotMoe/ydotool), start `ydotoold` as its README describes, and set **Write method** to ydotool on **Speech to text → Behavior**.
 
-**Jorge Menjivar** • jorge@menjivar.ai
+## What's in this repo
 
-</div>
+The app, the `voice` command, the plugins and the panel applets all talk to the daemon on your computer.
+
+- [`super-voice-daemon/`](./super-voice-daemon/): the daemon. It installs backends, loads models, records, types and speaks.
+- [`super-voice-gpui/`](./super-voice-gpui/): the app. [`super-voice-app-core/`](./super-voice-app-core/) holds what it shows, without the UI toolkit.
+- [`super-voice-cli/`](./super-voice-cli/): the `voice` command.
+- [`super-voice-consent/`](./super-voice-consent/): the dialog that asks you before another app may use Super Voice.
+- [`super-voice-shared/`](./super-voice-shared/): the client library the app and the command use.
+- [`super-voice-install/`](./super-voice-install/): the installer and updater.
+- [`registry/`](./registry/), [`super-voice-registry-types/`](./super-voice-registry-types/) and [`super-voice-indexer/`](./super-voice-indexer/): the list of backends, their manifest format, and the tool that builds the catalog.
+- [`assistants/`](./assistants/): the AI assistant plugins, for Claude Code, Codex, OpenCode and the Antigravity CLI.
+- [`docs/`](./docs/): the protocol, the security model and design notes.
+
+Elsewhere:
+
+- [super-libre/super-cosmic-applet](https://github.com/super-libre/super-cosmic-applet): the COSMIC panel applet.
+- [super-libre/super-gnome-shell-extension](https://github.com/super-libre/super-gnome-shell-extension): the GNOME Shell extension.
+- [super-libre/super-engine](https://github.com/super-libre/super-engine): the engine the daemon is built on.
+- Each backend has its own repository, listed in [`registry/registry.toml`](./registry/registry.toml).
+
+## Build on it
+
+- **Write a client**: any program can use the daemon's HTTP protocol for transcriptions, speech and events, once you allow it. See [docs/protocol/](./docs/protocol/) and the [API reference](https://super-libre.github.io/super-voice/protocol/).
+- **Add a model**: package it as a backend and publish it to the catalog. See [docs/protocol/](./docs/protocol/README.md#add-your-own-model) and [registry/README.md](./registry/README.md).
+
+## Contributing
+
+Pull requests are welcome. [CONTRIBUTING.md](./CONTRIBUTING.md) covers building and the pull request workflow. Ask questions and report bugs in [issues](https://github.com/super-libre/super-voice/issues).
+
+## License
+
+[GPL-3.0-only](./LICENSE). Copyright Jorge Menjivar.
