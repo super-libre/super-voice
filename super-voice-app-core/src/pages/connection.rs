@@ -355,13 +355,17 @@ pub fn socket_path() -> String {
 /// never stops. An enabled agent launchd refuses to start is registered again
 /// ([`register_again_if_refused`]).
 ///
+/// The menu bar item's agent goes as the app's "Show in the menu bar"
+/// setting says ([`menu_bar_plan`]): registered or started while it is on,
+/// unregistered while it is off.
+///
 /// Blocking (`ServiceManagement` answers over XPC), so it runs off the UI
 /// thread.
 #[cfg(target_os = "macos")]
 pub fn register_agents() {
     use super_voice_shared::launch_agents::{Agent, Status};
     retire_old_agents();
-    for agent in Agent::ALL {
+    for agent in [Agent::Daemon, Agent::Hotkey] {
         match agent.status() {
             Status::NotRegistered => match agent.register() {
                 Ok(()) => log::info!("registered {}", agent.label()),
@@ -370,6 +374,89 @@ pub fn register_agents() {
             Status::Enabled => register_again_if_refused(agent),
             _ => {}
         }
+    }
+    apply_menu_bar_item(crate::app_settings::load().show_menu_bar_item);
+}
+
+/// What to do with the menu bar item's agent, as it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuBarStep {
+    /// Register it, which starts it now and at every login.
+    Register,
+    /// Start it if it isn't running, as after the user quit it.
+    Start,
+    /// Unregister it, which stops it and keeps it from starting at login.
+    Unregister,
+    /// Leave it as it is.
+    Nothing,
+}
+
+/// What to do with the menu bar item's agent, in `status`, when the app's
+/// setting says to `show` it or not. An agent switched off in Login Items
+/// stays off while the item is to show: only the user can turn it back on.
+#[must_use]
+pub fn menu_bar_plan(show: bool, status: AgentStatus) -> MenuBarStep {
+    match (show, status) {
+        (_, AgentStatus::NotInBundle) => MenuBarStep::Nothing,
+        (true, AgentStatus::NotRegistered) => MenuBarStep::Register,
+        (true, AgentStatus::Enabled) => MenuBarStep::Start,
+        (true, AgentStatus::RequiresApproval) | (false, AgentStatus::NotRegistered) => {
+            MenuBarStep::Nothing
+        }
+        (false, AgentStatus::Enabled | AgentStatus::RequiresApproval) => MenuBarStep::Unregister,
+    }
+}
+
+/// Keep `show` as the app's "Show in the menu bar" setting, and show or hide
+/// the item to match. Blocking, as [`register_agents`].
+#[cfg(target_os = "macos")]
+pub fn set_menu_bar_item(show: bool) {
+    let mut settings = crate::app_settings::load();
+    settings.show_menu_bar_item = show;
+    if let Err(e) = crate::app_settings::save(&settings) {
+        log::warn!(
+            "could not keep the menu bar setting in {}: {e}",
+            crate::app_settings::path().display()
+        );
+    }
+    apply_menu_bar_item(show);
+}
+
+/// Register, start or unregister the menu bar item's agent, as
+/// [`menu_bar_plan`] says for `show`.
+#[cfg(target_os = "macos")]
+fn apply_menu_bar_item(show: bool) {
+    use std::process::Command;
+    use super_voice_shared::launch_agents::Agent;
+
+    let agent = Agent::MenuBar;
+    match menu_bar_plan(show, agent.status().into()) {
+        MenuBarStep::Register => match agent.register() {
+            Ok(()) => log::info!("registered {}", agent.label()),
+            Err(e) => log::warn!("{e:#}"),
+        },
+        MenuBarStep::Unregister => match agent.unregister() {
+            Ok(()) => log::info!("unregistered {}", agent.label()),
+            Err(e) => log::warn!("{e:#}"),
+        },
+        MenuBarStep::Start => {
+            // SAFETY: getuid has no preconditions and cannot fail.
+            let uid = unsafe { libc::getuid() };
+            let job = format!("gui/{uid}/{}", agent.label());
+            // Without `-k`: a running item is left as it is.
+            match Command::new("/bin/launchctl")
+                .args(["kickstart", job.as_str()])
+                .output()
+            {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => log::warn!(
+                    "launchctl kickstart {job}: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ),
+                Err(e) => log::warn!("could not run launchctl kickstart {job}: {e}"),
+            }
+        }
+        MenuBarStep::Nothing => {}
     }
 }
 
@@ -606,6 +693,69 @@ pub fn forget_session() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod menu_bar_plan_tests {
+        use super::super::{AgentStatus, MenuBarStep, menu_bar_plan};
+
+        #[test]
+        fn shown_and_never_registered_is_registered() {
+            assert_eq!(
+                menu_bar_plan(true, AgentStatus::NotRegistered),
+                MenuBarStep::Register
+            );
+        }
+
+        /// After the user quit the item, opening the app starts it again.
+        #[test]
+        fn shown_and_registered_is_started() {
+            assert_eq!(
+                menu_bar_plan(true, AgentStatus::Enabled),
+                MenuBarStep::Start
+            );
+        }
+
+        /// Only the user can turn an agent back on in Login Items.
+        #[test]
+        fn shown_but_off_in_login_items_is_left_alone() {
+            assert_eq!(
+                menu_bar_plan(true, AgentStatus::RequiresApproval),
+                MenuBarStep::Nothing
+            );
+        }
+
+        #[test]
+        fn hidden_and_registered_is_unregistered() {
+            assert_eq!(
+                menu_bar_plan(false, AgentStatus::Enabled),
+                MenuBarStep::Unregister
+            );
+            assert_eq!(
+                menu_bar_plan(false, AgentStatus::RequiresApproval),
+                MenuBarStep::Unregister
+            );
+        }
+
+        #[test]
+        fn hidden_and_unregistered_is_left_alone() {
+            assert_eq!(
+                menu_bar_plan(false, AgentStatus::NotRegistered),
+                MenuBarStep::Nothing
+            );
+        }
+
+        /// A bare binary in `target/` has no agents to touch.
+        #[test]
+        fn outside_the_bundle_nothing_is_done() {
+            assert_eq!(
+                menu_bar_plan(true, AgentStatus::NotInBundle),
+                MenuBarStep::Nothing
+            );
+            assert_eq!(
+                menu_bar_plan(false, AgentStatus::NotInBundle),
+                MenuBarStep::Nothing
+            );
+        }
+    }
 
     fn auth_denied(reason: &str) -> HttpError {
         HttpError::AuthDenied {
