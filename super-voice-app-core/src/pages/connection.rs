@@ -487,6 +487,9 @@ fn apply_menu_bar_item(show: bool) {
                 ),
                 Err(e) => log::warn!("could not run launchctl kickstart {job}: {e}"),
             }
+            // After a switch between differently signed builds launchd won't
+            // start it until it is registered again.
+            register_again_if_refused(agent);
         }
         MenuBarStep::Nothing => {}
     }
