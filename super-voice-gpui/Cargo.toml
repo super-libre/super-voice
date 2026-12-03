@@ -78,7 +78,15 @@
     objc2-app-kit.features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"]
     objc2-foundation.version = "0.3"
     objc2-foundation.default-features = false
-    objc2-foundation.features = ["std", "block2", "NSBundle", "NSError", "NSString"]
+    objc2-foundation.features = [
+        "std",
+        "block2",
+        "NSBundle",
+        "NSError",
+        "NSString",
+        # The app answers the quit Apple event itself; see `macos::quit`.
+        "NSAppleEventManager",
+    ]
     objc2-user-notifications.version = "0.3"
     objc2-user-notifications.default-features = false
     objc2-user-notifications.features = [

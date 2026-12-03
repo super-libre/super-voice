@@ -82,6 +82,8 @@ fn run() {
         .run(|cx| {
             setup(cx);
             menus::install(cx);
+            #[cfg(target_os = "macos")]
+            macos::quit::install(cx);
             hot::connect(cx);
             #[cfg(target_os = "macos")]
             macos::on_launch();
