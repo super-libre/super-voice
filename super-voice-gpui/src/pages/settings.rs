@@ -252,6 +252,13 @@ impl CorePage for SettingsPage {
             // What follows the language (a model's) hears the daemon say it
             // changed, and reads it again itself.
             Effect::LanguageChanged => return None,
+            Effect::ReadMenuBarItem => runner(page::run_read_menu_bar_item()),
+            Effect::SetMenuBarItem(show) => runner(page::run_set_menu_bar_item(show)),
+            Effect::OpenLoginItems => {
+                #[cfg(target_os = "macos")]
+                super_voice_app_core::pages::connection::open_login_items();
+                return None;
+            }
         })
     }
 }

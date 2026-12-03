@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Settings page: what both features share. The primary language, how
-//! failures are reported, and how long an unused model stays in memory.
+//! failures are reported, how long an unused model stays in memory, and on
+//! macOS whether the menu bar item shows.
 //!
 //! The failure notices and Sleep When Idle change once the daemon has stored
 //! them, so a failed save leaves the page on the value in force. The primary
@@ -12,7 +13,9 @@ use crate::daemon::client::v1::settings::language;
 use crate::daemon::client::{
     get_idle_unload, get_notification_method, set_idle_unload, set_notification_method,
 };
+use crate::state::connection::AgentStatus;
 use crate::state::language::LanguageState;
+pub use crate::state::settings::MenuBarItem;
 use crate::state::settings::SettingsState;
 
 /// The idle times offered, in seconds. The first is what turning Sleep When
@@ -59,6 +62,12 @@ pub enum Input {
     PrimaryLanguagePicked(Option<String>),
     /// The daemon stored it, or why not.
     PrimaryLanguageSaved(Result<(), String>),
+    /// Where the menu bar item stands ([`menu_bar_item`]).
+    MenuBarItemRead(Option<MenuBarItem>),
+    /// "Show in the menu bar" was switched.
+    MenuBarItemToggled(bool),
+    /// The user asked for Login Items, to switch the item's agent back on.
+    OpenLoginItems,
 }
 
 /// What the app should do.
@@ -82,6 +91,13 @@ pub enum Effect {
     /// The primary language changed: read again what follows it, such as a
     /// model whose language is the primary one.
     LanguageChanged,
+    /// Read where the menu bar item stands: [`run_read_menu_bar_item`].
+    ReadMenuBarItem,
+    /// Keep the choice and show or hide the item: [`run_set_menu_bar_item`].
+    SetMenuBarItem(bool),
+    /// Open System Settings at Login Items:
+    /// `crate::pages::connection::open_login_items`.
+    OpenLoginItems,
 }
 
 /// Something to tell the user. The app says it in its own words.
@@ -133,6 +149,7 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
                 Effect::ReadIdleUnload,
                 Effect::ReadPrimaryLanguage,
                 Effect::ReadLanguages,
+                Effect::ReadMenuBarItem,
             ],
             ..Outcome::default()
         },
@@ -188,7 +205,74 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
         Input::PrimaryLanguageSaved(Err(e)) | Input::PrimaryLanguageUnread(e) => {
             Outcome::notice(Notice::CouldNotSaveLanguage(e))
         }
+        Input::MenuBarItemRead(item) => {
+            state.menu_bar_item = item;
+            Outcome::default()
+        }
+        Input::MenuBarItemToggled(show) => {
+            state.menu_bar_item = Some(if show {
+                MenuBarItem::Shown
+            } else {
+                MenuBarItem::Hidden
+            });
+            Outcome::effect(Effect::SetMenuBarItem(show))
+        }
+        Input::OpenLoginItems => Outcome::effect(Effect::OpenLoginItems),
     }
+}
+
+/// Where the menu bar item stands, when the app's setting says to `show` it
+/// or not and its agent is in `status`. `None` outside the app bundle, where
+/// there is no item to show or hide.
+#[must_use]
+pub fn menu_bar_item(show: bool, status: AgentStatus) -> Option<MenuBarItem> {
+    match (show, status) {
+        (_, AgentStatus::NotInBundle) => None,
+        (false, _) => Some(MenuBarItem::Hidden),
+        (true, AgentStatus::RequiresApproval) => Some(MenuBarItem::OffInLoginItems),
+        (true, AgentStatus::Enabled | AgentStatus::NotRegistered) => Some(MenuBarItem::Shown),
+    }
+}
+
+/// Read where the menu bar item stands: the app's setting, and its agent.
+/// `None` off macOS. Blocking work (`ServiceManagement` answers over XPC)
+/// runs off the runtime's threads.
+pub async fn run_read_menu_bar_item() -> Input {
+    Input::MenuBarItemRead(read_menu_bar_item().await)
+}
+
+/// Keep `show` as the app's setting, show or hide the item, and read where it
+/// stands now.
+pub async fn run_set_menu_bar_item(show: bool) -> Input {
+    #[cfg(target_os = "macos")]
+    if let Err(e) =
+        tokio::task::spawn_blocking(move || crate::pages::connection::set_menu_bar_item(show)).await
+    {
+        log::warn!("could not show or hide the menu bar item: {e}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = show;
+    run_read_menu_bar_item().await
+}
+
+#[cfg(target_os = "macos")]
+async fn read_menu_bar_item() -> Option<MenuBarItem> {
+    tokio::task::spawn_blocking(|| {
+        let status = super_voice_shared::launch_agents::Agent::MenuBar.status();
+        menu_bar_item(
+            crate::app_settings::load().show_menu_bar_item,
+            status.into(),
+        )
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[cfg(not(target_os = "macos"))]
+#[allow(clippy::unused_async)] // reason: the macOS one waits on a thread.
+async fn read_menu_bar_item() -> Option<MenuBarItem> {
+    None
 }
 
 /// What a daemon event means for the page: a setting it shows changed.
@@ -301,9 +385,68 @@ pub async fn run_save_primary_language(tag: Option<String>) -> Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::connection::AgentStatus;
 
     fn run(state: &mut SettingsState, input: Input) -> Outcome {
         update(state, &mut LanguageState::default(), input)
+    }
+
+    #[test]
+    fn the_menu_bar_item_shows_as_the_setting_and_its_agent_say() {
+        assert_eq!(
+            menu_bar_item(true, AgentStatus::Enabled),
+            Some(MenuBarItem::Shown)
+        );
+        // Not registered yet: the app registers it as it opens.
+        assert_eq!(
+            menu_bar_item(true, AgentStatus::NotRegistered),
+            Some(MenuBarItem::Shown)
+        );
+        assert_eq!(
+            menu_bar_item(true, AgentStatus::RequiresApproval),
+            Some(MenuBarItem::OffInLoginItems)
+        );
+        assert_eq!(
+            menu_bar_item(false, AgentStatus::Enabled),
+            Some(MenuBarItem::Hidden)
+        );
+        assert_eq!(
+            menu_bar_item(false, AgentStatus::RequiresApproval),
+            Some(MenuBarItem::Hidden)
+        );
+        // Outside the bundle there is no item to show or hide.
+        assert_eq!(menu_bar_item(true, AgentStatus::NotInBundle), None);
+    }
+
+    /// The switch moves at once; what the agent then says follows.
+    #[test]
+    fn switching_the_menu_bar_item_shows_the_choice_and_keeps_it() {
+        let mut state = SettingsState {
+            menu_bar_item: Some(MenuBarItem::Shown),
+            ..SettingsState::default()
+        };
+        let off = run(&mut state, Input::MenuBarItemToggled(false));
+        assert_eq!(off.effects, [Effect::SetMenuBarItem(false)]);
+        assert_eq!(state.menu_bar_item, Some(MenuBarItem::Hidden));
+
+        let on = run(&mut state, Input::MenuBarItemToggled(true));
+        assert_eq!(on.effects, [Effect::SetMenuBarItem(true)]);
+        assert_eq!(state.menu_bar_item, Some(MenuBarItem::Shown));
+
+        run(
+            &mut state,
+            Input::MenuBarItemRead(Some(MenuBarItem::OffInLoginItems)),
+        );
+        assert_eq!(state.menu_bar_item, Some(MenuBarItem::OffInLoginItems));
+    }
+
+    #[test]
+    fn login_items_open_from_the_menu_bar_row() {
+        let mut state = SettingsState::default();
+        assert_eq!(
+            run(&mut state, Input::OpenLoginItems).effects,
+            [Effect::OpenLoginItems]
+        );
     }
 
     /// A failed save leaves the page on the value in force.
@@ -348,6 +491,7 @@ mod tests {
                 Effect::ReadIdleUnload,
                 Effect::ReadPrimaryLanguage,
                 Effect::ReadLanguages,
+                Effect::ReadMenuBarItem,
             ]
         );
         assert_eq!(
