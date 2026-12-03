@@ -5,6 +5,8 @@ service_name := 'super-voice'
 cli_name := 'super-voice-cli'
 # The macOS menu bar item, a helper of its own in the app bundle.
 menu_bar_name := 'super-voice-menu-bar'
+menu_bar_app_name := 'Super Voice Menu Bar.app'
+menu_bar_info_plist := 'indicators' / 'macos-menu-bar' / 'macos' / 'Info.plist'
 consent_name := 'super-voice-consent'
 wrapper_name := 'voice'
 
@@ -438,15 +440,21 @@ bundle-macos:
     # A second CLI for the shortcut agent, which must not run from
     # Contents/MacOS; see super-voice-cli/launchd/.
     cp target/release/{{ cli_name }} "$contents/Helpers/"
-    # The menu bar item, from Contents/Helpers for the same reason; see
-    # indicators/macos-menu-bar/launchd/.
-    cp target/release/{{ menu_bar_name }} "$contents/Helpers/"
+    # The menu bar item, in an app of its own in Contents/Helpers, so macOS
+    # names it and shows its icon; see indicators/macos-menu-bar/launchd/.
+    menu_bar_app="$contents/Helpers/{{ menu_bar_app_name }}"
+    mkdir -p "$menu_bar_app/Contents/MacOS" "$menu_bar_app/Contents/Resources"
+    sed -e "s|__VERSION__|$version|g" -e "s|__BUILD__|${version%%-*}|g" \
+        {{ menu_bar_info_plist }} > "$menu_bar_app/Contents/Info.plist"
+    cp target/release/{{ menu_bar_name }} "$menu_bar_app/Contents/MacOS/"
+    just macos-icon "$menu_bar_app/Contents/Resources/AppIcon.icns"
 
     cp {{ launchd_plist_src }} {{ hotkey_plist_src }} {{ menu_bar_plist_src }} \
         "$contents/Library/LaunchAgents/"
     # launchd rejects a malformed plist with a bare "Input/output error", so
     # lint here, where the message can still say what is wrong.
-    plutil -lint -s "$contents/Info.plist" "$contents"/Library/LaunchAgents/*.plist
+    plutil -lint -s "$contents/Info.plist" "$menu_bar_app/Contents/Info.plist" \
+        "$contents"/Library/LaunchAgents/*.plist
 
     just macos-icon "$contents/Resources/AppIcon.icns"
 
@@ -472,8 +480,8 @@ bundle-macos:
     for cli in "$contents/MacOS/{{ cli_name }}" "$contents/Helpers/{{ cli_name }}"; do
         "${sign[@]}" --identifier {{ macos_sign_prefix }}-cli "$cli"
     done
-    "${sign[@]}" --identifier {{ macos_sign_prefix }}-menu-bar \
-        "$contents/Helpers/{{ menu_bar_name }}"
+    # A nested app is signed as a whole, its identifier its bundle ID.
+    "${sign[@]}" "$menu_bar_app"
     "${sign[@]}" --entitlements {{ macos_resources }}/app.entitlements "$bundle"
     codesign --verify --strict "$bundle"
 
@@ -1128,7 +1136,7 @@ install-applet: linux-only-gui
     echo "  Super Applet (Full), (Left Side) or (Right Side)."
 
 
-# Install Super Voice on macOS: the app bundle into /Applications, its two
+# Install Super Voice on macOS: the app bundle into /Applications, its
 # LaunchAgents registered with launchd, and `stt` on the PATH. Called by
 # `just install`, `install-daemon` and `install-app` on Darwin, since the
 # bundle carries all three.

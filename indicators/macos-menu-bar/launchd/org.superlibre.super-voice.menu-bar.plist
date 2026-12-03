@@ -22,13 +22,15 @@
     <string>org.superlibre.super-voice.menu-bar</string>
 
     <!--
-      In Contents/Helpers, as the shortcut listener is. A process that runs an
-      AppKit event loop from Contents/MacOS registers with macOS as the app
-      itself, so opening Super Voice would activate it instead. The daemon
-      trusts Super Voice's own clients here as it does beside itself.
+      In an app of its own in Contents/Helpers (see
+      indicators/macos-menu-bar/macos/Info.plist), so macOS names it and shows
+      its icon. Not in Contents/MacOS: a process that runs an AppKit event
+      loop from there registers with macOS as Super Voice itself, so opening
+      Super Voice would activate it instead. The daemon trusts Super Voice's
+      own clients in an app here as it does beside itself.
     -->
     <key>BundleProgram</key>
-    <string>Contents/Helpers/super-voice-menu-bar</string>
+    <string>Contents/Helpers/Super Voice Menu Bar.app/Contents/MacOS/super-voice-menu-bar</string>
 
     <key>ProgramArguments</key>
     <array>

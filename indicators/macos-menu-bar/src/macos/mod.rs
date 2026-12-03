@@ -22,7 +22,6 @@ mod menu;
 mod view;
 
 use std::cell::OnceCell;
-use std::path::{Path, PathBuf};
 
 use objc2::rc::Retained;
 use objc2::{AllocAnyThread as _, MainThreadMarker};
@@ -38,6 +37,7 @@ use super_voice_app_core::visualizer::settings::{self, MenuBarSettings};
 
 use self::menu::{Action, Menu};
 use self::view::MeterView;
+use crate::bundle::enclosing_app;
 use crate::i18n::t;
 
 /// The glyph, as a template PDF: black on clear, which the menu bar tints.
@@ -194,17 +194,6 @@ fn open_app() {
     }
 }
 
-/// The app bundle `exe` is a helper of: `<bundle>.app/Contents/Helpers/<exe>`.
-fn enclosing_app(exe: &Path) -> Option<PathBuf> {
-    let helpers = exe.parent()?;
-    let contents = helpers.parent()?;
-    let bundle = contents.parent()?;
-    let is_helper = helpers.file_name()? == "Helpers"
-        && contents.file_name()? == "Contents"
-        && bundle.extension()? == "app";
-    is_helper.then(|| bundle.to_path_buf())
-}
-
 /// Quit Super Voice: ask the app to quit, as its own Quit does, so a take
 /// being recorded is saved, then quit the item. The daemon keeps running.
 /// The item comes back when the app opens, or at the next login.
@@ -226,25 +215,4 @@ fn quit() {
 /// Whether Low Power Mode is on: the item then draws at a lower rate.
 fn low_power() -> bool {
     NSProcessInfo::processInfo().isLowPowerModeEnabled()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::enclosing_app;
-    use std::path::Path;
-
-    #[test]
-    fn a_helper_finds_its_app() {
-        let exe = Path::new("/Applications/Super Voice.app/Contents/Helpers/super-voice-menu-bar");
-        assert_eq!(
-            enclosing_app(exe).as_deref(),
-            Some(Path::new("/Applications/Super Voice.app"))
-        );
-    }
-
-    #[test]
-    fn a_bare_binary_has_no_app() {
-        let exe = Path::new("/Users/me/super-voice/target/debug/super-voice-menu-bar");
-        assert_eq!(enclosing_app(exe), None);
-    }
 }

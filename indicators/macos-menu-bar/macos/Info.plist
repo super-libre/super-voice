@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The menu bar item's own app, nested in Super Voice.app at
+  Contents/Helpers/Super Voice Menu Bar.app. An app rather than a bare
+  binary so macOS lists it by name and with the Super Voice icon, in System
+  Settings › Menu Bar among other places. `just bundle-macos` fills in the
+  version and copies the icon in.
+
+  LSUIElement: no Dock icon and no app menu. It also makes the helper an
+  accessory app from launch, the policy its menu needs to show over other
+  apps' full-screen Spaces; the helper sets the same policy itself too.
+-->
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Super Voice</string>
+    <key>CFBundleExecutable</key>
+    <string>super-voice-menu-bar</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.superlibre.super-voice-menu-bar</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Super Voice</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>__VERSION__</string>
+    <key>CFBundleVersion</key>
+    <string>__BUILD__</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
