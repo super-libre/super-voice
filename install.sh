@@ -7,13 +7,14 @@
 #   curl -sSL https://raw.githubusercontent.com/super-libre/super-voice/main/install.sh | bash
 #   curl -sSL https://raw.githubusercontent.com/super-libre/super-voice/main/install.sh | bash -s -- --beta
 #
-# This script is deliberately tiny: it detects the architecture, resolves
-# the requested release, downloads the `super-voice-install` binary attached
-# to that release, and execs it. All installer logic lives in that binary
-# (rustup-style), so the bootstrap can never disagree with the release
-# layout it installs.
+# On Linux this script is deliberately tiny: it detects the architecture,
+# resolves the requested release, downloads the `super-voice-install` binary
+# attached to that release, and execs it. All installer logic lives in that
+# binary (rustup-style), so the bootstrap can never disagree with the release
+# layout it installs. On a Mac it installs the release's signed disk image
+# itself; see the macOS section.
 #
-# Every install goes through that binary, so a release must ship one to be
+# Every Linux install goes through that binary, so a release must ship one to be
 # installable this way — v0.2.2-beta.3 is the earliest that does. Pinning an
 # older tag with --version= is reported as an error rather than installed by
 # some other means.
@@ -187,6 +188,209 @@ is_former_bootstrap() {
     esac
 }
 
+# ---- macOS -----------------------------------------------------------------
+
+# On a Mac, Super Voice is one app bundle: the app, the daemon and the CLI,
+# with the LaunchAgents that run the daemon and the shortcut. A release ships
+# it signed and notarized in a disk image, and there is no installer binary:
+# this script installs the bundle itself. `just install-macos` installs a
+# bundle built from source through the same function.
+
+MACOS_APP="/Applications/Super Voice.app"
+MACOS_LABEL="org.superlibre.super-voice"
+MACOS_BIN_DIR="/usr/local/bin"
+
+# The disk image release `$1` ships for triple `$2`, on channel `$3`.
+macos_dmg_asset() {
+    if [ "$3" = "beta" ]; then
+        echo "super-voice-$2-beta.dmg"
+    else
+        echo "super-voice-$2.dmg"
+    fi
+}
+
+# Whether launchd still has job `$1` (a `gui/<uid>/<label>` target) loaded.
+macos_job_loaded() {
+    launchctl print "$1" >/dev/null 2>&1
+}
+
+# Wait up to five seconds for launchd to let go of every job in `$@`: it
+# will not load a label it is still tearing down.
+macos_wait_unloaded() {
+    local job still
+    for _ in $(seq 1 50); do
+        still=""
+        for job in "$@"; do
+            macos_job_loaded "$job" && still=1
+        done
+        [ -z "$still" ] && return 0
+        sleep 0.1
+    done
+}
+
+# Install the bundle at `$1` as /Applications/Super Voice.app, retire what
+# earlier installs left, register its two agents and put `voice` on the PATH.
+# Needs sudo for /usr/local/bin only: /Applications is writable by an
+# administrator, and the agents are per-user.
+install_macos_app() {
+    local src="$1"
+    local domain="gui/$(id -u)"
+    local agents="$HOME/Library/LaunchAgents"
+    local daemon="$domain/$MACOS_LABEL" hotkey="$domain/$MACOS_LABEL.hotkey"
+    local cli="$MACOS_APP/Contents/MacOS/super-voice-cli"
+    local target label
+
+    # An install from before the bundle: loose plists in ~/Library/LaunchAgents
+    # pointing at /usr/local/bin, under the bundle's own labels. launchd will
+    # not load two jobs under one label.
+    for target in "$hotkey" "$daemon"; do
+        if [ -f "$agents/${target##*/}.plist" ]; then
+            print_info "Removing the old LaunchAgent ${target##*/}"
+            launchctl bootout "$target" 2>/dev/null || true
+            rm -f "$agents/${target##*/}.plist"
+        fi
+    done
+    sudo rm -f "$MACOS_BIN_DIR/super-voice-daemon" "$MACOS_BIN_DIR/super-voice-cli"
+
+    # Super STT's install, which Super Voice replaces: its bundle, its two
+    # agents and its `stt` wrapper. Unregistered with its own CLI, so launchd
+    # lets go of the jobs it loaded.
+    local old_bundle="/Applications/Super STT.app"
+    if [ -x "$old_bundle/Contents/MacOS/super-stt-cli" ]; then
+        "$old_bundle/Contents/MacOS/super-stt-cli" service unregister || true
+    fi
+    for label in ai.menjivar.super-stt.hotkey ai.menjivar.super-stt; do
+        launchctl bootout "$domain/$label" 2>/dev/null || true
+        rm -f "$agents/$label.plist"
+    done
+    if [ -d "$old_bundle" ]; then
+        print_info "Removing Super STT.app, which Super Voice replaces"
+        rm -rf "$old_bundle"
+    fi
+    sudo rm -f "$MACOS_BIN_DIR/stt" "$MACOS_BIN_DIR/super-stt-daemon" "$MACOS_BIN_DIR/super-stt-cli"
+
+    # What an earlier install registered, unregistered with that install's
+    # own CLI. launchd keeps the job definition it loaded, so restarting the
+    # agents would go on running the old ones, whatever the new bundle says.
+    if [ -x "$cli" ]; then
+        "$cli" service unregister || true
+        macos_wait_unloaded "$daemon" "$hotkey"
+    fi
+
+    # Replaced whole rather than copied over: files a newer build dropped must
+    # not linger inside a signed bundle, where they break its seal.
+    print_info "Installing $MACOS_APP"
+    rm -rf "$MACOS_APP"
+    ditto "$src" "$MACOS_APP"
+
+    # launchd finds the agents' programs in whichever copy of the app
+    # LaunchServices has on record for its bundle ID. That can be the copy
+    # installed from, a mounted disk image or a build folder, and the agents
+    # then fail to start once it is gone, with launchd's "Could not find
+    # and/or execute program". So forget that copy, and record this one.
+    local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    "$lsregister" -u "$src" >/dev/null 2>&1 || true
+    "$lsregister" -f "$MACOS_APP" >/dev/null 2>&1 || true
+
+    print_info "Creating $MACOS_BIN_DIR/voice"
+    local wrapper
+    wrapper=$(mktemp)
+    printf '#!/bin/bash\n# Super Voice: runs the CLI inside the app bundle.\nexec "%s" "$@"\n' "$cli" >"$wrapper"
+    sudo install -d -m0755 "$MACOS_BIN_DIR"
+    sudo install -m755 "$wrapper" "$MACOS_BIN_DIR/voice"
+    rm -f "$wrapper"
+
+    # Agents of an install from before the IDs moved to superlibre.org. Under
+    # their old labels they would run a second daemon beside the new one,
+    # which then could not bind the socket.
+    for label in ai.menjivar.super-voice.hotkey ai.menjivar.super-voice; do
+        launchctl bootout "$domain/$label" 2>/dev/null || true
+        rm -f "$agents/$label.plist"
+    done
+    macos_wait_unloaded "$domain/ai.menjivar.super-voice.hotkey" "$domain/ai.menjivar.super-voice"
+
+    # Loads both agents from the new bundle and starts them.
+    "$cli" service register
+
+    # Registration reports success from what macOS records about an agent,
+    # and that record has been seen to say "enabled" with nothing loaded. So
+    # ask launchd itself, rather than announce a daemon that is not there.
+    for target in "$daemon" "$hotkey"; do
+        if ! macos_job_loaded "$target"; then
+            print_error "launchd has not loaded $target."
+            print_error "\"$cli\" service status says what macOS has recorded for it."
+            return 1
+        fi
+    done
+
+    echo ""
+    print_info "Super Voice installed: $MACOS_APP"
+    echo "The daemon and the shortcut run in the background, and at every login."
+    echo "They are listed under System Settings › General › Login Items."
+    echo "Shortcut: ⌃⌥Space starts and stops a recording, unless you changed it."
+    echo "Change it on the app's Shortcuts page."
+    echo ""
+    echo "Open Super Voice once, and allow its notifications when asked. Two more"
+    echo "macOS permissions are needed, and neither can be granted from here:"
+    echo ""
+    echo "  • Device Control (called Accessibility before macOS 27): macOS asks"
+    echo "    when Super Voice opens. Switch on Super Voice under System Settings ›"
+    echo "    Privacy & Security › Device Control. If it isn't in the list, press +"
+    echo "    and choose Super Voice in Applications."
+    echo "    Without it the daemon's keystrokes are discarded silently: a"
+    echo "    recording will transcribe and then type nothing."
+    echo ""
+    echo "  • Microphone: macOS asks on the first recording."
+    echo ""
+    echo "Logs: $HOME/Library/Logs/super-voice/daemon.log"
+    echo "      shortcut listener: $HOME/Library/Logs/super-voice/hotkey.log"
+}
+
+# Download release `$1`'s disk image for triple `$2` on channel `$3`, check
+# it against the release's SHA256SUMS, and install the app inside it.
+install_macos_release() {
+    local version="$1" triple="$2" channel="$3"
+    local asset base sums code mount
+    asset=$(macos_dmg_asset "$version" "$triple" "$channel")
+    base="https://github.com/$GITHUB_REPO/releases/download/$version"
+
+    code=$(curl -sSL -o "$TEMP_DIR/$asset" -w '%{http_code}' "$base/$asset" 2>"$TEMP_DIR/curl-stderr") || true
+    if [ "$code" = "404" ]; then
+        print_error "Release $version ships no macOS build. Drop --version= to take the latest $channel release,"
+        print_error "or build from source: git clone https://github.com/$GITHUB_REPO.git && cd super-voice && just install"
+        return 1
+    fi
+    if [ "$code" != "200" ]; then
+        print_error "Download failed (HTTP ${code:-unknown}): $(cat "$TEMP_DIR/curl-stderr" 2>/dev/null)"
+        print_error "Check your connection and retry; $base/$asset is the file being fetched."
+        return 1
+    fi
+
+    if ! sums=$(curl -fsSL "$base/SHA256SUMS"); then
+        print_error "Could not download $base/SHA256SUMS to check the download against."
+        return 1
+    fi
+    local want got
+    want=$(printf '%s\n' "$sums" | awk -v f="$asset" '$2 == f { print $1 }')
+    got=$(shasum -a 256 "$TEMP_DIR/$asset" | awk '{ print $1 }')
+    if [ -z "$want" ] || [ "$want" != "$got" ]; then
+        print_error "$asset does not match the release's SHA256SUMS. Not installing it."
+        return 1
+    fi
+
+    # Asked for once, up front, rather than in the middle of the install.
+    print_info "Installing Super Voice $version needs your password for $MACOS_BIN_DIR."
+    sudo -v
+
+    mount="$TEMP_DIR/mount"
+    mkdir -p "$mount"
+    hdiutil attach -nobrowse -readonly -quiet -mountpoint "$mount" "$TEMP_DIR/$asset"
+    local status=0
+    install_macos_app "$mount/Super Voice.app" || status=$?
+    hdiutil detach -quiet "$mount" || true
+    return "$status"
+}
+
 # ---- Main install flow -----------------------------------------------------
 
 main() {
@@ -238,11 +442,25 @@ main() {
         exit 1
     fi
 
-    INSTALLER_ASSET="super-voice-install-$TRIPLE"
-    INSTALLER_URL="https://github.com/$GITHUB_REPO/releases/download/$VERSION/$INSTALLER_ASSET"
-
     TEMP_DIR=$(mktemp -d)
     trap 'rm -rf "$TEMP_DIR"' EXIT
+
+    # A Mac installs the release's disk image; see the macOS section above.
+    # Apple silicon only: the release builds no Intel app.
+    case "$TRIPLE" in
+        aarch64-apple-darwin)
+            print_info "Installing Super Voice $VERSION ($TRIPLE)"
+            install_macos_release "$VERSION" "$TRIPLE" "$CHANNEL"
+            exit $?
+            ;;
+        *-apple-darwin)
+            print_error "Super Voice's Mac release is for Apple silicon only."
+            exit 1
+            ;;
+    esac
+
+    INSTALLER_ASSET="super-voice-install-$TRIPLE"
+    INSTALLER_URL="https://github.com/$GITHUB_REPO/releases/download/$VERSION/$INSTALLER_ASSET"
 
     # Download the installer binary, capturing the HTTP status and curl's
     # stderr instead of discarding them — a DNS failure, timeout, TLS error,
@@ -279,22 +497,7 @@ main() {
             exit "$STATUS"
         fi
         print_error "Release $VERSION ships no installer binary for $TRIPLE."
-        # The cause differs by platform, and so does the remedy. On Linux a
-        # 404 means the pinned release predates the installer. On macOS it
-        # means the release ships no darwin assets at all, and no newer
-        # release will either until the release workflow builds them — so
-        # pointing the user at a different --version would waste their time.
-        case "$TRIPLE" in
-            *-apple-darwin)
-                print_error "Pre-built macOS binaries are not published yet. Build from source instead:"
-                print_error "  git clone https://github.com/$GITHUB_REPO.git && cd super-voice && just install"
-                print_error "That installs Super Voice.app (the app, the daemon and the voice CLI) in"
-                print_error "/Applications. The COSMIC applet is Linux-only."
-                ;;
-            *)
-                print_error "Installing requires v0.2.2-beta.3 or newer — drop --version= to take the latest $CHANNEL release."
-                ;;
-        esac
+        print_error "Installing requires v0.2.2-beta.3 or newer — drop --version= to take the latest $CHANNEL release."
         exit 1
     fi
 

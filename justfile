@@ -407,7 +407,7 @@ linux-only-gui:
 # recognising them for the grants they hold; then the bundle, which signs the
 # app and seals everything else. With SUPER_VOICE_SIGN_IDENTITY unset the
 # signature is ad hoc: enough to run on this Mac, and nothing more. See
-# `codesign-macos`. Notarizing for other Macs is not done here.
+# `codesign-macos`. `package-macos` notarizes it for other Macs.
 #
 # The shortcut's keys are not part of the bundle: the listener reads them from
 # the daemon, and the app's Shortcuts page changes them (default ⌃⌥Space).
@@ -459,15 +459,91 @@ bundle-macos:
         echo "          See CONTRIBUTING.md, \"Sign your local builds\"." >&2
         identity="-"
     fi
-    codesign --force --sign "$identity" --identifier {{ macos_sign_prefix }}-daemon \
+    # The hardened runtime, which notarizing needs, on every bundle, so a local
+    # bundle meets the same limits as a release. Each binary's entitlements
+    # list what it needs past them. A timestamp needs a real certificate.
+    sign=(codesign --force --sign "$identity" --options runtime)
+    if [ "$identity" = "-" ]; then
+        sign+=(--timestamp=none)
+    else
+        sign+=(--timestamp)
+    fi
+    "${sign[@]}" --identifier {{ macos_sign_prefix }}-daemon \
+        --entitlements {{ macos_resources }}/daemon.entitlements \
         "$contents/MacOS/{{ daemon_bin_name }}"
     for cli in "$contents/MacOS/{{ cli_name }}" "$contents/Helpers/{{ cli_name }}"; do
-        codesign --force --sign "$identity" --identifier {{ macos_sign_prefix }}-cli "$cli"
+        "${sign[@]}" --identifier {{ macos_sign_prefix }}-cli "$cli"
     done
-    codesign --force --sign "$identity" "$bundle"
+    "${sign[@]}" --entitlements {{ macos_resources }}/app.entitlements "$bundle"
     codesign --verify --strict "$bundle"
 
     echo "✓ Built $bundle ($version)"
+
+# Package Super Voice.app for a release, as the disk image `out`: build the
+# bundle, notarize it and staple the ticket to it, then put it in a disk image
+# beside a link to /Applications, and sign, notarize and staple that too. The
+# app carries its own ticket, so it opens offline wherever it is copied.
+#
+# Needs a Developer ID in SUPER_VOICE_SIGN_IDENTITY, and an App Store Connect
+# API key to notarize with: NOTARY_API_KEY_PATH (its .p8 file),
+# NOTARY_API_KEY_ID and NOTARY_API_ISSUER.
+#
+# Usage: just package-macos dist/super-voice-aarch64-apple-darwin.dmg
+package-macos out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    for var in SUPER_VOICE_SIGN_IDENTITY NOTARY_API_KEY_PATH NOTARY_API_KEY_ID NOTARY_API_ISSUER; do
+        if [ -z "${!var:-}" ]; then
+            echo "package-macos: $var is unset. A release is signed with a Developer ID and notarized." >&2
+            exit 1
+        fi
+    done
+
+    just bundle-macos
+    bundle="{{ macos_bundle_src }}"
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+
+    # Submit `$1` and wait for Apple's verdict, usually minutes. A Developer
+    # ID's first submissions can take hours. On anything but Accepted, print
+    # Apple's log, which names each binary it refused and why.
+    notarize() {
+        xcrun notarytool submit "$1" --wait --timeout 1h --output-format json \
+            --key "$NOTARY_API_KEY_PATH" --key-id "$NOTARY_API_KEY_ID" \
+            --issuer "$NOTARY_API_ISSUER" > "$tmp/notary.json" || true
+        local status id
+        status=$(plutil -extract status raw "$tmp/notary.json" 2>/dev/null || echo unknown)
+        if [ "$status" != "Accepted" ]; then
+            echo "package-macos: Apple did not notarize $1 (status: $status)." >&2
+            cat "$tmp/notary.json" >&2
+            if id=$(plutil -extract id raw "$tmp/notary.json" 2>/dev/null); then
+                xcrun notarytool log "$id" --key "$NOTARY_API_KEY_PATH" \
+                    --key-id "$NOTARY_API_KEY_ID" --issuer "$NOTARY_API_ISSUER" >&2 || true
+            fi
+            exit 1
+        fi
+        echo "✓ Notarized $1"
+    }
+
+    ditto -c -k --keepParent "$bundle" "$tmp/app.zip"
+    notarize "$tmp/app.zip"
+    xcrun stapler staple "$bundle"
+
+    mkdir "$tmp/image"
+    ditto "$bundle" "$tmp/image/{{ macos_bundle_name }}"
+    ln -s /Applications "$tmp/image/Applications"
+    mkdir -p "$(dirname "{{ out }}")"
+    hdiutil create -quiet -ov -volname "Super Voice" -srcfolder "$tmp/image" \
+        -format UDZO "{{ out }}"
+    codesign --force --sign "$SUPER_VOICE_SIGN_IDENTITY" --timestamp "{{ out }}"
+    notarize "{{ out }}"
+    xcrun stapler staple "{{ out }}"
+
+    # What Gatekeeper will say on someone else's Mac.
+    spctl --assess --type open --context context:primary-signature -v "{{ out }}"
+    spctl --assess --type execute -v "$bundle"
+    echo "✓ Packaged {{ out }}"
 
 # Put the macOS app icon at `out`. The .icns is prebuilt and checked in:
 # brand/icon/macos/tools/build.py makes it from the master SVG, already on
@@ -1064,128 +1140,11 @@ install-macos:
 
     just bundle-macos
 
-    # Retire an install from before the bundle: loose plists in
-    # ~/Library/LaunchAgents pointing at /usr/local/bin. They use the same
-    # labels as the bundle's agents, and launchd will not load two jobs under
-    # one label.
-    for target in {{ hotkey_target }} {{ launchd_target }}; do
-        if [ -f "{{ launchd_agent_dir }}/${target##*/}.plist" ]; then
-            echo "Removing the old LaunchAgent ${target##*/}..."
-            launchctl bootout "$target" 2>/dev/null || true
-            rm -f "{{ launchd_agent_dir }}/${target##*/}.plist"
-        fi
-    done
-    sudo rm -f {{ daemon_dst }} {{ cli_dst }}
-
-    # Retire Super STT's install, which Super Voice replaces: its bundle, its
-    # two agents under their own labels, and its `stt` wrapper. Unregistered
-    # with its own CLI, as below, so launchd lets go of the jobs it loaded.
-    old_bundle="/Applications/Super STT.app"
-    if [ -x "$old_bundle/Contents/MacOS/super-stt-cli" ]; then
-        "$old_bundle/Contents/MacOS/super-stt-cli" service unregister || true
-    fi
-    for label in ai.menjivar.super-stt.hotkey ai.menjivar.super-stt; do
-        launchctl bootout "{{ launchd_domain }}/$label" 2>/dev/null || true
-        rm -f "{{ launchd_agent_dir }}/$label.plist"
-    done
-    if [ -d "$old_bundle" ]; then
-        echo "Removing Super STT.app, which Super Voice replaces..."
-        rm -rf "$old_bundle"
-    fi
-    sudo rm -f "{{ bin_dir }}/stt" "{{ bin_dir }}/super-stt-daemon" "{{ bin_dir }}/super-stt-cli"
-
-    # Unregister what an earlier install registered, with that install's own
-    # CLI. launchd keeps the job definition it loaded, so restarting the
-    # agents would go on running the old plists — the old program path, the
-    # old shortcut — whatever the new bundle says. Registering afresh below is
-    # what loads the new ones.
-    if [ -x "{{ macos_bundle_cli }}" ]; then
-        "{{ macos_bundle_cli }}" service unregister || true
-        # Unregistering does not wait for the jobs to go, and launchd will not
-        # load a label it is still tearing down.
-        for _ in $(seq 1 50); do
-            launchctl print {{ launchd_target }} >/dev/null 2>&1 \
-                || launchctl print {{ hotkey_target }} >/dev/null 2>&1 \
-                || break
-            sleep 0.1
-        done
-    fi
-
-    # Replaced whole rather than copied over: files a newer build dropped
-    # must not linger inside a signed bundle, where they break its seal.
-    echo "Installing {{ macos_bundle_dst }}..."
-    rm -rf "{{ macos_bundle_dst }}"
-    ditto "{{ macos_bundle_src }}" "{{ macos_bundle_dst }}"
-
-    echo "Creating wrapper script at {{ wrapper_dst }}"
-    wrapper_tmp=$(mktemp)
-    echo '#!/bin/bash' > "$wrapper_tmp"
-    echo '# Super Voice convenience wrapper — runs the CLI inside the app bundle.' >> "$wrapper_tmp"
-    echo '' >> "$wrapper_tmp"
-    echo 'exec "{{ macos_bundle_cli }}" "$@"' >> "$wrapper_tmp"
-    sudo install -d -m0755 {{ bin_dir }}
-    sudo install -m755 "$wrapper_tmp" {{ wrapper_dst }}
-    rm -f "$wrapper_tmp"
-
-    # Retire the agents of an install from before the IDs moved to
-    # superlibre.org. The unregister above, run by that install's own CLI,
-    # dropped them from Login Items; a loose plist or a job launchd still
-    # holds goes here. Under the old labels they would run a second daemon
-    # beside the new one, which then could not bind the socket.
-    for label in {{ old_launchd_labels }}; do
-        launchctl bootout "{{ launchd_domain }}/$label" 2>/dev/null || true
-        rm -f "{{ launchd_agent_dir }}/$label.plist"
-    done
-    # launchd will not load a job while one it is tearing down still runs.
-    for _ in $(seq 1 50); do
-        still=""
-        for label in {{ old_launchd_labels }}; do
-            if launchctl print "{{ launchd_domain }}/$label" >/dev/null 2>&1; then
-                still=1
-            fi
-        done
-        if [ -z "$still" ]; then
-            break
-        fi
-        sleep 0.1
-    done
-
-    # Loads both agents from the new bundle and starts them.
-    "{{ macos_bundle_cli }}" service register
-
-    # Registration reports success from what macOS records about an agent,
-    # and that record has been seen to say "enabled" with nothing loaded. So
-    # ask launchd itself, rather than announce a daemon that is not there.
-    for target in {{ launchd_target }} {{ hotkey_target }}; do
-        if ! launchctl print "$target" >/dev/null 2>&1; then
-            echo "❌ launchd has not loaded $target." >&2
-            echo "   \"{{ macos_bundle_cli }}\" service status" >&2
-            echo "   says what macOS has recorded for it." >&2
-            exit 1
-        fi
-    done
-
-    echo ""
-    echo "✓ Super Voice installed: {{ macos_bundle_dst }}"
-    echo "✓ The daemon and the shortcut run in the background, and at every login."
-    echo "  They are listed under System Settings › General › Login Items."
-    echo "✓ Shortcut: ⌃⌥Space starts and stops a recording, unless you changed it."
-    echo "  Change it on the app's Shortcuts page."
-    echo ""
-    echo "Open Super Voice once, and allow its notifications when asked. Two more"
-    echo "macOS permissions are needed, and neither can be granted from here:"
-    echo ""
-    echo "  • Device Control (called Accessibility before macOS 27) — macOS asks"
-    echo "    when Super Voice opens. Switch on Super Voice under System Settings ›"
-    echo "    Privacy & Security › Device Control. If it isn't in the list, press +"
-    echo "    and choose Super Voice in Applications."
-    echo "    Without it the daemon's keystrokes are discarded silently: a"
-    echo "    recording will transcribe and then type nothing."
-    echo ""
-    echo "  • Microphone — macOS asks on the first recording."
-    echo ""
-    echo "Logs: just logs-daemon    (file: {{ macos_log_dir }}/daemon.log)"
-    echo "      shortcut listener:   {{ macos_log_dir }}/hotkey.log"
+    # The install itself is install.sh's, which installs a released bundle the
+    # same way: see its macOS section.
+    INSTALL_SH_SOURCE_ONLY=1 source install.sh
+    install_macos_app "{{ macos_bundle_src }}"
+    echo "      or: just logs-daemon"
 
 # Install the daemon (system installation under /usr/local; runs as a
 # systemd --user service on Linux. On macOS it is a LaunchAgent inside the
