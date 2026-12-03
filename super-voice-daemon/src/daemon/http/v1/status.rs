@@ -66,7 +66,7 @@ pub(crate) async fn status(State(s): State<AppState>) -> Response {
     // Asked of macOS on every read, not kept: the user switches it on in
     // System Settings while the app asks every 2 s.
     let can_type = crate::output::keyboard::typing_allowed();
-    let can_record = crate::input::microphone::recording_allowed();
+    let can_record = crate::input::microphone::recording_allowed().await;
     narrowed(stt, |r| VoiceStatus {
         status: "success".to_string(),
         stt: FeatureStatus {
