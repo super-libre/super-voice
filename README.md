@@ -27,7 +27,7 @@ You choose the models. Local ones run on your computer, on the CPU or a GPU (Met
 
 ## Install
 
-Super Voice runs on macOS 15 or later, and on Linux (x86_64 or ARM64) with systemd.
+You need macOS 15 or later on Apple silicon, or Linux (x86_64 or ARM64) with systemd.
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/super-libre/super-voice/main/install.sh | bash
