@@ -770,7 +770,10 @@ impl Shell {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(title_bar::render(self, size, cx))
+            .children(
+                title_bar::shown(size, window.is_fullscreen())
+                    .then(|| title_bar::render(self, size, window.is_fullscreen(), cx)),
+            )
             .child(
                 h_flex()
                     .flex_1()

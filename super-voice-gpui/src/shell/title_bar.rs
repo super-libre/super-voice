@@ -8,12 +8,18 @@
 //!   no room for.
 //! - Narrow: the drawer's button, the page's name (the page drops its own
 //!   header), and a search button for the palette.
+//!
+//! In full screen on macOS, the traffic lights are hidden. A wide window's
+//! bar then holds nothing the sidebar doesn't show, so it goes ([`shown`]);
+//! a narrower one keeps it for its buttons, at the window's edge, without
+//! the room kept for the traffic lights.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar, h_flex,
 };
-use gpui_kit::{Context, FontWeight, IntoElement, ParentElement as _, Styled as _, div, img, px};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{Context, FontWeight, IntoElement, ParentElement as _, Styled, div, img, px};
 
 use super::Shell;
 use super::sidebar::palette_field;
@@ -21,7 +27,19 @@ use crate::assets::app_icon;
 use crate::t;
 use crate::ui::width::WindowSize;
 
-pub fn render(shell: &Shell, size: WindowSize, cx: &mut Context<Shell>) -> impl IntoElement {
+/// Whether the window shows the bar: always, except a wide window in full
+/// screen on macOS.
+#[must_use]
+pub fn shown(size: WindowSize, full_screen: bool) -> bool {
+    !(cfg!(target_os = "macos") && full_screen && size == WindowSize::Wide)
+}
+
+pub fn render(
+    shell: &Shell,
+    size: WindowSize,
+    full_screen: bool,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
     let left = if size == WindowSize::Narrow {
         narrow_title(shell, cx).into_any_element()
     } else {
@@ -62,6 +80,8 @@ pub fn render(shell: &Shell, size: WindowSize, cx: &mut Context<Shell>) -> impl 
     // the window until it is done (`Shell::close`).
     let shell = cx.weak_entity();
     TitleBar::new()
+        // The kit keeps 80 px for the traffic lights, full screen or not.
+        .when(cfg!(target_os = "macos") && full_screen, Styled::pl_0)
         .on_close_window(move |_, window, cx| {
             let close = shell
                 .update(cx, |shell, cx| shell.close(window, cx))
