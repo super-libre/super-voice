@@ -33,7 +33,7 @@ Super Voice runs on macOS 15 or later, and on Linux (x86_64 or ARM64) with syste
 curl -sSL https://raw.githubusercontent.com/super-libre/super-voice/main/install.sh | bash
 ```
 
-This installs the app, the daemon and the `voice` command, in Applications on macOS or `/usr/local/bin` on Linux, and starts the daemon. For the latest beta, add `-s -- --beta`.
+This installs the app, the daemon and the `voice` command, in Applications on macOS or `/usr/local/bin` on Linux, and starts the daemon. For the latest beta, add `-s -- --beta`. Stable releases don't include macOS, so on a Mac add `-s -- --beta`.
 
 To uninstall:
 
@@ -99,7 +99,7 @@ Share feedback in [issues](https://github.com/super-libre/super-voice/issues).
 | **GNOME** | **Super+Space** | **Super+Shift+Space** | Press **Add shortcut** on **Shortcuts**, then confirm GNOME's dialog | [Super Voice extension](https://github.com/super-libre/super-gnome-shell-extension), installed with Super Voice, for GNOME 50 and 51. It appears after you log out and back in. |
 | **Hyprland** | **Super+Space** | **Super+Shift+Space** | Press **Add shortcut** on **Shortcuts** | — |
 | **KDE Plasma** | **Super+Space** | **Super+Shift+Space** | Press **Add shortcut** on **Shortcuts**, then confirm KDE's dialog | — |
-| **macOS** | **Control+Option+Space** | **Control+Option+Shift+Space** | On from the start; change them on **Shortcuts** | — |
+| **macOS** | **Control+Option+Space** | **Control+Option+Shift+Space** | On from the start; change them on **Shortcuts** | Super Voice's menu bar item, part of the app. It shows your microphone while you dictate and the speech while it plays. |
 | **Sway and others** | Your choice | Your choice | Bind `voice record --write` and `voice speak --read` in your config | — |
 
 - On Linux, your desktop may ask once to let Super Voice type.
