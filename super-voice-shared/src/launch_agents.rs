@@ -49,8 +49,8 @@ pub enum Status {
 /// moved to superlibre.org, and Super STT's, which Super Voice replaces. An
 /// older app registered its agents under these, and launchd keeps running
 /// them after the app is replaced, so a second daemon holds the socket and a
-/// second shortcut listener runs. The justfile's `old_launchd_labels` lists
-/// the same Super Voice two; `install-macos` retires Super STT's beside them.
+/// second shortcut listener runs. install.sh's `install_macos_app` and
+/// uninstall.sh's `uninstall_macos` list the same labels.
 pub const OLD_LABELS: [&str; 4] = [
     "ai.menjivar.super-voice",
     "ai.menjivar.super-voice.hotkey",

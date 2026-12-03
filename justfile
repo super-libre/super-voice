@@ -101,11 +101,6 @@ launchd_label := 'org.superlibre.super-voice'
 macos_sign_prefix := 'org.superlibre.super-voice'
 launchd_plist_file := launchd_label + '.plist'
 launchd_plist_src := 'super-voice-daemon' / 'launchd' / launchd_plist_file
-# Where the agents were installed before the bundle existed, as loose plists
-# pointing at /usr/local/bin. Only `install-macos` and `uninstall-macos` still
-# look here, to retire them.
-launchd_agent_dir := home_dir / 'Library' / 'LaunchAgents'
-launchd_plist_dst := launchd_agent_dir / launchd_plist_file
 # launchd has no journal, so the agents write their output to files here.
 macos_log_dir := home_dir / 'Library' / 'Logs' / 'super-voice'
 # `launchctl` addresses a LaunchAgent by domain target, not by label alone.
@@ -117,15 +112,6 @@ launchd_target := launchd_domain + '/' + launchd_label
 hotkey_label := launchd_label + '.hotkey'
 hotkey_plist_file := hotkey_label + '.plist'
 hotkey_plist_src := 'super-voice-cli' / 'launchd' / hotkey_plist_file
-hotkey_plist_dst := launchd_agent_dir / hotkey_plist_file
-hotkey_target := launchd_domain + '/' + hotkey_label
-
-# The labels Super Voice's agents had before its IDs moved to superlibre.org.
-# `install-macos` and `uninstall-macos` retire them, so an upgrade never runs
-# a second daemon or shortcut beside the new ones. The app retires them on
-# launch too, for a drag-install: keep this list the same as `OLD_LABELS` in
-# super-voice-shared/src/launch_agents.rs.
-old_launchd_labels := 'ai.menjivar.super-voice.hotkey ai.menjivar.super-voice'
 
 # Default recipe which runs `just build-release`
 default: build-release
@@ -1438,38 +1424,9 @@ uninstall-daemon:
 # Usage: just uninstall-macos
 uninstall-macos:
     #!/usr/bin/env bash
-    echo "Uninstalling Super Voice..."
-
-    # Unregistering stops the agents and drops them from Login Items. It has
-    # to be asked of the CLI inside the bundle, so before the bundle goes.
-    if [ -x "{{ macos_bundle_cli }}" ]; then
-        "{{ macos_bundle_cli }}" service unregister || true
-    fi
-    rm -rf "{{ macos_bundle_dst }}"
-
-    # The agents of an install from before the IDs moved to superlibre.org.
-    for label in {{ old_launchd_labels }}; do
-        launchctl bootout "{{ launchd_domain }}/$label" 2>/dev/null || true
-        rm -f "{{ launchd_agent_dir }}/$label.plist"
-    done
-
-    # An install from before the bundle, if one is still here.
-    launchctl bootout {{ hotkey_target }} 2>/dev/null || true
-    rm -f "{{ hotkey_plist_dst }}"
-    launchctl bootout {{ launchd_target }} 2>/dev/null || true
-    rm -f "{{ launchd_plist_dst }}"
-    sudo rm -f {{ daemon_dst }} {{ cli_dst }}
-
-    sudo rm -f {{ wrapper_dst }}
-
-    echo "Log directory {{ macos_log_dir }} preserved"
-    echo ""
-    echo "✓ Super Voice uninstalled"
-    echo ""
-    echo "macOS keeps its own record of the Device Control (Accessibility before"
-    echo "macOS 27) and Microphone grants."
-    echo "Remove the stale entries in System Settings › Privacy & Security if"
-    echo "you are not reinstalling."
+    # The same uninstall as a released app's: see uninstall.sh's
+    # `uninstall_macos`.
+    bash uninstall.sh
 
 # Install just the consent helper (normally bundled with install-daemon)
 install-consent: linux-only-gui

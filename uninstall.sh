@@ -9,6 +9,9 @@
 #   curl -sSL https://raw.githubusercontent.com/super-libre/super-voice/main/uninstall.sh | bash
 #   bash uninstall.sh
 #
+# On a Mac it removes /Applications/Super Voice.app, its two agents and the
+# `voice` wrapper (see `uninstall_macos`), and the rest of this list is Linux.
+#
 # What gets removed:
 #   - Super Voice's binaries in /usr/local/bin: the daemon, the `voice` CLI
 #     and wrapper, the consent helper, the installer, both earlier apps and
@@ -96,16 +99,66 @@ APPLETS=(super-cosmic-applet super-stt-cosmic-applet super-tts-cosmic-applet)
 # Processes to stop at the end, for a daemon started outside systemd.
 DAEMONS=(super-voice-daemon super-stt-daemon super-tts-daemon super-stt)
 
-# This script undoes what install.sh did, and install.sh only installs on
-# Linux (see its `detect_triple`). Running it on a Mac would walk a tree of
-# paths that do not exist there and shell out to a `systemctl` that is not
-# there either — a wall of harmless errors that reads like a broken
-# uninstall. Say what to run instead.
+# On a Mac, undo what install.sh's `install_macos_app` did: the app in
+# /Applications, its two agents, the `voice` wrapper, and what earlier
+# installs left. `just uninstall-macos` runs this too.
+uninstall_macos() {
+    local app="/Applications/Super Voice.app"
+    local label="org.superlibre.super-voice"
+    local domain="gui/$(id -u)"
+    local agents="$HOME/Library/LaunchAgents"
+    local cli="$app/Contents/MacOS/super-voice-cli"
+    local target
+
+    # Unregistering stops the agents and drops them from Login Items. It has
+    # to be asked of the CLI inside the app, so before the app goes.
+    if [ -x "$cli" ]; then
+        print_info "Stopping the daemon and the shortcut"
+        "$cli" service unregister || true
+    fi
+
+    # Agents loaded some other way: an install from before the app bundle,
+    # with loose plists under the same labels, the labels from before the IDs
+    # moved to superlibre.org, and Super STT's, which Super Voice replaced.
+    for target in "$label.hotkey" "$label" ai.menjivar.super-voice.hotkey ai.menjivar.super-voice \
+        ai.menjivar.super-stt.hotkey ai.menjivar.super-stt; do
+        launchctl bootout "$domain/$target" 2>/dev/null || true
+        rm -f "$agents/$target.plist"
+    done
+
+    local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    local bundle
+    for bundle in "$app" "/Applications/Super STT.app"; do
+        if [ -d "$bundle" ]; then
+            print_info "Removing $bundle"
+            rm -rf "$bundle" 2>/dev/null || sudo rm -rf "$bundle"
+            "$lsregister" -u "$bundle" >/dev/null 2>&1 || true
+        fi
+    done
+
+    # The wrappers, and the daemons and CLIs of installs from before the app
+    # bundle. sudo only when one is there.
+    local bin present=()
+    for bin in voice super-voice-daemon super-voice-cli stt super-stt-daemon super-stt-cli; do
+        [ -e "/usr/local/bin/$bin" ] && present+=("/usr/local/bin/$bin")
+    done
+    if [ ${#present[@]} -gt 0 ]; then
+        print_info "Removing ${present[*]}"
+        sudo rm -f "${present[@]}"
+    fi
+
+    echo ""
+    print_info "Super Voice uninstalled"
+    echo "Your settings, API keys, models and logs are kept, in"
+    echo "~/Library/Application Support/super-voice and ~/Library/Logs/super-voice."
+    echo "macOS keeps its Device Control (Accessibility before macOS 27) and"
+    echo "Microphone grants: remove them in System Settings › Privacy & Security"
+    echo "if you are not reinstalling."
+}
+
 if [ "$(uname -s)" = "Darwin" ]; then
-    print_error "This uninstaller is for Linux installs made by install.sh."
-    print_error "On macOS Super Voice is installed from source, so uninstall it the same way:"
-    print_error "  cd /path/to/super-stt && just uninstall"
-    exit 1
+    uninstall_macos
+    exit $?
 fi
 
 SUDO=""
