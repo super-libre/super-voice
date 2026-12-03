@@ -25,7 +25,7 @@ use gpui_kit::{
 use super_voice_app_core::events::Event;
 use super_voice_app_core::languages;
 use super_voice_app_core::pages::settings::{
-    self as page, Effect, IdleTime, Input, NOTIFICATION_METHODS, Notice,
+    self as page, Effect, IdleTime, Input, MenuBarItem, NOTIFICATION_METHODS, Notice,
 };
 use super_voice_app_core::pages::setup::Input as SetupInput;
 use super_voice_app_core::state::language::LanguageState;
@@ -203,6 +203,17 @@ impl PageView for SettingsPage {
         self.language.primary_language = None;
         self.state.notification_method = NotificationMethod::Auto;
         self.state.idle_unload_secs = if scenes.contains(&"awake") { 0 } else { 600 };
+        // The macOS menu bar item's row, which a Linux shot otherwise leaves
+        // out.
+        self.state.menu_bar_item = if scenes.contains(&"menu-bar-login-items") {
+            Some(MenuBarItem::OffInLoginItems)
+        } else if scenes.contains(&"menu-bar-hidden") {
+            Some(MenuBarItem::Hidden)
+        } else if scenes.contains(&"menu-bar") {
+            Some(MenuBarItem::Shown)
+        } else {
+            None
+        };
         self.sync(window, cx);
     }
 }
@@ -359,6 +370,45 @@ impl SettingsPage {
         )
     }
 
+    /// Whether the macOS menu bar item shows. Only where there is one: on
+    /// macOS, from the app bundle. When Super Voice is switched off in Login
+    /// Items, only the user can switch it back on there, so the row says so
+    /// and opens it, as the macOS notifications row does.
+    fn menu_bar(&self, cx: &mut Context<Self>) -> Option<Card> {
+        let item = self.state.menu_bar_item?;
+        let row = if item == MenuBarItem::OffInLoginItems {
+            let heading = h_flex()
+                .gap_2()
+                .items_center()
+                .child(t("show-in-menu-bar"))
+                .child(StatusPill::new(Dot::Grey, t("status-off")));
+            SettingsRow::new(t("show-in-menu-bar"))
+                .heading(heading)
+                .description(t("menu-bar-off-in-login-items"))
+                .control(
+                    Button::new("open-login-items")
+                        .icon(IconName::ExternalLink)
+                        .label(t("open-login-items"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.send(Input::OpenLoginItems, window, cx);
+                        })),
+                )
+        } else {
+            SettingsRow::new(t("show-in-menu-bar"))
+                .description(t("show-in-menu-bar-description"))
+                .inline()
+                .control(
+                    Switch::new("show-in-menu-bar")
+                        .checked(item == MenuBarItem::Shown)
+                        .accessibility_label(t("show-in-menu-bar"))
+                        .on_change(cx.listener(|this, on: &bool, window, cx| {
+                            this.send(Input::MenuBarItemToggled(*on), window, cx);
+                        })),
+                )
+        };
+        Some(Card::new().title(t("menu-bar-settings")).child(row))
+    }
+
     fn memory(&self, cx: &mut Context<Self>) -> Card {
         let sleep = self.state.idle_unload_secs > 0;
         Card::new().title(t("memory")).child(
@@ -414,6 +464,7 @@ impl Render for SettingsPage {
                             .gap_4()
                             .child(self.language(stacked))
                             .child(self.notifications(stacked, cx))
+                            .children(self.menu_bar(cx))
                             .child(self.memory(cx)),
                     ),
             )
