@@ -1,6 +1,7 @@
 [workspace]
   resolver        = "2"
   members         = [
+    "indicators/macos-menu-bar",
     "super-voice-app-core",
     "super-voice-cli",
     "super-voice-consent",
@@ -30,6 +31,7 @@
   # it with `--bin super-voice-app` beside the daemon, and `just test` builds
   # it like everything else that ships.
   default-members = [
+    "indicators/macos-menu-bar",
     "super-voice-app-core",
     "super-voice-cli",
     "super-voice-consent",

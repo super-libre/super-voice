@@ -241,20 +241,27 @@ fn rejects_an_implausible_output_sample_rate() {
     assert!(Manifest::parse(&with_model("output_sample_rate = 48000")).is_ok());
 }
 
-/// The clients that skip the consent dialog are exactly the workspace's apps
-/// and CLIs: each binary whose name ends in `-app` or `-cli`, whichever crate
-/// builds it (the app's crate is super-voice-gpui, its binary
-/// super-voice-app). One left out would show its user a dialog meant for
-/// strangers; one named that is not ours would be trusted for its name alone.
+/// The clients that skip the consent dialog are exactly the workspace's apps,
+/// CLIs and indicators: each binary whose name ends in `-app` or `-cli`,
+/// whichever crate builds it (the app's crate is super-voice-gpui, its binary
+/// super-voice-app), and each binary of a crate in `indicators/`. One left
+/// out would show its user a dialog meant for strangers; one named that is
+/// not ours would be trusted for its name alone.
 #[test]
 fn the_first_party_clients_are_the_workspaces_apps_and_clis() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut ours: Vec<String> = std::fs::read_dir(&root)
-        .unwrap()
-        .flatten()
-        .filter_map(|entry| std::fs::read_to_string(entry.path().join("Cargo.toml")).ok())
-        .flat_map(|manifest| binaries(&manifest))
+    let binaries_in = |dir: &std::path::Path| -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.path().join("Cargo.toml")).ok())
+            .flat_map(|manifest| binaries(&manifest))
+            .collect()
+    };
+    let mut ours: Vec<String> = binaries_in(&root)
+        .into_iter()
         .filter(|name| name.ends_with("-app") || name.ends_with("-cli"))
+        .chain(binaries_in(&root.join("indicators")))
         .collect();
     ours.sort();
     let mut named: Vec<&str> = SUPER_VOICE.clients.to_vec();
@@ -729,4 +736,11 @@ fn rejects_the_reserved_streaming_input_capability() {
     // The neighbouring capability is unaffected.
     let ok = format!("{VALID}\n[capabilities]\nwebsocket = true\n");
     assert!(Manifest::parse(&ok).is_ok());
+}
+
+/// The menu bar item runs from the bundle's `Contents/Helpers`, where the
+/// daemon gives Super Voice's own clients a token without asking.
+#[test]
+fn the_menu_bar_helper_is_a_first_party_client() {
+    assert!(SUPER_VOICE.clients.contains(&"super-voice-menu-bar"));
 }
