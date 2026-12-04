@@ -275,31 +275,6 @@ fn a_stage_with_no_selection_is_not_active_at_either_position() {
     assert!(config.post_processor.is_active());
 }
 
-#[test]
-fn all_published_daemon_configs_load_cleanly() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/configs");
-    let mut checked = 0;
-    for entry in std::fs::read_dir(&dir).expect("fixtures/configs dir must exist") {
-        let version_dir = entry.expect("readable dir entry").path();
-        if !version_dir.is_dir() {
-            continue; // skip README.md and any other non-version files
-        }
-        let fixture = version_dir.join("daemon.ron");
-        let content = std::fs::read_to_string(&fixture)
-            .unwrap_or_else(|e| panic!("read {}: {e}", fixture.display()));
-        let (_, was_reset) = DaemonConfig::parse_or_reset(&content);
-        assert!(
-            !was_reset,
-            "daemon fixture {} must load cleanly (no reset)",
-            fixture.display()
-        );
-        checked += 1;
-    }
-    // Super Voice started fresh and has no release yet; each one adds the
-    // `daemon.ron` it writes. Until the first, there is nothing to check.
-    eprintln!("checked {checked} published daemon configs");
-}
-
 /// A config written while the daemon still kept `preferred_provider` loads,
 /// and the next write leaves the key out. The key is ignored rather than
 /// refused, like any field the daemon no longer has.

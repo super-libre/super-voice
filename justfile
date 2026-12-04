@@ -247,7 +247,9 @@ test-install-e2e channel="stable":
       "https://raw.githubusercontent.com/super-libre/super-engine/$rev/.github/actions/install-e2e/test-install-e2e.sh"
     GITHUB_REPOSITORY="$repo" bash "$script" super-stt stt {{ channel }}
 
-# Load every committed old-config fixture against the current config types.
+# The daemon's config tests: that a config written by an older version
+# loads, or drops what it no longer has, rather than resetting. The release
+# workflows run it before they publish.
 config-compat *args:
     cargo test -p super-voice-daemon --lib config {{ args }}
 
