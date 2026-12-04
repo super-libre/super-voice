@@ -353,8 +353,11 @@ pub fn socket_path() -> String {
 ///
 /// First it stops the agents an older Super Voice.app left running under the
 /// old labels (see [`retire_old_agents`]), which a drag-install over that app
-/// never stops. An enabled agent launchd refuses to start is registered again
-/// ([`register_again_if_refused`]).
+/// never stops. An agent launchd refuses to start, whether it was enabled
+/// already or just registered, is registered again
+/// ([`register_again_if_refused`]): macOS keeps an agent's record after its
+/// app is unregistered and deleted, so a first registration after a
+/// differently signed Super Voice is refused too.
 ///
 /// The menu bar item's agent goes as the app's "Show in the menu bar"
 /// setting says ([`menu_bar_plan`]): registered or started while it is on,
@@ -369,7 +372,10 @@ pub fn register_agents() {
     for agent in [Agent::Daemon, Agent::Hotkey] {
         match agent.status() {
             Status::NotRegistered => match agent.register() {
-                Ok(()) => log::info!("registered {}", agent.label()),
+                Ok(()) => {
+                    log::info!("registered {}", agent.label());
+                    register_again_if_refused(agent);
+                }
                 Err(e) => log::warn!("{e:#}"),
             },
             Status::Enabled => register_again_if_refused(agent),
@@ -465,7 +471,12 @@ fn apply_menu_bar_item(show: bool) {
     let agent = Agent::MenuBar;
     match menu_bar_plan(show, agent.status().into()) {
         MenuBarStep::Register => match agent.register() {
-            Ok(()) => log::info!("registered {}", agent.label()),
+            Ok(()) => {
+                log::info!("registered {}", agent.label());
+                // A first registration can be refused as well, after a
+                // differently signed Super Voice registered the item.
+                register_again_if_refused(agent);
+            }
             Err(e) => log::warn!("{e:#}"),
         },
         MenuBarStep::Unregister => match agent.unregister() {
