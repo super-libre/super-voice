@@ -1366,8 +1366,21 @@ async fn a_shortcut_removed_in_the_desktop_is_offered_again() {
             row("read_aloud", "installed", "Meta+Shift+Space")
         ]
     );
-    let config = std::fs::read_to_string(config_file(&second.home().config)).expect("config");
-    assert!(!config.contains(r#""dictate""#), "{config}");
+    // The daemon forgets it in its config once it has bound the rest, a
+    // moment after the bind above: wait for the write rather than race it.
+    let file = config_file(&second.home().config);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let config = std::fs::read_to_string(&file).expect("config");
+        if !config.contains(r#""dictate""#) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the daemon never forgot the shortcut the desktop removed: {config}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// GNOME switches the input source on Super Voice's keys. Adding a shortcut
