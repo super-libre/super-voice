@@ -231,23 +231,24 @@ async function call(
 }
 
 /** Tell Super Voice of the prompt the user sent, and whether it was spoken:
- * `isTalk` for Talk's own prompt. Otherwise as Super Voice says: spoken when
- * it still holds `heard`, the words Talk put in the box, though the user may
+ * `said` when the plugin knows, true for Talk's own prompt and false for one
+ * sent from another device. Otherwise as Super Voice says: spoken when it
+ * still holds `heard`, the words Talk put in the box, though the user may
  * have touched them up, or what they dictated into the box with Super
  * Voice's own shortcut. Typed, when Super Voice can't say. */
 async function promptWasSpoken(
   $: EngineInterface,
   text: string,
-  isTalk: boolean,
+  said: boolean | undefined,
   heard?: string,
 ): Promise<boolean> {
   const answer = await call($, 'turn', {
     event: 'prompt',
     text,
-    ...(isTalk ? { spoken: true } : {}),
+    ...(said === undefined ? {} : { spoken: said }),
     ...(heard ? { heard } : {}),
   })
-  return isTalk || fieldsOf(answer).spoken === true
+  return said ?? fieldsOf(answer).spoken === true
 }
 
 type VoiceStatus = { isSpeaking: boolean; isListening: boolean; autosends: boolean }
@@ -836,10 +837,13 @@ export const register: Register = on => {
       stoppedTask = undefined
       return { drop: 'The end of a recording Talk stopped.' }
     }
+    // The user's own prompt: sent with Enter here, or from another device
+    // through Remote Control.
+    const isUsers = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
     // A prompt the user sends silences what this session was reading. One
     // that only arrives, like a background task's end, does not: its own
     // reply waits for this one to be read.
-    if (e.origin.kind === 'composer' && (await read($, speaking))) {
+    if (isUsers && (await read($, speaking))) {
       void stopSpeaking($)
     }
     // The user's own prompt ends the hold a Stop put on this plugin's.
@@ -854,7 +858,18 @@ export const register: Register = on => {
     }
     // Another plugin's prompt is neither the user's nor Talk's. Talk's own
     // never comes here: Talk tells Super Voice of it as it sends it.
-    if (e.origin.kind !== 'composer') {
+    if (!isUsers) {
+      return next(e)
+    }
+    // Typed on the other device, as neither Talk nor Super Voice's shortcut
+    // reaches it: the talk this session was having ends, so its reply stays
+    // silent and no microphone opens after it.
+    if (e.origin.kind === 'bridge') {
+      readTitleAgain()
+      await promptWasSpoken($, e.text, false)
+      lastPrompt = e.text
+      isTurnSpoken = false
+      await setArmed($, false)
       return next(e)
     }
     // Enter before the countdown ended: the prompt is the user's, and still
@@ -867,7 +882,7 @@ export const register: Register = on => {
     // Voice's shortcut. The user may have renamed the session since the last
     // prompt.
     readTitleAgain()
-    const isSpoken = await promptWasSpoken($, e.text, false, talked)
+    const isSpoken = await promptWasSpoken($, e.text, undefined, talked)
     lastPrompt = e.text
     isTurnSpoken = isSpoken
     talked = undefined

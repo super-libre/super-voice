@@ -79,6 +79,37 @@ test("Claude's call in a spoken turn goes on as Claude made it", async ($, on) =
   })
 })
 
+test('a prompt sent through Remote Control is typed, though the one before was spoken', async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  const prompts: Record<string, unknown>[] = []
+  on('mcp.call', (_, e) => {
+    if (e.tool === 'turn') {
+      prompts.push(e.args)
+    }
+    // Super Voice takes the plugin's word, and otherwise hears the prompt as
+    // spoken.
+    const answer = e.tool === 'turn' ? { spoken: e.args.spoken ?? true } : {}
+    return { value: { content: [{ type: 'text', text: JSON.stringify(answer) }] } }
+  })
+  const sent: (readonly string[] | undefined)[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context)
+    return { text: e.text, context: e.context, origin: e.origin }
+  })
+  on('tool.call', { tool: SPEAK }, () => ({ result: 'ok' }))
+
+  await $.prompt.submit({ text: 'Read me the plan.', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Now the tests.', wait: false, origin: { kind: 'bridge' } })
+  const result = await $.tool.call({ tool: SPEAK, text: 'Here they are.' })
+
+  expect(sent).toEqual([[SPOKEN_NOTE], undefined])
+  expect(prompts.at(-1)).toEqual(
+    expect.objectContaining({ event: 'prompt', text: 'Now the tests.', spoken: false }),
+  )
+  expect(refusal(result)).toBe(NOT_SPOKEN_TO)
+})
+
 // Claude Code keeps a session's title beside its transcript.
 const PROJECT = '/home/user/.claude/projects/-home-user-project'
 const TRANSCRIPT = `${PROJECT}/session-1.jsonl`
