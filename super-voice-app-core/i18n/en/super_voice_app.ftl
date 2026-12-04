@@ -1135,9 +1135,7 @@ microphone-said-no = Said no before? Then the button opens Microphone in Privacy
 shortcut-keys-held = { $shortcut } already uses these keys.
 
 # The menu bar item on macOS: its menu, and the words VoiceOver reads
-menu-bar-stt-status = Speech to text: { $state }
-menu-bar-tts-status = Text to speech: { $state }
-menu-bar-state-ready = Ready
+# from the item while something is under way
 menu-bar-state-listening = Listening
 menu-bar-state-transcribing = Transcribing
 menu-bar-state-preparing = Preparing speech
