@@ -646,6 +646,13 @@ fn retire_old_agents() {
 /// then: they keep what they knew, such as the answer that they may not
 /// type. An agent switched off or never registered is left alone.
 ///
+/// A new app signed differently from the old one (ad hoc to team signed, or
+/// a development build over a release) gets its agents refused by launchd
+/// once they restart: the old daemon was still running when
+/// [`register_agents`] looked, so only now does the refusal show. Each
+/// restarted agent is registered again if so
+/// ([`register_again_if_refused`]).
+///
 /// Blocking (`ServiceManagement` answers over XPC, and launchctl stops the
 /// old job before it returns), so it runs off the UI thread.
 #[cfg(target_os = "macos")]
@@ -655,6 +662,7 @@ pub fn restart_agents() {
 
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
+    let mut restarted = Vec::new();
     for agent in Agent::ALL {
         if agent.status() != Status::Enabled {
             continue;
@@ -664,13 +672,25 @@ pub fn restart_agents() {
             .args(["kickstart", "-k", job.as_str()])
             .output()
         {
-            Ok(out) if out.status.success() => log::info!("restarted {job}"),
+            Ok(out) if out.status.success() => {
+                log::info!("restarted {job}");
+                restarted.push(agent);
+            }
             Ok(out) => log::warn!(
                 "launchctl kickstart -k {job}: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             ),
             Err(e) => log::warn!("could not run launchctl kickstart -k {job}: {e}"),
         }
+    }
+    if restarted.is_empty() {
+        return;
+    }
+    // Give launchd a moment to try the new program, so a refused job no
+    // longer reads as the old one still running.
+    std::thread::sleep(Duration::from_secs(1));
+    for agent in restarted {
+        register_again_if_refused(agent);
     }
 }
 
