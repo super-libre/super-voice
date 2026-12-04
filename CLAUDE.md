@@ -17,6 +17,7 @@ Super Voice is a speech-to-text and text-to-speech service built in Rust with a 
 - **super-voice-app-core**: what the app draws, with no UI library: the daemon client, the app's state and each page's logic, the notes and clips the app keeps, and the audio it records and plays.
 - **super-voice-shared**: the client library, for both features. Text to speech's own types are its `tts` module.
 - **super-voice-install**: the installer and self-updater.
+- **indicators/**: what shows Super Voice in a desktop's panel or menu bar. `macos-menu-bar` is the macOS menu bar item, `super-voice-menu-bar`: an app of its own with no Dock icon, `Super Voice Menu Bar.app` in the app bundle's `Contents/Helpers`, started at login by its own launch agent, which the app registers while its "Show in the menu bar" setting (`app.ron`) is on.
 - **assistants/**: the AI assistant plugins, a folder each: `claude-code`, `codex`, `opencode` and `antigravity`. Each reaches the daemon's MCP server at `/v1/mcp` with a key of its own, which the daemon makes when the user connects the assistant on the app's Assistants page. Claude Code reads its plugin from this repo, through `.claude-plugin/marketplace.json`; the daemon builds the others in and writes them out on Connect.
 
 The COSMIC applet lives in super-libre/super-cosmic-applet.

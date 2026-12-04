@@ -10,11 +10,15 @@
 //! Notification Center to attribute banners to, which raises an exception
 //! there rather than returning an error.
 //!
-//! The menu bar item ([`menu_bar`]) is the exception: a bare binary puts one
-//! up too.
+//! Answering the quit Apple event ([`quit`]) is the exception: a bare binary
+//! gets that too.
+//!
+//! The menu bar item is a program of its own, `super-voice-menu-bar`
+//! (`indicators/macos-menu-bar`), which the app starts through its launch
+//! agent ([`super_voice_app_core::pages::connection::register_agents`]).
 
-pub mod menu_bar;
 pub mod notifier;
+pub mod quit;
 
 use block2::RcBlock;
 use objc2::runtime::Bool;

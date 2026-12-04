@@ -59,9 +59,10 @@ pub static SUPER_VOICE: ProductSpec = ProductSpec {
         ("speech_progress", "playback_events"),
         ("playback_frequency_bands", "audio_visualization"),
     ],
-    // The CLI, and each feature's app until the two merge. They skip the
-    // consent dialog when they sit beside the daemon.
-    clients: &["super-voice-app", "super-voice-cli"],
+    // The app, the CLI and the macOS menu bar item. They skip the consent
+    // dialog when they sit beside the daemon, or in the app bundle's
+    // Contents/Helpers.
+    clients: &["super-voice-app", "super-voice-cli", "super-voice-menu-bar"],
 };
 
 /// Super Voice, as a [`Product`] of the backend contract.

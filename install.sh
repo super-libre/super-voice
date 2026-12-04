@@ -229,7 +229,7 @@ macos_wait_unloaded() {
 }
 
 # Install the bundle at `$1` as /Applications/Super Voice.app, retire what
-# earlier installs left, register its two agents and put `voice` on the PATH.
+# earlier installs left, register its agents and put `voice` on the PATH.
 # Needs sudo for /usr/local/bin only: /Applications is writable by an
 # administrator, and the agents are per-user.
 install_macos_app() {
@@ -237,6 +237,7 @@ install_macos_app() {
     local domain="gui/$(id -u)"
     local agents="$HOME/Library/LaunchAgents"
     local daemon="$domain/$MACOS_LABEL" hotkey="$domain/$MACOS_LABEL.hotkey"
+    local menu_bar="$domain/$MACOS_LABEL.menu-bar"
     local cli="$MACOS_APP/Contents/MacOS/super-voice-cli"
     local target label
 
@@ -272,9 +273,16 @@ install_macos_app() {
     # What an earlier install registered, unregistered with that install's
     # own CLI. launchd keeps the job definition it loaded, so restarting the
     # agents would go on running the old ones, whatever the new bundle says.
+    #
+    # The menu bar item is the app's to register, per its "Show in the menu
+    # bar" setting, so `service register` below leaves it alone. Whether this
+    # install had it is noted first, to register it again after: an update
+    # neither hides an item the user kept nor shows one they hid.
+    local had_menu_bar=""
+    macos_job_loaded "$menu_bar" && had_menu_bar=1
     if [ -x "$cli" ]; then
         "$cli" service unregister || true
-        macos_wait_unloaded "$daemon" "$hotkey"
+        macos_wait_unloaded "$daemon" "$hotkey" "$menu_bar"
     fi
 
     # Replaced whole rather than copied over: files a newer build dropped must
@@ -309,8 +317,12 @@ install_macos_app() {
     done
     macos_wait_unloaded "$domain/ai.menjivar.super-voice.hotkey" "$domain/ai.menjivar.super-voice"
 
-    # Loads both agents from the new bundle and starts them.
+    # Loads the daemon's and the shortcut's agents from the new bundle and
+    # starts them, and the menu bar item's when the earlier install had it.
     "$cli" service register
+    if [ -n "$had_menu_bar" ]; then
+        "$cli" service register menu-bar || true
+    fi
 
     # Registration reports success from what macOS records about an agent,
     # and that record has been seen to say "enabled" with nothing loaded. So

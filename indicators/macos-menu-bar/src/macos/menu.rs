@@ -9,9 +9,8 @@
 //! phase event while it is open, so the daemon's events cost it nothing
 //! while it is closed.
 //!
-//! The items' target is [`MenuTarget`]. It runs on `AppKit`'s side, with no
-//! GPUI context, so it only sends what was picked ([`Action`]) down a
-//! channel, to the task [`super::install`] runs on GPUI's. A choice item
+//! The items' target is [`MenuTarget`]. It hands what was picked
+//! ([`Action`]) to [`super::act`], on the main thread. A choice item
 //! carries which choice it is in its `tag`: the choice's index in core's
 //! `Pick::all`, which `Pick::from_index` turns back into the choice. A tag
 //! is a plain number, so nothing is retained or cast on the way back, and
@@ -35,10 +34,9 @@ use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSSt
 use super_voice_app_core::visualizer::Feature;
 use super_voice_app_core::visualizer::menu::{OPEN, Pick, QUIT, SUBMENUS, state_key, status_key};
 use super_voice_app_core::visualizer::palette::{self, Appearance, Palette, Rgba};
-use tokio::sync::mpsc::UnboundedSender;
 
 use super::view::MeterView;
-use crate::{t, t_with};
+use crate::i18n::{t, t_with};
 
 /// A color swatch's size, in points: two stripes, 5 pt each.
 const SWATCH: NSSize = NSSize::new(16.0, 10.0);
@@ -46,14 +44,14 @@ const SWATCH: NSSize = NSSize::new(16.0, 10.0);
 /// How round a swatch's corners are, in points.
 const SWATCH_RADIUS: CGFloat = 2.0;
 
-/// What an item asks the app to do.
+/// What an item asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     /// Make this choice, and keep it.
     Pick(Pick),
-    /// Bring the app's window forward.
+    /// Open the app, or bring it forward.
     Open,
-    /// Quit the app.
+    /// Quit the app and the item.
     Quit,
 }
 
@@ -67,8 +65,8 @@ struct Items {
 
 /// [`MenuTarget`]'s instance variables.
 pub struct Ivars {
-    /// Where picks, Open and Quit go: the task on GPUI's side.
-    actions: UnboundedSender<Action>,
+    /// Where picks, Open and Quit go.
+    actions: fn(Action),
     /// The drawing, which holds the activity, the settings and the colors
     /// the menu shows.
     view: Retained<MeterView>,
@@ -143,7 +141,7 @@ impl MenuTarget {
     fn new(
         mtm: MainThreadMarker,
         view: Retained<MeterView>,
-        actions: UnboundedSender<Action>,
+        actions: fn(Action),
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             actions,
@@ -157,10 +155,7 @@ impl MenuTarget {
     }
 
     fn send(&self, action: Action) {
-        // The task ends only with the app.
-        if self.ivars().actions.send(action).is_err() {
-            log::warn!("the menu bar item's menu has no one to tell {action:?}");
-        }
+        (self.ivars().actions)(action);
     }
 
     /// Show each feature's state, check the choices the settings hold, and
@@ -203,13 +198,9 @@ pub struct Menu {
 }
 
 impl Menu {
-    /// The menu for the item drawn by `view`, its items sending what they
-    /// ask for down `actions`.
-    pub fn new(
-        mtm: MainThreadMarker,
-        view: Retained<MeterView>,
-        actions: UnboundedSender<Action>,
-    ) -> Self {
+    /// The menu for the item drawn by `view`, its items handing what they
+    /// ask for to `actions`.
+    pub fn new(mtm: MainThreadMarker, view: Retained<MeterView>, actions: fn(Action)) -> Self {
         let target = MenuTarget::new(mtm, view, actions);
         let menu = new_menu(mtm, "");
         menu.setDelegate(Some(ProtocolObject::from_ref(&*target)));

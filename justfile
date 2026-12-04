@@ -3,6 +3,10 @@ daemon_bin_name := 'super-voice-daemon'
 # systemd unit name (matches super-voice-daemon/systemd/super-voice.service)
 service_name := 'super-voice'
 cli_name := 'super-voice-cli'
+# The macOS menu bar item, a helper of its own in the app bundle.
+menu_bar_name := 'super-voice-menu-bar'
+menu_bar_app_name := 'Super Voice Menu Bar.app'
+menu_bar_info_plist := 'indicators' / 'macos-menu-bar' / 'macos' / 'Info.plist'
 consent_name := 'super-voice-consent'
 wrapper_name := 'voice'
 
@@ -75,7 +79,7 @@ service_dst := systemd_unit_dir / service_file
 # Named as a list rather than reached with `--workspace --exclude` so the
 # macOS gates say what they cover, and so a new portable crate has to be added
 # deliberately rather than silently skipped.
-macos_members := '-p super-voice-daemon -p super-voice-cli -p super-voice-shared -p super-voice-registry-types -p super-voice-install -p super-voice-app-core -p super-voice-gpui'
+macos_members := '-p super-voice-daemon -p super-voice-cli -p super-voice-menu-bar -p super-voice-shared -p super-voice-registry-types -p super-voice-install -p super-voice-app-core -p super-voice-gpui'
 
 # macOS ships as one app bundle, `Super Voice.app`: the app is its
 # executable, and the daemon and the CLI sit beside it in Contents/MacOS. The
@@ -112,6 +116,9 @@ launchd_target := launchd_domain + '/' + launchd_label
 hotkey_label := launchd_label + '.hotkey'
 hotkey_plist_file := hotkey_label + '.plist'
 hotkey_plist_src := 'super-voice-cli' / 'launchd' / hotkey_plist_file
+# The menu bar item's LaunchAgent, a third beside them. Only the app
+# registers it; see indicators/macos-menu-bar/launchd/.
+menu_bar_plist_src := 'indicators' / 'macos-menu-bar' / 'launchd' / launchd_label + '.menu-bar.plist'
 
 # Default recipe which runs `just build-release`
 default: build-release
@@ -384,12 +391,14 @@ linux-only-gui:
     fi
 
 # Build Super Voice.app into target/release: the app (super-voice-gpui, as
-# `super-voice-app`), the daemon and the CLI; the two
-# LaunchAgents that run the daemon and the global shortcut; and an icon
-# rendered from the app's SVG. `just install` puts it in /Applications.
+# `super-voice-app`), the daemon, the CLI and the menu bar item
+# (`super-voice-menu-bar`); the three LaunchAgents that run the daemon, the
+# global shortcut and the menu bar item; and an icon rendered from the app's
+# SVG. `just install` puts it in /Applications.
 #
-# Signed as a whole, inside out. The daemon and the CLI go first, each with
-# the identifier `build-daemon` and `build-cli` give them, so macOS goes on
+# Signed as a whole, inside out. The daemon, the CLI and the menu bar item go
+# first, each with an identifier of its own, the daemon's and the CLI's
+# those `build-daemon` and `build-cli` give them, so macOS goes on
 # recognising them for the grants they hold; then the bundle, which signs the
 # app and seals everything else. With SUPER_VOICE_SIGN_IDENTITY unset the
 # signature is ad hoc: enough to run on this Mac, and nothing more. See
@@ -412,6 +421,7 @@ bundle-macos:
     cargo build --release {{ app_select }}
     cargo build --release {{ daemon_select }}
     cargo build --release {{ cli_select }}
+    cargo build --release -p {{ menu_bar_name }} --bin {{ menu_bar_name }}
 
     bundle="{{ macos_bundle_src }}"
     contents="$bundle/Contents"
@@ -430,11 +440,21 @@ bundle-macos:
     # A second CLI for the shortcut agent, which must not run from
     # Contents/MacOS; see super-voice-cli/launchd/.
     cp target/release/{{ cli_name }} "$contents/Helpers/"
+    # The menu bar item, in an app of its own in Contents/Helpers, so macOS
+    # names it and shows its icon; see indicators/macos-menu-bar/launchd/.
+    menu_bar_app="$contents/Helpers/{{ menu_bar_app_name }}"
+    mkdir -p "$menu_bar_app/Contents/MacOS" "$menu_bar_app/Contents/Resources"
+    sed -e "s|__VERSION__|$version|g" -e "s|__BUILD__|${version%%-*}|g" \
+        {{ menu_bar_info_plist }} > "$menu_bar_app/Contents/Info.plist"
+    cp target/release/{{ menu_bar_name }} "$menu_bar_app/Contents/MacOS/"
+    just macos-icon "$menu_bar_app/Contents/Resources/AppIcon.icns"
 
-    cp {{ launchd_plist_src }} {{ hotkey_plist_src }} "$contents/Library/LaunchAgents/"
+    cp {{ launchd_plist_src }} {{ hotkey_plist_src }} {{ menu_bar_plist_src }} \
+        "$contents/Library/LaunchAgents/"
     # launchd rejects a malformed plist with a bare "Input/output error", so
     # lint here, where the message can still say what is wrong.
-    plutil -lint -s "$contents/Info.plist" "$contents"/Library/LaunchAgents/*.plist
+    plutil -lint -s "$contents/Info.plist" "$menu_bar_app/Contents/Info.plist" \
+        "$contents"/Library/LaunchAgents/*.plist
 
     just macos-icon "$contents/Resources/AppIcon.icns"
 
@@ -460,6 +480,8 @@ bundle-macos:
     for cli in "$contents/MacOS/{{ cli_name }}" "$contents/Helpers/{{ cli_name }}"; do
         "${sign[@]}" --identifier {{ macos_sign_prefix }}-cli "$cli"
     done
+    # A nested app is signed as a whole, its identifier its bundle ID.
+    "${sign[@]}" "$menu_bar_app"
     "${sign[@]}" --entitlements {{ macos_resources }}/app.entitlements "$bundle"
     codesign --verify --strict "$bundle"
 
@@ -635,6 +657,16 @@ run-app *args:
     exec env RUST_BACKTRACE=full \
         RUST_LOG="${RUST_LOG:-super_voice_app=debug,super_voice_app_core=debug,super_voice_shared=debug}" \
         cargo run {{ app_select }} {{ args }}
+
+# Run the macOS menu bar item for testing purposes, as a bare binary. Quit
+# the installed one first (`launchctl bootout gui/$(id -u)/{{ launchd_label }}.menu-bar`),
+# or two items show.
+run-menu-bar *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec env RUST_BACKTRACE=full \
+        RUST_LOG="${RUST_LOG:-super_voice_menu_bar=debug,super_voice_app_core=debug,super_voice_shared=debug}" \
+        cargo run -p {{ menu_bar_name }} --bin {{ menu_bar_name }} {{ args }}
 
 # Run the app with hot reload, for working on it. On every save `dx` (the
 # Dioxus CLI) compiles what changed and patches it into the running app, which
@@ -1104,7 +1136,7 @@ install-applet: linux-only-gui
     echo "  Super Applet (Full), (Left Side) or (Right Side)."
 
 
-# Install Super Voice on macOS: the app bundle into /Applications, its two
+# Install Super Voice on macOS: the app bundle into /Applications, its
 # LaunchAgents registered with launchd, and `stt` on the PATH. Called by
 # `just install`, `install-daemon` and `install-app` on Darwin, since the
 # bundle carries all three.
@@ -1527,8 +1559,14 @@ start-daemon:
         # refuses a plist that names its program with `BundleProgram`, as the
         # bundle's do. Registering again is what loads it.
         if ! launchctl print {{ launchd_target }} >/dev/null 2>&1; then
+            # The menu bar item's agent is the app's to register; put it back
+            # only if it was there.
+            had_menu_bar=""
+            launchctl print {{ launchd_target }}.menu-bar >/dev/null 2>&1 && had_menu_bar=1
             "{{ macos_bundle_cli }}" service unregister
-            exec "{{ macos_bundle_cli }}" service register
+            "{{ macos_bundle_cli }}" service register || exit
+            [ -z "$had_menu_bar" ] || exec "{{ macos_bundle_cli }}" service register menu-bar
+            exit
         fi
         # `kickstart` rather than `launchctl start`: it works whether or not
         # the agent is currently running, which is what "start" should mean.
@@ -1563,7 +1601,7 @@ enable-daemon:
 disable-daemon:
     #!/usr/bin/env bash
     if [ "$(uname -s)" = "Darwin" ]; then
-        # Stops both agents and keeps them from starting at login, which
+        # Stops every agent and keeps them from starting at login, which
         # survives a reboot, unlike `stop-daemon`. Opening the app registers
         # them again.
         exec "{{ macos_bundle_cli }}" service unregister

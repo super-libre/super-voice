@@ -1,6 +1,7 @@
 [workspace]
   resolver        = "2"
   members         = [
+    "indicators/macos-menu-bar",
     "super-voice-app-core",
     "super-voice-cli",
     "super-voice-consent",
@@ -30,6 +31,7 @@
   # it with `--bin super-voice-app` beside the daemon, and `just test` builds
   # it like everything else that ships.
   default-members = [
+    "indicators/macos-menu-bar",
     "super-voice-app-core",
     "super-voice-cli",
     "super-voice-consent",
@@ -143,35 +145,35 @@
     # `just pin-engine <rev>`.
     super-engine-client      = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "354b8e14d89a1dae75fb219145919037d9fbe275",
+      rev = "367818528f75b92109f2f2966c683acb73ded661",
     }
     super-engine-daemon      = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "354b8e14d89a1dae75fb219145919037d9fbe275",
+      rev = "367818528f75b92109f2f2966c683acb73ded661",
     }
     super-engine-forge       = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "354b8e14d89a1dae75fb219145919037d9fbe275",
+      rev = "367818528f75b92109f2f2966c683acb73ded661",
     }
     super-engine-indexer     = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "354b8e14d89a1dae75fb219145919037d9fbe275",
+      rev = "367818528f75b92109f2f2966c683acb73ded661",
     }
     super-engine-installer   = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "354b8e14d89a1dae75fb219145919037d9fbe275",
+      rev = "367818528f75b92109f2f2966c683acb73ded661",
     }
     super-engine-protocol    = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "354b8e14d89a1dae75fb219145919037d9fbe275",
+      rev = "367818528f75b92109f2f2966c683acb73ded661",
     }
     super-engine-spec        = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "354b8e14d89a1dae75fb219145919037d9fbe275",
+      rev = "367818528f75b92109f2f2966c683acb73ded661",
     }
     super-engine-test-daemon = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "354b8e14d89a1dae75fb219145919037d9fbe275",
+      rev = "367818528f75b92109f2f2966c683acb73ded661",
     }
     thiserror                = "2.0"
     tokio                    = {

@@ -99,7 +99,7 @@ Share feedback in [issues](https://github.com/super-libre/super-voice/issues).
 | **GNOME** | **Super+Space** | **Super+Shift+Space** | Press **Add shortcut** on **Shortcuts**, then confirm GNOME's dialog | [Super Voice extension](https://github.com/super-libre/super-gnome-shell-extension), installed with Super Voice, for GNOME 50 and 51. It appears after you log out and back in. |
 | **Hyprland** | **Super+Space** | **Super+Shift+Space** | Press **Add shortcut** on **Shortcuts** | — |
 | **KDE Plasma** | **Super+Space** | **Super+Shift+Space** | Press **Add shortcut** on **Shortcuts**, then confirm KDE's dialog | — |
-| **macOS** | **Control+Option+Space** | **Control+Option+Shift+Space** | On from the start; change them on **Shortcuts** | Super Voice's menu bar item, part of the app. It shows your microphone while you dictate and the speech while it plays. |
+| **macOS** | **Control+Option+Space** | **Control+Option+Shift+Space** | On from the start; change them on **Shortcuts** | Super Voice's menu bar item. It shows your microphone while you dictate and the speech while it plays, and its menu opens over full-screen apps too. It runs from login, with the app closed too. Turn it off with **Show in the menu bar** on **Settings**. |
 | **Sway and others** | Your choice | Your choice | Bind `voice record --write` and `voice speak --read` in your config | — |
 
 - On Linux, your desktop may ask once to let Super Voice type.
@@ -108,6 +108,7 @@ Share feedback in [issues](https://github.com/super-libre/super-voice/issues).
 ## Troubleshooting
 
 - **The daemon doesn't start**: read its log, with `journalctl --user -u super-voice` on Linux, or in `~/Library/Logs/super-voice/daemon.log` on macOS.
+- **The menu bar item is missing** (macOS): turn on **Show in the menu bar** on **Settings**. If it says **Off** there, turn Super Voice back on in System Settings › General › Login Items. If it's on and still missing, turn Super Voice on under **Allow in the Menu Bar** in System Settings › Menu Bar. Its log is in `~/Library/Logs/super-voice/menu-bar.log`.
 - **Nothing is typed**: allow typing. On macOS, open **Finish setup**. On Linux, accept your desktop's prompt.
 - **Words come out wrong**: check your microphone's input volume in your system's sound settings.
 - **An app doesn't take typed text on Linux**: install [`ydotool`](https://github.com/ReimuNotMoe/ydotool), start `ydotoold` as its README describes, and set **Write method** to ydotool on **Speech to text → Behavior**.

@@ -41,13 +41,50 @@ mod tests {
             .parent()
             .unwrap();
         let key = format!("<key>{}</key>", SUPER_VOICE.env("LOG_FILE"));
-        for plist in [
-            "super-voice-daemon/launchd/org.superlibre.super-voice.plist",
-            "super-voice-cli/launchd/org.superlibre.super-voice.hotkey.plist",
-        ] {
+        for plist in LAUNCH_AGENT_PLISTS {
             let text = std::fs::read_to_string(root.join(plist)).unwrap();
             assert!(text.contains(&key), "{plist} does not set {key}");
         }
+    }
+
+    /// The launch agents' plists, from the repo's root. `bundle-macos` copies
+    /// each into the bundle; `launch_agents::Agent` names each by its label.
+    const LAUNCH_AGENT_PLISTS: [&str; 3] = [
+        "super-voice-daemon/launchd/org.superlibre.super-voice.plist",
+        "super-voice-cli/launchd/org.superlibre.super-voice.hotkey.plist",
+        "indicators/macos-menu-bar/launchd/org.superlibre.super-voice.menu-bar.plist",
+    ];
+
+    fn repo_root() -> &'static std::path::Path {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+    }
+
+    /// Each plist is named for its label, the name `SMAppService` finds it by.
+    #[test]
+    fn every_launch_agent_plist_is_named_for_its_label() {
+        for plist in LAUNCH_AGENT_PLISTS {
+            let path = repo_root().join(plist);
+            let text = std::fs::read_to_string(&path).unwrap();
+            let label = path.file_stem().unwrap().to_str().unwrap();
+            assert!(
+                text.contains(&format!("<key>Label</key>\n    <string>{label}</string>")),
+                "{plist} is not labelled {label}"
+            );
+        }
+    }
+
+    /// Quit leaves the menu bar item stopped until the app opens or the next
+    /// login; only a crash brings it back.
+    #[test]
+    fn the_menu_bar_agent_is_not_restarted_after_a_clean_quit() {
+        let text = std::fs::read_to_string(repo_root().join(LAUNCH_AGENT_PLISTS[2])).unwrap();
+        let squeezed: String = text.split_whitespace().collect();
+        assert!(
+            squeezed.contains("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>"),
+            "the menu bar agent must be kept alive only after an unsuccessful exit"
+        );
     }
 
     /// Every topic names a scope the daemon understands, or no token could

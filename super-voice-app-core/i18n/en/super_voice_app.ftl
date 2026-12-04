@@ -1173,3 +1173,7 @@ menu-bar-show-visualization = Show visualization
 menu-bar-open = Open Super Voice
 menu-bar-quit = Quit Super Voice
 menu-bar-label = Super Voice
+menu-bar-settings = Menu bar
+show-in-menu-bar = Show in the menu bar
+show-in-menu-bar-description = Shows what Super Voice is doing, and its menu, in the menu bar.
+menu-bar-off-in-login-items = Switched off in System Settings › General › Login Items.

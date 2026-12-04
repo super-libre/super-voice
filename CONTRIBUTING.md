@@ -53,8 +53,10 @@ layer-shell overlay, which has no macOS counterpart; the daemon uses
 moot.
 
 The app (`super-voice-gpui`) is the same on both platforms: GPUI draws it with
-Metal here. `just bundle-macos` bundles it with the daemon and the CLI, and
-`just run-app` runs it bare from `target/`.
+Metal here. `just bundle-macos` bundles it with the daemon, the CLI and the menu
+bar item (`super-voice-menu-bar`, in a helper app of its own with no Dock
+icon), and `just run-app` and `just run-menu-bar` run them bare from
+`target/`.
 
 So a plain `cargo build`/`cargo test` over the workspace still fails on macOS
 by design — use the platform-scoped recipes, which select the members that do
@@ -244,6 +246,7 @@ re-add, not on toggling the switch.
 ```bash
 just run-daemon         # run the daemon in the foreground
 just run-app            # run the app
+just run-menu-bar       # run the macOS menu bar item
 just app-watch          # run the app with hot reload (needs dx 0.7.10, see the recipe)
 just app-shot out.png [page] [light|dark]  # draw the app's window into a PNG, off screen
 just run-applet         # run the COSMIC applet
@@ -264,6 +267,7 @@ Super Voice is a Rust workspace:
 | `super-voice-shared`         | Common types, protocol definitions, validation                   |
 | `super-voice-registry-types` | Super Voice's backend contract, on `super-engine-spec`         |
 | `super-voice-indexer`      | CI tool that builds the published registry `index.json`          |
+| `indicators/macos-menu-bar` | The macOS menu bar item (binary `super-voice-menu-bar`), a helper in the app bundle |
 
 The code Super Voice shares with the other super-libre products lives in
 [super-engine](https://github.com/super-libre/super-engine), pinned by rev in

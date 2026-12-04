@@ -82,6 +82,8 @@ fn run() {
         .run(|cx| {
             setup(cx);
             menus::install(cx);
+            #[cfg(target_os = "macos")]
+            macos::quit::install(cx);
             hot::connect(cx);
             #[cfg(target_os = "macos")]
             macos::on_launch();
@@ -91,8 +93,6 @@ fn run() {
                 events: cx.new(|_| DaemonEvents::new()),
                 setup: cx.new(|_| setup::Setup::new()),
             };
-            #[cfg(target_os = "macos")]
-            macos::menu_bar::install(cx, &services.events);
             let opened = gpui_kit::open_window(window_options(cx), cx, |window, cx| {
                 cx.new(|cx| Shell::new(Page::SttModels, services, true, window, cx))
             });

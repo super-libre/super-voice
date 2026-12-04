@@ -8,6 +8,7 @@
 //! do, the words in every language, the notes and clips the app keeps, and the
 //! audio it records and plays itself.
 
+pub mod app_settings;
 pub mod audio;
 pub mod clips;
 pub mod daemon;
@@ -16,6 +17,7 @@ pub mod i18n;
 pub mod languages;
 pub mod notes;
 pub mod pages;
+pub mod ron_file;
 pub mod rules;
 pub mod state;
 pub mod updater;
