@@ -189,6 +189,10 @@ impl PageView for SettingsPage {
         self.send(Input::Refresh, window, cx);
     }
 
+    fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send(Input::Shown, window, cx);
+    }
+
     fn heard(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = page::heard(event) {
             self.send(input, window, cx);

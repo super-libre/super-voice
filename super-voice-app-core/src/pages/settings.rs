@@ -35,6 +35,9 @@ pub const NOTIFICATION_METHODS: [NotificationMethod; 4] = [
 pub enum Input {
     /// Read every setting again: the daemon answers, first or again.
     Refresh,
+    /// The page shows: read what doesn't come from the daemon, the menu bar
+    /// switch, so it shows while the daemon is down too.
+    Shown,
     /// Another client changed a setting, by the name the daemon gives it:
     /// read it again if the page shows it.
     SettingChanged(String),
@@ -151,6 +154,10 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
                 Effect::ReadLanguages,
                 Effect::ReadMenuBarItem,
             ],
+            ..Outcome::default()
+        },
+        Input::Shown => Outcome {
+            effects: vec![Effect::ReadMenuBarItem],
             ..Outcome::default()
         },
         Input::SettingChanged(name) => Outcome {
@@ -479,6 +486,17 @@ mod tests {
         );
         assert!(saved.clear_notice);
         assert_eq!(state.notification_method, NotificationMethod::Off);
+    }
+
+    /// The menu bar switch comes from the app's own file and from macOS,
+    /// not the daemon: it is read each time the page shows, connected or not.
+    #[test]
+    fn the_menu_bar_switch_is_read_when_the_page_shows() {
+        let mut state = SettingsState::default();
+        assert_eq!(
+            run(&mut state, Input::Shown).effects,
+            [Effect::ReadMenuBarItem]
+        );
     }
 
     #[test]
