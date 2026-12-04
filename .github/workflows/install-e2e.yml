@@ -93,7 +93,7 @@ jobs:
           fi
 
       - if: steps.release.outputs.published == 'true'
-        uses: super-libre/super-engine/.github/actions/install-e2e@12590952ee7c45cabf36f9afb2ac438c31c608c8
+        uses: super-libre/super-engine/.github/actions/install-e2e@f07e72a1705dee67106f3eded6d28214f3ccdb81
         with:
           slug: super-voice
           short-name: voice
