@@ -1136,7 +1136,6 @@ shortcut-keys-held = Ces touches servent déjà au raccourci « { $shortcut } »
 
 # The menu bar item on macOS: its menu, and the words VoiceOver reads
 # from the item while something is under way
-menu-bar-state-ready = Prêt
 menu-bar-state-listening = Écoute
 menu-bar-state-transcribing = Transcription
 menu-bar-state-preparing = Préparation de la voix

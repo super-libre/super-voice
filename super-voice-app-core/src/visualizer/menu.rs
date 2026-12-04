@@ -163,15 +163,17 @@ impl Submenu {
     }
 }
 
-/// The key of `state`'s words, which `VoiceOver` reads from the item.
+/// The key of `state`'s words, which `VoiceOver` reads from the item after
+/// its name. `None` at rest: the item knows what is under way, not whether a
+/// model is loaded, so it says nothing then.
 #[must_use]
-pub fn state_key(state: FeatureState) -> &'static str {
+pub const fn state_key(state: FeatureState) -> Option<&'static str> {
     match state {
-        FeatureState::Ready => "menu-bar-state-ready",
-        FeatureState::Listening => "menu-bar-state-listening",
-        FeatureState::Transcribing => "menu-bar-state-transcribing",
-        FeatureState::Preparing => "menu-bar-state-preparing",
-        FeatureState::Speaking => "menu-bar-state-speaking",
+        FeatureState::Ready => None,
+        FeatureState::Listening => Some("menu-bar-state-listening"),
+        FeatureState::Transcribing => Some("menu-bar-state-transcribing"),
+        FeatureState::Preparing => Some("menu-bar-state-preparing"),
+        FeatureState::Speaking => Some("menu-bar-state-speaking"),
     }
 }
 

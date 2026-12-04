@@ -122,8 +122,8 @@ struct State {
     scene: Scene,
     /// The status item's length as last set, in points.
     length: f32,
-    /// The key of the state word last given to `VoiceOver`.
-    word: &'static str,
+    /// The key of the state word last given to `VoiceOver`, `None` at rest.
+    word: Option<&'static str>,
     /// Each feature's newest bands and energy, by [`Feature`].
     bands: [Vec<f32>; 2],
     energy: [f32; 2],
@@ -147,7 +147,7 @@ impl State {
             activity: Activity::default(),
             scene: Scene::rest(),
             length: REST_WIDTH,
-            word: "",
+            word: None,
             bands: [Vec::new(), Vec::new()],
             energy: [0.0; 2],
             settings,
@@ -875,15 +875,16 @@ impl MeterView {
         self.resume();
     }
 
-    /// Give the button's `VoiceOver` value the state word under `key`.
-    fn tell_state(&self, key: &str) {
+    /// Give the button's `VoiceOver` value the state word under `key`, or
+    /// none at rest.
+    fn tell_state(&self, key: Option<&str>) {
         let Some(button) = self.ivars().button.load() else {
             return;
         };
-        let word = NSString::from_str(&crate::i18n::t(key));
-        let word: &AnyObject = &word;
-        // SAFETY: a button's accessibility value may be a string.
-        unsafe { button.setAccessibilityValue(Some(word)) };
+        let word = key.map(|key| NSString::from_str(&crate::i18n::t(key)));
+        let word = word.as_deref().map(|word| -> &AnyObject { word });
+        // SAFETY: a button's accessibility value may be a string, or nil.
+        unsafe { button.setAccessibilityValue(word) };
     }
 }
 

@@ -95,16 +95,28 @@ fn every_word_the_menu_shows_is_in_the_catalog() {
     keys.extend(SUBMENUS.map(Submenu::title));
     keys.extend(
         [
-            FeatureState::Ready,
             FeatureState::Listening,
             FeatureState::Transcribing,
             FeatureState::Preparing,
             FeatureState::Speaking,
         ]
-        .map(state_key),
+        .map(state_key)
+        .into_iter()
+        .flatten(),
     );
     keys.extend([OPEN, QUIT]);
     for key in keys {
         assert!(LANGUAGE_LOADER.has(key), "no message {key}");
     }
+}
+
+/// At rest the item says nothing about the features: "Ready" said so with
+/// no model loaded. `VoiceOver` reads just its name.
+#[test]
+fn at_rest_there_is_no_state_word() {
+    assert_eq!(state_key(FeatureState::Ready), None);
+    assert_eq!(
+        state_key(FeatureState::Speaking),
+        Some("menu-bar-state-speaking")
+    );
 }
