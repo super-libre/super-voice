@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! What the menu bar item's menu offers, with no UI library in it: the
-//! status lines' words, and each setting it lets the user pick. The front
+//! What the menu bar item's menu offers, with no UI library in it: each
+//! setting it lets the user pick, and the words `VoiceOver` reads from the
+//! item. The front
 //! end draws the menu from this and hands back the [`Pick`] an item stands
 //! for.
 
-use super::Feature;
 use super::frame::Size;
 use super::palette::Palette;
 use super::phase::FeatureState;
@@ -163,25 +163,17 @@ impl Submenu {
     }
 }
 
-/// The key of `feature`'s status line, which takes the state's words as
-/// `$state`.
+/// The key of `state`'s words, which `VoiceOver` reads from the item after
+/// its name. `None` at rest: the item knows what is under way, not whether a
+/// model is loaded, so it says nothing then.
 #[must_use]
-pub fn status_key(feature: Feature) -> &'static str {
-    match feature {
-        Feature::Stt => "menu-bar-stt-status",
-        Feature::Tts => "menu-bar-tts-status",
-    }
-}
-
-/// The key of `state`'s words.
-#[must_use]
-pub fn state_key(state: FeatureState) -> &'static str {
+pub const fn state_key(state: FeatureState) -> Option<&'static str> {
     match state {
-        FeatureState::Ready => "menu-bar-state-ready",
-        FeatureState::Listening => "menu-bar-state-listening",
-        FeatureState::Transcribing => "menu-bar-state-transcribing",
-        FeatureState::Preparing => "menu-bar-state-preparing",
-        FeatureState::Speaking => "menu-bar-state-speaking",
+        FeatureState::Ready => None,
+        FeatureState::Listening => Some("menu-bar-state-listening"),
+        FeatureState::Transcribing => Some("menu-bar-state-transcribing"),
+        FeatureState::Preparing => Some("menu-bar-state-preparing"),
+        FeatureState::Speaking => Some("menu-bar-state-speaking"),
     }
 }
 

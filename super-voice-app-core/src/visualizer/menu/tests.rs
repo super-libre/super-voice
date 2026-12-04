@@ -93,16 +93,16 @@ fn show_visualization_toggles() {
 fn every_word_the_menu_shows_is_in_the_catalog() {
     let mut keys: Vec<&str> = Pick::all().iter().map(|p| p.key()).collect();
     keys.extend(SUBMENUS.map(Submenu::title));
-    keys.extend([Feature::Stt, Feature::Tts].map(status_key));
     keys.extend(
         [
-            FeatureState::Ready,
             FeatureState::Listening,
             FeatureState::Transcribing,
             FeatureState::Preparing,
             FeatureState::Speaking,
         ]
-        .map(state_key),
+        .map(state_key)
+        .into_iter()
+        .flatten(),
     );
     keys.extend([OPEN, QUIT]);
     for key in keys {
@@ -110,17 +110,13 @@ fn every_word_the_menu_shows_is_in_the_catalog() {
     }
 }
 
+/// At rest the item says nothing about the features: "Ready" said so with
+/// no model loaded. `VoiceOver` reads just its name.
 #[test]
-fn a_status_line_names_its_feature_and_state() {
+fn at_rest_there_is_no_state_word() {
+    assert_eq!(state_key(FeatureState::Ready), None);
     assert_eq!(
-        crate::i18n::text(
-            status_key(Feature::Tts),
-            &[(
-                "state",
-                &crate::i18n::text(state_key(FeatureState::Preparing), &[])
-            )]
-        )
-        .replace(['\u{2068}', '\u{2069}'], ""),
-        "Text to speech: Preparing speech"
+        state_key(FeatureState::Speaking),
+        Some("menu-bar-state-speaking")
     );
 }

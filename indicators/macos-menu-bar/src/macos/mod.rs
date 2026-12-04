@@ -79,17 +79,9 @@ impl MenuBar {
 
     /// Fold one of the daemon's events in. The view sets the item's length,
     /// only when it goes between rest and activity, never per frame: each
-    /// change is a layout pass of the menu bar. While the menu is open, a
-    /// phase event brings its status lines up to date; levels change none.
+    /// change is a layout pass of the menu bar.
     fn heard(&self, event: &Event) {
         self.view.heard(event, low_power());
-        let level = matches!(
-            event,
-            Event::MicrophoneLevel { .. } | Event::PlaybackLevel { .. }
-        );
-        if !level && self.menu.is_open() {
-            self.menu.refresh();
-        }
     }
 }
 
