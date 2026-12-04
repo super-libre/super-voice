@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   build:
-    uses: super-libre/super-engine/.github/workflows/build-index.yml@3c33ac4cd07fe201a7303fc8f2a0557afd8fdeff
+    uses: super-libre/super-engine/.github/workflows/build-index.yml@367818528f75b92109f2f2966c683acb73ded661
     with:
       indexer: super-voice-indexer
       registry-types: super-voice-registry-types
