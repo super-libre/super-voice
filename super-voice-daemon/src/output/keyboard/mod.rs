@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod enigo_backend;
+mod grant;
+pub use grant::watch as watch_for_grant;
 #[cfg(target_os = "linux")]
 mod xdg_portal_backend;
 #[cfg(target_os = "linux")]
@@ -412,26 +414,56 @@ mod prompt_tests {
     }
 }
 
+/// The argument that makes the daemon answer whether it may type, in its
+/// exit code, and exit: see [`answer_check`].
+pub const CHECK_ARG: &str = "--typing-allowed";
+
+/// In a daemon started with [`CHECK_ARG`], the exit code that answers: 0
+/// while macOS lets it type, 1 while it doesn't. `None` in a daemon started
+/// to serve, which goes on.
+#[must_use]
+pub fn answer_check() -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    let allowed = macos::is_trusted;
+    #[cfg(not(target_os = "macos"))]
+    let allowed = || false;
+    crate::self_check::answer(CHECK_ARG, allowed)
+}
+
 /// Whether the daemon may type into other apps, as far as it can tell
 /// without trying: on macOS, whether it holds Device Control (Accessibility
 /// before macOS 27). `None` elsewhere: a Linux keyboard is a compositor's
 /// global, a portal session or ydotool, and finding out means building one,
 /// which with the portal puts a dialog in front of the user.
 ///
-/// Asked afresh on each call. It is what `GET /status` reports as
-/// `stt.can_type`, which the app reads every 2 s while it shows how to switch
-/// it on, so a switch flipped in System Settings shows at once.
+/// Asked in a process of its own ([`crate::self_check`]): the daemon's own
+/// process keeps the answer it got first. It is what `GET /status` reports
+/// as `stt.can_type`, which the app reads every 2 s while it shows how to
+/// switch it on, so a switch flipped in System Settings shows at once.
 #[cfg(target_os = "macos")]
-#[must_use]
-pub fn typing_allowed() -> Option<bool> {
-    Some(macos::is_trusted())
+pub async fn typing_allowed() -> Option<bool> {
+    static ASKED: crate::self_check::Question = crate::self_check::Question::new(CHECK_ARG);
+    Some(ASKED.ask(macos::is_trusted).await)
 }
 
 /// See the macOS one: elsewhere the daemon can't tell without trying.
 #[cfg(not(target_os = "macos"))]
-#[must_use]
-pub const fn typing_allowed() -> Option<bool> {
+#[allow(
+    clippy::unused_async,
+    reason = "the same signature as the macOS one, which waits"
+)]
+pub async fn typing_allowed() -> Option<bool> {
     None
+}
+
+/// Whether the daemon's own process may type: what enigo goes by. Unlike
+/// [`typing_allowed`] it keeps the answer the process got first, so it can
+/// say no after the user switched it on, until the daemon restarts
+/// ([`watch_for_grant`]). For a caller that can't wait on a process.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn typing_allowed_here() -> Option<bool> {
+    Some(macos::is_trusted())
 }
 
 /// Whether another app holds secure keyboard entry (a password field, a

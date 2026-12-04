@@ -18,6 +18,7 @@ mod portal;
 pub mod registry;
 pub mod secret_headers;
 pub use super_engine_daemon::resource_management;
+pub mod self_check;
 pub mod self_update;
 pub mod services;
 pub mod shortcuts;

@@ -162,7 +162,7 @@ fn read_mac(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadEr
     let read = match method {
         // Without the permission Accessibility answers nothing and the key
         // press goes nowhere, which would read as nothing selected.
-        ReadMethod::Selection if crate::output::keyboard::typing_allowed() == Some(false) => {
+        ReadMethod::Selection if crate::output::keyboard::typing_allowed_here() == Some(false) => {
             return Err(ReadError::NotAllowed);
         }
         ReadMethod::Selection => read_selection(&desktop, COPY_WAIT)?,

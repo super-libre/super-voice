@@ -166,7 +166,7 @@ impl SuperSTTDaemon {
         // Not allowed, as macOS says now: the app's "Allow typing" then
         // leads to the switch. Any other reason has nothing to switch on.
         let reason = match why {
-            _ if crate::output::keyboard::typing_allowed() == Some(false) => {
+            _ if crate::output::keyboard::typing_allowed().await == Some(false) => {
                 TypingFailure::NotAllowed
             }
             Untyped::SecureInput => TypingFailure::SecureInput,
