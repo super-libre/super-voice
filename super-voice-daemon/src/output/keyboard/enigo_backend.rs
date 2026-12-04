@@ -168,7 +168,7 @@ fn type_character(c: char) -> Result<()> {
 #[cfg(target_os = "macos")]
 fn restart_instruction() -> String {
     match std::env::var("XPC_SERVICE_NAME") {
-        Ok(label) if !label.is_empty() && label != "0" => {
+        Ok(label) if super::grant::run_by_launchd(Some(&label)) => {
             // SAFETY: `getuid` has no preconditions and cannot fail.
             let uid = unsafe { libc::getuid() };
             format!("restart it: launchctl kickstart -k gui/{uid}/{label}")

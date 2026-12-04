@@ -153,6 +153,15 @@ pub async fn run() -> Result<()> {
         }
     };
 
+    // Started without Device Control, under launchd: once the user switches
+    // it on, shut down when idle, for launchd to start the daemon again with
+    // it. Its own process keeps the first answer, which enigo goes by.
+    let watched = daemon.clone();
+    crate::output::keyboard::watch_for_grant(
+        move || watched.recording.is_busy() || watched.tts.is_busy(),
+        daemon.shutdown_tx.clone(),
+    );
+
     // Wait for either the shutdown signal or the listener task ending
     // early. The listener's spawned task is the daemon's only way to
     // accept new connections — if it panics or exits unexpectedly,
