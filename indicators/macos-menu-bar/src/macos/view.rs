@@ -76,7 +76,7 @@ use super_voice_app_core::visualizer::frame::{
 };
 use super_voice_app_core::visualizer::menu::state_key;
 use super_voice_app_core::visualizer::palette::{self, Appearance, Gradient, Rgba, STOPS};
-use super_voice_app_core::visualizer::phase::{Activity, FeatureState, Showing};
+use super_voice_app_core::visualizer::phase::{Activity, Showing};
 use super_voice_app_core::visualizer::settings::MenuBarSettings;
 use super_voice_app_core::visualizer::shapes::{Fill, Rect, Shape};
 
@@ -553,12 +553,6 @@ impl MeterView {
     #[must_use]
     pub fn settings(&self) -> MenuBarSettings {
         self.ivars().state.borrow().settings
-    }
-
-    /// Where `feature` is, for the menu's status lines.
-    #[must_use]
-    pub fn feature_state(&self, feature: Feature) -> FeatureState {
-        self.ivars().state.borrow().activity.state(feature)
     }
 
     /// The menu bar's appearance and the accent color, as last resolved,

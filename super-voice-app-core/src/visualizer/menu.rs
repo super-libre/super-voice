@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! What the menu bar item's menu offers, with no UI library in it: the
-//! status lines' words, and each setting it lets the user pick. The front
+//! What the menu bar item's menu offers, with no UI library in it: each
+//! setting it lets the user pick, and the words `VoiceOver` reads from the
+//! item. The front
 //! end draws the menu from this and hands back the [`Pick`] an item stands
 //! for.
 
-use super::Feature;
 use super::frame::Size;
 use super::palette::Palette;
 use super::phase::FeatureState;
@@ -163,17 +163,7 @@ impl Submenu {
     }
 }
 
-/// The key of `feature`'s status line, which takes the state's words as
-/// `$state`.
-#[must_use]
-pub fn status_key(feature: Feature) -> &'static str {
-    match feature {
-        Feature::Stt => "menu-bar-stt-status",
-        Feature::Tts => "menu-bar-tts-status",
-    }
-}
-
-/// The key of `state`'s words.
+/// The key of `state`'s words, which `VoiceOver` reads from the item.
 #[must_use]
 pub fn state_key(state: FeatureState) -> &'static str {
     match state {

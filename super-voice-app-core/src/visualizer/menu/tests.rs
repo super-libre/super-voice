@@ -93,7 +93,6 @@ fn show_visualization_toggles() {
 fn every_word_the_menu_shows_is_in_the_catalog() {
     let mut keys: Vec<&str> = Pick::all().iter().map(|p| p.key()).collect();
     keys.extend(SUBMENUS.map(Submenu::title));
-    keys.extend([Feature::Stt, Feature::Tts].map(status_key));
     keys.extend(
         [
             FeatureState::Ready,
@@ -108,19 +107,4 @@ fn every_word_the_menu_shows_is_in_the_catalog() {
     for key in keys {
         assert!(LANGUAGE_LOADER.has(key), "no message {key}");
     }
-}
-
-#[test]
-fn a_status_line_names_its_feature_and_state() {
-    assert_eq!(
-        crate::i18n::text(
-            status_key(Feature::Tts),
-            &[(
-                "state",
-                &crate::i18n::text(state_key(FeatureState::Preparing), &[])
-            )]
-        )
-        .replace(['\u{2068}', '\u{2069}'], ""),
-        "Text to speech: Preparing speech"
-    );
 }

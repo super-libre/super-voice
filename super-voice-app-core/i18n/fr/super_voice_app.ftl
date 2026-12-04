@@ -1135,8 +1135,7 @@ microphone-said-no = Vous avez refusé avant ? Le bouton ouvre alors Micro dans 
 shortcut-keys-held = Ces touches servent déjà au raccourci « { $shortcut } ».
 
 # The menu bar item on macOS: its menu, and the words VoiceOver reads
-menu-bar-stt-status = Transcription vocale : { $state }
-menu-bar-tts-status = Synthèse vocale : { $state }
+# from the item while something is under way
 menu-bar-state-ready = Prêt
 menu-bar-state-listening = Écoute
 menu-bar-state-transcribing = Transcription
