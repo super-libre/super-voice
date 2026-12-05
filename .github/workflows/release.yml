@@ -1,8 +1,9 @@
 name: Release
 
 # Stable release workflow. Builds the daemon/CLI/consent-helper split
-# plus the app, and publishes a non-prerelease
-# GitHub release. Tags containing the word "beta" go to
+# plus the app, and creates a non-prerelease GitHub release as a draft, with
+# notes Claude writes. A maintainer publishes it from the Releases page;
+# nothing runs on publishing. Tags containing the word "beta" go to
 # release-beta.yml instead, which ships the same layout as a prerelease
 # with a `-beta` tarball suffix.
 #
@@ -270,6 +271,25 @@ jobs:
           done
           cat SHA256SUMS
 
+      # Claude writes the notes from the pull requests merged since the
+      # previous stable release (scripts/release-notes.sh). If that fails for
+      # any reason (no ANTHROPIC_API_KEY secret, an API error, a refusal, empty
+      # notes), the release goes out with GitHub's generated notes instead.
+      - name: Write the release notes
+        id: notes
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" --output release-notes.md
+          echo "written=true" >> "$GITHUB_OUTPUT"
+
+      - name: Fall back to GitHub's notes
+        if: steps.notes.outputs.written != 'true'
+        run: echo "::warning::Claude did not write the release notes (see the step above). The release has GitHub's generated notes."
+
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
@@ -278,8 +298,12 @@ jobs:
             artifacts/**/*.dmg
             artifacts/**/super-voice-install-*
             SHA256SUMS
-          draft: false
+          # A draft: nothing is public until a maintainer reads the notes on
+          # the Releases page, edits them if needed, and presses Publish.
+          # Until then installs and the app's update check don't see it.
+          draft: true
           prerelease: false
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.written == 'true' && 'release-notes.md' || '' }}
+          generate_release_notes: ${{ steps.notes.outputs.written != 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -99,6 +99,10 @@ jobs:
         # grep/awk fallback's own direct coverage.
         run: just test-install
 
+      - name: Run release notes tests
+        # scripts/release-notes.sh, against a stub gh and a mock Messages API.
+        run: just test-release-notes
+
       - name: Run doctests
         run: just doctest --verbose
 
@@ -204,6 +208,10 @@ jobs:
         # that a Mac is not handed the Linux installer. Running the script's
         # tests on a Mac is what keeps that honest.
         run: just test-install
+
+      - name: Run release notes tests
+        # scripts/release-notes.sh, against a stub gh and a mock Messages API.
+        run: just test-release-notes
 
       # Scoped like the tests above: the plain `just doctest` is
       # whole-workspace.
