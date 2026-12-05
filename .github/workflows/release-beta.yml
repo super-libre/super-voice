@@ -309,8 +309,8 @@ jobs:
           # The whole point of this workflow: mark every release it
           # creates as a prerelease so the GitHub API's
           # `/releases/latest` endpoint continues to return only
-          # stable releases. The beta channel walks the full release
-          # list instead and picks the first `prerelease: true` entry.
+          # stable releases. The beta channel reads the full release
+          # list instead and takes the highest version, stable or beta.
           prerelease: true
           body_path: ${{ steps.notes.outputs.written == 'true' && 'release-notes.md' || '' }}
           generate_release_notes: ${{ steps.notes.outputs.written != 'true' }}

@@ -19,11 +19,10 @@
 # older tag with --version= is reported as an error rather than installed by
 # some other means.
 #
-# A release from before Super Voice ships Super STT's installer instead, and
-# until Super Voice has a release on a channel, the newest one there is such a
-# release. This script then hands over to that release's own copy of itself,
-# which installs Super STT; see [`is_former_bootstrap`]. Remove that hand-over
-# once Super Voice has a stable release.
+# A release from before Super Voice ships Super STT's installer instead. Both
+# channels' newest releases are Super Voice's, so only pinning such a release
+# with --version= reaches one. This script then hands over to that release's
+# own copy of itself, which installs Super STT; see [`is_former_bootstrap`].
 #
 # Flags consumed here:
 #   --beta / --stable / --channel=<name>   Pick the release channel
@@ -534,8 +533,8 @@ main() {
             install_macos_release "$VERSION" "$TRIPLE" "$CHANNEL" || STATUS=$?
             exit "$STATUS"
         fi
-        # A release from before Super Voice: its own copy of this script knows
-        # its asset names. Remove with the note at the top of this file.
+        # A release from before Super Voice, pinned: its own copy of this
+        # script knows its asset names. See the note at the top of this file.
         FORMER_SCRIPT=$(curl -fsSL "$(former_bootstrap_url "$VERSION")" 2>/dev/null) || FORMER_SCRIPT=""
         if is_former_bootstrap "$FORMER_SCRIPT"; then
             print_info "$VERSION is from before Super Voice: installing Super STT $VERSION with that release's own installer"
