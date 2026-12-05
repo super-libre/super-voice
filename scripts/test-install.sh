@@ -116,6 +116,20 @@ else
     pass "a bogus channel is rejected"
 fi
 
+echo "== the channel the user named (named_channel) =="
+# The installer saves a named channel as whether updates include betas, and
+# leaves the setting alone when none is named. So no flag must stay apart
+# from --stable, though both install the stable channel.
+assert_eq "no flag names no channel" "" "$(named_channel)"
+assert_eq "other flags name no channel" "" \
+    "$(named_channel --version=v0.3.0-beta.9 --components=all)"
+assert_eq "--beta names beta" "beta" "$(named_channel --beta)"
+assert_eq "--stable names stable" "stable" "$(named_channel --stable)"
+assert_eq "--channel= names its channel" "beta" "$(named_channel --channel=beta)"
+assert_eq "--channel=stable names stable" "stable" "$(named_channel --channel=stable)"
+assert_eq "the last channel named wins, as it does for the install" "stable" \
+    "$(named_channel --beta --version=v0.3.0 --stable)"
+
 echo "== stable tag resolution (resolve_stable_tag) =="
 FIXTURE_STABLE_LATEST='{
   "url": "https://api.github.com/repos/super-libre/super-voice/releases/1",
