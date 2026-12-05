@@ -192,9 +192,10 @@ is_former_bootstrap() {
 
 # On a Mac, Super Voice is one app bundle: the app, the daemon and the CLI,
 # with the LaunchAgents that run the daemon and the shortcut. A release ships
-# it signed and notarized in a disk image, and there is no installer binary:
-# this script installs the bundle itself. `just install-macos` installs a
-# bundle built from source through the same function.
+# it signed and notarized in a disk image, which the release's installer
+# installs, as on Linux. What is here installs a bundle without it: one
+# built from source (`just install-macos`), or a release from before the Mac
+# installer (see `main`).
 
 MACOS_APP="/Applications/Super Voice.app"
 MACOS_LABEL="org.superlibre.super-voice"
@@ -457,17 +458,15 @@ main() {
     TEMP_DIR=$(mktemp -d)
     trap 'rm -rf "$TEMP_DIR"' EXIT
 
-    # A Mac installs the release's disk image; see the macOS section above.
-    # Apple silicon only: the release builds no Intel app.
+    # A Mac's installer installs the release's disk image, as Linux's
+    # installs its tarball. Apple silicon only: the release builds no Intel
+    # app.
     case "$TRIPLE" in
-        aarch64-apple-darwin)
-            print_info "Installing Super Voice $VERSION ($TRIPLE)"
-            install_macos_release "$VERSION" "$TRIPLE" "$CHANNEL"
-            exit $?
-            ;;
         *-apple-darwin)
-            print_error "Super Voice's Mac release is for Apple silicon only."
-            exit 1
+            if [ "$TRIPLE" != aarch64-apple-darwin ]; then
+                print_error "Super Voice's Mac release is for Apple silicon only."
+                exit 1
+            fi
             ;;
     esac
 
@@ -494,6 +493,14 @@ main() {
     # transport-or-server problem, and the two are reported distinctly so the
     # message names the cause the user can act on.
     if [ "$HTTP_CODE" = "404" ]; then
+        # A Mac release from before it shipped an installer: install its disk
+        # image here. Remove once no release a Mac installs is that old.
+        if [ "$TRIPLE" = aarch64-apple-darwin ]; then
+            print_info "Installing Super Voice $VERSION ($TRIPLE)"
+            STATUS=0
+            install_macos_release "$VERSION" "$TRIPLE" "$CHANNEL" || STATUS=$?
+            exit "$STATUS"
+        fi
         # A release from before Super Voice: its own copy of this script knows
         # its asset names. Remove with the note at the top of this file.
         FORMER_SCRIPT=$(curl -fsSL "$(former_bootstrap_url "$VERSION")" 2>/dev/null) || FORMER_SCRIPT=""

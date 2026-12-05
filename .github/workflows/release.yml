@@ -168,9 +168,9 @@ jobs:
             super-voice-install-${{ matrix.target }}
 
   # The Mac release: Super Voice.app, signed with the Developer ID in this
-  # repo's secrets and notarized, in a disk image that install.sh installs.
-  # Apple silicon only. The bundle carries the daemon and the CLI, so there is
-  # no installer binary for a Mac.
+  # repo's secrets and notarized, in a disk image the installer installs.
+  # Apple silicon only. The bundle carries the daemon and the CLI. Beside it
+  # goes the Mac's installer, which installs the disk image's app.
   build-macos:
     name: Build macOS app
     needs: config-compat
@@ -226,11 +226,25 @@ jobs:
           printf '%s' "$NOTARY_API_KEY_P8" | base64 --decode > "$NOTARY_API_KEY_PATH"
           just package-macos super-voice-aarch64-apple-darwin.dmg
 
+      # The installer the app's Update button and install.sh run on a Mac.
+      - name: Build, sign and notarize the installer
+        env:
+          SUPER_VOICE_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          NOTARY_API_KEY_P8: ${{ secrets.NOTARY_API_KEY_P8 }}
+          NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          NOTARY_API_ISSUER: ${{ secrets.NOTARY_API_ISSUER }}
+        run: |
+          export NOTARY_API_KEY_PATH="$RUNNER_TEMP/notary-key.p8"
+          printf '%s' "$NOTARY_API_KEY_P8" | base64 --decode > "$NOTARY_API_KEY_PATH"
+          just package-macos-installer super-voice-install-aarch64-apple-darwin
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: super-voice-aarch64-apple-darwin
-          path: super-voice-aarch64-apple-darwin.dmg
+          path: |
+            super-voice-aarch64-apple-darwin.dmg
+            super-voice-install-aarch64-apple-darwin
 
   create-release:
     name: Create Release
