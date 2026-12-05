@@ -258,13 +258,9 @@ impl UpdatesPage {
     /// Start the app again, from where it is installed, once the update put
     /// a new one there.
     fn restart(&mut self, cx: &mut Context<Self>) {
-        // An executable replaced while running reads as "… (deleted)".
-        let path = std::env::current_exe().ok().map(|path| {
-            let shown = path.to_string_lossy();
-            shown
-                .strip_suffix(" (deleted)")
-                .map_or(path.clone(), std::path::PathBuf::from)
-        });
+        let path = std::env::current_exe()
+            .ok()
+            .map(|path| restart_target(&path));
         if let Some(path) = path.filter(|path| path.exists()) {
             cx.set_restart_path(path);
             cx.restart();
@@ -617,8 +613,55 @@ fn dismiss(cx: &mut Context<UpdatesPage>) -> impl IntoElement + use<> {
     )
 }
 
+/// What to start again after an update, given the running executable `exe`:
+/// on a Mac the `.app` around it, since `open` runs a bare binary in
+/// Terminal; elsewhere the executable, which reads as "… (deleted)" once an
+/// update replaced it while running.
+fn restart_target(exe: &std::path::Path) -> std::path::PathBuf {
+    if let Some(app) = exe
+        .ancestors()
+        .find(|dir| dir.extension().is_some_and(|ext| ext == "app"))
+    {
+        return app.to_path_buf();
+    }
+    let shown = exe.to_string_lossy();
+    shown
+        .strip_suffix(" (deleted)")
+        .map_or_else(|| exe.to_path_buf(), std::path::PathBuf::from)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use super::restart_target;
+
+    /// A Mac reopens the app, not the binary inside it: `open` runs a bare
+    /// binary in Terminal.
+    #[test]
+    fn a_mac_restarts_the_app_around_the_binary() {
+        assert_eq!(
+            restart_target(Path::new(
+                "/Applications/Super Voice.app/Contents/MacOS/super-voice-app"
+            )),
+            Path::new("/Applications/Super Voice.app")
+        );
+    }
+
+    /// Elsewhere the binary itself, as it was before the update replaced
+    /// it on disk.
+    #[test]
+    fn a_bare_binary_restarts_itself() {
+        assert_eq!(
+            restart_target(Path::new("/usr/local/bin/super-voice-app (deleted)")),
+            Path::new("/usr/local/bin/super-voice-app")
+        );
+        assert_eq!(
+            restart_target(Path::new("/usr/local/bin/super-voice-app")),
+            Path::new("/usr/local/bin/super-voice-app")
+        );
+    }
+
     /// Every word the page shows is in the English catalog: a missing key
     /// would show as the key itself.
     #[test]
