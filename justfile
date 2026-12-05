@@ -555,6 +555,28 @@ package-macos out:
     spctl --assess --type execute -v "$bundle"
     echo "✓ Packaged {{ out }}"
 
+# Build the installer that installs and updates Super Voice on a Mac, signed
+# with the Developer ID in SUPER_VOICE_SIGN_IDENTITY: the app's Update button
+# and install.sh run it. Both download it without quarantine, so Gatekeeper
+# never assesses it and it needs no notarization; the signature says whose it
+# is.
+#
+# Usage: just package-macos-installer super-voice-install-aarch64-apple-darwin
+package-macos-installer out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "${SUPER_VOICE_SIGN_IDENTITY:-}" ]; then
+        echo "package-macos-installer: SUPER_VOICE_SIGN_IDENTITY is unset. A release is signed with a Developer ID." >&2
+        exit 1
+    fi
+    cargo build --release --bin super-voice-install
+    mkdir -p "$(dirname "{{ out }}")"
+    cp target/release/super-voice-install "{{ out }}"
+    codesign --force --sign "$SUPER_VOICE_SIGN_IDENTITY" --options runtime --timestamp \
+        --identifier org.superlibre.super-voice-install "{{ out }}"
+    codesign --verify --strict "{{ out }}"
+    echo "✓ Packaged {{ out }}"
+
 # Put the macOS app icon at `out`. The .icns is prebuilt and checked in:
 # brand/icon/macos/tools/build.py makes it from the master SVG, already on
 # Apple's 1024 grid, with simplified art at 16 and 32 px. AppKit's own SVG

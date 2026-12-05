@@ -6,7 +6,7 @@
 
 mod shortcut;
 
-use super_engine_installer::{CosmicApplet, GnomeExtension, Installer, Retired};
+use super_engine_installer::{CosmicApplet, GnomeExtension, Installer, MacApp, Retired};
 use super_engine_protocol::SHARED_APPLET;
 use super_voice_registry_types::product::{SUPER_VOICE, Voice};
 
@@ -28,6 +28,39 @@ static INSTALLER: Installer = Installer {
         name: "super-gnome-shell-extension",
     }),
     retired: RETIRED,
+    macos: Some(MAC_APP),
+};
+
+/// Super Voice on a Mac: the app, signed with its Developer ID, with the
+/// daemon, the CLI and the menu bar item inside it. The labels are
+/// `super_voice_shared::launch_agents`'s (`Agent::label` and `OLD_LABELS`),
+/// spelled out because that module builds on a Mac only.
+const MAC_APP: MacApp = MacApp {
+    bundle: "Super Voice.app",
+    team_id: "7FH5QV2T35",
+    cli: "super-voice-cli",
+    agents: &[
+        "org.superlibre.super-voice",
+        "org.superlibre.super-voice.hotkey",
+    ],
+    // The app registers it while "Show in the menu bar" is on.
+    optional_agents: &[("org.superlibre.super-voice.menu-bar", "menu-bar")],
+    retired_labels: &[
+        "ai.menjivar.super-voice",
+        "ai.menjivar.super-voice.hotkey",
+        "ai.menjivar.super-stt",
+        "ai.menjivar.super-stt.hotkey",
+    ],
+    retired_apps: &[("Super STT.app", "super-stt-cli")],
+    // Super Voice's own, from before they moved into the app, and Super
+    // STT's.
+    retired_binaries: &[
+        "super-voice-daemon",
+        "super-voice-cli",
+        "stt",
+        "super-stt-daemon",
+        "super-stt-cli",
+    ],
 };
 
 /// What Super STT and Super TTS installed that Super Voice replaces: their
