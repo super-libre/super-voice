@@ -21,9 +21,6 @@ on:
         description: A branch or commit for a tag not pushed yet (empty for a pushed tag)
         required: false
         default: ""
-  # TEMPORARY: a preview from this pull request, reverted before merge.
-  pull_request:
-    branches: [main]
 
 permissions:
   # GitHub's releases/generate-notes, which lists the pull requests in the
@@ -33,18 +30,9 @@ permissions:
 
 jobs:
   notes:
-    name: Release notes for ${{ inputs.tag || matrix.tag }}
+    name: Release notes for ${{ inputs.tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # TEMPORARY: the two previews this pull request runs.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - tag: v0.3.0-beta.9
-            stable: false
-          - tag: v0.3.0
-            stable: true
     steps:
       - uses: actions/checkout@v7
 
@@ -52,8 +40,8 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || matrix.tag }}
-          TARGET: ${{ inputs.target || (matrix.stable && github.event.pull_request.base.sha) || '' }}
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
         run: |
           args=("$TAG" --output release-notes.md)
           if [ -n "$TARGET" ]; then
@@ -68,5 +56,5 @@ jobs:
       - name: Upload the notes
         uses: actions/upload-artifact@v7
         with:
-          name: release-notes-${{ inputs.tag || matrix.tag }}
+          name: release-notes-${{ inputs.tag }}
           path: release-notes.md
