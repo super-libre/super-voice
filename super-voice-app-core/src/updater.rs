@@ -351,6 +351,10 @@ async fn verify_installer_checksum(bin: &Path, expected_hex: &str) -> Result<(),
 /// guaranteed final emission (see the `any_progress`/`last_reported` check
 /// below) — keep the two in step per that function's own doc comment.
 async fn download_installer(url: &str, dest: &Path, tx: &mut Tx) -> Result<(), String> {
+    // The app makes no other HTTPS request, and reqwest panics building a
+    // client before a TLS crypto provider is installed. Installing it here
+    // keeps every front end from having to; a second call does nothing.
+    super_engine_forge::install_crypto_provider();
     let client =
         super_engine_forge::http::download_client(super_voice_registry_types::Voice::USER_AGENT);
     let mut resp = client
