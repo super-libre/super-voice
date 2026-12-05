@@ -278,6 +278,25 @@ jobs:
           done
           cat SHA256SUMS
 
+      # Claude writes the notes from the pull requests merged since the
+      # previous release (scripts/release-notes.sh). If that fails for any
+      # reason (no ANTHROPIC_API_KEY secret, an API error, a refusal, empty
+      # notes), the release goes out with GitHub's generated notes instead.
+      - name: Write the release notes
+        id: notes
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" --output release-notes.md
+          echo "written=true" >> "$GITHUB_OUTPUT"
+
+      - name: Fall back to GitHub's notes
+        if: steps.notes.outputs.written != 'true'
+        run: echo "::warning::Claude did not write the release notes (see the step above). The release has GitHub's generated notes."
+
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
@@ -293,6 +312,7 @@ jobs:
           # stable releases. The beta channel walks the full release
           # list instead and picks the first `prerelease: true` entry.
           prerelease: true
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.written == 'true' && 'release-notes.md' || '' }}
+          generate_release_notes: ${{ steps.notes.outputs.written != 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
