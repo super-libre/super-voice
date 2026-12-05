@@ -131,6 +131,13 @@ case "$*" in
             "* Version bump by @a in https://github.com/o/r/pull/13" \
             "* Bump uuid from 1.0 to 1.1 by @dependabot[bot] in https://github.com/o/r/pull/14" \
             "" "## New Contributors" "* @b made their first contribution in https://github.com/o/r/pull/12" ;;
+    "api repos/"*"/contents/README.md?ref="*" -H Accept: application/vnd.github.raw")
+        if [ -n "${STUB_NO_README:-}" ]; then
+            echo "gh: Not Found (HTTP 404)" >&2
+            exit 1
+        fi
+        ref="${2##*ref=}"
+        printf '%s\n' "# Super Voice at $ref" "Old feature: dictation." ;;
     "pr view 12 "*)
         jq -n '{number: 12, title: "Stop the app crashing on a closed microphone",
                 body: "The app crashed when the microphone closed.\n<!-- secret-note -->\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"}' ;;
@@ -231,7 +238,7 @@ BASE="http://127.0.0.1:$(cat "$WORK/requests/port")"
 run() {
     local scenario="$1"
     shift
-    rm -f "$WORK/notes.md"
+    rm -f "$WORK/notes.md" "$WORK/requests/$scenario.json"
     : >"$WORK/gh.log"
     PATH="$WORK/bin:$PATH" GH_LOG="$WORK/gh.log" \
         ANTHROPIC_BASE_URL="$BASE/$scenario" GITHUB_REPOSITORY="o/r" \
@@ -286,8 +293,23 @@ assert_not_contains "but not its description" "upstream-changelog" "$PROMPT"
 assert_contains "the prompt has the README" "# Super Voice" "$PROMPT"
 assert_contains "a beta compares with the previous release" \
     "since the previous release, v0.3.0-beta.8" "$PROMPT"
-assert_contains "the system prompt has the copy rules" \
-    "Never use an em dash" "$(jq -r .system "$REQ")"
+SYSTEM=$(jq -r .system "$REQ")
+assert_contains "the system prompt has the copy rules" "Never use an em dash" "$SYSTEM"
+assert_contains "the prompt has the previous release's README, labelled with its tag" \
+    $'<previous_readme release="v0.3.0-beta.8">\nWhat the product already had at v0.3.0-beta.8:\n\n# Super Voice at v0.3.0-beta.8\nOld feature: dictation.' "$PROMPT"
+assert_contains "and the previous README is read at the previous tag" \
+    "api repos/o/r/contents/README.md?ref=v0.3.0-beta.8" "$GH"
+assert_contains "the system prompt says what the previous README already had is not new" \
+    "Anything the previous release's README already describes is not new." "$SYSTEM"
+assert_contains "and that the READMEs are context only" \
+    "Don't copy install instructions, platform caveats or any other README text into the notes." "$SYSTEM"
+
+echo "== a previous README that can't be read =="
+STUB_NO_README=1 ANTHROPIC_API_KEY=test-key run success v0.3.0-beta.9
+assert_eq "the notes are still written" "0" "$STATUS"
+assert_contains "with a warning" "warning: could not read v0.3.0-beta.8's README" "$ERR"
+assert_not_contains "and no previous README in the prompt" "<previous_readme" \
+    "$(jq -r '.messages[0].content' "$WORK/requests/success.json")"
 
 echo "== a stable release's notes, before its tag is pushed =="
 ANTHROPIC_API_KEY=test-key run success v0.3.0 --target main
