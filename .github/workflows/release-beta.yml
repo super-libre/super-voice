@@ -164,8 +164,20 @@ jobs:
           # same tag doesn't get clobbered).
           tar -czf super-voice-${{ matrix.target }}-beta.tar.gz -C dist .
 
+      # The same installer goes out a second time under Super STT's old name,
+      # super-stt-install-<triple>. Super STT v0.2.x's daemon offers its app's
+      # Update button only for a release with an asset of exactly that name
+      # listed in SHA256SUMS (find_installer_asset and
+      # resolve_installer_asset in v0.2.4's
+      # super-stt-daemon/src/self_update/mod.rs). Super STT ran on Linux only,
+      # so the Mac has no such copy. Betas need it too: a Super STT on the
+      # beta channel takes the newest release, beta or stable
+      # (select_candidate there). Keep it until no Super STT install is
+      # likely left.
       - name: Stage installer binary
-        run: cp "target/${{ matrix.target }}/release/super-voice-install" "super-voice-install-${{ matrix.target }}"
+        run: |
+          cp "target/${{ matrix.target }}/release/super-voice-install" "super-voice-install-${{ matrix.target }}"
+          cp "super-voice-install-${{ matrix.target }}" "super-stt-install-${{ matrix.target }}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -174,6 +186,7 @@ jobs:
           path: |
             super-voice-${{ matrix.target }}-beta.tar.gz
             super-voice-install-${{ matrix.target }}
+            super-stt-install-${{ matrix.target }}
 
   # The Mac release: Super Voice.app, signed with the Developer ID in this
   # repo's secrets and notarized, in a disk image the installer installs.
@@ -304,6 +317,7 @@ jobs:
             artifacts/**/*.tar.gz
             artifacts/**/*.dmg
             artifacts/**/super-voice-install-*
+            artifacts/**/super-stt-install-*
             SHA256SUMS
           draft: false
           # The whole point of this workflow: mark every release it
