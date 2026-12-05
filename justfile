@@ -224,6 +224,12 @@ test-gui *args: linux-only-gui
 test-install:
     bash scripts/test-install.sh
 
+# Test scripts/release-notes.sh, which writes a release's notes with Claude,
+# against a stub `gh` and a mock Messages API on localhost (needs python3 and
+# jq). No network, no API key.
+test-release-notes:
+    bash scripts/test-release-notes.sh
+
 # End-to-end install verification: installs a real published release, asserts
 # the complete installed tree, then uninstalls and asserts nothing is left.
 # DESTRUCTIVE — it writes to (and clears) the real /usr/local and
@@ -348,18 +354,19 @@ coverage-badge:
     cat coverage-html/coverage.json
 
 # Full local CI gate: format, lint, subprocess test build, tests, install.sh
-# tests, doctests, schemas
-ci: fmt-check check build-subprocess-tests test test-install doctest schema-check
+# and release-notes tests, doctests, schemas
+ci: fmt-check check build-subprocess-tests test test-install test-release-notes doctest schema-check
 
 # The macOS counterpart to `ci`, mirroring the macOS jobs in
 # .github/workflows/ci.yml.
 #
 # Same gates, with the three whole-workspace ones swapped for their
 # `-macos` variants — the libcosmic crates cannot be linted, tested or
-# doctested here. `build-subprocess-tests`, `test-install`, `fmt-check` and
-# `schema-check` are platform-independent and run unchanged.
+# doctested here. `build-subprocess-tests`, `test-install`,
+# `test-release-notes`, `fmt-check` and `schema-check` are
+# platform-independent and run unchanged.
 [doc("Full local CI gate for macOS (see `ci` for the Linux one)")]
-ci-macos: fmt-check check-macos build-subprocess-tests test-macos test-install doctest-macos schema-check
+ci-macos: fmt-check check-macos build-subprocess-tests test-macos test-install test-release-notes doctest-macos schema-check
 
 # Stop a recipe that builds a Linux-only GUI component before cargo does.
 #
