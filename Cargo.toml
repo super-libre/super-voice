@@ -145,35 +145,35 @@
     # `just pin-engine <rev>`.
     super-engine-client      = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "9e117e89b076269b9dd07eb8bbf69ded746a6991",
+      rev = "badc8f2e059df501b05fe17b7d1d455aa373cbbc",
     }
     super-engine-daemon      = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "9e117e89b076269b9dd07eb8bbf69ded746a6991",
+      rev = "badc8f2e059df501b05fe17b7d1d455aa373cbbc",
     }
     super-engine-forge       = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "9e117e89b076269b9dd07eb8bbf69ded746a6991",
+      rev = "badc8f2e059df501b05fe17b7d1d455aa373cbbc",
     }
     super-engine-indexer     = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "9e117e89b076269b9dd07eb8bbf69ded746a6991",
+      rev = "badc8f2e059df501b05fe17b7d1d455aa373cbbc",
     }
     super-engine-installer   = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "9e117e89b076269b9dd07eb8bbf69ded746a6991",
+      rev = "badc8f2e059df501b05fe17b7d1d455aa373cbbc",
     }
     super-engine-protocol    = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "9e117e89b076269b9dd07eb8bbf69ded746a6991",
+      rev = "badc8f2e059df501b05fe17b7d1d455aa373cbbc",
     }
     super-engine-spec        = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "9e117e89b076269b9dd07eb8bbf69ded746a6991",
+      rev = "badc8f2e059df501b05fe17b7d1d455aa373cbbc",
     }
     super-engine-test-daemon = {
       git = "https://github.com/super-libre/super-engine",
-      rev = "9e117e89b076269b9dd07eb8bbf69ded746a6991",
+      rev = "badc8f2e059df501b05fe17b7d1d455aa373cbbc",
     }
     thiserror                = "2.0"
     tokio                    = {
