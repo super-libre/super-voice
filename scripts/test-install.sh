@@ -56,12 +56,14 @@ fi
 
 echo "== macOS disk image names (macos_dmg_asset) =="
 # These must match what the release workflows upload.
+# The suffix follows the tag, not the channel: a beta pinned with --version=
+# and no --beta is still a beta.
 assert_eq "a beta release's disk image has the -beta suffix" \
     "super-voice-aarch64-apple-darwin-beta.dmg" \
-    "$(macos_dmg_asset v0.3.0-beta.8 aarch64-apple-darwin beta)"
+    "$(macos_dmg_asset v0.3.0-beta.8 aarch64-apple-darwin)"
 assert_eq "a stable release's disk image has no suffix" \
     "super-voice-aarch64-apple-darwin.dmg" \
-    "$(macos_dmg_asset v0.3.0 aarch64-apple-darwin stable)"
+    "$(macos_dmg_asset v0.3.0 aarch64-apple-darwin)"
 
 echo "== platform detection (detect_triple) =="
 assert_eq "linux x86_64 maps to the gnu triple" \
@@ -128,16 +130,19 @@ assert_eq "extracts tag_name from a /releases/latest-shaped object" \
     "v0.2.3" "$(resolve_stable_tag "$FIXTURE_STABLE_LATEST")"
 
 echo "== beta tag resolution (resolve_beta_tag) =="
+# The beta channel takes the highest version of every published release,
+# stable or prerelease, as the installer and the daemon do: once a stable is
+# out, it is newer than the betas before it.
 FIXTURE_BETA_LIST='[
   {
-    "tag_name": "v0.3.0-beta.2",
+    "tag_name": "v0.3.0-beta.9",
     "prerelease": true,
     "body": "Newest beta."
   },
   {
-    "tag_name": "v0.3.0-beta.1",
+    "tag_name": "v0.3.0-beta.10",
     "prerelease": true,
-    "body": "Older beta."
+    "body": "Listed out of order."
   },
   {
     "tag_name": "v0.2.9",
@@ -145,8 +150,23 @@ FIXTURE_BETA_LIST='[
     "body": "Stable."
   }
 ]'
-assert_eq "picks the newest prerelease from a /releases-shaped array" \
-    "v0.3.0-beta.2" "$(resolve_beta_tag "$FIXTURE_BETA_LIST")"
+assert_eq "picks the highest prerelease, comparing numbers as numbers" \
+    "v0.3.0-beta.10" "$(resolve_beta_tag "$FIXTURE_BETA_LIST")"
+
+FIXTURE_BETA_THEN_STABLE='[
+  {
+    "tag_name": "v0.3.0-beta.9",
+    "prerelease": true,
+    "body": "The last beta."
+  },
+  {
+    "tag_name": "v0.3.0",
+    "prerelease": false,
+    "body": "The stable after it."
+  }
+]'
+assert_eq "a stable is newer than the betas of its version" \
+    "v0.3.0" "$(resolve_beta_tag "$FIXTURE_BETA_THEN_STABLE")"
 
 FIXTURE_BETA_NONE='[
   {
@@ -160,8 +180,12 @@ FIXTURE_BETA_NONE='[
     "body": "Older stable."
   }
 ]'
-assert_eq "resolves empty when no release is a prerelease" \
-    "" "$(resolve_beta_tag "$FIXTURE_BETA_NONE")"
+assert_eq "with no prerelease, takes the newest stable" \
+    "v0.2.9" "$(resolve_beta_tag "$FIXTURE_BETA_NONE")"
+
+FIXTURE_BETA_EMPTY='[]'
+assert_eq "resolves empty when there is no release" \
+    "" "$(resolve_beta_tag "$FIXTURE_BETA_EMPTY")"
 
 # The `main` flow treats an empty resolved VERSION as a hard error (see the
 # `[ -z "$VERSION" ]` check right after tag resolution) — confirm that
@@ -169,22 +193,21 @@ assert_eq "resolves empty when no release is a prerelease" \
 # with an empty VERSION. curl is shadowed with a shell function so this
 # never touches the network.
 MAIN_NO_PRERELEASE_OUT=$(
-    curl() { printf '%s' "$FIXTURE_BETA_NONE"; }
+    curl() { printf '%s' "$FIXTURE_BETA_EMPTY"; }
     main --beta 2>&1
 )
 MAIN_NO_PRERELEASE_STATUS=$?
 if [ "$MAIN_NO_PRERELEASE_STATUS" -eq 1 ] \
     && printf '%s' "$MAIN_NO_PRERELEASE_OUT" | grep -q "Could not resolve a beta release"; then
-    pass "beta resolution with no prereleases makes main() fail cleanly"
+    pass "beta resolution with no release makes main() fail cleanly"
 else
-    fail "beta resolution with no prereleases makes main() fail cleanly" \
+    fail "beta resolution with no release makes main() fail cleanly" \
         "exit 1, 'Could not resolve a beta release'" \
         "exit $MAIN_NO_PRERELEASE_STATUS, output: $MAIN_NO_PRERELEASE_OUT"
 fi
 
-# A release object with `prerelease` written before `tag_name`. The
-# grep/paste/awk fallback assumes tag_name always comes first within an
-# object and mis-pairs this one.
+# A release object with `prerelease` written before `tag_name`: only the tag
+# is read, so field order doesn't matter.
 FIXTURE_BETA_SWAPPED='[
   {
     "prerelease": true,
@@ -193,59 +216,61 @@ FIXTURE_BETA_SWAPPED='[
   }
 ]'
 
-# A release whose body value is exactly the word `prerelease` (e.g. a
-# templated changelog placeholder). Its JSON string delimiters make the
-# rendered line read `"body": "prerelease"` — a literal match for the
-# fallback's grep pattern despite `body` not being the `prerelease` key.
-# That extra match shifts every later `paste - -` pairing by one, so the
-# pipeline never finds the real prerelease that follows.
+# A release whose body is the word `prerelease`, which a pairing of fields
+# by position would trip on.
 FIXTURE_BETA_BODY_LITERAL='[
-  {
-    "tag_name": "v0.5.0",
-    "prerelease": false,
-    "body": "prerelease"
-  },
   {
     "tag_name": "v0.4.9-beta.3",
     "prerelease": true,
-    "body": "Latest beta before the stable cut."
+    "body": "prerelease"
+  },
+  {
+    "tag_name": "v0.4.8",
+    "prerelease": false,
+    "body": "Older stable."
   }
 ]'
 
-echo "== grep/awk fallback, exercised directly regardless of jq availability =="
-# `_resolve_stable_tag_grep`/`_resolve_beta_tag_grep` are what
-# `resolve_stable_tag`/`resolve_beta_tag` fall back to when `jq` isn't
-# installed. On a host that HAS jq (the normal case, e.g. this CI runner),
-# the public resolvers never take this path at all — so without asserting
-# against the private fallback functions directly, this whole path would
-# ship with zero real coverage on any ordinary dev/CI machine. Honest tests
-# of a known-weak path beat tests that silently skip.
+# A draft, which only an authenticated request lists: never installed.
+FIXTURE_BETA_DRAFT='[
+  {
+    "tag_name": "v0.9.0",
+    "draft": true,
+    "prerelease": false,
+    "body": "Unpublished."
+  },
+  {
+    "tag_name": "v0.3.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "Published."
+  }
+]'
+
+echo "== grep fallback, exercised directly regardless of jq availability =="
+# `_resolve_stable_tag_grep`/`_release_tags_grep` are what the resolvers fall
+# back to when `jq` isn't installed. On a host that HAS jq (the normal case,
+# e.g. this CI runner), the public resolvers never take this path at all, so
+# it is asserted against directly.
 assert_eq "grep fallback extracts tag_name from a /releases/latest-shaped object" \
     "v0.2.3" "$(_resolve_stable_tag_grep "$FIXTURE_STABLE_LATEST")"
-assert_eq "grep/awk fallback picks the newest prerelease from a well-formed, conventionally-ordered array" \
-    "v0.3.0-beta.2" "$(_resolve_beta_tag_grep "$FIXTURE_BETA_LIST")"
-assert_eq "grep/awk fallback resolves empty when no release is a prerelease" \
-    "" "$(_resolve_beta_tag_grep "$FIXTURE_BETA_NONE")"
+assert_eq "grep fallback picks the highest release" \
+    "v0.3.0-beta.10" "$(_release_tags_grep "$FIXTURE_BETA_LIST" | highest_tag)"
+assert_eq "grep fallback reads field-order-swapped JSON" \
+    "v0.4.0-beta.1" "$(_release_tags_grep "$FIXTURE_BETA_SWAPPED" | highest_tag)"
+assert_eq "grep fallback isn't thrown by a body that says prerelease" \
+    "v0.4.9-beta.3" "$(_release_tags_grep "$FIXTURE_BETA_BODY_LITERAL" | highest_tag)"
 
-# Known limitation of the grep/awk fallback, documented on
-# `_resolve_beta_tag_grep` in install.sh: a field-order swap desyncs the
-# positional pairing and the fallback resolves EMPTY rather than the real
-# tag — it silently misses the beta release instead of picking a wrong one.
-# `jq` (asserted below, when available) is what actually closes this; pinning
-# the fallback's real behavior here is more honest than skipping the case
-# whenever this host happens to have jq installed.
-assert_eq "grep/awk fallback mis-pairs field-order-swapped JSON (known limitation, closed only by jq)" \
-    "" "$(_resolve_beta_tag_grep "$FIXTURE_BETA_SWAPPED")"
-
-echo "== beta resolution robustness (S1) =="
+echo "== beta resolution robustness =="
+assert_eq "field-order-swapped JSON still resolves the tag" \
+    "v0.4.0-beta.1" "$(resolve_beta_tag "$FIXTURE_BETA_SWAPPED")"
+assert_eq "a release body saying prerelease desyncs nothing" \
+    "v0.4.9-beta.3" "$(resolve_beta_tag "$FIXTURE_BETA_BODY_LITERAL")"
 if [ "$HAVE_JQ" -eq 1 ]; then
-    assert_eq "field-order-swapped JSON still resolves the tag" \
-        "v0.4.0-beta.1" "$(resolve_beta_tag "$FIXTURE_BETA_SWAPPED")"
-    assert_eq "a release body containing the literal word desyncs nothing" \
-        "v0.4.9-beta.3" "$(resolve_beta_tag "$FIXTURE_BETA_BODY_LITERAL")"
+    assert_eq "a draft is never taken" \
+        "v0.3.0" "$(resolve_beta_tag "$FIXTURE_BETA_DRAFT")"
 else
-    skip "field-order-swapped JSON still resolves the tag (needs jq)"
-    skip "a release body quoting tag_name/prerelease doesn't desync the result (needs jq)"
+    skip "a draft is never taken (needs jq)"
 fi
 
 echo "== hand-over to a release from before Super Voice (is_former_bootstrap) =="

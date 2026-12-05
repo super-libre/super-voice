@@ -109,42 +109,53 @@ resolve_stable_tag() {
     fi
 }
 
-# $1: JSON body of `GET /repos/<repo>/releases` (an array, newest first).
-# Echoes the `tag_name` of the newest release with `"prerelease": true`, or
-# empty if there isn't one.
-#
-# This fallback (used when `jq` isn't installed) greps every
-# `"tag_name"`/`"prerelease"` line out of the whole document and pairs them
-# up positionally — it silently assumes `tag_name` always immediately
-# precedes `prerelease` in each object (true for GitHub's current field
-# order, but not a contract) AND that neither literal string ever appears
-# inside a release's `body` text (a changelog that quotes either desyncs
-# every later pair). Both hazards are real and NOT closed here — `jq` is
-# what actually fixes them (see [`resolve_beta_tag`]'s exact reasoning-over-
-# parsed-objects path below); `scripts/test-install.sh` pins the
-# field-order-swapped case as a documented known limitation of this
-# fallback specifically, run unconditionally (not gated on `jq`'s absence)
-# so that weak path always has real coverage.
-_resolve_beta_tag_grep() {
-    local json="$1"
-    printf '%s' "$json" \
-        | grep -E '"tag_name"|"prerelease"' \
-        | paste - - \
-        | awk -F'[:,]' '{ gsub(/[ "]/,"",$2); gsub(/[ "]/,"",$4); if ($4=="true") { print $2; exit } }'
+# $1: JSON body of `GET /repos/<repo>/releases` (an array). Echoes each
+# release's `tag_name`, one per line. Fallback for when `jq` isn't installed:
+# it reads only the `"tag_name": "..."` pairs, so field order and a body
+# that mentions `prerelease` don't matter. It can't tell a draft, which only
+# an authenticated request lists; a body quoting a whole `"tag_name": "..."`
+# pair would still fool it.
+_release_tags_grep() {
+    printf '%s' "$1" \
+        | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' \
+        | sed -E 's/.*"([^"]*)"$/\1/'
 }
 
-# The `jq` path is exact: it reasons over parsed release objects, so field
-# order within an object and any text in a release's markdown `body` are
-# irrelevant. Falls back to [`_resolve_beta_tag_grep`] when `jq` isn't
-# installed — see that function's doc comment for the hazards it doesn't
-# close.
+# Reads tags on stdin, one per line, and echoes the highest by semver: the
+# numbers compared as numbers, a release above its own prereleases
+# (v0.3.0 > v0.3.0-beta.9), and prerelease parts compared one by one
+# (beta.10 > beta.9). A tag that isn't a version is left out.
+highest_tag() {
+    awk '
+        {
+            tag = $0
+            v = tag; sub(/^v/, "", v)
+            pre = ""
+            dash = index(v, "-")
+            if (dash > 0) { pre = substr(v, dash + 1); v = substr(v, 1, dash - 1) }
+            if (split(v, core, ".") != 3) next
+            if (core[1] !~ /^[0-9]+$/ || core[2] !~ /^[0-9]+$/ || core[3] !~ /^[0-9]+$/) next
+            key = sprintf("%010d.%010d.%010d.%d", core[1], core[2], core[3], pre == "" ? 1 : 0)
+            n = split(pre, ids, ".")
+            for (i = 1; i <= n; i++) {
+                if (ids[i] ~ /^[0-9]+$/) key = key sprintf(".0%010d", ids[i])
+                else key = key ".1" ids[i]
+            }
+            print key "\t" tag
+        }
+    ' | LC_ALL=C sort | tail -n 1 | cut -f2
+}
+
+# $1: JSON body of `GET /repos/<repo>/releases`. Echoes the tag the beta
+# channel installs: the highest version of every published release, stable
+# or prerelease, as the installer and the daemon pick it. Once a stable is
+# out it is newer than the betas before it. Empty when there is no release.
 resolve_beta_tag() {
     local json="$1"
     if command -v jq >/dev/null 2>&1; then
-        printf '%s' "$json" \
-            | jq -r '[.[] | select(.prerelease==true)][0].tag_name // empty'
+        printf '%s' "$json" | jq -r '.[] | select(.draft != true) | .tag_name' | highest_tag
     else
-        _resolve_beta_tag_grep "$json"
+        _release_tags_grep "$json" | highest_tag
     fi
 }
 
@@ -201,13 +212,13 @@ MACOS_APP="/Applications/Super Voice.app"
 MACOS_LABEL="org.superlibre.super-voice"
 MACOS_BIN_DIR="/usr/local/bin"
 
-# The disk image release `$1` ships for triple `$2`, on channel `$3`.
+# The disk image release `$1` ships for triple `$2`: a release whose tag has
+# a prerelease part, like v0.3.0-beta.9, ships the `-beta` one.
 macos_dmg_asset() {
-    if [ "$3" = "beta" ]; then
-        echo "super-voice-$2-beta.dmg"
-    else
-        echo "super-voice-$2.dmg"
-    fi
+    case "$1" in
+        *-*) echo "super-voice-$2-beta.dmg" ;;
+        *) echo "super-voice-$2.dmg" ;;
+    esac
 }
 
 # Whether launchd still has job `$1` (a `gui/<uid>/<label>` target) loaded.
@@ -364,7 +375,7 @@ install_macos_app() {
 install_macos_release() {
     local version="$1" triple="$2" channel="$3"
     local asset base sums code mount
-    asset=$(macos_dmg_asset "$version" "$triple" "$channel")
+    asset=$(macos_dmg_asset "$version" "$triple")
     base="https://github.com/$GITHUB_REPO/releases/download/$version"
 
     code=$(curl -sSL -o "$TEMP_DIR/$asset" -w '%{http_code}' "$base/$asset" 2>"$TEMP_DIR/curl-stderr") || true
