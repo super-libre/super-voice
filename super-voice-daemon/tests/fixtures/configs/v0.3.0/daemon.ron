@@ -1,0 +1,103 @@
+(
+    audio: (
+        theme: "gentle",
+        volume: 80,
+    ),
+    notification_method: "auto",
+    primary_language: Some("en"),
+    backends_dir: None,
+    transcription: (
+        enabled: true,
+        preferred_model: "whisper-large-v3-turbo",
+        preferred_source: "github.com/super-libre/super-stt-whisper",
+        write_mode: false,
+        preview_typing_enabled: false,
+        recording_stop_mode: "manual_only",
+        write_method: "auto",
+        active_backend: Some("app.super-voice.whisper"),
+    ),
+    synthesis: (
+        preferred_model: "kokoro-82m",
+        preferred_source: "github.com/super-libre/super-voice-kokoro",
+        active_backend: Some("app.super-voice.kokoro"),
+        read_method: "selection",
+    ),
+    backends: (
+        options: {
+            "github.com/super-libre/super-stt-openai": {
+                "base_url": "https://api.openai.com/v1",
+            },
+        },
+        models: {
+            "github.com/super-libre/super-stt-whisper": {
+                "whisper-large-v3-turbo": (
+                    language: Some("auto"),
+                    device: Some("cuda"),
+                    voice: None,
+                ),
+            },
+            "github.com/super-libre/super-voice-kokoro": {
+                "kokoro-82m": (
+                    language: None,
+                    device: Some("cpu"),
+                    voice: Some("af_bella"),
+                ),
+            },
+        },
+        context_override: {},
+    ),
+    update: (
+        check_enabled: true,
+        beta_optin: "disabled",
+    ),
+    post_processor: (
+        enabled: true,
+        model: "gpt-4.1-mini",
+        source: "github.com/super-libre/super-stt-openai",
+    ),
+    contexts: (
+        active: Some("coding"),
+        items: [
+            (
+                id: "coding",
+                name: "Coding",
+                prompt: "I dictate commit messages and code review comments.",
+                vocabulary: [
+                    "rebase",
+                    "main branch",
+                ],
+            ),
+        ],
+    ),
+    http: (
+        tcp: (
+            enabled: true,
+            port: 7300,
+            allowed_origins: [
+                "*",
+            ],
+        ),
+    ),
+    idle_unload: (
+        after_secs: 600,
+    ),
+    shortcuts: (
+        portal: {
+            "COSMIC": [
+                "dictate",
+                "read_aloud",
+            ],
+        },
+        gnome_keys_taken: [],
+        hotkey: Some("ctrl+shift+space"),
+        read_aloud_hotkey: None,
+    ),
+    assistants: (
+        announce_when_needed: {},
+        conversation_context: {},
+        show_talk: {},
+        autosend_dictated_prompts: {
+            "claude-code": false,
+        },
+    ),
+)

@@ -256,6 +256,7 @@ test-install-e2e channel="stable":
 # The daemon's config tests: that a config written by an older version
 # loads, or drops what it no longer has, rather than resetting. The release
 # workflows run it before they publish.
+# Each stable release's daemon.ron is in super-voice-daemon/tests/fixtures/configs.
 config-compat *args:
     cargo test -p super-voice-daemon --lib config {{ args }}
 
