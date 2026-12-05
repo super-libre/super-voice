@@ -15,6 +15,9 @@
 //! well-known name (so "is the daemon up?" is answerable without a socket) and
 //! a ping. Super TTS made the same cut.
 //!
+//! The name is the daemon's own, under the app's ID: a Flatpak'd app owns its
+//! ID on the bus.
+//!
 //! **Linux only.** macOS has no session bus, so the service is not served there.
 
 #[cfg(target_os = "linux")]
@@ -28,7 +31,7 @@ use zbus::{Connection, interface};
 pub struct SuperVoiceDBusService;
 
 #[cfg(target_os = "linux")]
-#[interface(name = "com.github.jorge_menjivar.SuperVoice1")]
+#[interface(name = "org.superlibre.SuperVoice.Daemon1")]
 impl SuperVoiceDBusService {
     /// Method to check if daemon is running
     #[must_use]
@@ -41,14 +44,18 @@ impl SuperVoiceDBusService {
     pub fn get_status(&self) -> HashMap<String, String> {
         let mut status = HashMap::new();
         status.insert("service".to_string(), "running".to_string());
-        status.insert("version".to_string(), "0.1.0".to_string());
+        status.insert("version".to_string(), env!("CARGO_PKG_VERSION").to_string());
         status
     }
 }
 
+/// The well-known name the daemon owns on the session bus.
+#[cfg(target_os = "linux")]
+const BUS_NAME: &str = "org.superlibre.SuperVoice.Daemon";
+
 /// Object path the interface is served at.
 #[cfg(target_os = "linux")]
-const OBJECT_PATH: &str = "/com/github/jorge_menjivar/SuperVoice";
+const OBJECT_PATH: &str = "/org/superlibre/SuperVoice/Daemon";
 
 #[cfg(target_os = "linux")]
 pub struct DBusManager {
@@ -72,9 +79,7 @@ impl DBusManager {
             .at(OBJECT_PATH, SuperVoiceDBusService)
             .await?;
 
-        connection
-            .request_name("com.github.jorge_menjivar.SuperVoice")
-            .await?;
+        connection.request_name(BUS_NAME).await?;
 
         Ok(Self { connection })
     }
@@ -95,3 +100,25 @@ impl DBusManager {
 /// that field is `None` by construction rather than by convention.
 #[cfg(target_os = "macos")]
 pub enum DBusManager {}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::{BUS_NAME, OBJECT_PATH, SuperVoiceDBusService};
+
+    /// The status says which daemon answers, not a number written once.
+    #[test]
+    fn the_status_carries_the_daemons_version() {
+        let status = SuperVoiceDBusService.get_status();
+        assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(status["service"], "running");
+    }
+
+    /// Under the project's own namespace, and not the app's ID: an app in a
+    /// Flatpak owns its ID's name on the bus.
+    #[test]
+    fn the_daemon_owns_a_name_of_its_own() {
+        assert_eq!(BUS_NAME, "org.superlibre.SuperVoice.Daemon");
+        assert_ne!(BUS_NAME, "org.superlibre.SuperVoice");
+        assert_eq!(OBJECT_PATH, "/org/superlibre/SuperVoice/Daemon");
+    }
+}

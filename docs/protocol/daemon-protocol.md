@@ -116,8 +116,8 @@ graph TD
     D_Core -- "same routes over a Unix socket" --> B_Proc["Subprocess backend"]
 
     %% D-Bus Interface
-    D_DBus --> DB_Int["com.github.jorge_menjivar.SuperVoice1"]
-    DB_Int --> DB_Obj["/com/github/jorge_menjivar/SuperVoice"]
+    D_DBus --> DB_Int["org.superlibre.SuperVoice.Daemon1"]
+    DB_Int --> DB_Obj["/org/superlibre/SuperVoice/Daemon"]
     DB_Obj -.-> DB_M1["ping()"]
     DB_Obj -.-> DB_M2["get_status()"]
 ```
