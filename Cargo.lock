@@ -10343,7 +10343,7 @@ dependencies = [
 
 [[package]]
 name = "super-voice-app-core"
-version = "0.3.0-beta.9"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -10373,7 +10373,7 @@ dependencies = [
 
 [[package]]
 name = "super-voice-cli"
-version = "0.3.0-beta.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -10394,7 +10394,7 @@ dependencies = [
 
 [[package]]
 name = "super-voice-consent"
-version = "0.3.0-beta.9"
+version = "0.3.0"
 dependencies = [
  "libc",
  "libcosmic",
@@ -10404,7 +10404,7 @@ dependencies = [
 
 [[package]]
 name = "super-voice-daemon"
-version = "0.3.0-beta.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10465,7 +10465,7 @@ dependencies = [
 
 [[package]]
 name = "super-voice-gpui"
-version = "0.3.0-beta.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -10501,7 +10501,7 @@ dependencies = [
 
 [[package]]
 name = "super-voice-install"
-version = "0.3.0-beta.9"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "hex",
@@ -10520,7 +10520,7 @@ dependencies = [
 
 [[package]]
 name = "super-voice-menu-bar"
-version = "0.3.0-beta.9"
+version = "0.3.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -10540,7 +10540,7 @@ dependencies = [
 
 [[package]]
 name = "super-voice-registry-types"
-version = "0.3.0-beta.9"
+version = "0.3.0"
 dependencies = [
  "jsonschema",
  "schemars",
@@ -10555,7 +10555,7 @@ dependencies = [
 
 [[package]]
 name = "super-voice-shared"
-version = "0.3.0-beta.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-stream",
