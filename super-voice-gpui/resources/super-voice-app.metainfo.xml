@@ -71,6 +71,9 @@
   <!-- Release notes live on the GitHub release each entry links to, rather
        than being restated (and drifting) here. -->
   <releases>
+    <release version="0.3.0" date="2026-12-05">
+      <url type="details">https://github.com/super-libre/super-voice/releases/tag/v0.3.0</url>
+    </release>
     <release version="0.2.4" date="2026-09-08">
       <url type="details">https://github.com/super-libre/super-voice/releases/tag/v0.2.4</url>
     </release>

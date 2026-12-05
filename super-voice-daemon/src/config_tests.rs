@@ -825,3 +825,28 @@ fn assistants_are_announced_until_turned_off() {
     assert!(unreadable.assistants.announce_when_needed.is_empty());
     assert_eq!(unreadable.transcription.preferred_model, "whisper-tiny");
 }
+
+/// Every stable release's `daemon.ron` loads with today's code, without a
+/// reset. Each one is in `tests/fixtures/configs/v<version>/`, written by that
+/// release's own daemon, and is never changed once it is added.
+#[test]
+fn published_daemon_configs_load_without_a_reset() {
+    let configs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/configs");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&configs).expect("read the fixtures folder") {
+        let release = entry.expect("read a fixtures entry").path();
+        let is_release = release
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with('v'));
+        let file = release.join("daemon.ron");
+        if !is_release || !file.is_file() {
+            continue;
+        }
+        let content = std::fs::read_to_string(&file).expect("read a published config");
+        let (_, was_reset) = DaemonConfig::parse_or_reset(&content);
+        assert!(!was_reset, "{} was reset", file.display());
+        checked += 1;
+    }
+    assert!(checked > 0, "no published config in {}", configs.display());
+}
