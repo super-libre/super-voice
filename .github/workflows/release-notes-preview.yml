@@ -1,0 +1,60 @@
+name: Release notes preview
+
+# Writes a release's notes with Claude, as the release workflows do, without
+# making a release. The notes go to the run's summary and to an artifact.
+# It never creates, edits or publishes a release. If the notes fail, the run
+# fails and its log says why: there is no fallback here.
+#
+# Run it from the Actions tab, or:
+#   gh workflow run release-notes-preview.yml -f tag=v0.3.0 -f target=main
+#
+# `target` is what the tag would point at, for a tag not pushed yet. Leave it
+# empty for a tag that exists.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag, like v0.3.0 or v0.3.0-beta.9
+        required: true
+      target:
+        description: A branch or commit for a tag not pushed yet (empty for a pushed tag)
+        required: false
+        default: ""
+
+permissions:
+  # GitHub's releases/generate-notes, which lists the pull requests in the
+  # range, needs write access to contents. Nothing here writes a release.
+  contents: write
+  pull-requests: read
+
+jobs:
+  notes:
+    name: Release notes for ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Write the release notes
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          args=("$TAG" --output release-notes.md)
+          if [ -n "$TARGET" ]; then
+            args+=(--target "$TARGET")
+          fi
+          if ! scripts/release-notes.sh "${args[@]}"; then
+            echo "::error::Claude did not write the release notes for $TAG. The lines above say why."
+            exit 1
+          fi
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the notes
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes-${{ inputs.tag }}
+          path: release-notes.md

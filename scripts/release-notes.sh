@@ -6,7 +6,8 @@
 # give it the notes file as the release's body. When it fails for any reason
 # (no ANTHROPIC_API_KEY, an API error, a refusal, empty notes), it exits
 # non-zero and writes nothing, and the workflow falls back to GitHub's
-# generated notes. It never blocks a release.
+# generated notes. It never blocks a release. The Release notes preview
+# workflow (release-notes-preview.yml) runs it without making a release.
 #
 # 1. The previous release: for a stable tag, the newest stable tag below it;
 #    for a beta, the newest tag of any kind below it.
