@@ -33,7 +33,7 @@ You need macOS 15 or later on Apple silicon, or Linux (x86_64 or ARM64) with sys
 curl -sSL https://raw.githubusercontent.com/super-libre/super-voice/main/install.sh | bash
 ```
 
-This installs the app, the daemon and the `voice` command, in Applications on macOS or `/usr/local/bin` on Linux, and starts the daemon. For the latest beta, add `-s -- --beta`. Stable releases don't include macOS, so on a Mac add `-s -- --beta`.
+This installs the app, the daemon and the `voice` command, in Applications on macOS or `/usr/local/bin` on Linux, and starts the daemon. For the latest beta, add `-s -- --beta`.
 
 To uninstall:
 
