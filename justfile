@@ -556,26 +556,47 @@ package-macos out:
     echo "✓ Packaged {{ out }}"
 
 # Build the installer that installs and updates Super Voice on a Mac, signed
-# with the Developer ID in SUPER_VOICE_SIGN_IDENTITY: the app's Update button
-# and install.sh run it. Both download it without quarantine, so Gatekeeper
-# never assesses it and it needs no notarization; the signature says whose it
-# is.
+# with the Developer ID in SUPER_VOICE_SIGN_IDENTITY and notarized: the app's
+# Update button and install.sh run it. Both download it without quarantine;
+# notarizing is for someone who downloads it in a browser, whose Gatekeeper
+# looks the ticket up online (a bare binary can't have one stapled).
+#
+# Needs the same notary key as `package-macos`: NOTARY_API_KEY_PATH,
+# NOTARY_API_KEY_ID and NOTARY_API_ISSUER.
 #
 # Usage: just package-macos-installer super-voice-install-aarch64-apple-darwin
 package-macos-installer out:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ -z "${SUPER_VOICE_SIGN_IDENTITY:-}" ]; then
-        echo "package-macos-installer: SUPER_VOICE_SIGN_IDENTITY is unset. A release is signed with a Developer ID." >&2
-        exit 1
-    fi
+    for var in SUPER_VOICE_SIGN_IDENTITY NOTARY_API_KEY_PATH NOTARY_API_KEY_ID NOTARY_API_ISSUER; do
+        if [ -z "${!var:-}" ]; then
+            echo "package-macos-installer: $var is unset. A release is signed with a Developer ID and notarized." >&2
+            exit 1
+        fi
+    done
     cargo build --release --bin super-voice-install
     mkdir -p "$(dirname "{{ out }}")"
     cp target/release/super-voice-install "{{ out }}"
     codesign --force --sign "$SUPER_VOICE_SIGN_IDENTITY" --options runtime --timestamp \
         --identifier org.superlibre.super-voice-install "{{ out }}"
     codesign --verify --strict "{{ out }}"
-    echo "✓ Packaged {{ out }}"
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    ditto -c -k "{{ out }}" "$tmp/installer.zip"
+    xcrun notarytool submit "$tmp/installer.zip" --wait --timeout 1h --output-format json \
+        --key "$NOTARY_API_KEY_PATH" --key-id "$NOTARY_API_KEY_ID" \
+        --issuer "$NOTARY_API_ISSUER" > "$tmp/notary.json" || true
+    status=$(plutil -extract status raw "$tmp/notary.json" 2>/dev/null || echo unknown)
+    if [ "$status" != "Accepted" ]; then
+        echo "package-macos-installer: Apple did not notarize {{ out }} (status: $status)." >&2
+        cat "$tmp/notary.json" >&2
+        if id=$(plutil -extract id raw "$tmp/notary.json" 2>/dev/null); then
+            xcrun notarytool log "$id" --key "$NOTARY_API_KEY_PATH" \
+                --key-id "$NOTARY_API_KEY_ID" --issuer "$NOTARY_API_ISSUER" >&2 || true
+        fi
+        exit 1
+    fi
+    echo "✓ Packaged and notarized {{ out }}"
 
 # Put the macOS app icon at `out`. The .icns is prebuilt and checked in:
 # brand/icon/macos/tools/build.py makes it from the master SVG, already on
