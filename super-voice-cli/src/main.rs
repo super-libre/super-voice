@@ -4,8 +4,9 @@
 //!
 //! Each feature's commands are under its own subcommand — `voice record` for
 //! speech to text, `voice speak` for text to speech — and what the daemon has
-//! once is at the top: `ping`, `status`, `logout`. `assistant-hook` is for
-//! an AI assistant's hooks that can only run a command.
+//! once is at the top: `ping`, `status`, `updates`, `logout`.
+//! `assistant-hook` is for an AI assistant's hooks that can only run a
+//! command.
 //!
 //! Auth flow is delegated to `super_voice_shared::daemon::session`, the
 //! shared client-side session helper. Each client (CLI, app,
@@ -41,11 +42,12 @@ const APP_ID: AppId = super_voice_shared::daemon::session::app_id("super-voice-c
 const APP_NAME: &str = "Super Voice CLI";
 /// Both features' commands run on one token, so it asks for both.
 const SCOPES: &[&str] = &["transcribe", "speak", "status"];
-/// `assistant-hook` reads its assistant's key, which takes `settings` too.
-/// Only for that command, so a CLI that is not the one installed beside the
-/// daemon asks the user for `settings` only when it needs it. The token it
-/// gets covers the other commands as well.
-const ASSISTANT_KEY_SCOPES: &[&str] = &["transcribe", "speak", "status", "settings"];
+/// The commands that read or change a setting take `settings` too:
+/// `assistant-hook`, which reads its assistant's key, and `updates`. Only
+/// those, so a CLI that is not the one installed beside the daemon asks the
+/// user for `settings` only when it needs it. The token it gets covers the
+/// other commands as well.
+const SETTINGS_SCOPES: &[&str] = &["transcribe", "speak", "status", "settings"];
 /// What the shortcut listener (`voice hotkey`) asks for, under its own
 /// identity: to record (`transcribe`) and read aloud (`speak`), `status` to
 /// know whether either is running, to read its keys (`settings`), and to
@@ -152,6 +154,21 @@ async fn dispatch(matches: &ArgMatches, socket_path: PathBuf) -> Result<()> {
             .await
             .context("speak failed")
         }
+        // `betas` is its one subcommand, and clap requires it.
+        Some(("updates", sub)) => {
+            let value = sub
+                .subcommand_matches("betas")
+                .and_then(|betas| betas.get_one::<String>("value").cloned());
+            run_with_token_as(
+                APP_ID,
+                APP_NAME,
+                SETTINGS_SCOPES,
+                socket_path.clone(),
+                |t| cmd_updates_betas(socket_path.clone(), t, value.clone()),
+            )
+            .await
+            .context("updates betas failed")
+        }
         Some(("logout", _)) => cmd_logout(),
         Some(("assistant-hook", sub)) => {
             let assistant = assistant_of(sub)?;
@@ -249,12 +266,45 @@ fn build_cli() -> Command {
                    // thing that makes it talk. Set a voice with the app
                    // or `POST /tts/pipeline/{stage}/model/{model}/voice`.
         ))
+        .subcommand(updates_command())
         .subcommand(
             Command::new("logout")
                 .about("Forget the cached session token (forces re-consent next call)"),
         )
         .subcommand(assistant_hook::command()),
     )
+}
+
+/// `voice updates`: how Super Voice updates itself. `betas` prints or saves
+/// whether updates include betas, the app's "Include betas". The installer
+/// runs it to keep a beta install on betas, so with no value it prints the
+/// setting alone.
+fn updates_command() -> Command {
+    use clap::builder::{PossibleValue, PossibleValuesParser};
+    use super_voice_shared::models::update_beta_optin::UpdateBetaOptIn;
+    let help = |value: UpdateBetaOptIn| match value {
+        UpdateBetaOptIn::Auto => "Include betas while a beta is installed",
+        UpdateBetaOptIn::Enabled => "Include betas",
+        UpdateBetaOptIn::Disabled => "Include stable releases only",
+    };
+    let values = UpdateBetaOptIn::WIRE_VARIANTS.iter().map(|name| {
+        let value = name
+            .parse::<UpdateBetaOptIn>()
+            .expect("a wire variant parses");
+        PossibleValue::new(*name).help(help(value))
+    });
+    Command::new("updates")
+        .about("How Super Voice updates itself")
+        .subcommand_required(true)
+        .subcommand(
+            Command::new("betas")
+                .about("Print or set whether updates include betas")
+                .arg(
+                    Arg::new("value")
+                        .help("What to set it to. Omit it to print the setting")
+                        .value_parser(PossibleValuesParser::new(values)),
+                ),
+        )
 }
 
 #[cfg(target_os = "macos")]
@@ -575,6 +625,34 @@ async fn cmd_speak_stop(
     Ok(())
 }
 
+/// `voice updates betas [value]`: save `value` when given, then print the
+/// setting, `auto`, `enabled` or `disabled`, on a line of its own.
+async fn cmd_updates_betas(
+    socket_path: PathBuf,
+    token: String,
+    value: Option<String>,
+) -> super_voice_shared::daemon::http_client::HttpResult<()> {
+    use super_voice_shared::daemon::http_client::transport;
+    const PATH: &str = "/settings/update_beta_optin";
+    let resp = match value {
+        Some(value) => {
+            transport::settings_post(
+                socket_path,
+                &token,
+                PATH,
+                &serde_json::json!({ "value": value }),
+            )
+            .await?
+        }
+        None => transport::settings_get(socket_path, &token, PATH).await?,
+    };
+    let setting = resp.update_beta_optin.ok_or_else(|| {
+        http_client::HttpError::Other("the daemon answered without the setting".to_string())
+    })?;
+    println!("{setting}");
+    Ok(())
+}
+
 /// The key the daemon made `assistant`, and where it reaches Super Voice's
 /// MCP server with it. `None` when the daemon gave none, as for an assistant
 /// not connected.
@@ -599,7 +677,7 @@ async fn assistant_key_body(
         socket_path.clone(),
         APP_ID,
         APP_NAME,
-        ASSISTANT_KEY_SCOPES,
+        SETTINGS_SCOPES,
         |token| {
             let socket_path = socket_path.clone();
             let path = path.clone();
@@ -729,7 +807,7 @@ mod tests {
     fn requested_scopes_are_known() {
         for scope in SCOPES
             .iter()
-            .chain(super::ASSISTANT_KEY_SCOPES)
+            .chain(super::SETTINGS_SCOPES)
             .chain(super::HOTKEY_SCOPES)
         {
             assert!(
@@ -739,17 +817,51 @@ mod tests {
         }
     }
 
-    /// Reading an assistant's key asks for what every other command does, so
-    /// its token serves them too, and `settings`, which the key's route takes.
+    /// Reading an assistant's key or a setting asks for what every other
+    /// command does, so its token serves them too, and `settings`, which
+    /// their routes take.
     #[test]
-    fn reading_a_key_asks_for_settings_as_well() {
-        let key = super::ASSISTANT_KEY_SCOPES;
-        assert!(SCOPES.iter().all(|scope| key.contains(scope)), "{key:?}");
-        assert!(key.contains(&"settings"));
+    fn reading_a_setting_asks_for_settings_as_well() {
+        let settings = super::SETTINGS_SCOPES;
+        assert!(
+            SCOPES.iter().all(|scope| settings.contains(scope)),
+            "{settings:?}"
+        );
+        assert!(settings.contains(&"settings"));
         assert!(
             !SCOPES.contains(&"settings"),
-            "only that command asks for it"
+            "only those commands ask for it"
         );
+    }
+
+    /// `voice updates betas` takes the setting's own values, or none to
+    /// print it.
+    #[test]
+    fn updates_betas_takes_the_setting_s_values() {
+        let value = |args: &[&str]| {
+            let matches = super::build_cli()
+                .try_get_matches_from(args)
+                .expect("parses");
+            let (_, updates) = matches.subcommand().expect("updates");
+            let (_, betas) = updates.subcommand().expect("betas");
+            betas.get_one::<String>("value").cloned()
+        };
+        assert_eq!(value(&["voice", "updates", "betas"]), None);
+        for setting in ["auto", "enabled", "disabled"] {
+            assert_eq!(
+                value(&["voice", "updates", "betas", setting]).as_deref(),
+                Some(setting)
+            );
+        }
+        for args in [
+            &["voice", "updates", "betas", "on"][..],
+            &["voice", "updates", "betas", "Enabled"][..],
+        ] {
+            assert!(
+                super::build_cli().try_get_matches_from(args).is_err(),
+                "{args:?}"
+            );
+        }
     }
 
     /// `stop` belongs to a feature: `voice record stop` and `voice speak stop`.

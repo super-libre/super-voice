@@ -77,6 +77,25 @@ detect_triple() {
     esac
 }
 
+# $@: this script's arguments. Echoes the channel they name, the last of
+# --beta, --stable and --channel=<name>, or nothing when they name none. The
+# installer saves it as whether updates include betas: a named channel is a
+# choice, and no flag leaves the setting as it is. Only --beta reaches the
+# installer's own command line, so it learns a named --stable from
+# SUPER_VOICE_INSTALL_CHANNEL, which a release's installer from before it
+# ignores.
+named_channel() {
+    local arg named=""
+    for arg in "$@"; do
+        case "$arg" in
+            --beta) named="beta" ;;
+            --stable) named="stable" ;;
+            --channel=*) named="${arg#--channel=}" ;;
+        esac
+    done
+    echo "$named"
+}
+
 # $1: candidate channel name. Succeeds only for the two supported channels.
 validate_channel() {
     case "$1" in
@@ -434,6 +453,8 @@ main() {
         esac
     done
 
+    NAMED_CHANNEL=$(named_channel "$@")
+
     if ! validate_channel "$CHANNEL"; then
         print_error "Unknown channel '$CHANNEL' — expected 'stable' or 'beta'."
         exit 1
@@ -496,7 +517,8 @@ main() {
         print_info "Launching installer for $VERSION ($TRIPLE)"
         EXTRA_ARGS=(--version="$VERSION")
         [ "$CHANNEL" = "beta" ] && EXTRA_ARGS+=(--beta)
-        exec "$TEMP_DIR/$INSTALLER_ASSET" "${EXTRA_ARGS[@]}" "${PASSTHROUGH[@]}"
+        SUPER_VOICE_INSTALL_CHANNEL="$NAMED_CHANNEL" \
+            exec "$TEMP_DIR/$INSTALLER_ASSET" "${EXTRA_ARGS[@]}" "${PASSTHROUGH[@]}"
     fi
 
     # A 404 is the one failure with a specific, actionable cause: the release

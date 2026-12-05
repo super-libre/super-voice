@@ -2,8 +2,10 @@
 //! `super-voice-install`: installs and updates Super Voice. The installer is
 //! `super_engine_installer`'s; what is here is what makes it Super Voice's:
 //! its app, its COSMIC applet and GNOME Shell extension, what Super STT and
-//! Super TTS installs left to retire, and its COSMIC shortcuts.
+//! Super TTS installs left to retire, and its COSMIC shortcuts. It also keeps
+//! a beta install on betas: see [`channel`].
 
+mod channel;
 mod shortcut;
 
 use super_engine_installer::{CosmicApplet, GnomeExtension, Installer, MacApp, Retired};
@@ -89,7 +91,30 @@ const RETIRED: Retired = Retired {
 };
 
 fn main() -> std::process::ExitCode {
-    super_engine_installer::main(&INSTALLER)
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cli = installed_cli();
+    // Before the install replaces it: which version is installed now.
+    let before = channel::Before::read(&args, &cli);
+    let code = super_engine_installer::main(&INSTALLER);
+    if code == std::process::ExitCode::SUCCESS
+        && let Some(before) = before
+    {
+        before.keep(&cli);
+    }
+    code
+}
+
+/// The CLI an install puts beside the daemon: in `/usr/local/bin`, or in the
+/// app on a Mac.
+fn installed_cli() -> std::path::PathBuf {
+    if cfg!(target_os = "macos") {
+        std::path::Path::new("/Applications")
+            .join(MAC_APP.bundle)
+            .join("Contents/MacOS")
+            .join(MAC_APP.cli)
+    } else {
+        std::path::Path::new("/usr/local/bin").join(format!("{}-cli", INSTALLER.product.slug))
+    }
 }
 
 #[cfg(test)]
