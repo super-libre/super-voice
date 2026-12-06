@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use std::time::Duration;
 
 /// A config as this daemon stores it. Fails the test if it would have been
 /// reset.
@@ -849,4 +850,45 @@ fn published_daemon_configs_load_without_a_reset() {
         checked += 1;
     }
     assert!(checked > 0, "no published config in {}", configs.display());
+}
+
+#[test]
+fn a_take_stops_after_three_seconds_of_silence_unless_set_otherwise() {
+    // A config from before the setting.
+    let old = from_ron(
+        r#"(audio: (theme: "classic", volume: 100), transcription: (recording_stop_mode: "silence_and_manual"))"#,
+    );
+    assert_eq!(
+        old.transcription.stop_after_silence(),
+        Duration::from_secs(3)
+    );
+    assert_eq!(
+        DaemonConfig::default().transcription.stop_after_silence(),
+        Duration::from_secs(3)
+    );
+
+    let set = from_ron(
+        r#"(audio: (theme: "classic", volume: 100), transcription: (stop_after_silence_ms: 1800))"#,
+    );
+    assert_eq!(
+        set.transcription.stop_after_silence(),
+        Duration::from_millis(1800)
+    );
+    assert_eq!(round_trip(&set).transcription.stop_after_silence_ms, 1800);
+
+    // Out of range, it is read within it.
+    let short = from_ron(
+        r#"(audio: (theme: "classic", volume: 100), transcription: (stop_after_silence_ms: 0))"#,
+    );
+    assert_eq!(
+        short.transcription.stop_after_silence(),
+        Duration::from_millis(500)
+    );
+    let long = from_ron(
+        r#"(audio: (theme: "classic", volume: 100), transcription: (stop_after_silence_ms: 4000000000))"#,
+    );
+    assert_eq!(
+        long.transcription.stop_after_silence(),
+        Duration::from_mins(1)
+    );
 }

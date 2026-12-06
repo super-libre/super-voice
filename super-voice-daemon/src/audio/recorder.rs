@@ -149,8 +149,9 @@ impl DaemonAudioRecorder {
         events: Arc<EventBus>,
         // Optional channel to forward live mono PCM samples and device sample rate
         preview_tx: Option<tokio::sync::mpsc::UnboundedSender<(Vec<f32>, u32)>>,
-        // When true, disables silence detection (recording stops only via stop signal)
-        silence_detection_disabled: bool,
+        // How long the user stays silent, after speaking, before the take
+        // stops; None stops it only by the stop signal.
+        stop_after_silence: Option<Duration>,
         // Optional external stop signal (shortcut stop or early stop)
         mut stop_rx: Option<tokio::sync::broadcast::Receiver<()>>,
         // Fired once the microphone is capturing. Dropped unfired when the
@@ -159,7 +160,7 @@ impl DaemonAudioRecorder {
     ) -> Result<Vec<f32>> {
         info!("🎤 Starting audio recording with streaming...");
 
-        self.init_recording_state(silence_detection_disabled);
+        self.init_recording_state(stop_after_silence);
 
         // Open the microphone before the start cue, so its startup overlaps
         // the cue instead of following it. The gate holds what it captures.
@@ -175,7 +176,7 @@ impl DaemonAudioRecorder {
         let _ = capture_started.send(());
 
         let timeout_occurred = self
-            .run_silence_loop(silence_detection_disabled, &mut stop_rx)
+            .run_silence_loop(stop_after_silence.is_none(), &mut stop_rx)
             .await;
 
         drop(stream);
@@ -204,7 +205,7 @@ impl DaemonAudioRecorder {
     }
 
     /// Clear the audio buffer and reset recording state before a new recording.
-    fn init_recording_state(&self, silence_detection_disabled: bool) {
+    fn init_recording_state(&self, stop_after_silence: Option<Duration>) {
         self.cue_gate.hold();
 
         let mut buffer = self.audio_buffer.lock();
@@ -214,7 +215,7 @@ impl DaemonAudioRecorder {
         // sets it, so the grace period starts when the take does.
         let mut state = self.recording_state.lock();
         *state = RecordingState::new();
-        state.silence_detection_disabled = silence_detection_disabled;
+        state.stop_after_silence = stop_after_silence;
     }
 
     /// Set up the audio device, spawn the frequency-analysis task, and build the

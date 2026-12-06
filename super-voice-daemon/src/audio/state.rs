@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 // Audio recording configuration constants
 pub const GRACE_PERIOD: Duration = Duration::from_secs(2);
-pub const SILENCE_TIMEOUT: Duration = Duration::from_millis(1500);
 pub const NO_SPEECH_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
@@ -15,8 +14,9 @@ pub struct RecordingState {
     pub silence_start: Option<Instant>,
     pub stop_requested: bool,
     pub recording_start: Option<Instant>,
-    /// When true, silence detection is disabled; recording stops only via external signal.
-    pub silence_detection_disabled: bool,
+    /// How long the user stays silent, after speaking, before the take
+    /// stops. None stops it only by an external signal.
+    pub stop_after_silence: Option<Duration>,
     /// Whether the microphone hears the user's voice.
     pub voice: VoiceDetector,
 }
@@ -35,7 +35,7 @@ impl RecordingState {
             silence_start: None,
             stop_requested: false,
             recording_start: None,
-            silence_detection_disabled: false,
+            stop_after_silence: None,
             voice: VoiceDetector::new(),
         }
     }

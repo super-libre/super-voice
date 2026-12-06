@@ -65,7 +65,11 @@ impl SuperSTTDaemon {
             cue_theme,
             context: _,
         } = settings;
-        let silence_detection_disabled = !stop_mode.silence_detection_enabled();
+        let stop_after_silence = if stop_mode.silence_detection_enabled() {
+            Some(self.config.read().await.transcription.stop_after_silence())
+        } else {
+            None
+        };
         info!("🎛️ Recording mode: {stop_mode}");
 
         // Take the microphone. The stop channel comes with it, so a stop
@@ -115,7 +119,7 @@ impl SuperSTTDaemon {
                     .record_until_silence_with_streaming(
                         events,
                         None,
-                        silence_detection_disabled,
+                        stop_after_silence,
                         Some(stop_rx),
                         capture_started_tx,
                     )

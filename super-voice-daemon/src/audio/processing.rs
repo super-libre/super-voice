@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::audio::state::{GRACE_PERIOD, NO_SPEECH_TIMEOUT, RecordingState, SILENCE_TIMEOUT};
+use crate::audio::state::{GRACE_PERIOD, NO_SPEECH_TIMEOUT, RecordingState};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -52,14 +52,14 @@ pub fn process_audio_samples(
         true
     };
 
-    if !in_grace_period && !state.silence_detection_disabled {
+    if !in_grace_period && let Some(stop_after_silence) = state.stop_after_silence {
         if state.recording {
             if !is_speech {
                 if state.silence_start.is_none() {
                     state.silence_start = Some(Instant::now());
                 }
                 if let Some(silence_start) = state.silence_start
-                    && silence_start.elapsed() >= SILENCE_TIMEOUT
+                    && silence_start.elapsed() >= stop_after_silence
                     && !state.stop_requested
                 {
                     state.stop_requested = true;
