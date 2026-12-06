@@ -176,6 +176,21 @@ a question to `listen` rather than call `speak` first, and to use them only
 while the user is talking to it by voice. A prompt the user typed gets a
 written answer, even one that asks it to speak.
 
+Claude Code's model is also told in full what to give `listen` as its
+`context`, and `listen`'s schema says the same:
+
+1. Names of people, products, projects, repos and branches.
+2. File, folder, function and command names, spelled as written.
+3. Acronyms and jargon a speech model would mishear.
+4. Not common words.
+5. The most likely first, up to 50.
+6. `prompt`: one line on what the user is about to talk about.
+7. The prompt and the terms in the language the user speaks with the model,
+   the language of their prompts, not English by default. Names and code stay
+   spelled as written.
+
+The other assistants' models are told in a line, for now.
+
 Where Super Voice has a plugin, it holds the model to this: the plugin says
 whether each prompt was spoken, with the `turn` tool, and `speak` and `listen`
 refuse in a typed turn. An assistant connected without one, as with a key made

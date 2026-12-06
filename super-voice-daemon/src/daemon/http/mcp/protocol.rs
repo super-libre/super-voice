@@ -10,6 +10,7 @@
 //! `announce`, `session` and `turn`, kept from the model: see [`Plugin`].
 
 use serde_json::{Value, json};
+use super_voice_shared::models::assistants::AssistantId;
 use super_voice_shared::models::contexts::ExtraContext;
 
 /// Newest first. A client asking for one of these gets it; any other gets the
@@ -29,15 +30,32 @@ pub(crate) const INVALID_PARAMS: i64 = -32602;
 const ABOUT: &str = "Super Voice is the user's own speech service, running on their machine. \
 `speak` says text aloud, and `listen` hears what the user says. ";
 const HOW_TO_ASK: &str = " To ask the user something aloud, give the question to `listen` instead of calling `speak` first: \
-`listen` waits for the question to end before it records. Give `listen` a `context` with the names and terms \
-of your conversation the user may say. Keep spoken text short and plain.";
+`listen` waits for the question to end before it records.";
+/// What to give `listen`, said in a line.
+const GIVE_CONTEXT: &str = " Give `listen` a `context` with the names and terms \
+of your conversation the user may say.";
+const KEEP_SHORT: &str = " Keep spoken text short and plain.";
 /// When to speak: only after being spoken to.
 const WHEN_SPOKEN_TO: &str = "Use them only while the user is talking to you by voice. \
 Answer a prompt they typed in writing, even one that asks you to speak.";
+/// What to give `listen`, said in full: which words a speech model needs
+/// told, and in which language.
+const WHAT_CONTEXT: &str = "\n\nGive `listen` a `context`, so Super Voice hears the words a speech model \
+would get wrong. In `vocabulary`, list the words the user may say. Send names of people, products, \
+projects, repos and branches. Send file, folder, function and command names, spelled as written. Send \
+acronyms and jargon a speech model would mishear. Leave out common words. Put the most likely first, up \
+to 50. In `prompt`, say in one line what the user is about to talk about. Write the prompt and the terms \
+in the language the user speaks with you, the language of their prompts, not in English by default. \
+Names and code stay spelled as written.";
 
-/// What the client tells its model about this server.
-pub(crate) fn instructions() -> String {
-    format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}")
+/// What the client tells its model about this server. Claude Code's model
+/// is told in full what to give `listen`; the other assistants', in a line.
+pub(crate) fn instructions(access: Access) -> String {
+    if access.is_claude_code() {
+        format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}{KEEP_SHORT}{WHAT_CONTEXT}")
+    } else {
+        format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}{GIVE_CONTEXT}{KEEP_SHORT}")
+    }
 }
 
 /// What the caller may do, from its key's or token's scopes, and which
@@ -50,6 +68,16 @@ pub(crate) struct Access {
     pub(crate) may_listen: bool,
     /// Its assistant's plugin, which calls tools of its own.
     pub(crate) plugin: Plugin,
+    /// The assistant it is, when its key is one the daemon made for it.
+    pub(crate) assistant: Option<AssistantId>,
+}
+
+impl Access {
+    /// Whether it is Claude Code, whose model gets more help with the
+    /// conversation's context than the other assistants', for now.
+    fn is_claude_code(self) -> bool {
+        self.assistant == Some(AssistantId::ClaudeCode)
+    }
 }
 
 /// An assistant's plugin that works through its own connection, and how the
@@ -227,7 +255,7 @@ pub(crate) fn handle(message: &Value, access: Access) -> Handled {
         ));
     }
     match method {
-        "initialize" => Handled::Reply(result(&id, initialize(&params))),
+        "initialize" => Handled::Reply(result(&id, initialize(&params, access))),
         "ping" => Handled::Reply(result(&id, json!({}))),
         "tools/list" => Handled::Reply(result(&id, json!({ "tools": tools(access) }))),
         "tools/call" => match Tool::parse(&params, access) {
@@ -254,7 +282,7 @@ fn notification(method: &str, params: &Value) -> Handled {
     }
 }
 
-fn initialize(params: &Value) -> Value {
+fn initialize(params: &Value, access: Access) -> Value {
     let version = params["protocolVersion"]
         .as_str()
         .filter(|asked| PROTOCOL_VERSIONS.contains(asked))
@@ -267,7 +295,7 @@ fn initialize(params: &Value) -> Value {
             "title": "Super Voice",
             "version": env!("CARGO_PKG_VERSION"),
         },
-        "instructions": instructions(),
+        "instructions": instructions(access),
     })
 }
 
@@ -430,23 +458,7 @@ fn tools(access: Access) -> Vec<Value> {
         }
         properties.insert(
             "context".to_string(),
-            json!({
-                "type": "object",
-                "description": "What the user is likely to say, from your conversation with them. \
-                    Helps Super Voice hear names and terms it would otherwise get wrong.",
-                "properties": {
-                    "prompt": {
-                        "type": "string",
-                        "description": "One line on what the user is about to talk about.",
-                    },
-                    "vocabulary": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Names, files, commands and terms from the conversation \
-                            the user may say, spelled as they should be written. Up to 50.",
-                    },
-                },
-            }),
+            context_schema(access.is_claude_code()),
         );
         tools.push(json!({
             "name": "listen",
@@ -463,6 +475,41 @@ fn tools(access: Access) -> Vec<Value> {
         ));
     }
     tools
+}
+
+/// `listen`'s `context`: what the conversation tells of what the user will
+/// say. `in_full` says which words a speech model needs told, and in which
+/// language, as Claude Code's model is told.
+fn context_schema(in_full: bool) -> Value {
+    let (prompt, vocabulary) = if in_full {
+        (
+            "One line on what the user is about to talk about, in the language they speak with you.",
+            "The words the user may say that a speech model would get wrong. Names of people, \
+             products, projects, repos and branches. File, folder, function and command names, \
+             spelled as written. Acronyms and jargon. Not common words. In the language the user \
+             speaks with you, with names and code spelled as written. The most likely first, up \
+             to 50.",
+        )
+    } else {
+        (
+            "One line on what the user is about to talk about.",
+            "Names, files, commands and terms from the conversation the user may say, spelled as \
+             they should be written. Up to 50.",
+        )
+    };
+    json!({
+        "type": "object",
+        "description": "What the user is likely to say, from your conversation with them. \
+            Helps Super Voice hear names and terms it would otherwise get wrong.",
+        "properties": {
+            "prompt": { "type": "string", "description": prompt },
+            "vocabulary": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": vocabulary,
+            },
+        },
+    })
 }
 
 /// What `speak` and `listen` do, as MCP's tool annotations say it: they play
@@ -582,6 +629,7 @@ mod tests {
             may_speak: true,
             may_listen: true,
             plugin: Plugin::None,
+            assistant: None,
         }
     }
 
@@ -608,6 +656,71 @@ mod tests {
         assert!(text.contains("even one that asks you to speak"), "{text}");
         assert!(text.contains("give the question to `listen`"), "{text}");
         assert!(!text.contains("synthesize"), "{text}");
+    }
+
+    /// Claude Code's model is told in full which terms to give `listen`, and
+    /// in which language; any other is told in a line.
+    #[test]
+    fn claude_codes_model_is_told_which_terms_to_give() {
+        let told = |access: Access| {
+            let answer = reply(
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+                access,
+            );
+            let list = reply(
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+                access,
+            );
+            let listen = list["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == "listen")
+                .cloned()
+                .unwrap();
+            let vocabulary = &listen["inputSchema"]["properties"]["context"]["properties"]["vocabulary"]
+                ["description"];
+            (
+                answer["result"]["instructions"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+                vocabulary.as_str().unwrap().to_string(),
+            )
+        };
+        let claude_code = Access {
+            plugin: Plugin::HidesItsTools,
+            assistant: Some(AssistantId::ClaudeCode),
+            ..both()
+        };
+        let (instructions, vocabulary) = told(claude_code);
+        for said in [
+            "repos and branches",
+            "Leave out common words",
+            "the language the user speaks with you",
+            "Names and code stay spelled as written",
+            "Keep spoken text short and plain.",
+        ] {
+            assert!(instructions.contains(said), "{said}: {instructions}");
+        }
+        assert!(vocabulary.contains("Not common words"), "{vocabulary}");
+
+        let codex = Access {
+            plugin: Plugin::ReadsTheMark,
+            assistant: Some(AssistantId::Codex),
+            ..both()
+        };
+        for access in [codex, both()] {
+            let (instructions, vocabulary) = told(access);
+            assert!(
+                instructions.ends_with(
+                    "Give `listen` a `context` with the names and terms of your conversation \
+                     the user may say. Keep spoken text short and plain."
+                ),
+                "{instructions}"
+            );
+            assert!(!vocabulary.contains("Not common words"), "{vocabulary}");
+        }
     }
 
     /// The plugin's tools are offered only to an assistant whose plugin
