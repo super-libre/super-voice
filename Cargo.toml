@@ -233,3 +233,6 @@
   lto           = true
   panic         = "abort"
   codegen-units = 1
+  # Release binaries ship without their symbol tables, which made the daemon
+  # about 8 MB larger. A panic's backtrace then names no functions.
+  strip         = true
