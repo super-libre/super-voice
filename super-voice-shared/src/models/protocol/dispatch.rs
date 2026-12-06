@@ -73,6 +73,8 @@ impl TryFrom<DaemonRequest> for Command {
             "get_pipeline" => Ok(Command::GetPipeline),
             "set_recording_stop_mode" => cmd_set_recording_stop_mode(&request),
             "get_recording_stop_mode" => Ok(Command::GetRecordingStopMode),
+            "set_stop_after_silence" => cmd_set_stop_after_silence(&request),
+            "get_stop_after_silence" => Ok(Command::GetStopAfterSilence),
             "set_write_method" => cmd_set_write_method(&request),
             "get_write_method" => Ok(Command::GetWriteMethod),
             "test_write_method" => Ok(Command::TestWriteMethod),
@@ -414,6 +416,20 @@ fn cmd_set_recording_stop_mode(request: &DaemonRequest) -> Result<Command, Strin
         .parse::<RecordingStopMode>()
         .map_err(|_| not_one_of("mode", mode_str, RecordingStopMode::WIRE_VARIANTS))?;
     Ok(Command::SetRecordingStopMode { mode })
+}
+
+/// The range is the daemon's to enforce: the command only has to be a
+/// whole number of milliseconds that fits.
+fn cmd_set_stop_after_silence(request: &DaemonRequest) -> Result<Command, String> {
+    let after_ms = request
+        .data
+        .as_ref()
+        .and_then(|data| data.get("after_ms"))
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("Missing after_ms for set_stop_after_silence command")?;
+    let after_ms = u32::try_from(after_ms)
+        .map_err(|_| format!("`after_ms` is out of range, not `{after_ms}`."))?;
+    Ok(Command::SetStopAfterSilence { after_ms })
 }
 
 fn cmd_set_read_method(request: &DaemonRequest) -> Result<Command, String> {

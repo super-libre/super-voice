@@ -4,13 +4,15 @@
 //! the sounds around a recording.
 //!
 //! A setting changes on screen once the daemon has stored it, so a refused
-//! save never leaves a value the daemon doesn't have. The sounds are the
-//! exception: a theme or a volume shows at once, as the user picks it, and
-//! goes back to the stored one if the daemon refuses it.
+//! save never leaves a value the daemon doesn't have. The sliders and the
+//! sounds are the exception: a theme, a volume or the silence that stops a
+//! recording shows at once, as the user picks it, and goes back to the stored
+//! one if the daemon refuses it.
 //!
 //! The recording test shares the microphone's state with the Notes page, and
 //! is still the app's own.
 
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
@@ -20,11 +22,12 @@ use crate::daemon::client::v1::settings::audio_theme::{
     get_current_audio_theme, load_audio_themes, set_and_test_audio_theme, set_audio_theme,
 };
 use crate::daemon::client::{
-    get_preview_typing, get_recording_stop_mode, get_volume, get_write_method, set_preview_typing,
-    set_recording_stop_mode, set_volume, set_write_method, test_write_method,
+    get_preview_typing, get_recording_stop_mode, get_stop_after_silence, get_volume,
+    get_write_method, set_preview_typing, set_recording_stop_mode, set_stop_after_silence,
+    set_volume, set_write_method, test_write_method,
 };
 use crate::state::AudioTheme;
-use crate::state::behavior::BehaviorState;
+use crate::state::behavior::{BehaviorState, DEFAULT_STOP_AFTER_SILENCE_MS};
 
 /// How long the delayed typing test waits: long enough to move to the window
 /// it should type into, short enough that nobody wonders whether the button
@@ -41,6 +44,15 @@ pub enum Input {
     StopModeLoaded(RecordingStopMode),
     /// The stop mode could not be stored.
     StopModeFailed(String),
+
+    /// The daemon has this silence, in milliseconds.
+    StopAfterSilenceLoaded(u32),
+    /// The silence slider moved.
+    StopAfterSilenceChanged(u32),
+    /// The slider was let go: store the silence.
+    StopAfterSilenceCommitted,
+    /// The silence could not be stored: go back to this one.
+    StopAfterSilenceFailed { after_ms: u32, message: String },
 
     /// Typing as the words are heard was turned on or off.
     PreviewTypingToggled(bool),
@@ -98,6 +110,10 @@ pub enum Input {
 pub enum Effect {
     /// Store the stop mode ([`run_save_stop_mode`]).
     SaveStopMode(RecordingStopMode),
+    /// Store the silence that stops a recording
+    /// ([`run_save_stop_after_silence`]); `stored` is what to go back to if
+    /// it is refused.
+    SaveStopAfterSilence { after_ms: u32, stored: u32 },
     /// Store whether words are typed as they are heard
     /// ([`run_save_preview_typing`]).
     SavePreviewTyping(bool),
@@ -129,6 +145,7 @@ pub enum Effect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
     CouldNotSaveStopMode(String),
+    CouldNotSaveStopAfterSilence(String),
     CouldNotSavePreviewTyping(String),
     CouldNotSaveWriteMethod(String),
     TypingTestFailed(String),
@@ -151,6 +168,7 @@ impl Notice {
         match self {
             Self::CouldNotSaveWriteMethod(_) | Self::TypingTestFailed(_) => Section::Typing,
             Self::CouldNotSaveStopMode(_)
+            | Self::CouldNotSaveStopAfterSilence(_)
             | Self::CouldNotSavePreviewTyping(_)
             | Self::CouldNotSaveSounds(_) => Section::Recording,
         }
@@ -181,6 +199,30 @@ pub fn update(state: &mut BehaviorState, input: Input) -> Outcome {
         Input::StopModeFailed(e) => {
             log::warn!("recording stop mode: {e}");
             out.notice = Some(Notice::CouldNotSaveStopMode(e));
+        }
+        Input::StopAfterSilenceLoaded(after_ms) => {
+            state.stop_after_silence_ms = after_ms;
+            state.stored_stop_after_silence_ms = after_ms;
+        }
+        // Each step of a drag shows; the silence is stored once, when the
+        // slider is let go, and only when it moved.
+        Input::StopAfterSilenceChanged(after_ms) => state.stop_after_silence_ms = after_ms,
+        Input::StopAfterSilenceCommitted => {
+            let stored = state.stored_stop_after_silence_ms;
+            if state.stop_after_silence_ms != stored {
+                out.clear_notice = Some(Section::Recording);
+                state.stored_stop_after_silence_ms = state.stop_after_silence_ms;
+                out.effects.push(Effect::SaveStopAfterSilence {
+                    after_ms: state.stop_after_silence_ms,
+                    stored,
+                });
+            }
+        }
+        Input::StopAfterSilenceFailed { after_ms, message } => {
+            log::warn!("stop after silence: {message}");
+            state.stop_after_silence_ms = after_ms;
+            state.stored_stop_after_silence_ms = after_ms;
+            out.notice = Some(Notice::CouldNotSaveStopAfterSilence(message));
         }
         Input::PreviewTypingToggled(on) => out.effects.push(Effect::SavePreviewTyping(on)),
         Input::PreviewTypingLoaded(on) => {
@@ -354,6 +396,28 @@ pub const fn stop_mode_key(mode: RecordingStopMode) -> &'static str {
     }
 }
 
+/// The silences the slider offers, in milliseconds: half a second to ten, in
+/// [`SILENCE_STEP_MS`] steps. The daemon takes up to a minute; a longer one
+/// set elsewhere shows its own figure, with the slider at its end.
+pub const SILENCE_SLIDER_MS: RangeInclusive<u32> = 500..=10_000;
+
+/// The slider's step: half a second.
+pub const SILENCE_STEP_MS: u32 = 500;
+
+/// A silence as the tab shows it: `3 s`, `2.5 s`. Rounded to a tenth, which
+/// is finer than the slider steps.
+#[must_use]
+pub fn silence_text(after_ms: u32) -> String {
+    let tenths = after_ms.saturating_add(50) / 100;
+    let seconds = if tenths.is_multiple_of(10) {
+        (tenths / 10).to_string()
+    } else {
+        format!("{}.{}", tenths / 10, tenths % 10)
+    };
+    crate::i18n::text("seconds-short", &[("seconds", &seconds)])
+        .replace(['\u{2068}', '\u{2069}'], "")
+}
+
 /// The write methods this build can drive, in the order the tab offers
 /// them: one the daemon has no backend for here could never work.
 #[must_use]
@@ -405,6 +469,7 @@ pub fn sounding_themes(state: &BehaviorState) -> Vec<AudioTheme> {
 pub fn notice_text(notice: &Notice) -> String {
     let (key, error) = match notice {
         Notice::CouldNotSaveStopMode(e) => ("stop-mode-could-not-save", e),
+        Notice::CouldNotSaveStopAfterSilence(e) => ("silence-before-stopping-could-not-save", e),
         Notice::CouldNotSavePreviewTyping(e) => ("preview-typing-could-not-save", e),
         Notice::CouldNotSaveWriteMethod(e) => ("write-method-could-not-save", e),
         Notice::TypingTestFailed(e) => ("typing-test-failed", e),
@@ -419,6 +484,18 @@ pub async fn run_save_stop_mode(mode: RecordingStopMode) -> Input {
         Ok(()) => Input::StopModeLoaded(mode),
         Err(e) => Input::StopModeFailed(e.to_string()),
     }
+}
+
+/// Store the silence that stops a recording. Nothing comes back when it was
+/// stored: it shows already.
+pub async fn run_save_stop_after_silence(after_ms: u32, stored: u32) -> Option<Input> {
+    set_stop_after_silence(after_ms)
+        .await
+        .err()
+        .map(|e| Input::StopAfterSilenceFailed {
+            after_ms: stored,
+            message: e.to_string(),
+        })
 }
 
 /// Store whether words are typed as they are heard.
@@ -453,9 +530,10 @@ pub async fn run_tick() -> Input {
 /// daemon can't say comes back as its default, as the app does at
 /// startup.
 pub async fn run_load() -> Vec<Input> {
-    let (themes, stop_mode, preview_typing, write_method, theme, volume) = tokio::join!(
+    let (themes, stop_mode, stop_after_silence, preview_typing, write_method, theme, volume) = tokio::join!(
         run_load_themes(),
         run_load_stop_mode(),
+        run_load_stop_after_silence(),
         run_load_preview_typing(),
         run_load_write_method(),
         run_load_theme(),
@@ -464,6 +542,7 @@ pub async fn run_load() -> Vec<Input> {
     vec![
         themes,
         stop_mode,
+        stop_after_silence,
         preview_typing,
         write_method,
         theme,
@@ -483,6 +562,16 @@ pub async fn run_load_stop_mode() -> Input {
             .ok()
             .and_then(|m| m.parse().ok())
             .unwrap_or_default(),
+    )
+}
+
+/// Read the silence that stops a recording.
+pub async fn run_load_stop_after_silence() -> Input {
+    Input::StopAfterSilenceLoaded(
+        get_stop_after_silence()
+            .await
+            .inspect_err(|e| log::warn!("Could not read the silence that stops a recording: {e}"))
+            .unwrap_or(DEFAULT_STOP_AFTER_SILENCE_MS),
     )
 }
 
@@ -667,6 +756,78 @@ mod tests {
         assert!(
             words.contains("down") && !words.contains('\u{2068}'),
             "{words}"
+        );
+    }
+
+    #[test]
+    fn the_silence_is_stored_when_let_go_and_goes_back_when_refused() {
+        let mut state = BehaviorState::default();
+        update(&mut state, Input::StopAfterSilenceLoaded(3_000));
+        assert!(
+            update(&mut state, Input::StopAfterSilenceChanged(4_500))
+                .effects
+                .is_empty()
+        );
+        assert_eq!(state.stop_after_silence_ms, 4_500);
+        let out = update(&mut state, Input::StopAfterSilenceCommitted);
+        assert_eq!(
+            out.effects,
+            [Effect::SaveStopAfterSilence {
+                after_ms: 4_500,
+                stored: 3_000
+            }]
+        );
+        let out = update(
+            &mut state,
+            Input::StopAfterSilenceFailed {
+                after_ms: 3_000,
+                message: "down".into(),
+            },
+        );
+        assert_eq!(
+            out.notice,
+            Some(Notice::CouldNotSaveStopAfterSilence("down".into()))
+        );
+        assert_eq!(
+            (
+                state.stop_after_silence_ms,
+                state.stored_stop_after_silence_ms
+            ),
+            (3_000, 3_000)
+        );
+        // Let go where it was: nothing to store.
+        update(&mut state, Input::StopAfterSilenceChanged(3_000));
+        assert!(
+            update(&mut state, Input::StopAfterSilenceCommitted)
+                .effects
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_silence_shows_in_seconds_and_only_while_it_stops_a_recording() {
+        assert_eq!(silence_text(3_000), "3 s");
+        assert_eq!(silence_text(2_500), "2.5 s");
+        assert_eq!(silence_text(500), "0.5 s");
+        assert_eq!(silence_text(60_000), "60 s");
+        let words = notice_text(&Notice::CouldNotSaveStopAfterSilence("down".into()));
+        assert!(
+            words.contains("down") && !words.contains('\u{2068}'),
+            "{words}"
+        );
+        let mut state = BehaviorState::default();
+        for (mode, listens) in [
+            (RecordingStopMode::SilenceAndManual, true),
+            (RecordingStopMode::SilenceOnly, true),
+            (RecordingStopMode::ManualOnly, false),
+        ] {
+            update(&mut state, Input::StopModeLoaded(mode));
+            assert_eq!(state.listens_for_silence(), listens, "{mode}");
+        }
+        assert_eq!(
+            (SILENCE_SLIDER_MS.end() - SILENCE_SLIDER_MS.start()) % SILENCE_STEP_MS,
+            0,
+            "the slider's ends are on its steps"
         );
     }
 

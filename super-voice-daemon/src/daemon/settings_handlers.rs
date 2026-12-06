@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::config::DaemonConfig;
+use crate::config::{DaemonConfig, STOP_AFTER_SILENCE_MS};
 use crate::daemon::types::SuperSTTDaemon;
 use crate::output::keyboard::Simulator;
 use log::{info, warn};
@@ -206,6 +206,42 @@ impl SuperSTTDaemon {
         let config = self.config.read().await;
         let mode = config.transcription.recording_stop_mode;
         DaemonResponse::success().with_recording_stop_mode(mode.to_string())
+    }
+
+    /// Set how long the user stays silent, after speaking, before a take
+    /// stops by itself. A value outside [`STOP_AFTER_SILENCE_MS`] is refused
+    /// with `invalid_value` (HTTP 400) and changes nothing, rather than being
+    /// stored and clamped on every read.
+    pub async fn handle_set_stop_after_silence(&self, after_ms: u32) -> DaemonResponse {
+        if !STOP_AFTER_SILENCE_MS.contains(&after_ms) {
+            return DaemonResponse::error_with_code(
+                ErrorCode::InvalidValue,
+                &format!(
+                    "`after_ms` must be between {} and {}, not `{after_ms}`.",
+                    STOP_AFTER_SILENCE_MS.start(),
+                    STOP_AFTER_SILENCE_MS.end()
+                ),
+            );
+        }
+        let persist = self
+            .set_config_field(|c| c.transcription.stop_after_silence_ms = after_ms)
+            .await;
+        self.publish_settings_changed("stop_after_silence");
+
+        info!("A take stops after {after_ms} ms of silence");
+        Self::settings_saved(
+            DaemonResponse::success().with_stop_after_silence_ms(after_ms),
+            format!("A take stops after {after_ms} ms of silence"),
+            persist,
+        )
+    }
+
+    /// Handle get stop-after-silence command. Answers the value a take uses,
+    /// so a stored value outside the range reads back as the one in force.
+    pub async fn handle_get_stop_after_silence(&self) -> DaemonResponse {
+        let after = self.config.read().await.transcription.stop_after_silence();
+        let after_ms = u32::try_from(after.as_millis()).unwrap_or(*STOP_AFTER_SILENCE_MS.end());
+        DaemonResponse::success().with_stop_after_silence_ms(after_ms)
     }
 
     /// Set where the read-aloud shortcut takes its text from. Text to

@@ -832,6 +832,9 @@ stop-mode-could-not-save = Impossible d'enregistrer le mode d’arrêt : { $erro
 preview-typing-could-not-save = Impossible d'enregistrer l'aperçu de la saisie : { $error }
 write-method-could-not-save = Impossible d'enregistrer la méthode de saisie : { $error }
 typing-test-failed = Le test de saisie a échoué : { $error }
+silence-before-stopping = Silence avant l’arrêt
+silence-before-stopping-description = Combien de temps vous pouvez faire une pause avant que l’enregistrement s’arrête
+silence-before-stopping-could-not-save = Impossible d'enregistrer le silence avant l’arrêt : { $error }
 no-speech-detected = Aucune parole n'a été entendue.
 
 # Errors and progress the app used to say in English only

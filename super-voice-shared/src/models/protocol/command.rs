@@ -168,6 +168,12 @@ pub enum Command {
         mode: RecordingStopMode,
     },
     GetRecordingStopMode,
+    /// Milliseconds the user stays silent, after speaking, before a take
+    /// stops by itself, when the stop mode listens for silence.
+    SetStopAfterSilence {
+        after_ms: u32,
+    },
+    GetStopAfterSilence,
     SetWriteMethod {
         method: WriteMethod,
     },

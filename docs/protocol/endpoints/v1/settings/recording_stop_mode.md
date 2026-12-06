@@ -13,6 +13,9 @@ Read and set the default stop behavior for
 Per-request overrides on `/stt/transcribe` take precedence over the
 default set here.
 
+How long a silence has to last before it stops a recording is set at
+[`/settings/stop_after_silence`](./stop_after_silence.md).
+
 Whatever the mode, a take also stops at a time limit, as if stopped by hand:
 10 minutes in the modes with a manual stop, 1 minute in `silence_only`, where
 nothing but silence would end it. The take is transcribed as far as it got, and

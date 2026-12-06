@@ -7,7 +7,7 @@
 //!
 //! What a change does is the core's (`pages::behavior`, and
 //! `pages::recording_test` for the test); a setting shows once the daemon has
-//! stored it, except the sounds, which show at once.
+//! stored it, except the sliders and the sounds, which show at once.
 
 use std::future::Future;
 
@@ -60,6 +60,8 @@ pub struct BehaviorPage {
     microphone: Microphone,
     levels: Levels,
     stop_mode: Entity<Choices>,
+    /// The silence that stops a recording, in milliseconds.
+    silence: Entity<SliderState>,
     write_method: Entity<Choices>,
     methods: Vec<WriteMethod>,
     theme: Entity<Choices>,
@@ -88,6 +90,13 @@ impl PageView for BehaviorPage {
         let stop_mode = cx.new(|cx| SelectState::new(stop_modes, None, window, cx));
         let write_method = cx.new(|cx| SelectState::new(method_names, None, window, cx));
         let theme = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let silence = cx.new(|_| {
+            SliderState::new()
+                .min(ms_f32(*page::SILENCE_SLIDER_MS.start()))
+                .max(ms_f32(*page::SILENCE_SLIDER_MS.end()))
+                .step(ms_f32(page::SILENCE_STEP_MS))
+                .default_value(silence_on_slider(state.stop_after_silence_ms))
+        });
         let volume = cx.new(|_| {
             SliderState::new()
                 .min(0.)
@@ -97,7 +106,7 @@ impl PageView for BehaviorPage {
         });
         let typing = cx
             .new(|cx| InputState::new(window, cx).placeholder(t("typed-text-lands-here-progress")));
-        let subscriptions = Self::subscribe(
+        let mut subscriptions = Self::subscribe(
             &stop_mode,
             &write_method,
             &theme,
@@ -106,12 +115,14 @@ impl PageView for BehaviorPage {
             window,
             cx,
         );
+        subscriptions.push(Self::subscribe_silence(&silence, window, cx));
         let mut page = Self {
             state,
             test: RecordingTest::default(),
             microphone: Microphone::default(),
             levels: Levels::default(),
             stop_mode,
+            silence,
             write_method,
             methods,
             theme,
@@ -136,6 +147,9 @@ impl PageView for BehaviorPage {
         // Another client changed a setting, or this one did: read it again.
         match setting_changed(event) {
             Some("recording_stop_mode") => Self::read_one(page::run_load_stop_mode(), window, cx),
+            Some("stop_after_silence") => {
+                Self::read_one(page::run_load_stop_after_silence(), window, cx);
+            }
             Some("preview_typing") => Self::read_one(page::run_load_preview_typing(), window, cx),
             Some("write_method") => Self::read_one(page::run_load_write_method(), window, cx),
             Some("audio_theme") => Self::read_one(page::run_load_theme(), window, cx),
@@ -251,6 +265,32 @@ impl BehaviorPage {
             ),
         ]
     }
+
+    /// What the page hears from the silence slider: each step shows, and
+    /// letting go stores it, as the volume does.
+    fn subscribe_silence(
+        silence: &Entity<SliderState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(
+            silence,
+            window,
+            |this, _, event: &SliderEvent, window, cx| {
+                let input = match event {
+                    SliderEvent::Change(value) => {
+                        Input::StopAfterSilenceChanged(milliseconds(value.start()))
+                    }
+                    SliderEvent::Release(value) => {
+                        let after_ms = milliseconds(value.start());
+                        this.send(Input::StopAfterSilenceChanged(after_ms), window, cx);
+                        Input::StopAfterSilenceCommitted
+                    }
+                };
+                this.send(input, window, cx);
+            },
+        )
+    }
 }
 
 /// A slider's value as a volume, 0 to 100.
@@ -259,6 +299,40 @@ fn percent(value: f32) -> u8 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let volume = value.clamp(0., 100.).round() as u8;
     volume
+}
+
+/// A slider's value as a silence, in milliseconds, on the slider's steps.
+fn milliseconds(value: f32) -> u32 {
+    let (start, end) = (
+        ms_f32(*page::SILENCE_SLIDER_MS.start()),
+        ms_f32(*page::SILENCE_SLIDER_MS.end()),
+    );
+    let step = ms_f32(page::SILENCE_STEP_MS);
+    let snapped = ((value.clamp(start, end) - start) / step)
+        .round()
+        .mul_add(step, start);
+    // reason: clamped to the slider's range, half a second to ten, so it fits.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let after_ms = snapped.clamp(start, end).round() as u32;
+    after_ms
+}
+
+/// Where a silence stands on the slider: one longer than its end, set
+/// elsewhere, at the end.
+fn silence_on_slider(after_ms: u32) -> f32 {
+    ms_f32(after_ms.clamp(
+        *page::SILENCE_SLIDER_MS.start(),
+        *page::SILENCE_SLIDER_MS.end(),
+    ))
+}
+
+/// Milliseconds as a slider holds them.
+fn ms_f32(ms: u32) -> f32 {
+    // reason: the slider's milliseconds are at most a minute's, well within
+    // an f32's exact integers.
+    #[allow(clippy::cast_precision_loss)]
+    let ms = ms as f32;
+    ms
 }
 
 impl CorePage for BehaviorPage {
@@ -288,6 +362,14 @@ impl CorePage for BehaviorPage {
     ) -> Option<Runner<Input>> {
         match effect {
             Effect::SaveStopMode(mode) => Some(runner(page::run_save_stop_mode(mode))),
+            Effect::SaveStopAfterSilence { after_ms, stored } => {
+                Self::read_maybe(
+                    page::run_save_stop_after_silence(after_ms, stored),
+                    window,
+                    cx,
+                );
+                None
+            }
             Effect::SavePreviewTyping(on) => Some(runner(page::run_save_preview_typing(on))),
             Effect::SaveWriteMethod(method) => Some(runner(page::run_save_write_method(method))),
             Effect::Tick => Some(runner(page::run_tick())),
@@ -387,6 +469,11 @@ impl BehaviorPage {
             .iter()
             .position(|m| *m == self.state.stop_mode);
         select(&self.stop_mode, stop, window, cx);
+        let silence = silence_on_slider(self.state.stop_after_silence_ms);
+        if (self.silence.read(cx).value().start() - silence).abs() >= 0.5 {
+            self.silence
+                .update(cx, |slider, cx| slider.set_value(silence, window, cx));
+        }
         let method = self
             .methods
             .iter()
@@ -483,6 +570,18 @@ impl BehaviorPage {
     }
 
     fn recording(&self, row: Pixels, stacked: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let silence = h_flex()
+            .gap_3()
+            .child(div().flex_1().child(
+                Slider::new(&self.silence).accessibility_label(t("silence-before-stopping")),
+            ))
+            .child(
+                div()
+                    .w(px(40.))
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(page::silence_text(self.state.stop_after_silence_ms)),
+            );
         group("recording", t("recording"))
             .child(
                 SettingsRow::new(t("stop-mode"))
@@ -490,6 +589,15 @@ impl BehaviorPage {
                     .width(row)
                     .control(Self::sized(Select::new(&self.stop_mode), stacked)),
             )
+            // Only a stop mode that listens for silence has one to wait for.
+            .when(self.state.listens_for_silence(), |group| {
+                group.child(
+                    SettingsRow::new(t("silence-before-stopping"))
+                        .description(t("silence-before-stopping-description"))
+                        .width(row)
+                        .control(Self::sized(silence, stacked)),
+                )
+            })
             .child(
                 SettingsRow::new(t("preview-typing"))
                     .description(t("shows-transcription-as-you-speak-experimental-may"))
@@ -725,6 +833,8 @@ mod tests {
             "preview-typing",
             "recording",
             "shows-transcription-as-you-speak-experimental-may",
+            "silence-before-stopping",
+            "silence-before-stopping-description",
             "sounds",
             "start-countdown",
             "stop-mode",

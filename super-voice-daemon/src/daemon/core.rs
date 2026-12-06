@@ -108,6 +108,10 @@ impl SuperSTTDaemon {
                 self.handle_set_recording_stop_mode(mode).await
             }
             Command::GetRecordingStopMode => self.handle_get_recording_stop_mode().await,
+            Command::SetStopAfterSilence { after_ms } => {
+                self.handle_set_stop_after_silence(after_ms).await
+            }
+            Command::GetStopAfterSilence => self.handle_get_stop_after_silence().await,
             Command::SetWriteMethod { method } => self.handle_set_write_method(method).await,
             Command::GetWriteMethod => self.handle_get_write_method().await,
             Command::TestWriteMethod => self.handle_test_write_method().await,

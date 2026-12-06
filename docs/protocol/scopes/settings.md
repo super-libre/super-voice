@@ -48,6 +48,7 @@ scope and asked for `daemon_status_changed` or `download_progress`.
 | [`/settings/audio_theme/list`](../endpoints/v1/settings/audio_theme/list.md)          | GET        | List available themes                                                                                  |
 | [`/settings/volume`](../endpoints/v1/settings/volume.md)                      | POST, GET  | Set / read audio cue volume (0–100)                                                                   |
 | [`/settings/recording_stop_mode`](../endpoints/v1/settings/recording_stop_mode.md) | POST, GET | Default stop behavior for `/stt/transcribe` (silence_only / silence_and_manual / manual_only)                  |
+| [`/settings/stop_after_silence`](../endpoints/v1/settings/stop_after_silence.md) | POST, GET | Milliseconds of silence after speech before a recording stops (500–60000)                             |
 | [`/settings/preview_typing`](../endpoints/v1/settings/preview_typing.md)      | POST, GET  | Toggle live typing of preview text while recording                                                    |
 | [`/settings/hotkey`](../endpoints/v1/settings/hotkey.md)                      | GET, POST, DELETE | The keys the macOS shortcut listener dictates with                                             |
 | [`/settings/read_aloud_hotkey`](../endpoints/v1/settings/read_aloud_hotkey.md) | GET, POST, DELETE | The keys the macOS shortcut listener reads aloud with                                         |
