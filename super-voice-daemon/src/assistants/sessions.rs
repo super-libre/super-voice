@@ -13,6 +13,7 @@ use parking_lot::Mutex;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use super_voice_shared::models::contexts::ExtraContext;
 use tokio::task::AbortHandle;
 
 /// How long a session its plugin opened may go without a request. The plugin
@@ -117,6 +118,9 @@ struct Entry {
     /// Its last [`READ_BACK`] replies, as its plugin said them, the last one
     /// first.
     replies: VecDeque<String>,
+    /// The conversation's context, as its model last kept it with
+    /// `context`.
+    context: Option<ExtraContext>,
 }
 
 impl Entry {
@@ -367,6 +371,18 @@ impl Sessions {
         .unwrap_or(Err(0))
     }
 
+    /// `who`'s model keeps `context` as the conversation's: what the user
+    /// may say next. It takes the place of the one before; `None` clears it.
+    pub fn keep_context(&self, who: &Who, context: Option<ExtraContext>) {
+        self.with(who, |entry| entry.context = context);
+    }
+
+    /// The conversation's context, as `who`'s model last kept it.
+    #[must_use]
+    pub fn context(&self, who: &Who) -> Option<ExtraContext> {
+        self.read(who, |entry| entry.context.clone()).flatten()
+    }
+
     /// Whether `who`'s turn under way was spoken, once its plugin has said.
     #[must_use]
     pub fn spoken(&self, who: &Who) -> Option<bool> {
@@ -439,6 +455,7 @@ impl Sessions {
                 spoken: None,
                 prompt: None,
                 replies: VecDeque::new(),
+                context: None,
             });
             entries.len() - 1
         };

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What a take meant for an assistant's session is heard with, besides the
-//! user's own context: one list of terms from what the daemon knows of the
-//! session, in this order, each once, case ignored, up to [`MAX_TERMS`]:
+//! user's own context: the prompt its model last kept with `context`, and
+//! one list of terms from what the daemon knows of the session, in this
+//! order, each once, case ignored, up to [`MAX_TERMS`]:
 //!
-//! 1. The keywords of the session's name.
-//! 2. The assistant's name, as "Claude Code".
-//! 3. The terms its plugin picked from the last prompt and reply.
+//! 1. The terms its model last kept with `context`.
+//! 2. The keywords of the session's name.
+//! 3. The assistant's name, as "Claude Code".
+//! 4. The terms its plugin picked from the last prompt and reply.
 
 use super::sessions::{Sessions, Who};
 use super_voice_shared::models::assistants::AssistantId;
@@ -14,9 +16,9 @@ use super_voice_shared::models::contexts::ExtraContext;
 /// The most terms a session's context brings to one take.
 pub const MAX_TERMS: usize = 50;
 
-/// What `who`'s session brings to a take: the keywords of its name, the
-/// name of `assistant`, and `picked`, the terms its plugin picked. `None`
-/// when that comes to nothing.
+/// What `who`'s session brings to a take: its model's context, the keywords
+/// of its name, the name of `assistant`, and `picked`, the terms its plugin
+/// picked. `None` when that comes to nothing.
 #[must_use]
 pub fn session_context(
     sessions: &Sessions,
@@ -24,19 +26,21 @@ pub fn session_context(
     assistant: Option<AssistantId>,
     picked: &[String],
 ) -> Option<ExtraContext> {
+    let kept = sessions.context(who).unwrap_or_default();
     let keywords = sessions
         .name(who)
         .map(|name| name_keywords(&name))
         .unwrap_or_default();
     let vocabulary = merged(
-        keywords
+        kept.vocabulary
             .iter()
             .map(String::as_str)
+            .chain(keywords.iter().map(String::as_str))
             .chain(assistant.map(AssistantId::display_name))
             .chain(picked.iter().map(String::as_str)),
     );
     let context = ExtraContext {
-        prompt: String::new(),
+        prompt: kept.prompt.trim().to_string(),
         vocabulary,
     };
     (!context.is_empty()).then_some(context)
@@ -212,8 +216,9 @@ mod tests {
         assert_eq!(name_keywords(""), Vec::<String>::new());
     }
 
-    /// The list is the session's name, the assistant's and the plugin's
-    /// terms, in that order, each once, case ignored, up to the limit.
+    /// The list is the model's terms, the session's name, the assistant's
+    /// and the plugin's terms, in that order, each once, case ignored, up to
+    /// the limit. The prompt is the model's.
     #[test]
     fn a_sessions_terms_come_in_order_each_once() {
         let sessions = Sessions::default();
@@ -232,6 +237,22 @@ mod tests {
             .expect("a context");
         assert_eq!(context.vocabulary, ["GPUI", "Claude Code", "agyCli"]);
         assert_eq!(context.prompt, "");
+
+        sessions.keep_context(
+            &who,
+            Some(ExtraContext {
+                prompt: "The focus claim.".to_string(),
+                vocabulary: vec!["agycli".to_string(), "focus.rs".to_string()],
+            }),
+        );
+        let context = session_context(&sessions, &who, Some(AssistantId::ClaudeCode), &picked)
+            .expect("a context");
+        assert_eq!(
+            context.vocabulary,
+            ["agycli", "focus.rs", "GPUI", "Claude Code"]
+        );
+        assert_eq!(context.prompt, "The focus claim.");
+        sessions.keep_context(&who, None);
 
         let many: Vec<String> = (0..MAX_TERMS + 10).map(|n| format!("term{n}")).collect();
         let context = session_context(&sessions, &who, None, &many).expect("a context");

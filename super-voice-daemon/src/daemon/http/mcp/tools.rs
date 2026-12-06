@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The tools: `speak` and `listen`, and the plugin's `stop`, `status`,
-//! `announce`, `session` and `turn`, run on the daemon itself.
+//! The tools: `speak`, `listen` and `context`, and the plugin's `stop`,
+//! `status`, `announce`, `session` and `turn`, run on the daemon itself.
 //!
 //! What a session speaks and records is its own
 //! ([`crate::assistants::sessions::Sessions`]): `stop` and `status` see only
@@ -19,6 +19,7 @@
 //!    the same, so the microphone is freed as at any other stop.
 
 use super::protocol::{Hook, SessionEvent, Tool, TurnEvent};
+use crate::assistants::context::{joined, session_context};
 use crate::assistants::dictation::holds_what_was_said;
 use crate::assistants::focus::Claim;
 use crate::assistants::sessions::Who;
@@ -120,9 +121,17 @@ pub(crate) async fn run(
             if !asked && !own_speech_ended(daemon, who, cancel).await {
                 return None;
             }
+            // Talk's take in Claude Code is heard with all the session
+            // brings, its own terms among them.
+            let context = if asked && call.assistant == Some(AssistantId::ClaudeCode) {
+                talk_context(daemon, call, context)
+            } else {
+                context
+            };
             let extra = take_context(question.as_deref(), context, call.uses_context);
             listen(daemon, who, question, extra, cancel).await
         }
+        Tool::Context { context } => Some(Ok(keep_context(daemon, call, context))),
         Tool::Stop => Some(Ok(stop(daemon, who).await)),
         Tool::Status => Some(Ok(status(daemon, who, call))),
         Tool::Announce { text } if call.announces => speak(daemon, who, text, cancel)
@@ -134,30 +143,7 @@ pub(crate) async fn run(
         ))),
         Tool::Session(event) => Some(Ok(for_caller(
             call,
-            match event {
-                SessionEvent::Start => {
-                    sessions.open(who);
-                    "Started."
-                }
-                SessionEvent::End => {
-                    sessions.close(who);
-                    daemon.assistants.focus.forget(who);
-                    "Ended."
-                }
-                SessionEvent::Seen => {
-                    sessions.touch(who);
-                    "Seen."
-                }
-                SessionEvent::Focus { terms } => {
-                    daemon.assistants.focus.claim(Claim {
-                        who: who.clone(),
-                        assistant: call.assistant,
-                        terms,
-                    });
-                    "Focused."
-                }
-            }
-            .to_string(),
+            session_event(daemon, call, event).to_string(),
         ))),
         Tool::Turn(TurnEvent::Prompt {
             text,
@@ -191,6 +177,53 @@ pub(crate) async fn run(
                 .matches(&text, who, std::time::Instant::now()),
         })
         .to_string())),
+    }
+}
+
+/// What a plugin says of `call`'s session, done: what to answer.
+fn session_event(daemon: &SuperSTTDaemon, call: &CallContext, event: SessionEvent) -> &'static str {
+    let who = &call.who;
+    let assistants = &daemon.assistants;
+    match event {
+        SessionEvent::Start => {
+            assistants.sessions.open(who);
+            "Started."
+        }
+        SessionEvent::End => {
+            assistants.sessions.close(who);
+            assistants.focus.forget(who);
+            "Ended."
+        }
+        SessionEvent::Seen => {
+            assistants.sessions.touch(who);
+            "Seen."
+        }
+        SessionEvent::Focus { terms } => {
+            assistants.focus.claim(Claim {
+                who: who.clone(),
+                assistant: call.assistant,
+                terms,
+            });
+            "Focused."
+        }
+    }
+}
+
+/// Keep `context` as the conversation's, for `call`'s session's next take:
+/// what to answer. Not kept when the user turned the conversation's context
+/// off for the assistant, and the one kept before is let go.
+fn keep_context(
+    daemon: &SuperSTTDaemon,
+    call: &CallContext,
+    context: Option<ExtraContext>,
+) -> String {
+    let sessions = &daemon.assistants.sessions;
+    if call.uses_context {
+        sessions.keep_context(&call.who, context);
+        "Kept.".to_string()
+    } else {
+        sessions.keep_context(&call.who, None);
+        "Not kept: the user turned the conversation's context off for this assistant.".to_string()
     }
 }
 
@@ -549,6 +582,28 @@ enum Asked {
     Done,
     Failed(String),
     Cancelled,
+}
+
+/// What Talk's take is heard with, from `talk`, the context Talk sent: all
+/// that `call`'s session brings, with Talk's terms as its plugin's, and
+/// Talk's prompt, if it sent one, after the session's.
+fn talk_context(
+    daemon: &SuperSTTDaemon,
+    call: &CallContext,
+    talk: Option<ExtraContext>,
+) -> Option<ExtraContext> {
+    let talk = talk.unwrap_or_default();
+    let session = session_context(
+        &daemon.assistants.sessions,
+        &call.who,
+        call.assistant,
+        &talk.vocabulary,
+    );
+    let prompt = (!talk.prompt.trim().is_empty()).then(|| ExtraContext {
+        prompt: talk.prompt,
+        vocabulary: Vec::new(),
+    });
+    joined(session, prompt)
 }
 
 /// What a `listen` take is heard with besides the user's own context: the
@@ -1357,6 +1412,64 @@ mod tests {
             .remember("Open the notes", Some(call().who));
         assert_eq!(draft(&other).await["dictated"], false);
         assert_eq!(draft(&call()).await["dictated"], true);
+    }
+
+    /// The model's `context` is kept for its session, and Talk's take there
+    /// is heard with it, the session's name and the assistant's, and Talk's
+    /// own terms. With the conversation's context off, nothing is kept.
+    #[tokio::test]
+    async fn talk_is_heard_with_all_the_session_brings() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let claude = CallContext {
+            who: Who {
+                named: Named {
+                    id: Some("s1".into()),
+                    name: Some("Fix the GPUI sidebar".into()),
+                    ..Named::default()
+                },
+                ..call().who
+            },
+            assistant: Some(AssistantId::ClaudeCode),
+            ..call()
+        };
+        let kept = Tool::Context {
+            context: Some(ExtraContext {
+                prompt: "The sidebar's headings.".to_string(),
+                vocabulary: vec!["gpui-kit".to_string()],
+            }),
+        };
+        assert_eq!(
+            run(&daemon, kept, &claude, &cancel).await,
+            Some(Ok("Kept.".to_string()))
+        );
+        let talk = Some(ExtraContext {
+            prompt: String::new(),
+            vocabulary: vec!["Sidebar".to_string(), "gpui".to_string()],
+        });
+        let heard = talk_context(&daemon, &claude, talk).expect("a context");
+        assert_eq!(heard.prompt, "The sidebar's headings.");
+        assert_eq!(
+            heard.vocabulary,
+            ["gpui-kit", "GPUI", "Claude Code", "Sidebar"]
+        );
+
+        let off = CallContext {
+            uses_context: false,
+            ..claude
+        };
+        let kept = Tool::Context {
+            context: Some(ExtraContext {
+                prompt: "Anything.".to_string(),
+                vocabulary: Vec::new(),
+            }),
+        };
+        let answer = run(&daemon, kept, &off, &cancel).await;
+        assert!(
+            matches!(&answer, Some(Ok(text)) if text.starts_with("Not kept")),
+            "{answer:?}"
+        );
+        assert_eq!(daemon.assistants.sessions.context(&off.who), None);
     }
 
     /// A focus claim makes the session the one the user is in, until its

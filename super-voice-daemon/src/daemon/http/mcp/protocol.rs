@@ -6,10 +6,13 @@
 //! Only what a server of tools needs is here: `initialize`, `ping`,
 //! `tools/list`, `tools/call` and `notifications/cancelled`. The tools are
 //! `speak` and `listen`, and a caller is offered only the ones its key or
-//! token may use. A connected assistant's plugin also gets `stop`, `status`,
-//! `announce`, `session` and `turn`, kept from the model: see [`Plugin`].
+//! token may use. Claude Code's model also gets `context`, which keeps the
+//! conversation's context for the user's next dictation. A connected
+//! assistant's plugin also gets `stop`, `status`, `announce`, `session` and
+//! `turn`, kept from the model: see [`Plugin`].
 
 use serde_json::{Value, json};
+use super_voice_shared::models::assistants::AssistantId;
 use super_voice_shared::models::contexts::ExtraContext;
 
 /// Newest first. A client asking for one of these gets it; any other gets the
@@ -34,10 +37,19 @@ of your conversation the user may say. Keep spoken text short and plain.";
 /// When to speak: only after being spoken to.
 const WHEN_SPOKEN_TO: &str = "Use them only while the user is talking to you by voice. \
 Answer a prompt they typed in writing, even one that asks you to speak.";
+/// When to call `context`: every turn, typed or spoken.
+const KEEP_CONTEXT: &str = "\n\nAt the end of every turn, typed or spoken, call `context` with the \
+names and terms the user may say next, and one line on what they are about to talk about. Super \
+Voice hears their next dictation with it.";
 
-/// What the client tells its model about this server.
-pub(crate) fn instructions() -> String {
-    format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}")
+/// What the client tells its model about this server. Claude Code's model
+/// is also told to keep the conversation's context with `context`.
+pub(crate) fn instructions(access: Access) -> String {
+    if access.is_claude_code() && access.may_listen {
+        format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}{KEEP_CONTEXT}")
+    } else {
+        format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}")
+    }
 }
 
 /// What the caller may do, from its key's or token's scopes, and which
@@ -50,6 +62,16 @@ pub(crate) struct Access {
     pub(crate) may_listen: bool,
     /// Its assistant's plugin, which calls tools of its own.
     pub(crate) plugin: Plugin,
+    /// The assistant it is, when its key is one the daemon made for it.
+    pub(crate) assistant: Option<AssistantId>,
+}
+
+impl Access {
+    /// Whether it is Claude Code, whose model gets more help with the
+    /// conversation's context than the other assistants', for now.
+    fn is_claude_code(self) -> bool {
+        self.assistant == Some(AssistantId::ClaudeCode)
+    }
 }
 
 /// An assistant's plugin that works through its own connection, and how the
@@ -101,6 +123,9 @@ pub(crate) enum Tool {
         /// typed turn does not refuse it.
         asked: bool,
     },
+    /// The model's: the conversation's context as it stands, kept for the
+    /// session's next take. `None` when it brings nothing.
+    Context { context: Option<ExtraContext> },
     /// The plugin's: stop the session's own speech and recording.
     Stop,
     /// The plugin's: whether the session's own speech plays, and whether it
@@ -175,6 +200,7 @@ impl Tool {
         match self {
             Self::Speak { .. } => "speak",
             Self::Listen { .. } => "listen",
+            Self::Context { .. } => "context",
             Self::Stop => "stop",
             Self::Status => "status",
             Self::Announce { .. } => "announce",
@@ -230,7 +256,7 @@ pub(crate) fn handle(message: &Value, access: Access) -> Handled {
         ));
     }
     match method {
-        "initialize" => Handled::Reply(result(&id, initialize(&params))),
+        "initialize" => Handled::Reply(result(&id, initialize(&params, access))),
         "ping" => Handled::Reply(result(&id, json!({}))),
         "tools/list" => Handled::Reply(result(&id, json!({ "tools": tools(access) }))),
         "tools/call" => match Tool::parse(&params, access) {
@@ -257,7 +283,7 @@ fn notification(method: &str, params: &Value) -> Handled {
     }
 }
 
-fn initialize(params: &Value) -> Value {
+fn initialize(params: &Value, access: Access) -> Value {
     let version = params["protocolVersion"]
         .as_str()
         .filter(|asked| PROTOCOL_VERSIONS.contains(asked))
@@ -270,7 +296,7 @@ fn initialize(params: &Value) -> Value {
             "title": "Super Voice",
             "version": env!("CARGO_PKG_VERSION"),
         },
-        "instructions": instructions(),
+        "instructions": instructions(access),
     })
 }
 
@@ -297,6 +323,10 @@ impl Tool {
                     asked: args["asked"].as_bool().unwrap_or(false),
                 })
             }
+            // Its arguments are the context itself.
+            "context" if access.is_claude_code() && access.may_listen => Ok(Self::Context {
+                context: listen_context(args)?,
+            }),
             "stop" if access.plugin != Plugin::None => Ok(Self::Stop),
             "status" if access.plugin != Plugin::None => Ok(Self::Status),
             // `message` is what a hook's notification carries.
@@ -483,6 +513,9 @@ fn tools(access: Access) -> Vec<Value> {
             "annotations": local_audio(),
         }));
     }
+    if access.may_listen && access.is_claude_code() {
+        tools.push(context_tool());
+    }
     if access.plugin != Plugin::None {
         tools.extend(plugin_tools(
             access.may_speak,
@@ -490,6 +523,45 @@ fn tools(access: Access) -> Vec<Value> {
         ));
     }
     tools
+}
+
+/// `context`, which Claude Code's model calls at the end of every turn: the
+/// names and terms the user may say next, and what they will talk about.
+fn context_tool() -> Value {
+    json!({
+        "name": "context",
+        "title": "Context",
+        "description": "Keep the conversation's context with Super Voice, so it hears the user's \
+            next dictation right, through Talk or Super Voice's shortcut. Call it at the end of \
+            every turn, typed or spoken. Each call takes the place of the last.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "One line on what the user is about to talk about, in the \
+                        language they speak with you.",
+                },
+                "vocabulary": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The words the user may say that a speech model would get \
+                        wrong. Names of people, products, projects, repos and branches. File, \
+                        folder, function and command names, spelled as written. Acronyms and \
+                        jargon. Not common words. In the language the user speaks with you, with \
+                        names and code spelled as written. The most likely first, up to 50.",
+                },
+            },
+        },
+        // It keeps text in the daemon's memory, and plays or records
+        // nothing.
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+        },
+    })
 }
 
 /// What `speak` and `listen` do, as MCP's tool annotations say it: they play
@@ -614,6 +686,7 @@ mod tests {
             may_speak: true,
             may_listen: true,
             plugin: Plugin::None,
+            assistant: None,
         }
     }
 
@@ -685,6 +758,85 @@ mod tests {
             ..plugin
         };
         assert!(!names(quiet).contains(&"announce".to_string()));
+    }
+
+    /// Claude Code's model gets `context`, and is told to call it every turn;
+    /// any other assistant's is not offered it.
+    #[test]
+    fn claude_codes_model_keeps_the_conversations_context() {
+        let claude_code = Access {
+            plugin: Plugin::HidesItsTools,
+            assistant: Some(AssistantId::ClaudeCode),
+            ..both()
+        };
+        let codex = Access {
+            plugin: Plugin::ReadsTheMark,
+            assistant: Some(AssistantId::Codex),
+            ..both()
+        };
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let init = json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {} });
+        let offers = |access: Access| {
+            reply(&list, access)["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "context")
+        };
+        let told = |access: Access| {
+            reply(&init, access)["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("call `context`")
+        };
+        assert!(offers(claude_code));
+        assert!(told(claude_code));
+        for access in [codex, both()] {
+            assert!(!offers(access));
+            assert!(!told(access));
+        }
+        let deaf = Access {
+            may_listen: false,
+            ..claude_code
+        };
+        assert!(!offers(deaf));
+        assert!(!told(deaf));
+
+        let call = |arguments: Value, access: Access| {
+            handle(
+                &json!({
+                    "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                    "params": { "name": "context", "arguments": arguments },
+                }),
+                access,
+            )
+        };
+        assert_eq!(
+            call(
+                json!({ "prompt": " The release. ", "vocabulary": ["GPUI", 3] }),
+                claude_code
+            ),
+            Handled::Call {
+                id: json!(3),
+                tool: Tool::Context {
+                    context: Some(ExtraContext {
+                        prompt: "The release.".to_string(),
+                        vocabulary: vec!["GPUI".to_string()],
+                    })
+                }
+            }
+        );
+        assert_eq!(
+            call(json!({}), claude_code),
+            Handled::Call {
+                id: json!(3),
+                tool: Tool::Context { context: None }
+            }
+        );
+        let Handled::Reply(unknown) = call(json!({}), codex) else {
+            panic!("a reply");
+        };
+        assert_eq!(unknown["error"]["code"], INVALID_PARAMS);
     }
 
     /// The `session` argument names the caller and is not the tool's own;

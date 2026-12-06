@@ -180,6 +180,7 @@ pub(crate) async fn post(
             }
             None => Plugin::None,
         },
+        assistant,
     };
     match protocol::handle(&message, access) {
         Handled::Reply(reply)
