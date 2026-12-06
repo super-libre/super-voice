@@ -395,7 +395,7 @@ impl SuperSTTDaemon {
         // Phase 1: take the microphone and spawn the recorder.
         let extra = settings.context.clone();
         let extra = extra.as_ref();
-        let session = settings.session.clone();
+        let meant_for = settings.session.clone();
         let (session, capture_started) = self.spawn_recorder(&claim, settings).await?;
         // Announce capture once the microphone is capturing, not when the
         // recorder is spawned: the start cue plays first, and a widget lit up
@@ -542,7 +542,7 @@ impl SuperSTTDaemon {
 
         // Phase 5: type the final transcript.
         if write_mode {
-            self.type_final_transcript(typer, &transcription_result, session)
+            self.type_final_transcript(typer, &transcription_result, meant_for)
                 .await;
         }
 

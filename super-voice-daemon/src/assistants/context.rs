@@ -29,8 +29,7 @@ pub fn session_context(
     let kept = sessions.context(who).unwrap_or_default();
     let keywords = sessions
         .name(who)
-        .map(|name| name_keywords(&name))
-        .unwrap_or_default();
+        .map_or_default(|name| name_keywords(&name));
     let vocabulary = merged(
         kept.vocabulary
             .iter()
