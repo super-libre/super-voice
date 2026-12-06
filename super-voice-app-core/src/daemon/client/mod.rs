@@ -55,6 +55,7 @@ pub use v1::settings::notification_method::{get_notification_method, set_notific
 pub use v1::settings::preview_typing::{get_preview_typing, set_preview_typing};
 pub use v1::settings::read_method::{get_read_method, set_read_method};
 pub use v1::settings::recording_stop_mode::{get_recording_stop_mode, set_recording_stop_mode};
+pub use v1::settings::stop_after_silence::{get_stop_after_silence, set_stop_after_silence};
 pub use v1::settings::update_beta_optin::set_update_beta_optin;
 pub use v1::settings::update_check_enabled::{get_update_check_enabled, set_update_check_enabled};
 pub use v1::settings::volume::{get_volume, set_volume};

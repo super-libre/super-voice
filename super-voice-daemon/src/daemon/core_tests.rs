@@ -313,6 +313,18 @@ async fn a_request_that_does_not_parse_is_a_400() {
             serde_json::json!({ "mode": "never" }),
         ),
         ("set_volume", serde_json::json!({ "volume": 101 })),
+        (
+            "set_stop_after_silence",
+            serde_json::json!({ "after_ms": 499 }),
+        ),
+        (
+            "set_stop_after_silence",
+            serde_json::json!({ "after_ms": 60_001 }),
+        ),
+        (
+            "set_stop_after_silence",
+            serde_json::json!({ "after_ms": 5_000_000_000_u64 }),
+        ),
     ];
     for (command, data) in cases {
         let mut request = make_request(command);
@@ -3333,6 +3345,54 @@ async fn idle_unload_leaves_a_model_in_use() {
     );
 
     assert!(daemon.model.read().await.is_some());
+}
+
+/// The silence that stops a take is stored and read back, and a value
+/// outside its range is refused without touching the stored one.
+#[tokio::test]
+async fn set_stop_after_silence_stores_the_value_and_refuses_one_out_of_range() {
+    let daemon = test_daemon().await;
+
+    let get_response = daemon
+        .handle_command(make_request("get_stop_after_silence"))
+        .await;
+    assert_eq!(get_response.stop_after_silence_ms, Some(3_000));
+
+    let mut set_request = make_request("set_stop_after_silence");
+    set_request.data = Some(serde_json::json!({ "after_ms": 2_500 }));
+    let set_response = daemon.handle_command(set_request).await;
+    assert_eq!(set_response.status, "success", "{set_response:?}");
+    assert_eq!(set_response.stop_after_silence_ms, Some(2_500));
+    assert_eq!(
+        daemon
+            .config
+            .read()
+            .await
+            .transcription
+            .stop_after_silence(),
+        std::time::Duration::from_millis(2_500)
+    );
+
+    let mut refused = make_request("set_stop_after_silence");
+    refused.data = Some(serde_json::json!({ "after_ms": 100 }));
+    let refused = daemon.handle_command(refused).await;
+    assert_eq!(
+        refused.error_code,
+        Some(ErrorCode::InvalidValue),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("500")),
+        "the refusal names the range: {refused:?}"
+    );
+
+    let get_response = daemon
+        .handle_command(make_request("get_stop_after_silence"))
+        .await;
+    assert_eq!(get_response.stop_after_silence_ms, Some(2_500));
 }
 
 /// Setting an idle time starts it counting from the change: a model already

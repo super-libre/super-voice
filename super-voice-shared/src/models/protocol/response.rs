@@ -152,6 +152,10 @@ pub struct DaemonResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recording_stop_mode: Option<String>,
 
+    // Milliseconds of silence, after speech, before a take stops by itself
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_after_silence_ms: Option<u32>,
+
     // Input method
     #[serde(skip_serializing_if = "Option::is_none")]
     pub write_method: Option<String>,
@@ -533,6 +537,12 @@ impl DaemonResponse {
     #[must_use]
     pub fn with_recording_stop_mode(mut self, mode: String) -> Self {
         self.recording_stop_mode = Some(mode);
+        self
+    }
+
+    #[must_use]
+    pub fn with_stop_after_silence_ms(mut self, after_ms: u32) -> Self {
+        self.stop_after_silence_ms = Some(after_ms);
         self
     }
 

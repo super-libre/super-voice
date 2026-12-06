@@ -17,6 +17,7 @@ pub mod notification_method;
 pub mod preview_typing;
 pub mod read_method;
 pub mod recording_stop_mode;
+pub mod stop_after_silence;
 pub mod update_beta_optin;
 pub mod update_check_enabled;
 pub mod volume;

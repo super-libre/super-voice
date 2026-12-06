@@ -284,6 +284,31 @@ fn set_recording_stop_mode_parses() {
 }
 
 #[test]
+fn set_stop_after_silence_parses() {
+    let request = make_request("set_stop_after_silence", Some(json!({ "after_ms": 2500 })));
+    let command = Command::try_from(request).expect("command should parse");
+    match command {
+        Command::SetStopAfterSilence { after_ms } => assert_eq!(after_ms, 2500),
+        _ => panic!("expected Command::SetStopAfterSilence"),
+    }
+}
+
+/// The range is the daemon's to check; the command refuses only what is not
+/// a whole number of milliseconds that fits.
+#[test]
+fn set_stop_after_silence_refuses_what_is_not_a_u32() {
+    for data in [
+        json!({}),
+        json!({ "after_ms": "3s" }),
+        json!({ "after_ms": -1 }),
+        json!({ "after_ms": 5_000_000_000_u64 }),
+    ] {
+        let request = make_request("set_stop_after_silence", Some(data.clone()));
+        assert!(Command::try_from(request).is_err(), "{data}");
+    }
+}
+
+#[test]
 fn set_read_method_parses() {
     use crate::models::read_method::ReadMethod;
     let request = make_request("set_read_method", Some(json!({ "method": "clipboard" })));

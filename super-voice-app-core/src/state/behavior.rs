@@ -2,7 +2,9 @@
 //! Speech to text's Behavior tab: how a recording stops and is typed, the
 //! sounds around it, and the typing test.
 
-use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
+use super_voice_shared::models::recording_stop_mode::{
+    DEFAULT_STOP_AFTER_SILENCE_MS, RecordingStopMode,
+};
 use super_voice_shared::models::write_method::WriteMethod;
 
 use super::AudioTheme;
@@ -14,6 +16,11 @@ use super::AudioTheme;
 pub struct BehaviorState {
     /// What stops a recording.
     pub stop_mode: RecordingStopMode,
+    /// How long the user may stay silent, after speaking, before a recording
+    /// that listens for silence stops, in milliseconds, as the slider has it.
+    pub stop_after_silence_ms: u32,
+    /// The silence the daemon last stored, which a refused one goes back to.
+    pub stored_stop_after_silence_ms: u32,
     /// Whether the words are typed while they are still being heard.
     pub preview_typing: bool,
     /// How transcripts are typed.
@@ -41,6 +48,8 @@ impl Default for BehaviorState {
     fn default() -> Self {
         Self {
             stop_mode: RecordingStopMode::default(),
+            stop_after_silence_ms: DEFAULT_STOP_AFTER_SILENCE_MS,
+            stored_stop_after_silence_ms: DEFAULT_STOP_AFTER_SILENCE_MS,
             preview_typing: false,
             write_method: WriteMethod::default(),
             typed_with: None,
@@ -56,6 +65,13 @@ impl Default for BehaviorState {
 }
 
 impl BehaviorState {
+    /// Whether the stop mode listens for silence, so the silence that stops
+    /// a recording matters.
+    #[must_use]
+    pub fn listens_for_silence(&self) -> bool {
+        self.stop_mode.silence_detection_enabled()
+    }
+
     /// Whether the recording sounds are on.
     #[must_use]
     pub fn sounds_on(&self) -> bool {

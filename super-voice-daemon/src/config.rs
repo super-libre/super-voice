@@ -498,6 +498,11 @@ pub struct TranscriptionConfig {
         deserialize_with = "super_voice_shared::utils::serde_helpers::deserialize_or_default"
     )]
     pub write_method: WriteMethod,
+    /// How long the user stays silent, after speaking, before a take stops by
+    /// itself, in milliseconds, when the stop mode listens for silence. Read
+    /// within [`STOP_AFTER_SILENCE_MS`].
+    #[serde(default = "default_stop_after_silence_ms")]
+    pub stop_after_silence_ms: u32,
     /// Relative install dir (subdir of [`DaemonConfig::backends_dir`]) of the selected active
     /// backend, or `None` when idle. Metadata (name/source/models) is read from
     /// that dir's `backend.toml`. An active backend with an empty
@@ -528,7 +533,39 @@ pub struct SynthesisConfig {
     pub read_method: ReadMethod,
 }
 
+pub use super_voice_shared::models::recording_stop_mode::{
+    DEFAULT_STOP_AFTER_SILENCE_MS, STOP_AFTER_SILENCE_MS,
+};
+
+const fn default_stop_after_silence_ms() -> u32 {
+    DEFAULT_STOP_AFTER_SILENCE_MS
+}
+
 impl TranscriptionConfig {
+    /// How long the user stays silent, after speaking, before a take stops by
+    /// itself, in milliseconds: the stored value, read within
+    /// [`STOP_AFTER_SILENCE_MS`].
+    #[must_use]
+    pub fn stop_after_silence_ms(&self) -> u32 {
+        self.stop_after_silence_ms
+            .clamp(*STOP_AFTER_SILENCE_MS.start(), *STOP_AFTER_SILENCE_MS.end())
+    }
+
+    /// How long the user stays silent, after speaking, before a take stops by
+    /// itself.
+    #[must_use]
+    pub fn stop_after_silence(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(u64::from(self.stop_after_silence_ms()))
+    }
+
+    /// The silence a take in `mode` stops after: none when only the stop
+    /// signal stops it.
+    #[must_use]
+    pub fn stop_after_silence_in(&self, mode: RecordingStopMode) -> Option<std::time::Duration> {
+        mode.silence_detection_enabled()
+            .then(|| self.stop_after_silence())
+    }
+
     /// The selected `(model, source)` pair, or `None` when the selection is
     /// incomplete. Deliberately the same shape as
     /// [`PostProcessorConfig::selection`]: both halves are required, since a
@@ -576,6 +613,7 @@ impl Default for DaemonConfig {
                 preview_typing_enabled: false, // Default to disabled (beta feature)
                 recording_stop_mode: RecordingStopMode::default(),
                 write_method: WriteMethod::default(),
+                stop_after_silence_ms: default_stop_after_silence_ms(),
                 active_backend: None,
             },
             synthesis: SynthesisConfig::default(),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::audio::state::{GRACE_PERIOD, NO_SPEECH_TIMEOUT, RecordingState, SILENCE_TIMEOUT};
+use crate::audio::state::{GRACE_PERIOD, NO_SPEECH_TIMEOUT, RecordingState};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -8,7 +8,8 @@ use std::time::Instant;
 use super_voice_shared::models::audio_level::AudioLevel;
 use tokio::sync::broadcast;
 
-/// Process mono audio samples for recording state and levels.
+/// Process mono audio samples, at `sample_rate`, for recording state and
+/// levels.
 ///
 /// Uses `parking_lot::Mutex`, whose guards carry no poison state — a panic
 /// while another thread holds the lock cannot poison it, so there is no
@@ -16,6 +17,7 @@ use tokio::sync::broadcast;
 /// `parking_lot` locks are safe in sync callbacks.
 pub fn process_audio_samples(
     mono_samples: &[f32],
+    sample_rate: u32,
     buffer: &Arc<Mutex<VecDeque<f32>>>,
     state: &Arc<Mutex<RecordingState>>,
     level_tx: &broadcast::Sender<AudioLevel>,
@@ -35,18 +37,9 @@ pub fn process_audio_samples(
         state.recording_start = Some(Instant::now());
     }
 
-    let current_threshold = state.get_speech_threshold();
-    let raw_speech_decision = rms > current_threshold;
-
-    let recent_activity = state.speech_buffer.iter().rev().take(3).any(|&x| x);
-    state.update_adaptive_levels(rms, recent_activity);
-
-    let is_speech = state.add_speech_decision(raw_speech_decision);
-
+    state.voice.hear(mono_samples, sample_rate);
+    let is_speech = state.voice.is_voice();
     if is_speech {
-        if !state.recording {
-            state.recording = true;
-        }
         state.silence_start = None;
     }
 
@@ -56,16 +49,11 @@ pub fn process_audio_samples(
         true
     };
 
-    if !in_grace_period && !state.silence_detection_disabled {
-        if state.recording {
+    if !in_grace_period && let Some(stop_after_silence) = state.stop_after_silence {
+        if state.voice.heard() {
             if !is_speech {
-                if state.silence_start.is_none() {
-                    state.silence_start = Some(Instant::now());
-                }
-                if let Some(silence_start) = state.silence_start
-                    && silence_start.elapsed() >= SILENCE_TIMEOUT
-                    && !state.stop_requested
-                {
+                let silence_start = *state.silence_start.get_or_insert_with(Instant::now);
+                if silence_start.elapsed() >= stop_after_silence {
                     state.stop_requested = true;
                 }
             }
@@ -89,10 +77,11 @@ pub fn process_audio_samples(
     let _ = level_tx.send(audio_level);
 }
 
-/// Record mono samples into the take, then stream them to the frequency
+/// Record mono samples, at `sample_rate`, into the take, then stream them to the frequency
 /// analysis.
 pub fn process_and_stream_samples(
     mono_samples: Vec<f32>,
+    sample_rate: u32,
     buffer: &Arc<Mutex<VecDeque<f32>>>,
     state: &Arc<Mutex<RecordingState>>,
     level_tx: &broadcast::Sender<AudioLevel>,
@@ -101,7 +90,7 @@ pub fn process_and_stream_samples(
     // Process against the borrowed buffer first, then MOVE the mono buffer into
     // the analysis channel — one allocation instead of an extra clone on the
     // audio RT thread (audit 2 Tier 3 #5).
-    process_audio_samples(&mono_samples, buffer, state, level_tx);
+    process_audio_samples(&mono_samples, sample_rate, buffer, state, level_tx);
     let _ = samples_tx.send(mono_samples);
 }
 

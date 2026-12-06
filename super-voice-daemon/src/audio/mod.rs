@@ -7,3 +7,4 @@ pub mod processing;
 pub mod recorder;
 pub mod state;
 pub mod trim;
+pub mod voice;

@@ -320,6 +320,58 @@ async fn settings_scope_endpoints() {
     )
     .await;
 
+    // --- GET /stop_after_silence ---
+    let (s, body) = raw_get_json(
+        &http_socket,
+        "/settings/stop_after_silence",
+        &settings_token,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "GET /stop_after_silence: {body}");
+    assert_eq!(body["status"], "success");
+    assert_eq!(body["stop_after_silence_ms"], 3000, "the default: {body}");
+
+    // --- POST /stop_after_silence: round-trip ---
+    let (s, body) = raw_post_json(
+        &http_socket,
+        "/settings/stop_after_silence",
+        &settings_token,
+        serde_json::json!({ "after_ms": 2500 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "POST /stop_after_silence: {body}");
+    assert_eq!(body["stop_after_silence_ms"], 2500);
+    let (_, body) = raw_get_json(
+        &http_socket,
+        "/settings/stop_after_silence",
+        &settings_token,
+    )
+    .await;
+    assert_eq!(body["stop_after_silence_ms"], 2500);
+
+    // --- POST /stop_after_silence: out of range is a 400 and changes nothing ---
+    for after_ms in [0_u64, 499, 60_001] {
+        let (s, body) = raw_post_json(
+            &http_socket,
+            "/settings/stop_after_silence",
+            &settings_token,
+            serde_json::json!({ "after_ms": after_ms }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "after_ms {after_ms}: {body}");
+        assert_eq!(
+            body["error_code"], "invalid_value",
+            "after_ms {after_ms}: {body}"
+        );
+    }
+    let (_, body) = raw_get_json(
+        &http_socket,
+        "/settings/stop_after_silence",
+        &settings_token,
+    )
+    .await;
+    assert_eq!(body["stop_after_silence_ms"], 2500);
+
     // --- GET /write_method ---
     let (s, body) = raw_get_json(&http_socket, "/settings/write_method", &settings_token).await;
     assert_eq!(s, StatusCode::OK, "GET /write_method: {body}");

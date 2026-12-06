@@ -105,6 +105,25 @@ impl FromDaemon for RecordingStopModeState {
     }
 }
 
+/// How long the user stays silent, after speaking, before a take stops.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct StopAfterSilenceState {
+    #[schema(example = "success")]
+    status: &'static str,
+    /// Milliseconds, from 500 to 60000.
+    #[schema(example = 3000)]
+    stop_after_silence_ms: u32,
+}
+
+impl FromDaemon for StopAfterSilenceState {
+    fn from_daemon(resp: DaemonResponse) -> Self {
+        Self {
+            status: "success",
+            stop_after_silence_ms: resp.stop_after_silence_ms.unwrap_or_default(),
+        }
+    }
+}
+
 /// How transcripts reach the focused window.
 #[derive(Serialize, ToSchema)]
 pub(crate) struct WriteMethodState {

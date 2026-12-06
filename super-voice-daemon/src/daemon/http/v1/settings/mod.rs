@@ -26,6 +26,7 @@ pub(crate) mod preview_typing;
 pub(crate) mod read_aloud_hotkey;
 pub(crate) mod read_method;
 pub(crate) mod recording_stop_mode;
+pub(crate) mod stop_after_silence;
 pub(crate) mod update_beta_optin;
 pub(crate) mod update_check_enabled;
 pub(crate) mod volume;
@@ -53,6 +54,10 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(
             recording_stop_mode::get_recording_stop_mode,
             recording_stop_mode::set_recording_stop_mode
+        ))
+        .routes(routes!(
+            stop_after_silence::get_stop_after_silence,
+            stop_after_silence::set_stop_after_silence
         ))
         .routes(routes!(
             write_method::get_write_method,

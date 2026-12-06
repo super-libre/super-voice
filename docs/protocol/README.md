@@ -240,6 +240,7 @@ path needs the `settings` scope:
 | `/v1/settings/read_aloud_hotkey` | `GET`, `POST`, `DELETE` | `settings` | [settings/read_aloud_hotkey.md](./endpoints/v1/settings/read_aloud_hotkey.md) |
 | `/v1/settings/read_method` | `GET`, `POST` | `settings` | [settings/read_method.md](./endpoints/v1/settings/read_method.md) |
 | `/v1/settings/recording_stop_mode` | `GET`, `POST` | `settings` | [settings/recording_stop_mode.md](./endpoints/v1/settings/recording_stop_mode.md) |
+| `/v1/settings/stop_after_silence` | `GET`, `POST` | `settings` | [settings/stop_after_silence.md](./endpoints/v1/settings/stop_after_silence.md) |
 | `/v1/settings/update_beta_optin` | `GET`, `POST` | `settings` | [settings/update_beta_optin.md](./endpoints/v1/settings/update_beta_optin.md) |
 | `/v1/settings/update_check_enabled` | `GET`, `POST` | `settings` | [settings/update_check_enabled.md](./endpoints/v1/settings/update_check_enabled.md) |
 | `/v1/settings/volume` | `GET`, `POST` | `settings` | [settings/volume.md](./endpoints/v1/settings/volume.md) |

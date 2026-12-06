@@ -7,7 +7,8 @@ use serde_json::json;
 use super::fake_daemon::{FakeDaemon, Reply};
 use crate::daemon::client::v1::settings::{
     audio_theme, hotkey, idle_unload, language, notification_method, preview_typing, read_method,
-    recording_stop_mode, update_beta_optin, update_check_enabled, volume, write_method,
+    recording_stop_mode, stop_after_silence, update_beta_optin, update_check_enabled, volume,
+    write_method,
 };
 use crate::state::AudioTheme;
 use super_voice_shared::models::shortcuts::ShortcutId;
@@ -65,6 +66,9 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
     read_method::set_read_method("clipboard".to_string())
         .await
         .expect("read method set");
+    stop_after_silence::set_stop_after_silence(2500)
+        .await
+        .expect("stop after silence set");
 
     let sent: Vec<(String, serde_json::Value)> = daemon
         .requests()
@@ -102,6 +106,10 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
                 "/settings/read_method".to_string(),
                 json!({ "method": "clipboard" })
             ),
+            (
+                "/settings/stop_after_silence".to_string(),
+                json!({ "after_ms": 2500 })
+            ),
         ]
     );
 }
@@ -112,7 +120,7 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
 #[tokio::test]
 async fn a_getter_whose_field_is_absent_falls_back_to_the_daemons_default() {
     let daemon = FakeDaemon::start().await;
-    for _ in 0..7 {
+    for _ in 0..8 {
         daemon.reply(Reply::json(&json!({ "status": "success" })));
     }
 
@@ -150,6 +158,30 @@ async fn a_getter_whose_field_is_absent_falls_back_to_the_daemons_default() {
         read_method::get_read_method().await.expect("read method"),
         "selection"
     );
+    assert_eq!(
+        stop_after_silence::get_stop_after_silence()
+            .await
+            .expect("stop after silence"),
+        3000
+    );
+}
+
+/// The silence that stops a recording is read off its own field.
+#[tokio::test]
+async fn the_silence_that_stops_a_recording_is_read_back() {
+    let daemon = FakeDaemon::start().await;
+    daemon.reply(Reply::json(
+        &json!({ "status": "success", "stop_after_silence_ms": 4500 }),
+    ));
+
+    let after_ms = stop_after_silence::get_stop_after_silence()
+        .await
+        .expect("stop after silence read");
+
+    let request = daemon.request();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path(), "/settings/stop_after_silence");
+    assert_eq!(after_ms, 4500);
 }
 
 /// The error a daemon reports in the envelope has to reach the caller as the

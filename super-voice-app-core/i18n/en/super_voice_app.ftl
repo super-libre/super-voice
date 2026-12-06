@@ -832,6 +832,9 @@ stop-mode-could-not-save = Couldn't save the stop mode: { $error }
 preview-typing-could-not-save = Couldn't save preview typing: { $error }
 write-method-could-not-save = Couldn't save the write method: { $error }
 typing-test-failed = The typing test failed: { $error }
+silence-before-stopping = Silence before stopping
+silence-before-stopping-description = How long you can pause before the recording stops
+silence-before-stopping-could-not-save = Couldn't save the silence before stopping: { $error }
 no-speech-detected = No speech was heard.
 
 # Errors and progress the app used to say in English only

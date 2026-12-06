@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Behavior page's made-up state, for `just app-shot`: silence or Stop
-//! ends a recording, Auto types (a test came to Built-in), the Gentle sounds
+//! ends a recording, after 3 s of silence, Auto types (a test came to Built-in), the Gentle sounds
 //! at 70 %, and the last test's words. Scenes: `testing`, the recording test
 //! running and hearing speech; `countdown`, the typing test counting down;
 //! `silent`, the sounds off.
@@ -43,6 +43,7 @@ pub(super) fn fill(
         Input::ThemeLoaded(AudioTheme::Gentle),
         Input::ThemeLoaded(theme),
         Input::StopModeLoaded(RecordingStopMode::SilenceAndManual),
+        Input::StopAfterSilenceLoaded(3_000),
         Input::PreviewTypingLoaded(false),
         Input::WriteMethodLoaded(WriteMethod::Auto),
         Input::TypingTested(Ok(Some(WriteMethod::BuiltIn))),
