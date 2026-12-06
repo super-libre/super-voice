@@ -3959,6 +3959,142 @@
         ]
       }
     },
+    "/v1/settings/stop_after_silence": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read how long a silence stops a recording (scope: settings)",
+        "description": "Answers with the silence, in milliseconds, after which a recording that listens for silence stops by itself.",
+        "operationId": "get_stop_after_silence",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StopAfterSilenceState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set how long a silence stops a recording (scope: settings)",
+        "description": "Sets how long the user stays silent, after speaking, before a recording stops by itself. It applies when the recording stop mode listens for silence (`silence_only` or `silence_and_manual`), and from the next recording on.",
+        "operationId": "set_stop_after_silence",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetStopAfterSilenceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StopAfterSilenceState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The value was rejected — out of range, or not one of the accepted tokens.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/settings/update_beta_optin": {
       "get": {
         "tags": [
@@ -13773,6 +13909,21 @@
           }
         }
       },
+      "SetStopAfterSilenceBody": {
+        "type": "object",
+        "description": "Set how long a silence stops a recording",
+        "required": [
+          "after_ms"
+        ],
+        "properties": {
+          "after_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Milliseconds, from `500` to `60000`. Anything outside that range is a `400`.",
+            "minimum": 0
+          }
+        }
+      },
       "SetUpdateBetaOptinBody": {
         "type": "object",
         "description": "Choose whether updates include prereleases",
@@ -14195,6 +14346,27 @@
           "target": {
             "$ref": "#/components/schemas/SwitchTarget",
             "description": "The model being loaded into the stage."
+          }
+        }
+      },
+      "StopAfterSilenceState": {
+        "type": "object",
+        "description": "How long the user stays silent, after speaking, before a take stops.",
+        "required": [
+          "status",
+          "stop_after_silence_ms"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "success"
+          },
+          "stop_after_silence_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Milliseconds, from 500 to 60000.",
+            "example": 3000,
+            "minimum": 0
           }
         }
       },
