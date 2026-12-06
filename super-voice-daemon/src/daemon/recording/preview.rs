@@ -58,12 +58,14 @@ impl SuperSTTDaemon {
         claim: &super::Claim<'_>,
         settings: super::TakeSettings,
     ) -> Result<(RecordingSession, tokio::sync::oneshot::Receiver<()>)> {
-        // The context is the take's callers', not the recorder's.
+        // The context and the session are the take's callers', not the
+        // recorder's.
         let super::TakeSettings {
             stop_mode,
             preview_typing,
             cue_theme,
             context: _,
+            session: _,
         } = settings;
         let silence_detection_disabled = !stop_mode.silence_detection_enabled();
         info!("🎛️ Recording mode: {stop_mode}");

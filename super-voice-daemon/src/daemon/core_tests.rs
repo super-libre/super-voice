@@ -3036,6 +3036,7 @@ async fn record_with_no_model_types_a_notice_in_write_mode() {
                 preview_typing: false,
                 cue_theme: AudioTheme::Silent,
                 context: None,
+                session: None,
             },
             None,
         )
@@ -3070,6 +3071,7 @@ async fn record_with_no_model_types_nothing_without_write_mode() {
                 preview_typing: false,
                 cue_theme: AudioTheme::Silent,
                 context: None,
+                session: None,
             },
             None,
         )

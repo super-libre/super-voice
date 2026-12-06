@@ -7,6 +7,7 @@ mod transcribe;
 
 pub(crate) use state::{Claim, RecordingState, Stopped};
 
+use crate::assistants::sessions::Who;
 use crate::daemon::events::TypingFailure;
 use crate::daemon::model_management::idle::PipelineLoad;
 use crate::daemon::types::SuperSTTDaemon;
@@ -25,14 +26,18 @@ use super_voice_shared::theme::AudioTheme;
 use tokio::time::Instant;
 
 /// How a take records: what ends it, whether its previews are typed, the
-/// cues it plays, and the context it brought. Settled when the request
-/// arrives.
+/// cues it plays, the context it brought, and the assistant session it is
+/// meant for. Settled when the request arrives.
 pub struct TakeSettings {
     pub stop_mode: RecordingStopMode,
     pub preview_typing: bool,
     pub cue_theme: AudioTheme,
     /// Context for this take alone, added to the user's.
     pub context: Option<ExtraContext>,
+    /// The assistant session the user was in when the take started, whose
+    /// prompt box its words are typed into. Only that session's plugin may
+    /// send them as spoken.
+    pub session: Option<Who>,
 }
 
 /// Say in the log that a dictation brought context of its own, by its size:
@@ -139,12 +144,17 @@ impl SuperSTTDaemon {
     }
 
     /// Type the take's final transcript, or put it on the clipboard when it
-    /// can't be typed.
-    async fn type_final_transcript(&self, typer: &mut Typer, transcript: &str) {
+    /// can't be typed. `session` is the assistant session it is meant for.
+    async fn type_final_transcript(
+        &self,
+        typer: &mut Typer,
+        transcript: &str,
+        session: Option<Who>,
+    ) {
         // An assistant's prompt that holds it was spoken. Known before the
         // typing starts, so a plugin that asks as soon as the keys stop
         // arriving finds it, however long the typer takes to return.
-        self.assistants.dictation.remember(transcript);
+        self.assistants.dictation.remember(transcript, session);
         info!("Writing transcription via {}", typer.write_method_name());
         if let Err(not_typed) = typer.process_final_text(transcript).await {
             self.recover_untyped(not_typed).await;
@@ -385,6 +395,7 @@ impl SuperSTTDaemon {
         // Phase 1: take the microphone and spawn the recorder.
         let extra = settings.context.clone();
         let extra = extra.as_ref();
+        let session = settings.session.clone();
         let (session, capture_started) = self.spawn_recorder(&claim, settings).await?;
         // Announce capture once the microphone is capturing, not when the
         // recorder is spawned: the start cue plays first, and a widget lit up
@@ -531,7 +542,7 @@ impl SuperSTTDaemon {
 
         // Phase 5: type the final transcript.
         if write_mode {
-            self.type_final_transcript(typer, &transcription_result)
+            self.type_final_transcript(typer, &transcription_result, session)
                 .await;
         }
 

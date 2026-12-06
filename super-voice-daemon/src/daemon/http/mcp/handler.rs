@@ -20,7 +20,7 @@
 //! daemon answers one.
 
 use super::identity::{identity, kept};
-use super::protocol::{self, Access, Handled, Plugin, Tool, TurnEvent};
+use super::protocol::{self, Access, Handled, Plugin, SessionEvent, Tool, TurnEvent};
 use super::tools;
 use crate::assistants::calls::Caller;
 use crate::assistants::sessions::Who;
@@ -134,6 +134,7 @@ async fn call_context(
         shows_talk,
         autosends,
         hook: protocol::hook_of(params),
+        assistant,
     }
 }
 
@@ -209,9 +210,10 @@ pub(crate) async fn post(
         }
         Handled::Call { id, tool } => {
             let call = call_context(&state, &caller, assistant, &message["params"], &headers).await;
-            // The plugin's checks come every second or so, and a draft's at
-            // each pause in typing: not worth a line each. A `listen` has a
-            // line of its own, with the context it sent.
+            // The plugin's checks come every second or so, a draft's at each
+            // pause in typing, and a focus claim's once a second while the
+            // user types: not worth a line each. A `listen` has a line of
+            // its own, with the context it sent.
             match tool {
                 Tool::Listen { .. } => info!(
                     "{}",
@@ -222,7 +224,9 @@ pub(crate) async fn post(
                         call.uses_context,
                     )
                 ),
-                Tool::Status | Tool::Turn(TurnEvent::Draft { .. }) => {}
+                Tool::Status
+                | Tool::Turn(TurnEvent::Draft { .. })
+                | Tool::Session(SessionEvent::Focus { .. }) => {}
                 _ => info!(
                     "MCP {} from {}, {}",
                     tool.name(),

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::assistants::sessions::Who;
 use crate::{daemon::types::SuperSTTDaemon, output::keyboard::Simulator, output::typer::Typer};
+use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::{Command, DaemonRequest, DaemonResponse, ErrorCode};
 use super_voice_shared::theme::AudioTheme;
 
@@ -238,6 +240,13 @@ impl SuperSTTDaemon {
         // Same discipline: the override picks this take's cues without
         // touching the configured theme.
         let cue_theme = take_cue_theme(self.get_audio_theme(), audio_cues);
+        // A dictation typed while the user is in an assistant's session is
+        // that session's.
+        let (context, session) = if write_mode {
+            self.focused_session(context).await
+        } else {
+            (context, None)
+        };
 
         let mut typer = match (simulator, unable) {
             (Some(simulator), _) => Typer::new(simulator),
@@ -253,6 +262,7 @@ impl SuperSTTDaemon {
                     preview_typing,
                     cue_theme,
                     context,
+                    session,
                 },
                 language.as_deref(),
             )
@@ -266,6 +276,51 @@ impl SuperSTTDaemon {
             *self.simulator.write().await = Some(simulator);
         }
         response
+    }
+
+    /// The assistant session the user is in as a dictation starts, as its
+    /// plugin last claimed ([`crate::assistants::focus`]), and the take's
+    /// context: `own`, the request's, then what the session brings. The
+    /// session brings nothing when the user turned the conversation's context
+    /// off for its assistant, and the take is still its own. No session when
+    /// no claim holds.
+    async fn focused_session(
+        &self,
+        own: Option<ExtraContext>,
+    ) -> (Option<ExtraContext>, Option<Who>) {
+        let assistants = &self.assistants;
+        let Some(claim) = assistants.focus.current(std::time::Instant::now()) else {
+            return (own, None);
+        };
+        let uses_context = match claim.assistant {
+            Some(id) => self
+                .config
+                .read()
+                .await
+                .assistants
+                .uses_conversation_context(id),
+            None => true,
+        };
+        let context = if uses_context {
+            let session = crate::assistants::context::session_context(
+                &assistants.sessions,
+                &claim.who,
+                claim.assistant,
+                &claim.terms,
+            );
+            crate::assistants::context::joined(own, session)
+        } else {
+            own
+        };
+        log::info!(
+            "This dictation is for an assistant's session{}",
+            if uses_context {
+                ", with its context"
+            } else {
+                ", without its context: the user turned the conversation's context off"
+            }
+        );
+        (context, Some(claim.who))
     }
 }
 

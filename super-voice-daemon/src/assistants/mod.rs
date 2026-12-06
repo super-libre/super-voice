@@ -23,7 +23,9 @@
 
 pub mod calls;
 pub mod configs;
+pub mod context;
 pub mod dictation;
+pub mod focus;
 pub mod sessions;
 pub mod thread_names;
 
@@ -162,8 +164,9 @@ pub enum Error {
 }
 
 /// The daemon's hold on the assistants: one change at a time, the tool calls
-/// in flight on `/v1/mcp`, the sessions they come from, and what the user
-/// last dictated, which tells a prompt they said from one they typed.
+/// in flight on `/v1/mcp`, the sessions they come from, the session the user
+/// is in, and what the user last dictated, which tells a prompt they said
+/// from one they typed.
 #[derive(Default)]
 pub struct Assistants {
     /// Held across a whole connect or disconnect, so two at once cannot each
@@ -173,6 +176,8 @@ pub struct Assistants {
     pub calls: std::sync::Arc<calls::Calls>,
     /// The sessions the calls come from.
     pub sessions: std::sync::Arc<sessions::Sessions>,
+    /// The session the user is in, as its plugin last claimed.
+    pub focus: focus::Focus,
     /// What the user last dictated into a window.
     pub dictation: dictation::Dictation,
 }

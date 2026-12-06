@@ -55,6 +55,15 @@ pub struct Who {
     pub connection: Option<String>,
 }
 
+impl Who {
+    /// Whether `other` comes from the same session: the same caller, naming
+    /// the same id.
+    #[must_use]
+    pub fn is_same_session(&self, other: &Self) -> bool {
+        self.caller == other.caller && self.named.id == other.named.id
+    }
+}
+
 /// A session as the assistants list shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionView {
@@ -113,6 +122,11 @@ struct Entry {
 impl Entry {
     fn is(&self, who: &Who) -> bool {
         self.caller == who.caller && self.id == who.named.id
+    }
+
+    /// Its name, as its plugin last said it, not its folder's.
+    fn name(&self) -> Option<String> {
+        self.name.clone()
     }
 
     /// Whether it is listed at `now`: it records, or has not been quiet for
@@ -245,6 +259,13 @@ impl Sessions {
     #[must_use]
     pub fn label(&self, who: &Who) -> Option<String> {
         self.read(who, Entry::label).flatten()
+    }
+
+    /// `who`'s session's own name, as its plugin last said it. `None` when
+    /// none was said: its folder does not count.
+    #[must_use]
+    pub fn name(&self, who: &Who) -> Option<String> {
+        self.read(who, Entry::name).flatten()
     }
 
     /// `who` asked to speak, on `task`.

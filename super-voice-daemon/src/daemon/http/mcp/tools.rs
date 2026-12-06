@@ -20,6 +20,7 @@
 
 use super::protocol::{Hook, SessionEvent, Tool, TurnEvent};
 use crate::assistants::dictation::holds_what_was_said;
+use crate::assistants::focus::Claim;
 use crate::assistants::sessions::Who;
 use crate::daemon::events::Topic;
 use crate::daemon::recording::{Stopped, TakeSettings};
@@ -27,6 +28,7 @@ use crate::daemon::types::SuperSTTDaemon;
 use crate::output::typer::Typer;
 use std::sync::Arc;
 use std::time::Duration;
+use super_voice_shared::models::assistants::AssistantId;
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
@@ -43,7 +45,8 @@ const TICK: Duration = Duration::from_millis(100);
 /// Who a call is for: its session, whether the user lets its assistant
 /// announce, whether its `listen` calls are heard with the context they
 /// bring, whether its plugin shows Talk, whether it sends a prompt dictated
-/// into it by itself, and the hook that made the call, if one did.
+/// into it by itself, the hook that made the call, if one did, and its
+/// assistant, when its key is one the daemon made for it.
 #[allow(
     clippy::struct_excessive_bools,
     reason = "each flag is one of the assistant's switches, as the call found them"
@@ -55,6 +58,7 @@ pub(crate) struct CallContext {
     pub(crate) shows_talk: bool,
     pub(crate) autosends: bool,
     pub(crate) hook: Option<Hook>,
+    pub(crate) assistant: Option<AssistantId>,
 }
 
 /// Why `speak` and `listen` are refused in a turn the user typed.
@@ -137,11 +141,20 @@ pub(crate) async fn run(
                 }
                 SessionEvent::End => {
                     sessions.close(who);
+                    daemon.assistants.focus.forget(who);
                     "Ended."
                 }
                 SessionEvent::Seen => {
                     sessions.touch(who);
                     "Seen."
+                }
+                SessionEvent::Focus { terms } => {
+                    daemon.assistants.focus.claim(Claim {
+                        who: who.clone(),
+                        assistant: call.assistant,
+                        terms,
+                    });
+                    "Focused."
                 }
             }
             .to_string(),
@@ -165,7 +178,7 @@ pub(crate) async fn run(
                     || daemon
                         .assistants
                         .dictation
-                        .matches(&text, std::time::Instant::now())
+                        .matches(&text, who, std::time::Instant::now())
             });
             sessions.set_spoken(who, spoken);
             prompt_answer(call.hook, spoken, again.is_none())
@@ -175,7 +188,7 @@ pub(crate) async fn run(
             "dictated": daemon
                 .assistants
                 .dictation
-                .matches(&text, std::time::Instant::now()),
+                .matches(&text, who, std::time::Instant::now()),
         })
         .to_string())),
     }
@@ -594,6 +607,8 @@ async fn listen(
             preview_typing: false,
             cue_theme: daemon.get_audio_theme(),
             context: extra,
+            // Its words go to the model, not into a prompt box.
+            session: None,
         },
         None,
     );
@@ -723,6 +738,7 @@ mod tests {
             shows_talk: true,
             autosends: true,
             hook: None,
+            assistant: None,
         }
     }
 
@@ -1228,7 +1244,7 @@ mod tests {
         .await;
         assert_eq!(refused, Some(Err(NOT_SPOKEN_TO.to_string())));
 
-        daemon.assistants.dictation.remember("Open the notes");
+        daemon.assistants.dictation.remember("Open the notes", None);
         let spoken = run(&daemon, prompt("open the notes.", None), &call(), &cancel)
             .await
             .unwrap()
@@ -1305,10 +1321,69 @@ mod tests {
             draft("Please open the notes.").await,
             serde_json::json!({ "dictated": false })
         );
-        daemon.assistants.dictation.remember("Open the notes");
+        daemon.assistants.dictation.remember("Open the notes", None);
         assert_eq!(draft("Please open the notes.").await["dictated"], true);
         assert_eq!(draft("Please open the notes.").await["dictated"], false);
         assert_eq!(daemon.assistants.sessions.spoken(&call().who), None);
+    }
+
+    /// A dictation started while the user was in a session is that
+    /// session's: another session's draft holding its words is not told it
+    /// was dictated.
+    #[tokio::test]
+    async fn a_draft_in_another_session_is_not_the_dictations() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let other = CallContext {
+            who: Who {
+                named: Named {
+                    id: Some("other".into()),
+                    ..Named::default()
+                },
+                ..call().who
+            },
+            ..call()
+        };
+        let draft = async |call: &CallContext| -> serde_json::Value {
+            let tool = Tool::Turn(TurnEvent::Draft {
+                text: "Please open the notes.".to_string(),
+            });
+            let answer = run(&daemon, tool, call, &cancel).await.unwrap().unwrap();
+            serde_json::from_str(&answer).unwrap()
+        };
+        daemon
+            .assistants
+            .dictation
+            .remember("Open the notes", Some(call().who));
+        assert_eq!(draft(&other).await["dictated"], false);
+        assert_eq!(draft(&call()).await["dictated"], true);
+    }
+
+    /// A focus claim makes the session the one the user is in, until its
+    /// session ends.
+    #[tokio::test]
+    async fn a_focus_claim_names_the_session_the_user_is_in() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let focus = Tool::Session(SessionEvent::Focus {
+            terms: vec!["agyCli".to_string()],
+        });
+        assert_eq!(
+            run(&daemon, focus, &call(), &cancel).await,
+            Some(Ok("Focused.".to_string()))
+        );
+        let claim = daemon
+            .assistants
+            .focus
+            .current(std::time::Instant::now())
+            .expect("a claim");
+        assert!(claim.who.is_same_session(&call().who));
+        assert_eq!(claim.terms, ["agyCli"]);
+        run(&daemon, Tool::Session(SessionEvent::End), &call(), &cancel).await;
+        assert_eq!(
+            daemon.assistants.focus.current(std::time::Instant::now()),
+            None
+        );
     }
 
     /// A Codex hook reads the answer as its own output: the context beside a

@@ -115,7 +115,7 @@ pub(crate) enum Tool {
 }
 
 /// What a plugin says of its session.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) enum SessionEvent {
     /// It started, and checks in while it is open.
     Start,
@@ -123,6 +123,9 @@ pub(crate) enum SessionEvent {
     End,
     /// It is there, from a plugin that cannot check in, like a hook's.
     Seen,
+    /// The user is in it: they just typed in its prompt box. `terms` are
+    /// the ones its plugin picked from the last prompt and reply.
+    Focus { terms: Vec<String> },
 }
 
 /// A turn of a session: the prompt that starts it, and the reply that ends
@@ -309,8 +312,11 @@ impl Tool {
                     Some("start") => Ok(Self::Session(SessionEvent::Start)),
                     Some("end") => Ok(Self::Session(SessionEvent::End)),
                     Some("seen") => Ok(Self::Session(SessionEvent::Seen)),
+                    Some("focus") => Ok(Self::Session(SessionEvent::Focus {
+                        terms: focus_terms(&args["terms"]),
+                    })),
                     _ => Err(CallError::Arguments(
-                        "`event` is \"start\", \"end\" or \"seen\"".to_string(),
+                        "`event` is \"start\", \"end\", \"seen\" or \"focus\"".to_string(),
                     )),
                 }
             }
@@ -372,6 +378,27 @@ fn listen_context(value: &Value) -> Result<Option<ExtraContext>, CallError> {
         vocabulary: fitted.vocabulary,
     };
     Ok((!context.is_empty()).then_some(context))
+}
+
+/// The `focus` event's `terms`, taken as they can be, as `listen`'s
+/// `context` is: a term that is not text is skipped, and the list is cut to
+/// a session's limit.
+fn focus_terms(value: &Value) -> Vec<String> {
+    let terms = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    let mut terms = ExtraContext {
+        prompt: String::new(),
+        vocabulary: terms,
+    }
+    .added_to(None)
+    .vocabulary;
+    terms.truncate(crate::assistants::context::MAX_TERMS);
+    terms
 }
 
 fn required_text(args: &Value, key: &str) -> Result<String, CallError> {
@@ -502,10 +529,15 @@ fn plugin_tools(may_speak: bool, marked: bool) -> Vec<Value> {
         json!({
             "name": "session",
             "title": "Session",
-            "description": "Say that this session started or ended, so Super Voice lists it while it is open.",
+            "description": "Say that this session started or ended, so Super Voice lists it while it is open. \
+                Or say that the user is in it, as they type in its prompt box, with the terms of its \
+                conversation: a dictation they start within 10 seconds is this session's.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "event": { "type": "string", "enum": ["start", "end", "seen"] } },
+                "properties": {
+                    "event": { "type": "string", "enum": ["start", "end", "seen", "focus"] },
+                    "terms": { "type": "array", "items": { "type": "string" } },
+                },
                 "required": ["event"],
             },
         }),
@@ -700,6 +732,26 @@ mod tests {
             Handled::Call {
                 id: json!(1),
                 tool: Tool::Session(SessionEvent::End)
+            }
+        );
+        // A focus claim's terms are taken as they can be.
+        assert_eq!(
+            call(
+                "session",
+                json!({ "event": "focus", "terms": ["agyCli", 3, " ", "GPUI"] })
+            ),
+            Handled::Call {
+                id: json!(1),
+                tool: Tool::Session(SessionEvent::Focus {
+                    terms: vec!["agyCli".to_string(), "GPUI".to_string()]
+                })
+            }
+        );
+        assert_eq!(
+            call("session", json!({ "event": "focus" })),
+            Handled::Call {
+                id: json!(1),
+                tool: Tool::Session(SessionEvent::Focus { terms: vec![] })
             }
         );
         // A hook that runs before each model call says the turn's prompt
