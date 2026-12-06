@@ -53,12 +53,13 @@ Each assistant is rate-limited by its key, apart from every other client.
 |----------|----------------------------------------------------------------------------------------------------|----------------|
 | `speak`  | Says `text` aloud, in the voice the user chose. Returns once the speech is queued and playing. Waits first for the session's own speech to finish playing, and isn't said if that speech is stopped while it waits. | `speak`        |
 | `listen` | Records the user until they stop talking, and returns what they said. With a `question`, asks it aloud first, and starts recording once it has finished playing. With a `context`, hears them with it. Waits first for the session's own speech to finish playing, so it never cuts off what the assistant just said. | `transcribe`, and `speak` for a question |
+| `context` | Claude Code's alone. Keeps `{"prompt", "vocabulary"}` as the conversation's context, for the session's next take. Answers `Kept.`, or why not. See [The session's context](#the-sessions-context). | `transcribe` |
 
 `tools/list` lists only the tools the caller's key or token may use, and a tool
 call names only one of those: any other is the JSON-RPC error `-32602`. A key
 the daemon makes has both scopes.
 
-Both tools carry MCP's annotations `destructiveHint: false` and
+`speak` and `listen` carry MCP's annotations `destructiveHint: false` and
 `openWorldHint: false`: they play or record audio on this machine, and change
 nothing else. A client may run them without asking the user first, as Codex
 does, so a spoken answer doesn't wait on an approval.
@@ -85,6 +86,32 @@ Assistants page (`conversation_context` on
 turn it off. Off, a `listen` is heard with the user's context alone, as if it
 brought none. A key made by hand has no switch: its client chose to send it.
 
+### The session's context
+
+Claude Code's model gets one more tool, `context`, and is told to call it at
+the end of every turn, typed or spoken, with the names and terms the user may
+say next and one line on what they are about to talk about. It takes what
+`listen`'s `context` takes, as leniently. The daemon keeps the latest one per
+session, in memory, until the session is forgotten. With **Use the
+conversation as context** off for the assistant, it keeps none, and answers
+so. The plugin lets the call run without a permission prompt.
+
+A take meant for a Claude Code session is heard with that session's context:
+the prompt its model last kept, and one list of terms, each once, case
+ignored, up to 50, in this order:
+
+1. The terms its model last kept with `context`.
+2. The keywords of the session's name: a run of capitalized words, acronyms,
+   identifiers, files and paths. Common words are left out.
+3. The assistant's name, "Claude Code".
+4. The terms the plugin picked from the last prompt and reply.
+
+Two takes are meant for a session: Talk's `listen`, whose own terms are the
+plugin's, and a dictation with Super Voice's shortcut that starts while the
+session holds the focus ([`session`'s `focus`](#the-plugins-tools)). A take
+the model asks for with its own `listen` is heard with the `context` it
+brings, as before.
+
 The daemon logs each `listen` at info as it arrives, before anything records:
 the assistant, its session (by name, as the Assistants page shows it, and
 id), whether the model or the user asked, and the `question`, the `context`'s
@@ -110,8 +137,8 @@ calls to the tool. A key made by hand doesn't get them.
 | `stop`     | Stops this session's own speech, even one still waiting for the model, and ends its own recording, which is still transcribed. Another session's are left alone. |
 | `status`   | Whether this session's own speech plays or is on its way, and whether it records, whether the user shows the plugin's Talk (the assistant's `show_talk`), and whether the plugin sends a prompt dictated into it by itself (`autosend_dictated_prompts`): `{"speaking": bool, "listening": bool, "talk": bool, "autosend": bool}`. |
 | `announce` | Says `text` (or a hook's `message`) aloud, unless the user turned off **Announce when it needs you** for the assistant. Then it says nothing, and answers so. |
-| `session`  | `{"event": "start"}` or `{"event": "end"}`: the session opened or closed, so it is listed while it is open, checking in at least once a minute. `{"event": "seen"}`: it is there, from a plugin that cannot check in, like a hook's; it is listed until it has been quiet for 30 minutes. |
-| `turn`     | `{"event": "prompt", "text", "spoken"?, "heard"?, "again"?}`: the user sent a prompt. `spoken` says whether it was said aloud. Left out, it is spoken when it holds `heard`, the words the plugin's Talk put in the prompt box, or what the user last dictated into a window, within 90 seconds. Either holds: the dictation's words in order, but for about one in four the user corrected by hand, with anything typed around them; or most of the prompt is the dictation cut down, keeping at least half of it. A dictation of three words or fewer must be there whole. In a script written without spaces between words, as Chinese, Japanese and Thai are, each character counts as a word. Answers `{"spoken": bool, "note": text}`, `note` being what the assistant is told beside a spoken prompt. Sent again with `"again": true`, as a hook that runs before each model call of a turn does, the prompt keeps its turn, and `note` is null; the same text sent without it is a new turn. A prompt of `/read`, or of the plugin's skill as agy (`/super-voice:read`) or Codex (`$read`, `$super-voice:read`) names it, alone or with a number from 0 to 9, is answered by Super Voice instead, as a typed turn the assistant never sees: it reads the session's last reply aloud again, or the one that many before it, and plain `/read` while the session's speech plays stops it. Answers `{"spoken": false, "answered": text, "failed": bool}`, `answered` being what it did, or why it could not, and `failed` saying which. `{"event": "reply", "text"}`: the assistant answered. Super Voice keeps the session's last 10 replies for `/read`, and reads a spoken turn's reply aloud once the session's own speech has ended, as the reply to the turn before may still be read. Stopped meanwhile, it is not read. Answers `{"read": bool}`. `{"event": "draft", "text"}`: the prompt box holds `text`, not sent yet. Answers `{"dictated": bool}`: whether it holds what the user dictated with Super Voice's shortcut, by the same rule and within the same 90 seconds as a prompt. A match uses the dictation up, and the plugin sends the box as spoken. No turn changes. |
+| `session`  | `{"event": "start"}` or `{"event": "end"}`: the session opened or closed, so it is listed while it is open, checking in at least once a minute. `{"event": "seen"}`: it is there, from a plugin that cannot check in, like a hook's; it is listed until it has been quiet for 30 minutes. `{"event": "focus", "terms"?: [text]}`: the user is in this session, as they type in its prompt box, and `terms` are the ones the plugin picked from the last prompt and reply. The daemon keeps one claim, the newest, for 10 seconds from when it arrives, and drops it after, or when its session ends. A dictation with Super Voice's shortcut that starts while it holds is the session's: it is heard with [the session's context](#the-sessions-context), and only this session's `turn` is told a prompt holds it. Claude Code's plugin sends it on a key, once a second at most. |
+| `turn`     | `{"event": "prompt", "text", "spoken"?, "heard"?, "again"?}`: the user sent a prompt. `spoken` says whether it was said aloud. Left out, it is spoken when it holds `heard`, the words the plugin's Talk put in the prompt box, or what the user last dictated into a window, within 90 seconds. Either holds: the dictation's words in order, but for about one in four the user corrected by hand, with anything typed around them; or most of the prompt is the dictation cut down, keeping at least half of it. A dictation of three words or fewer must be there whole. In a script written without spaces between words, as Chinese, Japanese and Thai are, each character counts as a word. Answers `{"spoken": bool, "note": text}`, `note` being what the assistant is told beside a spoken prompt. Sent again with `"again": true`, as a hook that runs before each model call of a turn does, the prompt keeps its turn, and `note` is null; the same text sent without it is a new turn. A prompt of `/read`, or of the plugin's skill as agy (`/super-voice:read`) or Codex (`$read`, `$super-voice:read`) names it, alone or with a number from 0 to 9, is answered by Super Voice instead, as a typed turn the assistant never sees: it reads the session's last reply aloud again, or the one that many before it, and plain `/read` while the session's speech plays stops it. Answers `{"spoken": false, "answered": text, "failed": bool}`, `answered` being what it did, or why it could not, and `failed` saying which. `{"event": "reply", "text"}`: the assistant answered. Super Voice keeps the session's last 10 replies for `/read`, and reads a spoken turn's reply aloud once the session's own speech has ended, as the reply to the turn before may still be read. Stopped meanwhile, it is not read. Answers `{"read": bool}`. `{"event": "draft", "text"}`: the prompt box holds `text`, not sent yet. Answers `{"dictated": bool}`: whether it holds what the user dictated with Super Voice's shortcut, by the same rule and within the same 90 seconds as a prompt. A match uses the dictation up, and the plugin sends the box as spoken. No turn changes. A dictation that started while a session held the focus is held by that session's prompts and drafts alone; one that started while none did may be any session's. |
 
 Once a plugin has said a turn was typed, `speak` and `listen` refuse in it, so
 the assistant answers in writing. A session whose plugin says nothing of its
@@ -174,7 +201,8 @@ sessions.
 `initialize` answers with instructions for the model: what the tools do, to give
 a question to `listen` rather than call `speak` first, and to use them only
 while the user is talking to it by voice. A prompt the user typed gets a
-written answer, even one that asks it to speak.
+written answer, even one that asks it to speak. Claude Code's model is also
+told to call `context` at the end of every turn, typed or spoken.
 
 Where Super Voice has a plugin, it holds the model to this: the plugin says
 whether each prompt was spoken, with the `turn` tool, and `speak` and `listen`

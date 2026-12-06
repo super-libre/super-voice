@@ -121,8 +121,11 @@ is unless the config turns it off.
 
 `conversation_context` says whether the assistant's `listen` calls are heard
 with the context they bring from the conversation, on top of the user's own;
-see [the MCP server](../../mcp.md#context-from-the-conversation). On until the
-user turns it off.
+see [the MCP server](../../mcp.md#context-from-the-conversation). For Claude
+Code it also says whether its session's context is kept and added to Talk and
+to a dictation the session holds the focus for; see
+[the session's context](../../mcp.md#the-sessions-context). On until the user
+turns it off.
 
 `show_talk` says whether the assistant's plugin shows Talk above its prompt.
 Only Claude Code's and OpenCode's plugins have Talk; the others keep it on and
