@@ -39,6 +39,8 @@
     clap.workspace = true
     cpal.workspace = true
     dirs.workspace = true
+    # Tells speech from silence and noise in the microphone, frame by frame.
+    earshot = "1.2.2"
     futures = "0.3"
     hex = "0.4.3"
     hound.workspace = true

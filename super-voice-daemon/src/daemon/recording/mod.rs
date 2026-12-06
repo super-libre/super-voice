@@ -88,15 +88,15 @@ struct RecordingSession {
 /// The take's audio for the final decode: cut back to its last speech.
 ///
 /// A take's last moments are the stop key and a breath, and a batch model
-/// invents words for them ("…everything works. you"). The cut is judged by the
-/// same adaptive threshold the recorder used to hear the speech. A streamed
-/// take never comes here: its backend heard the audio live.
+/// invents words for them ("…everything works. you"). The cut follows where
+/// the recorder last heard the user's voice. A streamed take never comes
+/// here: its backend heard the audio live.
 fn audio_for_final_decode<'a>(
     full_audio_data: &'a [f32],
     speech_state: &parking_lot::Mutex<crate::audio::state::RecordingState>,
 ) -> &'a [f32] {
-    let threshold = speech_state.lock().get_speech_threshold();
-    let audio = crate::audio::trim::trim_trailing_silence(full_audio_data, 16000, threshold);
+    let voice_end = speech_state.lock().voice.voice_end();
+    let audio = crate::audio::trim::trim_trailing_silence(full_audio_data, 16000, voice_end);
     if audio.len() < full_audio_data.len() {
         info!(
             "Trimmed {} ms of trailing non-speech before the final decode",

@@ -458,6 +458,7 @@ impl DaemonAudioRecorder {
                         gate.admit(captured_at(info), mono, sample_rate, |kept| {
                             process_and_stream_samples(
                                 kept,
+                                sample_rate,
                                 &buffer,
                                 &state,
                                 &level_tx,
@@ -488,6 +489,7 @@ impl DaemonAudioRecorder {
                         gate.admit(captured_at(info), mono, sample_rate, |kept| {
                             process_and_stream_samples(
                                 kept,
+                                sample_rate,
                                 &buffer,
                                 &state,
                                 &level_tx,
