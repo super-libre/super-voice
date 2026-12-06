@@ -458,7 +458,7 @@ impl SuperSTTDaemon {
         // Nothing was spoken. Stopping a recording without speaking is not a
         // failure, so the backend is never asked to transcribe silence and
         // nothing is typed — the cycle simply completes with no text.
-        if !speech_state.lock().recording {
+        if !speech_state.lock().voice.heard() {
             info!("🎤 No speech detected during the take; skipping transcription");
             if write_mode {
                 // Typed nothing, but the per-recording transcript state still

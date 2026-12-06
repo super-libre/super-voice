@@ -301,19 +301,16 @@ fn percent(value: f32) -> u8 {
     volume
 }
 
-/// A slider's value as a silence, in milliseconds, on the slider's steps.
+/// A slider's value as a silence, in milliseconds. The slider keeps to its
+/// steps itself.
 fn milliseconds(value: f32) -> u32 {
     let (start, end) = (
         ms_f32(*page::SILENCE_SLIDER_MS.start()),
         ms_f32(*page::SILENCE_SLIDER_MS.end()),
     );
-    let step = ms_f32(page::SILENCE_STEP_MS);
-    let snapped = ((value.clamp(start, end) - start) / step)
-        .round()
-        .mul_add(step, start);
     // reason: clamped to the slider's range, half a second to ten, so it fits.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let after_ms = snapped.clamp(start, end).round() as u32;
+    let after_ms = value.clamp(start, end).round() as u32;
     after_ms
 }
 
@@ -570,18 +567,7 @@ impl BehaviorPage {
     }
 
     fn recording(&self, row: Pixels, stacked: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let silence = h_flex()
-            .gap_3()
-            .child(div().flex_1().child(
-                Slider::new(&self.silence).accessibility_label(t("silence-before-stopping")),
-            ))
-            .child(
-                div()
-                    .w(px(40.))
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(page::silence_text(self.state.stop_after_silence_ms)),
-            );
+        let muted = cx.theme().muted_foreground;
         group("recording", t("recording"))
             .child(
                 SettingsRow::new(t("stop-mode"))
@@ -591,6 +577,21 @@ impl BehaviorPage {
             )
             // Only a stop mode that listens for silence has one to wait for.
             .when(self.state.listens_for_silence(), |group| {
+                let silence = h_flex()
+                    .gap_3()
+                    .child(
+                        div().flex_1().child(
+                            Slider::new(&self.silence)
+                                .accessibility_label(t("silence-before-stopping")),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .w(px(40.))
+                            .text_sm()
+                            .text_color(muted)
+                            .child(page::silence_text(self.state.stop_after_silence_ms)),
+                    );
                 group.child(
                     SettingsRow::new(t("silence-before-stopping"))
                         .description(t("silence-before-stopping-description"))

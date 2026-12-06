@@ -4,7 +4,7 @@
 
 settings_getter!(
     get_stop_after_silence -> u32, "/settings/stop_after_silence", "get_stop_after_silence",
-    |resp| resp.stop_after_silence_ms.unwrap_or(3_000)
+    |resp| resp.stop_after_silence_ms.unwrap_or(super_voice_shared::models::recording_stop_mode::DEFAULT_STOP_AFTER_SILENCE_MS)
 );
 settings_setter!(
     set_stop_after_silence,

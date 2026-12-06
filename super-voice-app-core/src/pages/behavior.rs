@@ -27,7 +27,10 @@ use crate::daemon::client::{
     set_volume, set_write_method, test_write_method,
 };
 use crate::state::AudioTheme;
-use crate::state::behavior::{BehaviorState, DEFAULT_STOP_AFTER_SILENCE_MS};
+use crate::state::behavior::BehaviorState;
+use super_voice_shared::models::recording_stop_mode::{
+    DEFAULT_STOP_AFTER_SILENCE_MS, STOP_AFTER_SILENCE_MS,
+};
 
 /// How long the delayed typing test waits: long enough to move to the window
 /// it should type into, short enough that nobody wonders whether the button
@@ -396,10 +399,11 @@ pub const fn stop_mode_key(mode: RecordingStopMode) -> &'static str {
     }
 }
 
-/// The silences the slider offers, in milliseconds: half a second to ten, in
-/// [`SILENCE_STEP_MS`] steps. The daemon takes up to a minute; a longer one
-/// set elsewhere shows its own figure, with the slider at its end.
-pub const SILENCE_SLIDER_MS: RangeInclusive<u32> = 500..=10_000;
+/// The silences the slider offers, in milliseconds: from the daemon's
+/// shortest to ten seconds, in [`SILENCE_STEP_MS`] steps. The daemon takes up
+/// to a minute; a longer one set elsewhere shows its own figure, with the
+/// slider at its end.
+pub const SILENCE_SLIDER_MS: RangeInclusive<u32> = *STOP_AFTER_SILENCE_MS.start()..=10_000;
 
 /// The slider's step: half a second.
 pub const SILENCE_STEP_MS: u32 = 500;

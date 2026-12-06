@@ -2,6 +2,15 @@
 
 use super_engine_protocol::wire_enum_strings;
 
+/// How long the user stays silent, after speaking, before a recording that
+/// listens for silence stops by itself, in milliseconds: three seconds, long
+/// enough for a pause to think in the middle of a dictation.
+pub const DEFAULT_STOP_AFTER_SILENCE_MS: u32 = 3_000;
+
+/// The silences a recording may stop after, in milliseconds: from half a
+/// second, so a breath between words doesn't end it, to a minute.
+pub const STOP_AFTER_SILENCE_MS: std::ops::RangeInclusive<u32> = 500..=60_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RecordingStopMode {
     /// Recording stops only when silence is detected.

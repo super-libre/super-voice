@@ -2,14 +2,12 @@
 //! Speech to text's Behavior tab: how a recording stops and is typed, the
 //! sounds around it, and the typing test.
 
-use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
+use super_voice_shared::models::recording_stop_mode::{
+    DEFAULT_STOP_AFTER_SILENCE_MS, RecordingStopMode,
+};
 use super_voice_shared::models::write_method::WriteMethod;
 
 use super::AudioTheme;
-
-/// The silence that stops a recording when the daemon hasn't said: its own
-/// default.
-pub const DEFAULT_STOP_AFTER_SILENCE_MS: u32 = 3_000;
 
 /// What the tab shows and edits. Each setting holds the daemon's value: a
 /// change shows once the daemon has stored it, except the sounds, which show

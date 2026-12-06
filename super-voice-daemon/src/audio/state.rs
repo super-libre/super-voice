@@ -9,15 +9,15 @@ pub const NO_SPEECH_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub struct RecordingState {
-    /// The take has heard the user's voice.
-    pub recording: bool,
     pub silence_start: Option<Instant>,
     pub stop_requested: bool,
     pub recording_start: Option<Instant>,
     /// How long the user stays silent, after speaking, before the take
     /// stops. None stops it only by an external signal.
     pub stop_after_silence: Option<Duration>,
-    /// Whether the microphone hears the user's voice.
+    /// Whether the microphone hears the user's voice, and whether the take
+    /// has heard it: a one-way latch, so a take that ends without it held no
+    /// speech.
     pub voice: VoiceDetector,
 }
 
@@ -31,7 +31,6 @@ impl RecordingState {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            recording: false,
             silence_start: None,
             stop_requested: false,
             recording_start: None,
@@ -77,7 +76,7 @@ mod tests {
     fn latch_stays_false_through_pure_silence() {
         let state = after(&[vec![0.0; 48_000]], 48_000);
         assert!(
-            !state.lock().recording,
+            !state.lock().voice.heard(),
             "silence must never flip the speech latch"
         );
     }
@@ -90,7 +89,7 @@ mod tests {
             &[vec![f32::NAN; 4_800], vec![f32::INFINITY; 4_800], vec![]],
             48_000,
         );
-        assert!(!state.lock().recording);
+        assert!(!state.lock().voice.heard());
     }
 
     /// And the converse: a voice must flip it, or the gate would swallow
@@ -98,7 +97,10 @@ mod tests {
     #[test]
     fn latch_flips_on_speech() {
         let state = after(&[speech_fixture()], 16_000);
-        assert!(state.lock().recording, "speech must flip the speech latch");
+        assert!(
+            state.lock().voice.heard(),
+            "speech must flip the speech latch"
+        );
     }
 
     /// The latch is one-way within a take: speech followed by trailing silence
@@ -107,7 +109,7 @@ mod tests {
     fn latch_stays_true_after_speech_then_silence() {
         let state = after(&[speech_fixture(), vec![0.0; 32_000]], 16_000);
         assert!(
-            state.lock().recording,
+            state.lock().voice.heard(),
             "trailing silence must not clear the latch"
         );
     }

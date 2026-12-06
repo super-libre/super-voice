@@ -24,10 +24,6 @@ const FIRST_WORDS: u32 = 12;
 /// Hears the user's voice in the microphone's samples, at the device's rate.
 pub struct VoiceDetector {
     detector: Box<Detector>,
-    /// Device samples per 16 kHz sample.
-    step: f64,
-    /// The device rate `step` was worked out for.
-    rate: u32,
     /// The device samples since the last 16 kHz sample: their sum, how many,
     /// and how far along the step they are.
     sum: f32,
@@ -51,7 +47,6 @@ pub struct VoiceDetector {
 impl std::fmt::Debug for VoiceDetector {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VoiceDetector")
-            .field("rate", &self.rate)
             .field("is_voice", &self.is_voice)
             .field("heard", &self.heard)
             .finish_non_exhaustive()
@@ -69,8 +64,6 @@ impl VoiceDetector {
     pub fn new() -> Self {
         Self {
             detector: Detector::default_boxed(),
-            step: 1.0,
-            rate: VOICE_RATE,
             sum: 0.0,
             count: 0,
             along: 0.0,
@@ -83,12 +76,17 @@ impl VoiceDetector {
         }
     }
 
-    /// Where the user's voice was last heard, in samples at 16 kHz from the
-    /// start of the take: what a take's trailing silence is cut after. None
-    /// when the take heard no voice.
+    /// When the user's voice was last heard, from the start of the take:
+    /// what a take's trailing silence is cut after. None when the take heard
+    /// no voice.
     #[must_use]
-    pub fn voice_end(&self) -> Option<usize> {
-        self.voice_end
+    pub fn voice_end(&self) -> Option<std::time::Duration> {
+        self.voice_end.map(|samples| {
+            let samples = u64::try_from(samples).unwrap_or(u64::MAX);
+            std::time::Duration::from_micros(
+                samples.saturating_mul(1_000_000) / u64::from(VOICE_RATE),
+            )
+        })
     }
 
     /// Whether the user's voice is heard now.
@@ -107,10 +105,8 @@ impl VoiceDetector {
     /// what is left waits for the next samples. Allocates nothing, as it runs
     /// on the audio thread.
     pub fn hear(&mut self, samples: &[f32], rate: u32) {
-        if rate != self.rate {
-            self.rate = rate;
-            self.step = f64::from(rate.max(1)) / f64::from(VOICE_RATE);
-        }
+        // Device samples per 16 kHz sample.
+        let step = f64::from(rate.max(1)) / f64::from(VOICE_RATE);
         for &sample in samples {
             // Earshot takes samples in [-1, 1].
             let sample = if sample.is_finite() {
@@ -124,15 +120,15 @@ impl VoiceDetector {
             self.sum += sample;
             self.count += 1;
             self.along += 1.0;
-            if self.along < self.step {
+            if self.along < step {
                 continue;
             }
             let mean = self.sum / crate::num_cast::u32_to_f32(self.count);
             self.sum = 0.0;
             self.count = 0;
             // Below 16 kHz, one device sample makes more than one.
-            while self.along >= self.step {
-                self.along -= self.step;
+            while self.along >= step {
+                self.along -= step;
                 self.push(mean);
             }
         }
@@ -179,28 +175,23 @@ pub(crate) fn speech_fixture() -> Vec<f32> {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/audio/speech-16k.wav"
     );
-    let reader = hound::WavReader::open(path).expect("the speech fixture");
-    reader
-        .into_samples::<i16>()
-        .map(|s| f32::from(s.expect("a sample")) / 32768.0)
-        .collect()
+    let bytes = std::fs::read(path).expect("the speech fixture");
+    let wav = crate::tts::voices::wav::decode(&bytes, f32::MAX).expect("a WAV file");
+    assert_eq!(wav.sample_rate, VOICE_RATE, "the fixture is at 16 kHz");
+    wav.samples
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn speech() -> Vec<f32> {
-        speech_fixture()
-    }
-
     /// `samples` at 48 kHz, each 16 kHz sample said three times.
     fn at_48k(samples: &[f32]) -> Vec<f32> {
         samples.iter().flat_map(|&s| [s; 3]).collect()
     }
 
-    /// Feeds `samples` in chunks of `chunk`, as the microphone hands them
-    /// over: whether each chunk ended with the voice heard.
+    /// Feeds `samples` in 10 ms chunks, as the microphone hands them over:
+    /// whether each chunk ended with the voice heard.
     fn hear_in_chunks(detector: &mut VoiceDetector, samples: &[f32], rate: u32) -> Vec<bool> {
         let chunk = usize::try_from(rate / 100).expect("a chunk"); // 10 ms
         samples
@@ -214,7 +205,8 @@ mod tests {
 
     #[test]
     fn speech_is_heard() {
-        for (samples, rate) in [(speech(), 16_000), (at_48k(&speech()), 48_000)] {
+        let speech = speech_fixture();
+        for (samples, rate) in [(speech.clone(), 16_000), (at_48k(&speech), 48_000)] {
             let mut detector = VoiceDetector::new();
             let voice = hear_in_chunks(&mut detector, &samples, rate);
             assert!(detector.heard(), "at {rate} Hz the take heard no voice");
@@ -263,18 +255,18 @@ mod tests {
     #[test]
     fn speech_then_silence_ends_the_voice_but_not_what_was_heard() {
         let rate = 16_000;
-        let mut samples = speech();
+        let mut samples = speech_fixture();
+        let spoken = std::time::Duration::from_secs_f64(samples.len() as f64 / f64::from(rate));
         samples.extend(std::iter::repeat_n(0.0, 16_000 * 2));
         let mut detector = VoiceDetector::new();
         hear_in_chunks(&mut detector, &samples, rate);
         assert!(detector.heard());
         assert!(!detector.is_voice());
         // The voice ended in the clip, not in the silence after it.
-        let spoken = speech().len();
         let end = detector.voice_end().expect("where the voice ended");
         assert!(
-            end > spoken / 2 && end <= spoken + 4_800,
-            "the voice ended at {end}"
+            end > spoken / 2 && end <= spoken + std::time::Duration::from_millis(300),
+            "the voice ended at {end:?}"
         );
     }
 }

@@ -533,25 +533,37 @@ pub struct SynthesisConfig {
     pub read_method: ReadMethod,
 }
 
-/// The silence a take may stop after, in milliseconds: from half a second, so
-/// a breath between words doesn't end it, to a minute.
-pub const STOP_AFTER_SILENCE_MS: std::ops::RangeInclusive<u32> = 500..=60_000;
+pub use super_voice_shared::models::recording_stop_mode::{
+    DEFAULT_STOP_AFTER_SILENCE_MS, STOP_AFTER_SILENCE_MS,
+};
 
-/// Three seconds: long enough for a pause to think in the middle of a
-/// dictation.
 const fn default_stop_after_silence_ms() -> u32 {
-    3_000
+    DEFAULT_STOP_AFTER_SILENCE_MS
 }
 
 impl TranscriptionConfig {
     /// How long the user stays silent, after speaking, before a take stops by
+    /// itself, in milliseconds: the stored value, read within
+    /// [`STOP_AFTER_SILENCE_MS`].
+    #[must_use]
+    pub fn stop_after_silence_ms(&self) -> u32 {
+        self.stop_after_silence_ms
+            .clamp(*STOP_AFTER_SILENCE_MS.start(), *STOP_AFTER_SILENCE_MS.end())
+    }
+
+    /// How long the user stays silent, after speaking, before a take stops by
     /// itself.
     #[must_use]
     pub fn stop_after_silence(&self) -> std::time::Duration {
-        let ms = self
-            .stop_after_silence_ms
-            .clamp(*STOP_AFTER_SILENCE_MS.start(), *STOP_AFTER_SILENCE_MS.end());
-        std::time::Duration::from_millis(u64::from(ms))
+        std::time::Duration::from_millis(u64::from(self.stop_after_silence_ms()))
+    }
+
+    /// The silence a take in `mode` stops after: none when only the stop
+    /// signal stops it.
+    #[must_use]
+    pub fn stop_after_silence_in(&self, mode: RecordingStopMode) -> Option<std::time::Duration> {
+        mode.silence_detection_enabled()
+            .then(|| self.stop_after_silence())
     }
 
     /// The selected `(model, source)` pair, or `None` when the selection is

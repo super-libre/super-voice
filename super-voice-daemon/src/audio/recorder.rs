@@ -176,7 +176,7 @@ impl DaemonAudioRecorder {
         let _ = capture_started.send(());
 
         let timeout_occurred = self
-            .run_silence_loop(stop_after_silence.is_none(), &mut stop_rx)
+            .run_silence_loop(stop_after_silence, &mut stop_rx)
             .await;
 
         drop(stream);
@@ -294,7 +294,7 @@ impl DaemonAudioRecorder {
     /// Returns `true` if a timeout occurred (no speech within 60 s).
     async fn run_silence_loop(
         &self,
-        silence_detection_disabled: bool,
+        stop_after_silence: Option<Duration>,
         stop_rx: &mut Option<tokio::sync::broadcast::Receiver<()>>,
     ) -> bool {
         let start_time = Instant::now();
@@ -320,11 +320,11 @@ impl DaemonAudioRecorder {
             }
 
             // Intelligent timeout logic - only timeout if no speech has been detected
-            // (not applicable when silence detection is disabled)
-            if !silence_detection_disabled {
+            // (not applicable when only the stop signal stops the take)
+            if stop_after_silence.is_some() {
                 let elapsed = start_time.elapsed();
                 // Check if speech has been detected and recording started.
-                let has_detected_speech = self.recording_state.lock().recording;
+                let has_detected_speech = self.recording_state.lock().voice.heard();
 
                 // If speech has been detected, rely on silence detection instead of timeout
                 // Only timeout if no speech has been detected at all
@@ -560,9 +560,9 @@ impl DaemonAudioRecorder {
     ///
     /// The recorder is moved into its own task, so callers must clone this
     /// handle out *before* the move (the same way `get_audio_buffer_ref` is
-    /// used) and read it after the task joins. `RecordingState::recording` is a
-    /// one-way per-take latch — false at the end means the take contained no
-    /// speech.
+    /// used) and read it after the task joins. `RecordingState::voice`'s
+    /// `heard` is a one-way per-take latch — false at the end means the take
+    /// contained no speech.
     #[must_use]
     pub fn recording_state_ref(&self) -> Arc<Mutex<RecordingState>> {
         Arc::clone(&self.recording_state)

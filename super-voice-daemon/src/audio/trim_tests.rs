@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::trim_trailing_silence;
+use std::time::Duration;
 
 const RATE: u32 = 16_000;
 
@@ -8,7 +9,7 @@ const RATE: u32 = 16_000;
 #[test]
 fn the_tail_is_cut_after_the_voice() {
     let audio = vec![0.01; 48_000];
-    let kept = trim_trailing_silence(&audio, RATE, Some(16_000));
+    let kept = trim_trailing_silence(&audio, RATE, Some(Duration::from_secs(1)));
     // One second of speech plus the 300 ms pad.
     assert_eq!(kept.len(), 16_000 + 4_800);
 }
@@ -17,8 +18,8 @@ fn the_tail_is_cut_after_the_voice() {
 #[test]
 fn a_take_ending_in_speech_is_unchanged() {
     let audio = vec![0.01; 24_000];
-    for end in [24_000, 30_000] {
-        let kept = trim_trailing_silence(&audio, RATE, Some(end));
+    for end in [1_500, 1_900] {
+        let kept = trim_trailing_silence(&audio, RATE, Some(Duration::from_millis(end)));
         assert_eq!(kept.len(), audio.len());
     }
 }
@@ -37,6 +38,6 @@ fn a_take_with_no_speech_is_unchanged() {
 #[test]
 fn a_short_tail_is_unchanged() {
     let audio = vec![0.01; 22_400];
-    let kept = trim_trailing_silence(&audio, RATE, Some(16_000));
+    let kept = trim_trailing_silence(&audio, RATE, Some(Duration::from_secs(1)));
     assert_eq!(kept.len(), audio.len());
 }

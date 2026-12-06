@@ -39,9 +39,6 @@ pub fn process_audio_samples(
 
     state.voice.hear(mono_samples, sample_rate);
     let is_speech = state.voice.is_voice();
-    if state.voice.heard() {
-        state.recording = true;
-    }
     if is_speech {
         state.silence_start = None;
     }
@@ -53,15 +50,10 @@ pub fn process_audio_samples(
     };
 
     if !in_grace_period && let Some(stop_after_silence) = state.stop_after_silence {
-        if state.recording {
+        if state.voice.heard() {
             if !is_speech {
-                if state.silence_start.is_none() {
-                    state.silence_start = Some(Instant::now());
-                }
-                if let Some(silence_start) = state.silence_start
-                    && silence_start.elapsed() >= stop_after_silence
-                    && !state.stop_requested
-                {
+                let silence_start = *state.silence_start.get_or_insert_with(Instant::now);
+                if silence_start.elapsed() >= stop_after_silence {
                     state.stop_requested = true;
                 }
             }

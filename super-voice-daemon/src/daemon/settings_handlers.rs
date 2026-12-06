@@ -239,8 +239,12 @@ impl SuperSTTDaemon {
     /// Handle get stop-after-silence command. Answers the value a take uses,
     /// so a stored value outside the range reads back as the one in force.
     pub async fn handle_get_stop_after_silence(&self) -> DaemonResponse {
-        let after = self.config.read().await.transcription.stop_after_silence();
-        let after_ms = u32::try_from(after.as_millis()).unwrap_or(*STOP_AFTER_SILENCE_MS.end());
+        let after_ms = self
+            .config
+            .read()
+            .await
+            .transcription
+            .stop_after_silence_ms();
         DaemonResponse::success().with_stop_after_silence_ms(after_ms)
     }
 
