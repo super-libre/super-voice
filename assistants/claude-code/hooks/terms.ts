@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 // The terms Talk sends with its `listen` call, so Super Voice hears the names
-// of the conversation the user is answering. Super Voice adds them to the
-// user's own context for that one take.
+// of the conversation the user is answering, and the ones the plugin sends as
+// the user types, so a dictation they start in this session hears them too.
+// Super Voice adds them to the user's own context for that one take.
 
 /** The most terms one take adds. */
 export const MAX_TERMS = 50
@@ -21,6 +22,16 @@ const NOT_ACRONYMS = new Set(['OK', 'TODO', 'NOTE'])
 export function talkArgs(prompt: string, reply: string): Record<string, unknown> {
   const vocabulary = pickTerms(`${reply}\n${prompt}`)
   return { asked: true, ...(vocabulary.length > 0 ? { context: { vocabulary } } : {}) }
+}
+
+/**
+ * The arguments of the `session` call that says the user is in this session,
+ * as they type in its prompt box, after the conversation's last `prompt` and
+ * `reply`: with the names and terms of the conversation, so a dictation they
+ * start now hears them.
+ */
+export function focusArgs(prompt: string, reply: string): Record<string, unknown> {
+  return { event: 'focus', terms: pickTerms(`${reply}\n${prompt}`) }
 }
 
 /**

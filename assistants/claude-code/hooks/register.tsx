@@ -12,12 +12,17 @@
 // edit them; while speech plays, 0 stops it, and opens the microphone only
 // in a spoken conversation. What `listen` hears goes through the box the
 // same way. A 🔊 under each reply block reads it again.
+//
+// A key in the prompt box tells Super Voice the user is in this session, so a
+// dictation they start with Super Voice's shortcut is heard with this
+// conversation's context, and only this session sends it as spoken. Claude
+// keeps that context up to date with the `context` tool, every turn.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { SuperVoiceTalk } from '../types'
-import { talkArgs } from './terms'
+import { focusArgs, talkArgs } from './terms'
 import { readTitle } from './title'
 import {
   type Answer,
@@ -70,6 +75,10 @@ const COUNTDOWN_TICK_MS = 500
  * whether it holds what the user just dictated: its shortcut types the words
  * in as keys, so they come in a run. */
 const DRAFT_SETTLE_MS = 800
+/** How often a key in the prompt box tells Super Voice the user is in this
+ * session, at most. Super Voice holds each claim for 10 seconds, so it holds
+ * while the user types. */
+const FOCUS_EVERY_MS = 1_000
 /** Super Voice's MCP server, by its key in this plugin's `.mcp.json`. */
 const SERVER_KEY = 'voice'
 /** How often the session checks in: until Super Voice has heard it started,
@@ -88,6 +97,8 @@ const PLUGIN_TOOLS: ReadonlySet<string> = new Set(PLUGIN_TOOL_NAMES.map(toolName
  * `listen` asks its question aloud. */
 const MODEL_TOOLS: ReadonlySet<string> = new Set(MODEL_TOOL_NAMES.map(toolName))
 const LISTEN_TOOL = toolName('listen')
+/** The tool Claude keeps the conversation's context with, every turn. */
+const CONTEXT_TOOL = toolName('context')
 
 // Watching for speech.
 let speechTimer: Timer | undefined
@@ -110,6 +121,9 @@ let sendAt = 0
 let filled: { text: string; cursor: number } | undefined
 /** Waits for the box to stay still after a key, to check it for a dictation. */
 let draftTimer: Timer | undefined
+/** When Super Voice was last told the user is in this session, by
+ * `$.clock`. */
+let focusedAt: number | undefined
 /** Claude's `listen` call waiting on the user's answer, which they can check
  * in the prompt box first: what to hand it once it is sent. */
 let pendingAnswer: ((text: string | undefined) => void) | undefined
@@ -553,6 +567,18 @@ async function startCountdown($: EngineInterface, box: { text: string; cursor: n
   countdownTimer = $.clock.every(COUNTDOWN_TICK_MS, () => void tick($))
 }
 
+/** Tell Super Voice the user is in this session, with the conversation's
+ * terms, unless it was told less than a second ago: a dictation they start
+ * while it holds is this session's. */
+async function claimFocus($: EngineInterface) {
+  const now = await $.clock.now().catch(() => undefined)
+  if (now === undefined || (focusedAt !== undefined && now - focusedAt < FOCUS_EVERY_MS)) {
+    return
+  }
+  focusedAt = now
+  await call($, 'session', focusArgs(lastPrompt, lastReply))
+}
+
 /** The box stayed still after the user's keys. When it holds what they just
  * dictated with Super Voice's shortcut, it counts down and is sent as
  * spoken, as Talk's words are, unless the user turned that off: then the
@@ -690,6 +716,14 @@ export const register: Register = on => {
     PLUGIN_TOOLS.has(e.tool) ? { isOffered: false } : next(e),
   )
 
+  // Claude keeps the conversation's context with Super Voice at the end of
+  // every turn. It only keeps text, so it runs without asking each time; a
+  // rule that refuses it still does.
+  on('tool.check', { tool: CONTEXT_TOOL }, async ($, e, next) => {
+    const verdict = await next(e)
+    return verdict.decision === 'ask' ? { decision: 'allow' } : verdict
+  })
+
   // Claude Code holds this plugin's prompts from now until the user sends
   // one. Noted before any await, as the Stop does not wait for this hook.
   on('session.stop', async ($, e, next) => {
@@ -807,8 +841,10 @@ export const register: Register = on => {
 
   // A key in the box, a cursor move included: the user is editing, or about
   // to type instead of talk. Super Voice's shortcut types the words it heard
-  // in as keys too, so once they stop the box is checked for them.
+  // in as keys too, so once they stop the box is checked for them. The user
+  // is in this session, which Super Voice is told without holding the key.
   on('prompt.edit', async ($, e, next) => {
+    void claimFocus($)
     await setArmed($, false)
     if (phase === 'countdown' || phase === 'held') {
       await stopCountdown($)
