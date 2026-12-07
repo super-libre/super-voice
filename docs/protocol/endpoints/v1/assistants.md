@@ -2,9 +2,9 @@
 
 The AI assistants Super Voice connects to, so they can speak to the user and
 hear them through Super Voice's MCP server ([`/mcp`](../../mcp.md)): where each
-one stands, connecting one, disconnecting one, and whether Super Voice says
-aloud when it needs the user. Also the keys made by hand, for any other MCP
-client.
+one stands, connecting one, disconnecting one, whether Super Voice says aloud
+when it needs the user, and how long its exchanges with the user take. Also the
+keys made by hand, for any other MCP client.
 
 The daemon owns them, as it owns the [keyboard shortcuts](./shortcuts.md). It
 makes each assistant a key of its own and writes Super Voice into the
@@ -296,6 +296,88 @@ hooks can only run a command.
 |------|---------------|---------------------------------------------------------------------|
 | 403  | `auth_denied` | Not one of Super Voice's own clients (reason `not_official_client`) |
 | 404  | `not_found`   | No assistant has that id (`unknown_assistant`), or it is not connected (`not_connected`) |
+
+## `GET /assistants/{id}/timings`
+
+How long the assistant's exchanges with the user took, as the daemon timed
+them: its last 50 `exchanges`, the newest first, and the `summary` of the last
+500 it keeps. Every time is in milliseconds. The numbers behind latency work:
+how soon a reply read aloud starts, how long the assistant takes to answer, how
+long the user spoke and how soon their words came back.
+
+```json
+{
+  "exchanges": [
+    {
+      "kind": "turn", "at": "2026-12-07T09:42:10.512Z", "session": "0f3c…",
+      "spoken": true, "answer_ms": 12400, "read_aloud": true,
+      "reply_first_audio_ms": 820, "reply_played_ms": 6300
+    },
+    {
+      "kind": "listen", "at": "2026-12-07T09:41:52.004Z", "session": "0f3c…",
+      "asked": false, "recording_ms": 4200, "transcript_ms": 410, "heard": true
+    },
+    {
+      "kind": "speak", "at": "2026-12-07T09:40:03.871Z", "session": "0f3c…",
+      "first_audio_ms": 700, "played_ms": 3100
+    }
+  ],
+  "summary": {
+    "turns": 1, "spoken_turns": 1, "listens": 1, "listens_heard": 1, "speaks": 1,
+    "answer": { "count": 1, "median_ms": 12400, "p90_ms": 12400 },
+    "reply_first_audio": { "count": 1, "median_ms": 820, "p90_ms": 820 },
+    "reply_played": { "count": 1, "median_ms": 6300, "p90_ms": 6300 },
+    "recording": { "count": 1, "median_ms": 4200, "p90_ms": 4200 },
+    "transcript": { "count": 1, "median_ms": 410, "p90_ms": 410 },
+    "speak_first_audio": { "count": 1, "median_ms": 700, "p90_ms": 700 }
+  }
+}
+```
+
+Each exchange is one of three `kind`s, with `at`, when it ended, and
+`session`, the session's id as the assistant names it:
+
+| `kind`   | Field                     | Meaning |
+|----------|---------------------------|---------|
+| `turn`   | `spoken`                  | Whether the user said the prompt aloud. |
+|          | `answer_ms`               | From the prompt to the reply: how long the assistant took. Absent for a reply with no prompt before it. |
+|          | `read_aloud`              | Whether the reply was read aloud. |
+|          | `reply_first_audio_ms`    | From the reply to the first of it heard. A wait for the session's own speech to end counts. |
+|          | `reply_played_ms`         | How long the reply played, to its end or until it was stopped. |
+| `listen` | `asked`                   | Whether a question was spoken first. |
+|          | `question_first_audio_ms` | From the call to the first of the question heard. |
+|          | `recording_ms`            | How long the microphone recorded. |
+|          | `transcript_ms`           | From the end of the recording to the user's words. |
+|          | `heard`                   | Whether speech was heard. |
+| `speak`  | `first_audio_ms`          | From the call to the first of it heard. |
+|          | `played_ms`               | How long it played, to its end or until it was stopped. |
+
+A time that could not be taken, like the first audio of speech stopped before
+it played, is absent. A `listen` that failed, was cancelled, or was stopped
+before the microphone opened is not kept, nor a `speak` that never started. The first audio is taken from `speech_progress`: the first report
+that has played some of the utterance, less what it has played.
+
+`summary` counts each kind (`turns`, `spoken_turns`, `listens`,
+`listens_heard`, `speaks`) and gives each number's `count`, `median_ms` and
+`p90_ms`, both by nearest rank, so each is a time that was measured: `answer`,
+`reply_first_audio`, `reply_played`, `question_first_audio`, `recording`,
+`transcript` and `speak_first_audio`. A number no exchange had is absent. An
+assistant with no exchange yet answers empty `exchanges` and a `summary` of
+zeros.
+
+Only times, durations and yes or no are kept: never what the user or the
+assistant said. The daemon keeps each assistant's as JSON Lines, one exchange
+a line, the oldest first, in `assistant-timings/<id>.jsonl` under its state
+directory (`$XDG_STATE_HOME/super-voice`, or `~/.local/state/super-voice`; on
+macOS `~/Library/Application Support/super-voice`). A file is cut back to its
+last 500 lines once it has 1000. A key made by hand, and a client with a
+session token, are not timed.
+
+**Errors:**
+
+| HTTP | `error_code` | Meaning                                         |
+|------|--------------|-------------------------------------------------|
+| 404  | `not_found`  | No assistant has that id (`unknown_assistant`)  |
 
 ## Errors on every route
 

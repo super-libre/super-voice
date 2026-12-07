@@ -173,6 +173,7 @@ beside the daemon: those routes make a key or show one.
 | `/v1/assistants/{id}` | `PATCH`, `DELETE` | `settings` | [assistants.md](./endpoints/v1/assistants.md) |
 | `/v1/assistants/{id}/connect` | `POST` | `settings`, own clients only | [assistants.md](./endpoints/v1/assistants.md#post-assistantsidconnect) |
 | `/v1/assistants/{id}/key` | `GET` | `settings`, own clients only | [assistants.md](./endpoints/v1/assistants.md#get-assistantsidkey) |
+| `/v1/assistants/{id}/timings` | `GET` | `settings` | [assistants.md](./endpoints/v1/assistants.md#get-assistantsidtimings) |
 | `/v1/assistants/keys` | `POST` | `settings`, own clients only | [assistants.md](./endpoints/v1/assistants.md#post-assistantskeys) |
 | `/v1/assistants/keys/{id}` | `DELETE` | `settings` | [assistants.md](./endpoints/v1/assistants.md#delete-assistantskeysid) |
 

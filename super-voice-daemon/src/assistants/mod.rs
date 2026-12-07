@@ -26,6 +26,7 @@ pub mod configs;
 pub mod dictation;
 pub mod sessions;
 pub mod thread_names;
+pub mod timings;
 
 use log::{info, warn};
 use std::ffi::OsString;
@@ -162,8 +163,9 @@ pub enum Error {
 }
 
 /// The daemon's hold on the assistants: one change at a time, the tool calls
-/// in flight on `/v1/mcp`, the sessions they come from, and what the user
-/// last dictated, which tells a prompt they said from one they typed.
+/// in flight on `/v1/mcp`, the sessions they come from, what the user last
+/// dictated, which tells a prompt they said from one they typed, and how long
+/// each assistant's exchanges took.
 #[derive(Default)]
 pub struct Assistants {
     /// Held across a whole connect or disconnect, so two at once cannot each
@@ -175,9 +177,20 @@ pub struct Assistants {
     pub sessions: std::sync::Arc<sessions::Sessions>,
     /// What the user last dictated into a window.
     pub dictation: dictation::Dictation,
+    /// How long each assistant's exchanges took.
+    pub timings: std::sync::Arc<timings::Timings>,
 }
 
 impl Assistants {
+    /// The assistants, with their timings kept in `timings`.
+    #[must_use]
+    pub fn with_timings(timings: timings::Timings) -> Self {
+        Self {
+            timings: std::sync::Arc::new(timings),
+            ..Self::default()
+        }
+    }
+
     /// Held across a whole change.
     pub async fn changing(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.changing.lock().await

@@ -638,3 +638,117 @@ async fn an_assistants_sessions_are_its_own() {
         .await;
     assert_eq!(sessions(&list), json!([]), "disconnecting forgets them");
 }
+
+/// An assistant's turns are timed, and `GET /assistants/{id}/timings`
+/// answers them with their summary. Only the times are kept: what the user
+/// and the assistant said is in neither the answer nor the file.
+#[tokio::test]
+async fn an_assistants_turns_are_timed_without_their_words() {
+    let port = free_port();
+    let daemon = start("mcp-timings", Some(port)).await;
+    let settings = token(&daemon, &["settings", "speak", "transcribe"]).await;
+    let via = Via::Tcp(port);
+    let (status, _) = daemon
+        .request(
+            Method::POST,
+            "/assistants/codex/connect",
+            Some(&settings),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = daemon
+        .request(Method::GET, "/assistants/codex/key", Some(&settings), None)
+        .await;
+    let key = body["key"].as_str().expect("key").to_string();
+    post(&via, &key, &initialize()).await;
+
+    let (status, empty) = daemon
+        .request(
+            Method::GET,
+            "/assistants/codex/timings",
+            Some(&settings),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty["exchanges"], json!([]));
+    assert_eq!(empty["summary"]["turns"], 0);
+
+    let session = json!({ "id": "s1" });
+    let prompt = "Rename the secret project files.";
+    let reply = "Renamed the secret project files.";
+    post(
+        &via,
+        &key,
+        &call(
+            2,
+            "turn",
+            json!({ "event": "prompt", "text": prompt, "spoken": false, "session": session }),
+        ),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    post(
+        &via,
+        &key,
+        &call(
+            3,
+            "turn",
+            json!({ "event": "reply", "text": reply, "session": session }),
+        ),
+    )
+    .await;
+
+    let (status, timings) = daemon
+        .request(
+            Method::GET,
+            "/assistants/codex/timings",
+            Some(&settings),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{timings}");
+    let exchanges = timings["exchanges"].as_array().expect("exchanges");
+    assert_eq!(exchanges.len(), 1, "{timings}");
+    let turn = &exchanges[0];
+    assert_eq!(turn["kind"], "turn");
+    assert_eq!(turn["session"], "s1");
+    assert_eq!(turn["spoken"], false);
+    assert_eq!(turn["read_aloud"], false);
+    assert!(
+        turn["answer_ms"].as_u64().is_some_and(|ms| ms >= 50),
+        "{turn}"
+    );
+    assert_eq!(timings["summary"]["turns"], 1);
+    assert_eq!(timings["summary"]["answer"]["count"], 1);
+    assert!(!timings.to_string().contains("secret"), "{timings}");
+
+    let file = daemon
+        .home()
+        .state
+        .join("super-voice/assistant-timings/codex.jsonl");
+    let kept = std::fs::read_to_string(&file).expect("the timings file");
+    assert_eq!(kept.lines().count(), 1, "{kept}");
+    assert!(!kept.contains("secret"), "{kept}");
+
+    let (status, _) = daemon
+        .request(
+            Method::GET,
+            "/assistants/nobody/timings",
+            Some(&settings),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let listener = token(&daemon, &["transcribe"]).await;
+    let (status, _) = daemon
+        .request(
+            Method::GET,
+            "/assistants/codex/timings",
+            Some(&listener),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

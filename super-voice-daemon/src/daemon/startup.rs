@@ -146,7 +146,11 @@ impl SuperSTTDaemon {
             )),
             self_update: Arc::new(crate::self_update::checker()),
             shortcuts: Arc::new(crate::shortcuts::Shortcuts::default()),
-            assistants: Arc::new(crate::assistants::Assistants::default()),
+            assistants: Arc::new(crate::assistants::Assistants::with_timings(
+                crate::assistants::timings::Timings::on_disk(
+                    super_voice_shared::paths::state_dir().join(crate::assistants::timings::FOLDER),
+                ),
+            )),
             secrets,
             tts,
         };

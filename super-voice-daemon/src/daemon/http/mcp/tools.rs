@@ -19,6 +19,7 @@
 //!    the same, so the microphone is freed as at any other stop.
 
 use super::protocol::{Hook, SessionEvent, Tool, TurnEvent};
+use super::timing::{self, CaptureWatch, SpeechTimes};
 use crate::assistants::dictation::holds_what_was_said;
 use crate::assistants::sessions::Who;
 use crate::daemon::events::Topic;
@@ -27,6 +28,8 @@ use crate::daemon::types::SuperSTTDaemon;
 use crate::output::typer::Typer;
 use std::sync::Arc;
 use std::time::Duration;
+use super_voice_shared::models::assistant_timings::Exchange;
+use super_voice_shared::models::assistants::AssistantId;
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
@@ -34,6 +37,7 @@ use super_voice_shared::models::voice_commands::{self, VoiceCommand};
 use super_voice_shared::tts::models::protocol::{
     DaemonResponse as SpeechResponse, ErrorCode as SpeechErrorCode,
 };
+use tokio::sync::oneshot;
 use tokio::task::{JoinError, JoinHandle};
 use tokio_util::sync::CancellationToken;
 
@@ -41,16 +45,19 @@ use tokio_util::sync::CancellationToken;
 /// besides when speech starts or stops.
 const TICK: Duration = Duration::from_millis(100);
 
-/// Who a call is for: its session, whether the user lets its assistant
-/// announce, whether its `listen` calls are heard with the context they
-/// bring, whether its plugin shows Talk, whether it sends a prompt dictated
-/// into it by itself, and the hook that made the call, if one did.
+/// Who a call is for: its session, its assistant, whether the user lets its
+/// assistant announce, whether its `listen` calls are heard with the context
+/// they bring, whether its plugin shows Talk, whether it sends a prompt
+/// dictated into it by itself, and the hook that made the call, if one did.
 #[allow(
     clippy::struct_excessive_bools,
     reason = "each flag is one of the assistant's switches, as the call found them"
 )]
 pub(crate) struct CallContext {
     pub(crate) who: Who,
+    /// The assistant whose key made the call, whose exchanges are timed.
+    /// `None` for a key made by hand, or the user's own client.
+    pub(crate) assistant: Option<AssistantId>,
     pub(crate) announces: bool,
     pub(crate) uses_context: bool,
     pub(crate) shows_talk: bool,
@@ -92,6 +99,7 @@ fn for_caller(call: &CallContext, answer: String) -> String {
 
 /// What `tool` comes to: its text, or the error the model sees. `None` when
 /// it was cancelled, which is answered with nothing.
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn run(
     daemon: &Arc<SuperSTTDaemon>,
     tool: Tool,
@@ -107,8 +115,14 @@ pub(crate) async fn run(
             Some(Err(NOT_SPOKEN_TO.to_string()))
         }
         // What the user asked to hear, like a reply read again, speaks at once.
-        Tool::Speak { text, asked: true } => speak(daemon, who, text, cancel).await,
-        Tool::Speak { text, asked: false } => speak_in_turn(daemon, who, text, cancel).await,
+        Tool::Speak { text, asked: true } => {
+            let timed = time_speak(daemon, call);
+            speak(daemon, who, text, cancel, timed).await
+        }
+        Tool::Speak { text, asked: false } => {
+            let timed = time_speak(daemon, call);
+            speak_in_turn(daemon, who, text, cancel, timed).await
+        }
         Tool::Listen {
             question,
             context,
@@ -122,11 +136,11 @@ pub(crate) async fn run(
                 return None;
             }
             let extra = take_context(question.as_deref(), context, call.uses_context);
-            listen(daemon, who, question, extra, cancel).await
+            listen(daemon, call, question, extra, cancel).await
         }
         Tool::Stop => Some(Ok(stop(daemon, who).await)),
         Tool::Status => Some(Ok(status(daemon, who, call))),
-        Tool::Announce { text } if call.announces => speak(daemon, who, text, cancel)
+        Tool::Announce { text } if call.announces => speak(daemon, who, text, cancel, None)
             .await
             .map(|said| said.map(|answer| for_caller(call, answer))),
         Tool::Announce { .. } => Some(Ok(for_caller(
@@ -305,7 +319,7 @@ async fn read_again(
             ));
         }
     };
-    let mut spoken = start_speaking(daemon, who, reply);
+    let mut spoken = start_speaking(daemon, who, reply, None);
     let started = match tokio::time::timeout(READ_START, &mut spoken).await {
         Ok(joined) => spoken_outcome(joined).map(|_| ()),
         // Still being made: it is read as it is.
@@ -334,13 +348,16 @@ fn read_answer(hook: Option<Hook>, outcome: Result<String, String>) -> String {
     .to_string()
 }
 
+/// Speak `text` for `who`, and answer once it starts. `timed` is told its
+/// utterance, when the speech is timed.
 async fn speak(
     daemon: &Arc<SuperSTTDaemon>,
     who: &Who,
     text: String,
     cancel: &CancellationToken,
+    timed: Option<oneshot::Sender<String>>,
 ) -> Option<Result<String, String>> {
-    let mut spoken = start_speaking(daemon, who, text);
+    let mut spoken = start_speaking(daemon, who, text, timed);
     tokio::select! {
         biased;
         // The utterance is the session's from its start: a newer one of the
@@ -359,11 +376,78 @@ async fn speak_in_turn(
     who: &Who,
     text: String,
     cancel: &CancellationToken,
+    timed: Option<oneshot::Sender<String>>,
 ) -> Option<Result<String, String>> {
     if !turn_to_speak(daemon, who, cancel).await? {
         return Some(Ok(NOT_SAID_STOPPED.to_string()));
     }
-    speak(daemon, who, text, cancel).await
+    speak(daemon, who, text, cancel, timed).await
+}
+
+/// The time now, as an exchange says when it happened.
+fn now_rfc3339() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// Keep `exchange` among `call`'s assistant's timings, if it has one.
+fn record(daemon: &SuperSTTDaemon, call: &CallContext, exchange: Exchange) {
+    if let Some(id) = call.assistant {
+        daemon.assistants.timings.record(id, exchange);
+    }
+}
+
+/// Keep, once `watch` has followed a speech to its end, what `exchange`
+/// makes of its times. Nothing when the speech never started.
+fn record_when_heard(
+    daemon: &Arc<SuperSTTDaemon>,
+    assistant: AssistantId,
+    watch: JoinHandle<Option<SpeechTimes>>,
+    exchange: impl FnOnce(SpeechTimes) -> Exchange + Send + 'static,
+) {
+    let timings = Arc::clone(&daemon.assistants.timings);
+    tokio::spawn(async move {
+        if let Ok(Some(times)) = watch.await {
+            timings.record(assistant, exchange(times));
+        }
+    });
+}
+
+/// Time a `speak` of `call`'s, from now to the end of its playing: the
+/// sender its utterance is told on. `None` for a call no assistant made.
+fn time_speak(daemon: &Arc<SuperSTTDaemon>, call: &CallContext) -> Option<oneshot::Sender<String>> {
+    let assistant = call.assistant?;
+    let (note, watch) = timing::watch_speech(&daemon.events, tokio::time::Instant::now());
+    let session = call.who.named.id.clone();
+    record_when_heard(daemon, assistant, watch, move |times| Exchange::Speak {
+        at: now_rfc3339(),
+        session,
+        first_audio_ms: times.first_audio_ms,
+        played_ms: times.played_ms,
+    });
+    Some(note)
+}
+
+/// A turn's times, as its reply came.
+struct Turn {
+    at: String,
+    session: Option<String>,
+    spoken: bool,
+    answer_ms: Option<u64>,
+}
+
+impl Turn {
+    /// The turn as kept, with its reply's speech when it was read aloud.
+    fn exchange(self, read: Option<SpeechTimes>) -> Exchange {
+        Exchange::Turn {
+            at: self.at,
+            session: self.session,
+            spoken: self.spoken,
+            answer_ms: self.answer_ms,
+            read_aloud: read.is_some(),
+            reply_first_audio_ms: read.and_then(|times| times.first_audio_ms),
+            reply_played_ms: read.and_then(|times| times.played_ms),
+        }
+    }
 }
 
 /// The reply to `call`'s turn, kept, and read aloud when the turn was
@@ -379,16 +463,46 @@ async fn read_reply(
 ) -> Option<Result<String, String>> {
     let who = &call.who;
     let sessions = &daemon.assistants.sessions;
+    let replied_at = tokio::time::Instant::now();
+    let answered = sessions.answered(who);
     sessions.replied(who, &text);
-    let mut read = sessions.spoken(who) == Some(true) && !text.trim().is_empty();
+    let spoken = sessions.spoken(who) == Some(true);
+    let turn = Turn {
+        at: now_rfc3339(),
+        session: who.named.id.clone(),
+        spoken,
+        answer_ms: answered.map(timing::ms),
+    };
+    let mut read = spoken && !text.trim().is_empty();
     if read {
         read = turn_to_speak(daemon, who, cancel).await?;
     }
     if read {
-        match speak(daemon, who, text, cancel).await {
+        // Timed from the reply, so a wait for the session's own speech to
+        // end counts: the user waited for it too.
+        let (note, watch) = match call.assistant {
+            Some(assistant) => {
+                let (note, watch) = timing::watch_speech(&daemon.events, replied_at);
+                (Some(note), Some((assistant, watch)))
+            }
+            None => (None, None),
+        };
+        match speak(daemon, who, text, cancel, note).await {
             Some(Ok(_)) => {}
-            other => return other,
+            other => {
+                if answered.is_some() {
+                    record(daemon, call, turn.exchange(None));
+                }
+                return other;
+            }
         }
+        if let Some((assistant, watch)) = watch {
+            record_when_heard(daemon, assistant, watch, move |times| {
+                turn.exchange(Some(times))
+            });
+        }
+    } else if answered.is_some() {
+        record(daemon, call, turn.exchange(None));
     }
     Some(Ok(for_caller(
         call,
@@ -505,11 +619,13 @@ fn status(daemon: &SuperSTTDaemon, who: &Who, call: &CallContext) -> String {
 /// speech dropped while it is produced stops speaking. The task is `who`'s
 /// from the moment it is asked for, and its utterance from the moment it
 /// starts, so `who`'s `stop` finds the speech while it waits for the model
-/// and while the rest of a long text is still being made.
+/// and while the rest of a long text is still being made. `timed`, when the
+/// speech is timed, is told its utterance then too.
 fn start_speaking(
     daemon: &Arc<SuperSTTDaemon>,
     who: &Who,
     text: String,
+    timed: Option<oneshot::Sender<String>>,
 ) -> JoinHandle<SpeechResponse> {
     let tts = daemon.tts.clone();
     let owner = Arc::clone(daemon);
@@ -520,6 +636,9 @@ fn start_speaking(
                 .assistants
                 .sessions
                 .spoke(&speaker, utterance.to_string());
+            if let Some(timed) = timed {
+                let _ = timed.send(utterance.to_string());
+            }
         })
         .await
     });
@@ -641,38 +760,69 @@ where
 
 async fn listen(
     daemon: &Arc<SuperSTTDaemon>,
-    who: &Who,
+    call: &CallContext,
     question: Option<String>,
     extra: Option<ExtraContext>,
     cancel: &CancellationToken,
 ) -> Option<Result<String, String>> {
+    let who = &call.who;
+    let timed = call.assistant.is_some();
+    let asked = question.is_some();
+    // The watch on the question last asked, for the take that answers it:
+    // asked again on a repeat phrase, each asking has its own.
+    let question_heard = std::sync::Mutex::new(None);
+    let question_heard = &question_heard;
     let repeats = daemon.voice_command_phrases(VoiceCommand::Repeat).await;
     answer_to(
         question.as_deref(),
         &repeats,
         |question| async move {
-            match ask(daemon, who, question, cancel).await {
+            let note = if timed {
+                let (note, watch) =
+                    timing::watch_speech(&daemon.events, tokio::time::Instant::now());
+                *question_heard
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(watch);
+                Some(note)
+            } else {
+                None
+            };
+            match ask(daemon, who, question, cancel, note).await {
                 Asked::Done => Some(Ok(())),
                 Asked::Failed(e) => Some(Err(e)),
                 Asked::Cancelled => None,
             }
         },
-        || record_answer(daemon, who, extra.clone(), cancel),
+        || {
+            let watch = question_heard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            record_answer(daemon, call, asked, watch, extra.clone(), cancel)
+        },
     )
     .await
 }
 
 /// Record the user's answer: what they said, or what the model is told when
-/// nothing was recorded. `None` when the call was cancelled.
+/// nothing was recorded. `None` when the call was cancelled. An assistant's
+/// take is timed, as one exchange, with `question_heard` watching the
+/// question it answers when there was one.
 async fn record_answer(
     daemon: &Arc<SuperSTTDaemon>,
-    who: &Who,
+    call: &CallContext,
+    asked: bool,
+    question_heard: Option<JoinHandle<Option<SpeechTimes>>>,
     extra: Option<ExtraContext>,
     cancel: &CancellationToken,
 ) -> Option<Result<String, String>> {
+    let who = &call.who;
+    let timed = call.assistant.is_some();
     if cancel.is_cancelled() {
         return None;
     }
+    // Before the take, so its start is never missed.
+    let capture = timed.then(|| CaptureWatch::new(&daemon.events));
     // Never the toggling `record` command: that would stop someone else's
     // recording. This one reserves the microphone or is refused.
     let _recording = daemon.assistants.sessions.recording(who);
@@ -703,6 +853,40 @@ async fn record_answer(
             return None;
         }
     };
+    // A take stopped before it took the microphone recorded nothing.
+    let took = capture.map(|capture| capture.times(chrono::Utc::now()));
+    if let Some(took) = took
+        && response.status == "success"
+        && took.recording_ms.is_some()
+    {
+        let heard_speech = response
+            .transcription
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty());
+        // The question played to its end before the take began: its watch
+        // has its times, or is about to.
+        let question = match question_heard {
+            Some(watch) => tokio::time::timeout(Duration::from_secs(2), watch)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten(),
+            None => None,
+        };
+        record(
+            daemon,
+            call,
+            Exchange::Listen {
+                at: now_rfc3339(),
+                session: who.named.id.clone(),
+                asked,
+                question_first_audio_ms: question.and_then(|times| times.first_audio_ms),
+                recording_ms: took.recording_ms,
+                transcript_ms: took.transcript_ms,
+                heard: heard_speech,
+            },
+        );
+    }
     Some(heard(response))
 }
 
@@ -736,10 +920,11 @@ async fn ask(
     who: &Who,
     question: String,
     cancel: &CancellationToken,
+    timed: Option<oneshot::Sender<String>>,
 ) -> Asked {
     // Before speaking, so the question's end is never missed.
     let mut states = daemon.events.subscribe(Topic::SpeakingState);
-    let mut spoken = start_speaking(daemon, who, question);
+    let mut spoken = start_speaking(daemon, who, question, timed);
     let utterance = tokio::select! {
         biased;
         joined = &mut spoken => match spoken_outcome(joined) {
@@ -811,6 +996,7 @@ mod tests {
                 named: Named::default(),
                 connection: None,
             },
+            assistant: None,
             announces: true,
             uses_context: true,
             shows_talk: true,
@@ -1285,6 +1471,73 @@ mod tests {
         assert!(daemon.assistants.sessions.list().is_empty());
         run(&daemon, Tool::Session(SessionEvent::Seen), &call(), &cancel).await;
         assert_eq!(daemon.assistants.sessions.list().len(), 1);
+    }
+
+    /// An assistant's turn is timed from its prompt to its reply, once: the
+    /// prompt said again before each model call keeps its time, and a reply
+    /// with nothing before it is not a turn. A typed turn's reply is not
+    /// read. Its words are not kept, and a call no assistant made is not
+    /// timed.
+    #[tokio::test]
+    async fn a_turn_is_timed_from_its_prompt_to_its_reply() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let codex = CallContext {
+            assistant: Some(AssistantId::Codex),
+            who: Who {
+                named: Named {
+                    id: Some("s1".into()),
+                    ..Named::default()
+                },
+                ..call().who
+            },
+            ..call()
+        };
+        let prompt = |again| {
+            Tool::Turn(TurnEvent::Prompt {
+                text: "Rename the secret files.".to_string(),
+                spoken: Some(false),
+                heard: None,
+                again,
+            })
+        };
+        let reply = || {
+            Tool::Turn(TurnEvent::Reply {
+                text: "Renamed the secret files.".to_string(),
+            })
+        };
+        run(&daemon, prompt(false), &codex, &cancel).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        run(&daemon, prompt(true), &codex, &cancel).await;
+        run(&daemon, reply(), &codex, &cancel).await;
+        // Said again, as a turn that ended before the model ran says it.
+        run(&daemon, reply(), &codex, &cancel).await;
+        // The user's own client.
+        run(&daemon, prompt(false), &call(), &cancel).await;
+        run(&daemon, reply(), &call(), &cancel).await;
+
+        let kept = daemon.assistants.timings.kept(AssistantId::Codex).await;
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        let Exchange::Turn {
+            session,
+            spoken,
+            answer_ms,
+            read_aloud,
+            reply_first_audio_ms,
+            ..
+        } = &kept[0]
+        else {
+            panic!("a turn: {kept:?}");
+        };
+        assert_eq!(session.as_deref(), Some("s1"));
+        assert!(!spoken);
+        assert!(answer_ms.is_some_and(|ms| ms >= 30), "{answer_ms:?}");
+        assert!(!read_aloud);
+        assert_eq!(*reply_first_audio_ms, None);
+        assert!(!format!("{kept:?}").contains("secret"));
+        for other in [AssistantId::ClaudeCode, AssistantId::OpenCode] {
+            assert!(daemon.assistants.timings.kept(other).await.is_empty());
+        }
     }
 
     /// A typed turn refuses speaking and listening; a spoken one, or one no

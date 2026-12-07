@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! `/assistants` — the AI assistants Super Voice connects to: list, connect,
-//! disconnect, each one's three switches, and the keys made by hand for
-//! other MCP clients. What they are and how Super Voice gets into
+//! disconnect, each one's switches, how long its exchanges take, and the
+//! keys made by hand for other MCP clients. What they are and how Super Voice gets into
 //! their configs is [`crate::assistants`]; the work is
 //! `daemon::assistant_handlers`.
 //!
@@ -21,6 +21,7 @@ use crate::daemon::http::wire::{ErrorEnvelope, ReasonEnvelope};
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use super_voice_shared::models::assistant_timings::{AssistantTimings, Exchange, TimingSummary};
 use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use utoipa::ToSchema;
@@ -384,11 +385,71 @@ pub(crate) async fn assistant_key(
     }
 }
 
+/// How many of an assistant's last exchanges `GET /assistants/{id}/timings`
+/// lists.
+pub(crate) const RECENT_EXCHANGES: usize = 50;
+
+#[utoipa::path(
+    get,
+    path = "/assistants/{id}/timings",
+    tag = "assistants",
+    summary = "Show how long an assistant's exchanges take",
+    description = "\
+How long the assistant's exchanges with the user took, as the daemon timed them: its last \
+50 `exchanges`, the newest first, and the `summary` of the last 500 it keeps, with the \
+median and 90th percentile of each number. Every time is in milliseconds.
+
+An exchange is one of three `kind`s. A `turn` is a prompt and the reply to it: whether \
+the user spoke the prompt, how long the assistant took to answer (`answer_ms`, from the \
+prompt to the reply), and for a reply read aloud, how soon the first of it was heard \
+(`reply_first_audio_ms`, from the reply) and how long it played. A `listen` is one call \
+that recorded the user: how soon its question was first heard, how long the microphone \
+recorded, how long the words took from the end of the recording \
+(`transcript_ms`), and whether speech was heard. A `speak` is one call: how soon it was \
+first heard, and how long it played. A time that could not be taken, like the first audio \
+of speech stopped before it played, is absent.
+
+Only times, durations and yes or no are kept: never what the user or the assistant said. \
+The daemon keeps them in its state directory, `assistant-timings/<id>.jsonl`, one \
+exchange a line. An assistant with none yet answers empty `exchanges` and a `summary` \
+of zeros.",
+    params(("id" = AssistantId, Path, description = "`claude-code`, `codex`, `opencode` or `antigravity`.")),
+    security(("session_token" = ["settings"])),
+    responses(
+        (status = 200, description = "The last exchanges, and the summary.", body = AssistantTimings),
+        (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
+        (status = 403, description = "The token lacks the `settings` scope.", body = ErrorEnvelope),
+        (status = 404, description = "No assistant has that id (`unknown_assistant`).", body = ErrorEnvelope),
+        (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
+    ),
+)]
+pub(crate) async fn assistant_timings(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response {
+    let Ok(id) = id.parse::<AssistantId>() else {
+        return unknown_assistant();
+    };
+    let kept = state.daemon.assistants.timings.kept(id).await;
+    axum::Json(timings_of(kept)).into_response()
+}
+
+/// What `GET /assistants/{id}/timings` answers for the exchanges `kept`,
+/// the oldest first.
+fn timings_of(kept: Vec<Exchange>) -> AssistantTimings {
+    let summary = TimingSummary::of(&kept);
+    AssistantTimings {
+        exchanges: kept.into_iter().rev().take(RECENT_EXCHANGES).collect(),
+        summary,
+    }
+}
+
 /// The routes any `settings` token reaches.
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_assistants))
         .routes(routes!(disconnect_assistant, change_assistant))
+        .routes(routes!(assistant_timings))
         .routes(routes!(revoke_key))
 }
 
@@ -399,4 +460,33 @@ pub(crate) fn official_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(connect_assistant))
         .routes(routes!(create_key))
         .routes(routes!(assistant_key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn speak(first_audio_ms: u64) -> Exchange {
+        Exchange::Speak {
+            at: "2026-12-07T09:40:03Z".into(),
+            session: None,
+            first_audio_ms: Some(first_audio_ms),
+            played_ms: None,
+        }
+    }
+
+    /// The answer lists the last exchanges, the newest first, and sums up
+    /// every one kept.
+    #[test]
+    fn timings_list_the_last_and_sum_up_all() {
+        let kept: Vec<Exchange> = (1..=60).map(speak).collect();
+        let timings = timings_of(kept);
+        assert_eq!(timings.exchanges.len(), RECENT_EXCHANGES);
+        assert_eq!(timings.exchanges[0], speak(60));
+        assert_eq!(timings.exchanges[RECENT_EXCHANGES - 1], speak(11));
+        assert_eq!(timings.summary.speaks, 60);
+        let stat = timings.summary.speak_first_audio.expect("a stat");
+        assert_eq!((stat.median_ms, stat.p90_ms), (30, 54));
+        assert_eq!(timings_of(Vec::new()), AssistantTimings::default());
+    }
 }

@@ -249,6 +249,40 @@ impl EventBus {
     }
 }
 
+/// The topics an assistant's exchange is timed by, typed, for a watcher in
+/// the daemon rather than a client of `/events`.
+impl EventBus {
+    /// `speaking_state` and `speech_progress`: when an utterance is first
+    /// heard, and when it ends.
+    #[must_use]
+    pub fn subscribe_speech(
+        &self,
+    ) -> (
+        tokio::sync::broadcast::Receiver<crate::tts::daemon::events::SpeakingStateEvent>,
+        tokio::sync::broadcast::Receiver<crate::tts::daemon::events::SpeechProgressEvent>,
+    ) {
+        (
+            self.speaking_state.subscribe(),
+            self.speech_progress.subscribe(),
+        )
+    }
+
+    /// `recording_started` and `recording_stopped`: when a take's capture
+    /// began and ended.
+    #[must_use]
+    pub fn subscribe_capture(
+        &self,
+    ) -> (
+        tokio::sync::broadcast::Receiver<RecordingStartedEvent>,
+        tokio::sync::broadcast::Receiver<RecordingStoppedEvent>,
+    ) {
+        (
+            self.recording_started.subscribe(),
+            self.recording_stopped.subscribe(),
+        )
+    }
+}
+
 /// Text to speech's playback publishers. Here rather than with its payloads in
 /// [`crate::tts::daemon::events`] because they send on the bus's fields, which
 /// are this module's.

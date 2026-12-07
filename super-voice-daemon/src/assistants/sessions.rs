@@ -105,6 +105,8 @@ struct Entry {
     spoken: Option<bool>,
     /// The prompt that started it, as its plugin last said.
     prompt: Option<String>,
+    /// When that prompt came, until the turn's reply does.
+    prompted_at: Option<Instant>,
     /// Its last [`READ_BACK`] replies, as its plugin said them, the last one
     /// first.
     replies: VecDeque<String>,
@@ -313,6 +315,7 @@ impl Sessions {
                 said = entry.spoken;
             } else {
                 entry.prompt = Some(prompt.to_string());
+                entry.prompted_at = Some(Instant::now());
             }
         });
         said
@@ -332,6 +335,17 @@ impl Sessions {
                 entry.replies.truncate(READ_BACK);
             }
         });
+    }
+
+    /// How long `who`'s turn under way took to be answered: from its prompt
+    /// to now, when its reply came. Once: a reply said again, or one with no
+    /// prompt before it, like a task's working on its own, has none.
+    pub fn answered(&self, who: &Who) -> Option<Duration> {
+        let mut took = None;
+        self.with(who, |entry| {
+            took = entry.prompted_at.take().map(|at| at.elapsed());
+        });
+        took
     }
 
     /// `who`'s reply `back` replies before its last one.
@@ -417,6 +431,7 @@ impl Sessions {
                 recordings: 0,
                 spoken: None,
                 prompt: None,
+                prompted_at: None,
                 replies: VecDeque::new(),
             });
             entries.len() - 1
@@ -655,6 +670,23 @@ mod tests {
             Ok("Reply 2.")
         );
         assert_eq!(sessions.reply(&one, READ_BACK), Err(READ_BACK));
+    }
+
+    /// A turn is answered once, from its prompt: a prompt said again keeps
+    /// the time it first came, and a reply with no prompt before it has none.
+    #[test]
+    fn a_turn_is_answered_once_from_its_prompt() {
+        let sessions = Sessions::default();
+        let one = who("a", Some("s1"));
+        assert_eq!(sessions.answered(&one), None);
+        assert_eq!(sessions.prompted(&one, "Fix it.", false), None);
+        std::thread::sleep(Duration::from_millis(20));
+        // The hook before each model call says it again.
+        sessions.prompted(&one, "Fix it.", true);
+        let took = sessions.answered(&one).expect("answered");
+        assert!(took >= Duration::from_millis(20), "{took:?}");
+        assert_eq!(sessions.answered(&one), None);
+        assert_eq!(sessions.answered(&who("a", Some("s2"))), None);
     }
 
     /// A session's turn is spoken or typed once its plugin says, and the next

@@ -129,6 +129,7 @@ async fn call_context(
     };
     tools::CallContext {
         who,
+        assistant,
         announces,
         uses_context,
         shows_talk,
