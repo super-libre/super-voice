@@ -157,6 +157,12 @@ let checkInTimer: Timer | undefined
  * outlast the timer's beat. */
 let isCheckingIn = false
 
+/** This plugin's version, as its manifest says: the Super Voice release
+ * that wrote it. Sent with the session, so Super Voice can tell a session
+ * still on an older copy, until `/reload-plugins` loads the new one. `null`
+ * until read; none when the manifest says none, as in a checkout. */
+let pluginVersion: string | undefined | null = null
+
 /** Super Voice's MCP server as Claude Code names it, once connected. */
 let server = `plugin:${NAME}:${SERVER_KEY}`
 
@@ -178,8 +184,32 @@ function isOwnOrigin(origin: { kind: string }): boolean {
   return origin.kind === 'plugin' && (origin as { name?: string }).name === NAME
 }
 
+/** The version a plugin manifest, `text`, states; none when it states
+ * none, or is not JSON. */
+function versionOf(text: string): string | undefined {
+  try {
+    const version = (JSON.parse(text) as { version?: unknown } | null)?.version
+    return typeof version === 'string' && version.trim() ? version.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** This plugin's version, read from its manifest once a load: the copy
+ * Claude Code loaded, which a reload reads again. */
+async function pluginVersionNow($: EngineInterface): Promise<string | undefined> {
+  if (pluginVersion === null) {
+    pluginVersion = await $.fs
+      .read(`${$.plugin.root}/.claude-plugin/plugin.json`)
+      .then(versionOf)
+      .catch(() => undefined)
+  }
+  return pluginVersion
+}
+
 /** This session as Super Voice's tools take it: `id` when given, else the
- * session's own, with its title as its `name` when it has one. */
+ * session's own, with its title as its `name` when it has one, and the
+ * version of this plugin. */
 async function sessionOf($: EngineInterface, id?: string) {
   if (folder === undefined) {
     folder = await $.session.cwd().catch(() => '')
@@ -187,10 +217,12 @@ async function sessionOf($: EngineInterface, id?: string) {
   // The title is this session's: one ended before, as after `/clear`, is
   // told with no name.
   const name = id === undefined ? await titleNow($) : undefined
+  const version = await pluginVersionNow($)
   return {
     id: id ?? (await $.session.id()),
     ...(folder ? { folder } : {}),
     ...(name ? { name } : {}),
+    ...(version ? { plugin_version: version } : {}),
   }
 }
 
@@ -707,9 +739,12 @@ export const register: Register = on => {
     await update($, claudeWorking, () => false)
     await update($, readingAgain, () => '')
     // A reload starts the session's check-ins over too. The Talk switch is
-    // kept as last seen until Super Voice says.
+    // kept as last seen until Super Voice says. The version is the copy
+    // just loaded: read now, before Super Voice may write a newer one.
     openedId = undefined
     readTitleAgain()
+    pluginVersion = null
+    await pluginVersionNow($)
     checkInTimer?.cancel()
     checkInTimer = $.clock.every(CHECK_IN_MS, () => void checkIn($))
     void checkIn($)

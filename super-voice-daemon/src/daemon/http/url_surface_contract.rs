@@ -35,6 +35,7 @@ const URL_SURFACE: &[(&str, &str)] = &[
     ("/v1/assistants/{id}", "delete,patch"),
     ("/v1/assistants/{id}/connect", "post"),
     ("/v1/assistants/{id}/key", "get"),
+    ("/v1/assistants/{id}/plugin", "post"),
     ("/v1/assistants/{id}/timings", "get"),
     ("/v1/auth/request", "post"),
     ("/v1/auth/status", "get"),

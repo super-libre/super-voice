@@ -2,7 +2,9 @@
 
 Hear the Antigravity CLI (`agy`) answer what you dictate to it, with [Super Voice](https://github.com/super-libre/super-voice) on your own machine.
 
-Connect the Antigravity CLI on the Assistants page of the Super Voice app. Super Voice adds its MCP server to `~/.gemini/config/mcp_config.json`, and installs this plugin with `agy plugin install`, after writing the path of its `voice` command into `hooks.json` (the `{voice}` placeholder here). Disconnecting uninstalls it.
+Connect the Antigravity CLI on the Assistants page of the Super Voice app. Super Voice adds its MCP server to `~/.gemini/config/mcp_config.json`, and installs this plugin with `agy plugin install`, after writing the path of its `voice` command and the plugin's version into `hooks.json` (the `{voice}` and `{plugin_version}` placeholders here). The plugin's manifest carries the version of the Super Voice that wrote it too. Disconnecting uninstalls it.
+
+When Super Voice is updated, the Assistants page says the plugin has an update, and **Update** writes and installs the new one. Restart the Antigravity CLI to use it: it reads its plugins when it starts.
 
 Besides its hooks, the plugin has one skill, `read` (`skills/read/SKILL.md`), only so `/read` is a command agy knows. Its hook answers it; the skill itself only tells agy to ask you to reconnect, if the hooks don't run.
 

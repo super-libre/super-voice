@@ -19,6 +19,7 @@ fn session(id: &str, name: Option<&str>) -> AssistantSession {
         listening: false,
         started_at: "2026-12-07T08:00:00Z".into(),
         last_used_at: None,
+        plugin_version: None,
     }
 }
 
@@ -272,6 +273,7 @@ fn the_filter_offers_the_sessions_with_exchanges() {
                     session("s2", None),
                     session("s3", None),
                 ],
+                plugin: None,
             }],
             custom_keys: Vec::new(),
             address: "http://127.0.0.1:7300/v1/mcp".into(),

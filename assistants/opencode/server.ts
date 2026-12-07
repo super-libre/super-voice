@@ -10,7 +10,7 @@
 
 import { Plugin } from '@opencode/plugin'
 
-import { SuperVoice, type Target } from './mcp'
+import { SuperVoice, type Target, readPluginVersion } from './mcp'
 import { type ReadInput, type SessionInput, type Status, Voice } from './rpc'
 import { talkArgs } from './terms'
 import { MODEL_TOOL_NAMES, NOT_SPOKEN_TO, PLUGIN_TOOL_NAMES, SPOKEN_NOTE, fieldsOf, heardOf } from './voice'
@@ -97,7 +97,10 @@ export default Plugin.define({
           ? { url: entry.url, headers: (entry.headers as Record<string, string> | undefined) ?? {} }
           : undefined
     })
-    const voice = new SuperVoice(() => target)
+    // Said with each session, so Super Voice can tell a session still on an
+    // older copy of this plugin, which OpenCode reloads by itself.
+    const pluginVersion = await readPluginVersion()
+    const voice = new SuperVoice(() => target, pluginVersion)
     /** Each session's turn under way: whether it was spoken. */
     const spoken = new Map<string, boolean>()
 
@@ -105,7 +108,12 @@ export default Plugin.define({
     const titles = new Map<string, string>()
     const session = (sessionID: string) => {
       const name = titles.get(sessionID)
-      return { id: sessionID, folder, ...(name ? { name } : {}) }
+      return {
+        id: sessionID,
+        folder,
+        ...(name ? { name } : {}),
+        ...(pluginVersion ? { plugin_version: pluginVersion } : {}),
+      }
     }
     const learnTitle = (sessionID: string, title: unknown) => {
       const name = titleOf(title)

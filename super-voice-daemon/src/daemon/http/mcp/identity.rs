@@ -5,12 +5,14 @@
 //! A call that says nothing is named by its connection instead
 //! ([`crate::assistants::sessions::Sessions::resolve`]):
 //!
-//! 1. The argument `session`, `{ "id", "agent", "folder", "name" }`, which
-//!    Super Voice's plugins add to their own calls, and some to the model's.
-//!    No tool declares it. `name` is the session's own, as its assistant
-//!    shows it, like a Claude Code session's title. Only this source says
-//!    one; for a Codex call the handler reads it from Codex's own files
-//!    ([`crate::assistants::thread_names`]).
+//! 1. The argument `session`, `{ "id", "agent", "folder", "name",
+//!    "plugin_version" }`, which Super Voice's plugins add to their own
+//!    calls, and some to the model's. No tool declares it. `name` is the
+//!    session's own, as its assistant shows it, like a Claude Code session's
+//!    title. Only this source says one; for a Codex call the handler reads it
+//!    from Codex's own files ([`crate::assistants::thread_names`]).
+//!    `plugin_version` is the version of the plugin making the call; a
+//!    placeholder the daemon did not fill, `{plugin_version}`, is none.
 //! 2. Claude Code's `claudecode/sessionId` and `claudecode/agentId`.
 //! 3. Codex's `sessionId`, the conversation's root thread, and `threadId`,
 //!    an agent's own thread within it; the folder is the first git root in
@@ -38,6 +40,7 @@ pub(crate) fn identity(params: &Value) -> Named {
         text(&given["folder"]),
     );
     named.name = text(&given["name"]);
+    named.plugin_version = text(&given["plugin_version"]).filter(|v| !v.starts_with('{'));
 
     let meta = &params["_meta"];
     fill(
@@ -119,7 +122,21 @@ mod tests {
             agent: agent.map(str::to_string),
             folder: folder.map(str::to_string),
             name: None,
+            plugin_version: None,
         }
+    }
+
+    /// Our plugins say which version they are; a placeholder left unfilled,
+    /// as in a plugin's files read from a checkout, is none.
+    #[test]
+    fn our_plugins_say_their_version() {
+        let session = |version: &str| json!({ "arguments": { "session": { "id": "cc-1", "plugin_version": version } } });
+        assert_eq!(
+            identity(&session(" 0.3.1 ")).plugin_version.as_deref(),
+            Some("0.3.1")
+        );
+        assert_eq!(identity(&session("{plugin_version}")).plugin_version, None);
+        assert_eq!(identity(&session("")).plugin_version, None);
     }
 
     /// Our plugins may name the session too, as its assistant shows it. An

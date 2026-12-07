@@ -97,6 +97,46 @@ pub struct Assistant {
     /// Its open sessions, oldest first.
     #[serde(default)]
     pub sessions: Vec<AssistantSession>,
+    /// Super Voice's plugin in it, while it is connected and the daemon has
+    /// read which one it has. Absent otherwise: until the daemon has read it,
+    /// it is still reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<AssistantPlugin>,
+}
+
+/// Super Voice's plugin in a connected assistant: the version it has, the
+/// version this daemon ships, and whether it is out of date. A plugin's
+/// version is the version of the daemon that wrote it, so it is out of date
+/// whenever it is not this daemon's own.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AssistantPlugin {
+    /// The version the assistant has, as it says. Absent when it has none
+    /// installed, or says none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(example = "0.3.0"))]
+    pub installed_version: Option<String>,
+    /// The version this daemon installs: its own.
+    #[cfg_attr(feature = "openapi", schema(example = "0.3.1"))]
+    pub shipped_version: String,
+    /// Whether the installed version is not the shipped one, and updating
+    /// installs it. Absent is false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub update_available: bool,
+    /// Whether the assistant reads the plugin from a folder of the user's
+    /// own, like a checkout, rather than the daemon's copy: it is never out
+    /// of date. Absent is false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub from_folder: bool,
+}
+
+/// For `skip_serializing_if`: a flag left out of the wire when it is false.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// An open session of an assistant: one conversation, like one Claude Code
@@ -133,6 +173,11 @@ pub struct AssistantSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(example = "2026-11-20T09:42:10Z"))]
     pub last_used_at: Option<String>,
+    /// The version of Super Voice's plugin the session runs, as its plugin
+    /// last said. Absent when it has not said, as an older plugin doesn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(example = "0.3.0"))]
+    pub plugin_version: Option<String>,
 }
 
 /// A key made by hand for another MCP client. The key itself is shown only
@@ -204,6 +249,7 @@ mod tests {
             show_talk: true,
             autosend_dictated_prompts: true,
             sessions: Vec::new(),
+            plugin: None,
         };
         let json = serde_json::to_value(&assistant).expect("serializes");
         assert_eq!(
@@ -220,5 +266,32 @@ mod tests {
         );
         let back: Assistant = serde_json::from_value(json).expect("deserializes");
         assert_eq!(back, assistant);
+    }
+
+    /// A plugin's flags are left out while they are false, and read as false
+    /// when they are absent.
+    #[test]
+    fn a_plugin_s_flags_are_absent_while_false() {
+        let plugin = AssistantPlugin {
+            installed_version: Some("0.3.0".into()),
+            shipped_version: "0.3.1".into(),
+            update_available: false,
+            from_folder: false,
+        };
+        let json = serde_json::to_value(&plugin).expect("serializes");
+        assert_eq!(
+            json,
+            serde_json::json!({ "installed_version": "0.3.0", "shipped_version": "0.3.1" })
+        );
+        let out_of_date = AssistantPlugin {
+            update_available: true,
+            ..plugin.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&out_of_date).expect("serializes")["update_available"],
+            true
+        );
+        let back: AssistantPlugin = serde_json::from_value(json).expect("deserializes");
+        assert_eq!(back, plugin);
     }
 }

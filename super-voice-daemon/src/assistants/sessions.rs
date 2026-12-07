@@ -44,6 +44,9 @@ pub struct Named {
     /// Claude Code session. Super Voice's plugins say it; a Codex thread's
     /// is read from Codex's own files ([`super::thread_names`]).
     pub name: Option<String>,
+    /// The version of Super Voice's plugin the session runs, as the plugin
+    /// says it.
+    pub plugin_version: Option<String>,
 }
 
 /// The session a request comes from: its caller, what it says of itself,
@@ -63,6 +66,8 @@ pub struct SessionView {
     pub folder: Option<String>,
     /// Its name, as its assistant shows it, when its plugin says.
     pub name: Option<String>,
+    /// The version of Super Voice's plugin it runs, as its plugin last said.
+    pub plugin_version: Option<String>,
     /// How many agents besides its own have made requests.
     pub agents: usize,
     /// The utterance it started last, whether or not it still plays.
@@ -84,6 +89,8 @@ struct Entry {
     folder: Option<String>,
     /// Its name, as its plugin last said it.
     name: Option<String>,
+    /// The version of Super Voice's plugin it runs, as its plugin last said.
+    plugin_version: Option<String>,
     agents: BTreeSet<String>,
     started_at: DateTime<Utc>,
     /// When it last made any request, which keeps it listed.
@@ -138,6 +145,7 @@ impl Entry {
             id: self.id.clone(),
             folder: self.folder.clone(),
             name: self.name.clone(),
+            plugin_version: self.plugin_version.clone(),
             agents: self.agents.len(),
             utterance: self.utterance.clone(),
             listening: self.recordings > 0,
@@ -420,6 +428,7 @@ impl Sessions {
                 connection: None,
                 folder: None,
                 name: None,
+                plugin_version: None,
                 agents: BTreeSet::new(),
                 started_at: Utc::now(),
                 last_active: Instant::now(),
@@ -448,6 +457,10 @@ impl Sessions {
         // plugin said.
         if let Some(name) = &who.named.name {
             entry.name = Some(name.clone());
+        }
+        // So does its plugin's version: a reloaded plugin says its own.
+        if let Some(version) = &who.named.plugin_version {
+            entry.plugin_version = Some(version.clone());
         }
         if let Some(agent) = &who.named.agent {
             entry.agents.insert(agent.clone());
@@ -511,6 +524,23 @@ mod tests {
             Some("Super Voice macOS")
         );
         assert_eq!(sessions.label(&who("a", Some("s2"))), None);
+    }
+
+    /// A session runs the plugin version its plugin last said: a call that
+    /// says none keeps it, and a reloaded plugin says its new one.
+    #[test]
+    fn a_session_keeps_the_plugin_version_it_last_said() {
+        let sessions = Sessions::default();
+        let mut one = who("a", Some("s1"));
+        sessions.touch(&one);
+        assert_eq!(sessions.list()[0].plugin_version, None);
+        one.named.plugin_version = Some("0.3.0".to_string());
+        sessions.touch(&one);
+        sessions.touch(&who("a", Some("s1")));
+        assert_eq!(sessions.list()[0].plugin_version.as_deref(), Some("0.3.0"));
+        one.named.plugin_version = Some("0.3.1".to_string());
+        sessions.touch(&one);
+        assert_eq!(sessions.list()[0].plugin_version.as_deref(), Some("0.3.1"));
     }
 
     /// A connection a session named itself on names it for a call that names

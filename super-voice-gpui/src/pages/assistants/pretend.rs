@@ -92,6 +92,7 @@ fn session(
         listening,
         started_at: ago(90),
         last_used_at: used.map(ago),
+        plugin_version: None,
     }
 }
 
@@ -107,6 +108,7 @@ fn list() -> AssistantList {
         show_talk: true,
         autosend_dictated_prompts: false,
         sessions: Vec::new(),
+        plugin: None,
     };
     let mut claude = assistant(AssistantId::ClaudeCode, AssistantState::Connected);
     claude.sessions = vec![

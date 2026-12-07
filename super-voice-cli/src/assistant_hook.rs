@@ -43,18 +43,30 @@ pub(crate) fn command() -> clap::Command {
                 .required(true)
                 .value_parser(clap::builder::PossibleValuesParser::new(EVENTS)),
         )
+        .arg(
+            Arg::new("plugin-version")
+                .long("plugin-version")
+                .value_name("VERSION")
+                .help("The version of Super Voice's plugin running the hook, which Super Voice lists with its session"),
+        )
 }
 
 /// Super Voice's MCP server, as the assistant's config names it.
 const SERVER: &str = "super-voice";
 
-/// Answer `event`'s hook for `assistant`, with what Super Voice says.
-pub(crate) async fn run(socket_path: PathBuf, assistant: AssistantId, event: &str) {
+/// Answer `event`'s hook for `assistant`, run by its plugin at
+/// `plugin_version`, with what Super Voice says.
+pub(crate) async fn run(
+    socket_path: PathBuf,
+    assistant: AssistantId,
+    event: &str,
+    plugin_version: Option<&str>,
+) {
     let mut input = String::new();
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
     let hook: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
     let answer = match crate::assistant_access(socket_path, assistant).await {
-        Some((key, address)) => antigravity(&address, &key, event, &hook).await,
+        Some((key, address)) => antigravity(&address, &key, event, &hook, plugin_version).await,
         None => None,
     };
     println!("{}", answer.unwrap_or_else(|| going_on(event)));
@@ -70,14 +82,18 @@ fn going_on(event: &str) -> Value {
 }
 
 /// The conversation an Antigravity CLI hook is for, as Super Voice names a
-/// session: its id, the first folder it works in, and `title`, its own.
-fn antigravity_session(hook: &Value, title: Option<String>) -> Value {
+/// session: its id, the first folder it works in, `title`, its own, and the
+/// version of the plugin running the hook.
+fn antigravity_session(hook: &Value, title: Option<String>, plugin_version: Option<&str>) -> Value {
     let folder = hook["workspacePaths"][0]
         .as_str()
         .or_else(|| hook["cwd"].as_str());
     let mut session = json!({ "id": hook["conversationId"], "folder": folder });
     if let Some(title) = title {
         session["name"] = title.into();
+    }
+    if let Some(version) = plugin_version {
+        session["plugin_version"] = version.into();
     }
     session
 }
@@ -113,13 +129,19 @@ fn antigravity_title(db: &Path, id: &str) -> Option<String> {
     (!title.is_empty()).then(|| title.to_string())
 }
 
-async fn antigravity(address: &str, key: &str, event: &str, hook: &Value) -> Option<Value> {
+async fn antigravity(
+    address: &str,
+    key: &str,
+    event: &str,
+    hook: &Value,
+    plugin_version: Option<&str>,
+) -> Option<Value> {
     // Read again with each hook, so a `/rename` shows by the next.
     let title = hook["conversationId"]
         .as_str()
         .zip(antigravity_summaries())
         .and_then(|(id, db)| antigravity_title(&db, id));
-    let session = antigravity_session(hook, title);
+    let session = antigravity_session(hook, title, plugin_version);
     let call = |tool: &str, mut arguments: Value| {
         arguments["session"] = session.clone();
         let tool = tool.to_string();
@@ -383,9 +405,21 @@ mod tests {
         assert_eq!(
             antigravity_session(
                 &json!({ "conversationId": "c1", "workspacePaths": ["/w"] }),
+                None,
                 None
             ),
             json!({ "id": "c1", "folder": "/w" })
+        );
+    }
+
+    /// The plugin running the hook says its version, which Super Voice lists
+    /// with the session.
+    #[test]
+    fn a_conversation_says_its_plugin_s_version() {
+        let hook = json!({ "conversationId": "c1", "workspacePaths": ["/w"] });
+        assert_eq!(
+            antigravity_session(&hook, None, Some("0.3.1")),
+            json!({ "id": "c1", "folder": "/w", "plugin_version": "0.3.1" })
         );
     }
 
@@ -393,7 +427,7 @@ mod tests {
     fn a_conversation_is_named_by_its_title_once_it_has_one() {
         let hook = json!({ "conversationId": "c1", "workspacePaths": ["/w"] });
         assert_eq!(
-            antigravity_session(&hook, Some("Kilima agy test".to_string())),
+            antigravity_session(&hook, Some("Kilima agy test".to_string()), None),
             json!({ "id": "c1", "folder": "/w", "name": "Kilima agy test" })
         );
     }

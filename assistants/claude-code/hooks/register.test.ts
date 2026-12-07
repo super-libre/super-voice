@@ -142,8 +142,42 @@ test("the plugin's calls name the session by its title, read again with each pro
     { id: 'session-1', folder: '/home/user/project', name: 'Super Voice macOS' },
     { id: 'session-1', folder: '/home/user/project', name: 'Renamed' },
   ])
-  // custom-title.json alone, once a prompt: never the transcript.
-  expect(read).toEqual([CUSTOM_TITLE, CUSTOM_TITLE])
+  // custom-title.json alone, once a prompt: never the transcript. The
+  // plugin's manifest, once, for its version.
+  expect(read.filter(path => !path.endsWith(MANIFEST))).toEqual([CUSTOM_TITLE, CUSTOM_TITLE])
+})
+
+// The plugin's own manifest, under its folder.
+const MANIFEST = '/.claude-plugin/plugin.json'
+
+test("the plugin's calls say its version, as its manifest states it", async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('session.info', () => ({ value: { transcriptPath: TRANSCRIPT } }))
+  on('fs.stat', () => ({ deny: 'ENOENT' }))
+  const read: string[] = []
+  on('fs.read', (_, e) => {
+    read.push(e.path)
+    return e.path.endsWith(MANIFEST)
+      ? { value: JSON.stringify({ name: 'super-voice', version: '0.3.1' }) }
+      : { deny: 'ENOENT' }
+  })
+  const sessions: unknown[] = []
+  on('mcp.call', (_, e) => {
+    sessions.push(e.args.session)
+    return { value: { content: [{ type: 'text', text: '{}' }] } }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context, origin: e.origin }))
+
+  await $.prompt.submit({ text: 'First.', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Second.', wait: false, origin: { kind: 'composer' } })
+
+  expect(sessions).toEqual([
+    { id: 'session-1', folder: '/home/user/project', plugin_version: '0.3.1' },
+    { id: 'session-1', folder: '/home/user/project', plugin_version: '0.3.1' },
+  ])
+  // Read once a load, not on every call.
+  expect(read.filter(path => path.endsWith(MANIFEST))).toHaveLength(1)
 })
 
 test("without custom-title.json, the session's title is read from its transcript's end, then wider", async ($, on) => {

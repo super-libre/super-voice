@@ -8,6 +8,8 @@
 /** Where Super Voice is, and the headers that let the plugin in. */
 export type Target = { url: string; headers: Record<string, string> }
 
+import { readFile } from 'node:fs/promises'
+
 import type { Answer } from './voice'
 
 /** The answer to a call that never reached Super Voice. */
@@ -41,11 +43,30 @@ function refusal(status: number, body: string): string {
   return `Super Voice refused the request (${typeof code === 'string' ? code : `HTTP ${status}`}).`
 }
 
+/** This plugin's version, which Super Voice writes beside it in
+ * `version.json` as it installs it, its own; none in a checkout, which has no
+ * such file. Read from the file each time, not imported: a module import is
+ * kept, and OpenCode reloads the plugin when Super Voice writes a new one. */
+export async function readPluginVersion(): Promise<string | undefined> {
+  try {
+    const text = await readFile(new URL('./version.json', import.meta.url), 'utf8')
+    const version = (JSON.parse(text) as { version?: unknown } | null)?.version
+    return typeof version === 'string' && version.trim() ? version.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export class SuperVoice {
   private connection: string | undefined
   private next = 0
 
-  constructor(private readonly target: () => Target | undefined) {}
+  /** `target` says where Super Voice is; `version` is this plugin's, which
+   * it says as it connects. */
+  constructor(
+    private readonly target: () => Target | undefined,
+    private readonly version?: string,
+  ) {}
 
   /** Call `tool` with `args`: its answer, an error when the call failed. */
   async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<Answer> {
@@ -84,7 +105,7 @@ export class SuperVoice {
         params: {
           protocolVersion: '2025-06-18',
           capabilities: {},
-          clientInfo: { name: 'super-voice-opencode', version: '1' },
+          clientInfo: { name: 'super-voice-opencode', version: this.version ?? '0' },
         },
       }),
       signal,

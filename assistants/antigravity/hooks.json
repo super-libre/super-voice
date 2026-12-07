@@ -3,14 +3,14 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "{voice} assistant-hook antigravity session-start",
+        "command": "{voice} assistant-hook antigravity session-start --plugin-version {plugin_version}",
         "timeout": 10
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "{voice} assistant-hook antigravity pre-invocation",
+        "command": "{voice} assistant-hook antigravity pre-invocation --plugin-version {plugin_version}",
         "timeout": 10
       }
     ],
@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "{voice} assistant-hook antigravity pre-tool-use",
+            "command": "{voice} assistant-hook antigravity pre-tool-use --plugin-version {plugin_version}",
             "timeout": 10
           }
         ]
@@ -29,7 +29,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "{voice} assistant-hook antigravity stop",
+        "command": "{voice} assistant-hook antigravity stop --plugin-version {plugin_version}",
         "timeout": 30
       }
     ]

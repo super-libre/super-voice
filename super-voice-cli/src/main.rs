@@ -175,7 +175,8 @@ async fn dispatch(matches: &ArgMatches, socket_path: PathBuf) -> Result<()> {
             let event = sub
                 .get_one::<String>("event")
                 .context("an event is required")?;
-            assistant_hook::run(socket_path, assistant, event).await;
+            let plugin_version = sub.get_one::<String>("plugin-version").map(String::as_str);
+            assistant_hook::run(socket_path, assistant, event, plugin_version).await;
             Ok(())
         }
         _ => {

@@ -2,8 +2,9 @@
 
 The AI assistants Super Voice connects to, so they can speak to the user and
 hear them through Super Voice's MCP server ([`/mcp`](../../mcp.md)): where each
-one stands, connecting one, disconnecting one, whether Super Voice says aloud
-when it needs the user, and how long its exchanges with the user take. Also the
+one stands, connecting one, disconnecting one, updating its plugin, whether
+Super Voice says aloud when it needs the user, and how long its exchanges with
+the user take. Also the
 keys made by hand, for any other MCP client.
 
 The daemon owns them, as it owns the [keyboard shortcuts](./shortcuts.md). It
@@ -14,19 +15,22 @@ one.
 
 | `id`          | Assistant   | How Super Voice gets in                                                                 | How it gets its key                          |
 |---------------|-------------|-----------------------------------------------------------------------------------------|----------------------------------------------|
-| `claude-code` | Claude Code | The daemon installs Super Voice's plugin, with `claude plugin install`.                 | Set as the plugin's secret option `key`, with `claude plugin configure --values-stdin`, which Claude Code keeps with its credentials. |
+| `claude-code` | Claude Code | Super Voice's plugin, from a marketplace the daemon writes to `~/.local/share/super-voice/assistants/claude-code`, with `claude plugin install`. Claude Code reads it in place from there. | Set as the plugin's secret option `key`, with `claude plugin configure --values-stdin`, which Claude Code keeps with its credentials. |
 | `codex`       | Codex       | An entry in `$CODEX_HOME/config.toml`, or `~/.codex/config.toml`, and Super Voice's plugin, from a marketplace the daemon writes to `~/.local/share/super-voice/assistants/codex`, with `codex plugin add`. Codex runs the plugin's hooks once the user trusts them in `/hooks`. | Written into the entry, as its `http_headers`. |
 | `opencode`    | OpenCode    | An entry in its global `opencode.json`, under `$XDG_CONFIG_HOME/opencode`, or `~/.config/opencode`, and Super Voice's plugin, written to `plugins/super-voice` beside it, which OpenCode loads by itself. | Written into the entry, which the plugin reads too. |
-| `antigravity` | Antigravity CLI (`agy`) | An entry in `~/.gemini/config/mcp_config.json`, which the Antigravity App and IDE read too, and Super Voice's plugin, written to `~/.local/share/super-voice/assistants/antigravity` and installed with `agy plugin install`. Its hooks run `voice assistant-hook antigravity <event>`. | Written into the entry. The hooks get it from `voice`. |
+| `antigravity` | Antigravity CLI (`agy`) | An entry in `~/.gemini/config/mcp_config.json`, which the Antigravity App and IDE read too, and Super Voice's plugin, written to `~/.local/share/super-voice/assistants/antigravity` and installed with `agy plugin install`. Its hooks run `voice assistant-hook antigravity <event> --plugin-version <version>`. | Written into the entry. The hooks get it from `voice`. |
 
 The entry is named `super-voice` in every file, and everything else in the file
 is kept. `OpenCode`'s file is edited in place, so its comments and trailing
 commas stay. Any other JSON file with them is refused rather than rewritten,
 since rewriting it would lose them.
 
-Each plugin's manifest carries Super Voice's own version, so an assistant that
-keeps a plugin per version takes a new release's. Disconnecting uninstalls the
-plugin too.
+Each plugin carries the version of the daemon that wrote it: in its manifest
+for Claude Code, Codex and the Antigravity CLI, so an assistant that keeps a
+plugin per version takes a new release's, and in a `version.json` beside
+OpenCode's. A plugin is out of date whenever the assistant has another version
+than the daemon's own, and [updating it](#post-assistantsidplugin) writes and
+installs the daemon's again. Disconnecting uninstalls the plugin too.
 
 Each assistant's `state`:
 
@@ -73,7 +77,8 @@ than at its next request.
 - **Required scope:** `settings`.
 - `Authorization: Bearer <session_token>` is required.
 - Tokens without the `settings` scope get `403 scope_denied`.
-- The routes that make a key or show one, `POST /assistants/{id}/connect`,
+- The routes that make a key or show one, or install a plugin with a key,
+  `POST /assistants/{id}/connect`, `POST /assistants/{id}/plugin`,
   `POST /assistants/keys` and `GET /assistants/{id}/key`, are for Super Voice's
   own clients alone: the app, the applet and the CLI, installed beside
   the daemon. Any other caller gets `403 auth_denied` with reason
@@ -100,9 +105,11 @@ Authorization: Bearer …64hex…
         {
           "id": "4f1c…", "folder": "/home/me/super-voice", "name": "Super Voice macOS", "agents": 0,
           "speaking": true, "listening": false,
-          "started_at": "2026-11-20T09:15:00Z", "last_used_at": "2026-11-20T09:42:10Z"
+          "started_at": "2026-11-20T09:15:00Z", "last_used_at": "2026-11-20T09:42:10Z",
+          "plugin_version": "0.3.0"
         }
-      ]
+      ],
+      "plugin": { "installed_version": "0.3.0", "shipped_version": "0.3.1", "update_available": true }
     },
     { "id": "codex",       "state": "found",     "announce_when_needed": true, "conversation_context": false, "show_talk": true, "autosend_dictated_prompts": true, "sessions": [] },
     { "id": "opencode",    "state": "not_found", "announce_when_needed": true, "conversation_context": true, "show_talk": false, "autosend_dictated_prompts": true, "sessions": [] },
@@ -114,6 +121,35 @@ Authorization: Bearer …64hex…
   "address": "http://127.0.0.1:7300/v1/mcp"
 }
 ```
+
+`plugin` is Super Voice's plugin in a connected assistant, absent for one not
+connected:
+
+| Field               | Meaning                                                                                       |
+|---------------------|-----------------------------------------------------------------------------------------------|
+| `installed_version` | The version the assistant has, as it says. Absent when it has none, or says none.            |
+| `shipped_version`   | The version this daemon writes: its own.                                                      |
+| `update_available`  | The installed version is not the shipped one: [updating](#post-assistantsidplugin) installs it. Absent is false. |
+| `from_folder`       | The assistant reads the plugin from a folder of the user's own, like a checkout: never out of date. Absent is false. |
+
+Claude Code, Codex and the Antigravity CLI say which plugin they have only
+through their own programs (`claude plugin list --json`, `codex plugin list
+--json`, `agy plugin list --json`), which may take seconds. So the daemon keeps
+what each said, and asks again in the background when the files it keeps its
+plugins in change: Claude Code's `installed_plugins.json`,
+`known_marketplaces.json` and `settings.json`, Codex's `config.toml` and plugin
+cache, agy's installed copy, and the daemon's own copies. A request never waits
+for one: `plugin` is absent for a connected assistant until the first answer,
+which a request a moment later has. Connecting and updating ask again at once,
+and answer with what the assistant then says. OpenCode's plugin says its
+version in `version.json` beside it.
+
+A Claude Code plugin read in place from the daemon's own marketplace has the
+version written there. One read from any other folder, like a checkout added by
+hand, is `from_folder`. A copy from GitHub, as earlier releases installed it,
+has a commit for its version, and so is out of date. With
+`SUPER_VOICE_CLAUDE_MARKETPLACE` set, Claude Code's plugin is never out of
+date: it comes from where the variable says.
 
 `address` is where an MCP client reaches Super Voice: `/v1/mcp` on the daemon's
 TCP listener, on the port its config names. The listener has to be on, which it
@@ -135,6 +171,11 @@ others keep it on and make nothing of it. On until the user turns it off.
 
 `sessions` are the assistant's, or the key's, open sessions, oldest first: one
 conversation each, as [the MCP server tells them apart](../../mcp.md#sessions).
+`plugin_version` is the version of Super Voice's plugin the session runs, as its
+plugin last said, absent until it says, as an older plugin doesn't. A session
+open as its plugin is updated runs the copy it started with until it reloads
+it, so the app marks a session whose `plugin_version` is not the plugin's
+`installed_version`.
 `id` is absent when the client names none; `folder` when it doesn't say;
 `name`, the session's own as its assistant shows it, like a Claude Code
 session's title, when nothing says it yet: the app then names it by its
@@ -147,30 +188,55 @@ its plugin's heartbeat, is not a use.
 ## `POST /assistants/{id}/connect`
 
 Make the assistant a key of its own, or use the one it has, and write Super
-Voice into its config. For Claude Code, the daemon runs, with the `claude` it
-found:
+Voice into its config. For Claude Code, the daemon writes its plugin as a
+marketplace of one to `~/.local/share/super-voice/assistants/claude-code`
+(`$XDG_DATA_HOME/super-voice/…`), its manifest stamped with the daemon's
+version, and runs, with the `claude` it found:
 
 ```sh
-claude plugin marketplace add super-libre/super-voice --scope user
-claude plugin install super-voice@super-voice --scope user --config address=<address>
+claude plugin marketplace add ~/.local/share/super-voice/assistants/claude-code --scope user
+claude plugin install super-voice@super-voice --scope user
+claude plugin configure super-voice@super-voice --values-stdin
 ```
 
-`<address>` is the server's, as the list gives it: the plugin's `address`
-option, which its MCP entry reaches. A marketplace already added or a plugin
-already installed counts as done; installing it again sets the address all
-the same. Each
-command may run for up to two minutes, since adding the marketplace clones it.
+The options go in on stdin, `{"address": <address>, "key": <key>}`, so the key
+is never on a command line: `<address>` is the server's, as the list gives it,
+and the key is the plugin's secret option, which Claude Code keeps with its
+credentials. Claude Code reads a plugin from a marketplace added from a folder
+in place, so writing the folder again is what updates it. A marketplace already
+added or a plugin already installed counts as done; the options are set all
+the same. Each command may run for up to two minutes.
+
+A plugin installed before from another marketplace by the same name moves to
+the daemon's, before the commands above:
+
+1. The marketplace on GitHub that Super Voice's plugin came from before,
+   `super-libre/super-voice`, is removed with `claude plugin marketplace remove
+   super-voice` when no other installed plugin came from it, which uninstalls
+   the plugin. Another marketplace is left to `marketplace add`, which points
+   the name at the daemon's.
+2. A plugin still read from somewhere else once the marketplace is added is
+   uninstalled with `claude plugin uninstall super-voice@super-voice --scope
+   user`, then installed again.
+
+The options are set again after either, so the key survives the move.
 
 When the daemon's environment sets `SUPER_VOICE_CLAUDE_MARKETPLACE`, it adds
-that marketplace instead: anything `claude plugin marketplace add` takes, like
-a checkout's directory, to try a plugin that is not on GitHub yet. Its
-marketplace must be named `super-voice` too. A plugin from a directory loads in
-place, so edits there reach Claude Code at its next start. Adding a marketplace
-under a name already taken points that name at the new one, so connecting
-again without the variable goes back to GitHub's.
+that marketplace instead of writing its own: anything `claude plugin
+marketplace add` takes, like a checkout's directory, to try the plugin as it is
+being changed. Its marketplace must be named `super-voice` too. A plugin from a
+directory loads in place, so edits there reach Claude Code at its next start or
+`/reload-plugins`, and the plugin is never out of date. Connecting again
+without the variable moves it to the daemon's own.
 
-Connecting one that is connected already writes its entry again, which changes
-nothing. No request body. Answers the whole list, as `GET /assistants` does.
+The repository's own `.claude-plugin/marketplace.json` stays, for anyone adding
+Super Voice's marketplace by hand, but the daemon's copy is the supported way:
+it is the one whose version matches the daemon's, and the one updating
+installs.
+
+Connecting one that is connected already writes its entry and plugin again. No
+request body. Answers the whole list, as `GET /assistants` does, with its
+`plugin` read again.
 
 When the config cannot be changed, or the plugin cannot be installed, a key made
 for this request is revoked again.
@@ -183,6 +249,36 @@ for this request is revoked again.
 | 404  | `not_found`           | No assistant has that id (`unknown_assistant`)                                  |
 | 409  | `assistant_not_found` | The daemon finds no sign of the assistant on this computer                      |
 | 500  | `internal`            | `could_not_write_assistant_config`, `could_not_change_plugin` or `could_not_save_key`, with the reason |
+
+## `POST /assistants/{id}/plugin`
+
+Update a connected assistant's plugin: write and install the daemon's own
+version again, as connecting does, with the key it has. The key, the entry in
+its config and its switches stay. No request body, and no question first:
+nothing is taken away. Answers the whole list, as `GET /assistants` does, with
+its `plugin` read again.
+
+| `id`          | What updating does                                                                                |
+|---------------|---------------------------------------------------------------------------------------------------|
+| `claude-code` | Writes the daemon's marketplace again and runs the commands Connect runs, moving a copy from GitHub to it. Sessions open then keep the copy they loaded until `/reload-plugins`, or a restart. |
+| `codex`       | Writes its marketplace again, then `codex plugin remove` and `codex plugin add`. Codex reads its plugins when it starts. |
+| `opencode`    | Writes its files and `version.json` again. OpenCode loads them by itself.                          |
+| `antigravity` | Writes its plugin again and runs `agy plugin install`. agy reads its plugins when it starts.       |
+
+Each command may run for up to two minutes. A session open as the plugin is
+updated keeps saying the version it started with, as its `plugin_version`, until
+it reloads.
+
+For Super Voice's own clients alone, as connecting is.
+
+**Errors:**
+
+| HTTP | `error_code`          | Meaning                                                                       |
+|------|-----------------------|-------------------------------------------------------------------------------|
+| 403  | `auth_denied`         | Not one of Super Voice's own clients (reason `not_official_client`)           |
+| 404  | `not_found`           | No assistant has that id (`unknown_assistant`), or it is not connected (`not_connected`) |
+| 409  | `assistant_not_found` | The daemon no longer finds Claude Code's program                              |
+| 500  | `internal`            | `could_not_change_plugin`, with the reason: a file could not be written, or a command failed or ran too long |
 
 ## `DELETE /assistants/{id}`
 

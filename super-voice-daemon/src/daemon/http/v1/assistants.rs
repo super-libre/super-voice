@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! `/assistants` — the AI assistants Super Voice connects to: list, connect,
-//! disconnect, each one's switches, how long its exchanges take, and the
-//! keys made by hand for other MCP clients. What they are and how Super Voice gets into
+//! disconnect, update each one's plugin, each one's switches, how long its
+//! exchanges take, and the keys made by hand for other MCP clients. What they are and how Super Voice gets into
 //! their configs is [`crate::assistants`]; the work is
 //! `daemon::assistant_handlers`.
 //!
@@ -78,6 +78,7 @@ fn refusal(code: ErrorCode, message: &str) -> Response {
 fn error(e: Error) -> Response {
     match e {
         Error::NotFound => refusal(ErrorCode::AssistantNotFound, "assistant_not_found"),
+        Error::NotConnected => refusal(ErrorCode::NotFound, "not_connected"),
         Error::UnknownKey => refusal(ErrorCode::NotFound, "unknown_key"),
         Error::NameRequired => refusal(ErrorCode::InvalidValue, "name_required"),
         Error::NameReserved => refusal(ErrorCode::InvalidValue, "name_reserved"),
@@ -126,7 +127,17 @@ the user's own. `show_talk` says whether its plugin shows Talk above the prompt,
 Code and OpenCode, which have one. `autosend_dictated_prompts` says whether its plugin sends \
 a prompt the user dictated into it by itself, after a countdown, for Claude Code. `sessions` \
 are its open sessions on the MCP server, oldest first: one conversation each, with its \
-folder when the assistant says, and whether speech it started is playing or it is recording.
+folder when the assistant says, whether speech it started is playing or it is recording, and \
+`plugin_version`, the version of Super Voice's plugin it runs, once its plugin says.
+
+`plugin` is Super Voice's plugin in a connected assistant: `installed_version`, the one it \
+has, `shipped_version`, this daemon's own, which every plugin it writes carries, \
+`update_available` when they differ, and `from_folder` when the assistant reads the plugin \
+from a folder of the user's own, like a checkout, which is never out of date. Absent \
+booleans are false. Claude Code, Codex and the Antigravity CLI say which plugin they have \
+only through their own programs, so what they said is kept, and asked again in the \
+background when the files they keep their plugins in change: `plugin` is absent until the \
+first answer, which a later request has.
 
 Also the keys made by hand for other MCP clients, without the keys themselves, each with \
 its sessions, and `address`, where an MCP client reaches Super Voice.
@@ -189,6 +200,46 @@ pub(crate) async fn connect_assistant(
         return unknown_assistant();
     };
     answer(state.daemon.connect_assistant(&state.auth, id).await)
+}
+
+#[utoipa::path(
+    post,
+    path = "/assistants/{id}/plugin",
+    tag = "assistants",
+    summary = "Update an assistant's plugin",
+    description = "\
+Writes and installs this daemon's own version of Super Voice's plugin in a connected \
+assistant again, as connecting does, with the key it has: its key, its entry in its config \
+and its switches stay. Claude Code's plugin comes from the daemon's own marketplace; one \
+installed before from GitHub, as earlier releases did, moves to it. Answers the whole list, \
+as `GET /assistants` does, with the plugin read again.
+
+A session open as the plugin is updated keeps the one it started with until it reloads it: \
+`/reload-plugins` in Claude Code, a restart in Codex and the Antigravity CLI. OpenCode \
+loads the new one by itself. Each command may run for up to two minutes.
+
+For Super Voice's own clients alone, as connecting is: any other caller is `403` with \
+reason `not_official_client`.",
+    params(("id" = AssistantId, Path, description = "`claude-code`, `codex`, `opencode` or `antigravity`.")),
+    security(("session_token" = ["settings"])),
+    responses(
+        (status = 200, description = "Updated. Every assistant.", body = AssistantList),
+        (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
+        (status = 403, description = "The token lacks the `settings` scope (`scope_denied`), or the caller is not one of Super Voice's own clients (`auth_denied`, reason `not_official_client`).", body = ReasonEnvelope),
+        (status = 404, description = "No assistant has that id (`unknown_assistant`), or it is not connected (`not_connected`).", body = ErrorEnvelope),
+        (status = 409, description = "The daemon no longer finds Claude Code's program (`assistant_not_found`).", body = ErrorEnvelope),
+        (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
+        (status = 500, description = "The plugin could not be written or installed (`could_not_change_plugin`, with the reason).", body = ErrorEnvelope),
+    ),
+)]
+pub(crate) async fn update_plugin(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response {
+    let Ok(id) = id.parse::<AssistantId>() else {
+        return unknown_assistant();
+    };
+    answer(state.daemon.update_assistant_plugin(&state.auth, id).await)
 }
 
 #[utoipa::path(
@@ -466,6 +517,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 pub(crate) fn official_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(connect_assistant))
+        .routes(routes!(update_plugin))
         .routes(routes!(create_key))
         .routes(routes!(assistant_key))
 }

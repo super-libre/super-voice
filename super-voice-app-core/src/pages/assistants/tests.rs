@@ -20,6 +20,7 @@ fn list(state: AssistantState) -> AssistantList {
             show_talk: false,
             autosend_dictated_prompts: false,
             sessions: Vec::new(),
+            plugin: None,
         }],
         custom_keys: Vec::new(),
         address: "http://127.0.0.1:7300/v1/mcp".to_string(),
@@ -228,6 +229,7 @@ fn a_session_shows_its_name_else_its_folder() {
         listening: false,
         started_at: "2026-11-25T09:15:00Z".into(),
         last_used_at: None,
+        plugin_version: None,
     };
     assert_eq!(
         session_name(&session(
@@ -333,6 +335,7 @@ fn timings_are_read_when_the_assistant_is_used() {
         listening: false,
         started_at: "2026-11-25T09:15:00Z".into(),
         last_used_at: Some("2026-11-25T09:16:00Z".into()),
+        plugin_version: None,
     }];
     assert_eq!(
         update(&mut state, Input::Loaded(Ok(used.clone()))).effects,
@@ -513,6 +516,7 @@ fn the_session_filter_stays_in_reach() {
         listening: false,
         started_at: "2026-11-25T09:15:00Z".into(),
         last_used_at: None,
+        plugin_version: None,
     }];
     let mut state = AssistantsState {
         list: Some(connected),
