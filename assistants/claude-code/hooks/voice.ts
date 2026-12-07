@@ -3,9 +3,9 @@
 // What Super Voice's plugins for Claude Code and OpenCode say and read alike.
 // OpenCode's plugin links this file, as it does terms.ts.
 
-/** What the model reads when `listen` heard no speech. A plugin keys off
- * `no_speech`, through `heardOf`; a Super Voice older than that code says it
- * only with this text. */
+/** What `listen` answered when it heard no speech, in a Super Voice older
+ * than its JSON answer. A plugin reads that answer through `heardOf`, which
+ * still takes this text as no speech. */
 export const NO_SPEECH = '(no speech detected)'
 
 /** What the model reads beside a spoken prompt, so it answers for listening
@@ -52,11 +52,11 @@ export function fieldsOf(answer: Answer): Record<string, unknown> {
  * speech. */
 export type Heard = { words: string; noSpeech: boolean }
 
-/** What `answer`, `listen`'s, heard. Super Voice says a take heard no speech
- * by its code, `no_speech`, in the structured result `{ transcription,
- * no_speech }`. A client may hand on that result as the answer's text
- * instead, so the text is read for it too. A Super Voice older than the code
- * answers the words, or `NO_SPEECH`. */
+/** What `answer`, `listen`'s, heard. Super Voice answers `{ transcription,
+ * no_speech }`, as the structured result and as the text in JSON, and a take
+ * that heard no speech says so by `no_speech`. The structured result is read
+ * first, then the text, which a client may hand on alone. A Super Voice older
+ * than that answers the words as plain text, or `NO_SPEECH`. */
 export function heardOf(answer: Answer): Heard {
   const fields = objectOf(answer.structured) ?? parsedObject(answer.text)
   if (typeof fields?.no_speech === 'boolean') {
@@ -65,6 +65,13 @@ export function heardOf(answer: Answer): Heard {
   }
   const words = answer.text.trim()
   return !words || words === NO_SPEECH ? { words: '', noSpeech: true } : { words, noSpeech: false }
+}
+
+/** `listen`'s answer for the model, as Super Voice gives it: the user's
+ * `words`, none when they said nothing. */
+export function heardText(words: string): string {
+  const transcription = words.trim()
+  return JSON.stringify({ transcription, no_speech: !transcription })
 }
 
 /** The structured result an MCP tool's call answered with, from Claude Code's

@@ -27,6 +27,7 @@ import {
   SPOKEN_NOTE,
   fieldsOf,
   heardOf,
+  heardText,
   structuredOf,
 } from './voice'
 
@@ -845,7 +846,8 @@ export const register: Register = on => {
     while (answer === undefined) {
       await $.process.run(['sleep', '0.25'], { timeoutMs: 5000 }).catch(() => undefined)
     }
-    return answer.text === undefined ? heard : { result: answer.text }
+    // Claude gets the box as sent, in the JSON Super Voice answers with.
+    return answer.text === undefined ? heard : { result: heardText(answer.text) }
   })
 
   // A key in the box, a cursor move included: the user is editing, or about

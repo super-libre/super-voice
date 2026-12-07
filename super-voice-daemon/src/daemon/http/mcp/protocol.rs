@@ -613,11 +613,6 @@ pub(crate) fn tool_result(outcome: Result<String, String>) -> Value {
     json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
 }
 
-/// What the model reads when `listen` heard no speech. A plugin keys off
-/// `no_speech` in the structured result instead: this text is what plugins
-/// released before that field matched, and still match on an older daemon.
-pub(crate) const NO_SPEECH_TEXT: &str = "(no speech detected)";
-
 /// The answer of tool `name`, with its `outcome`: `listen`'s as
 /// [`heard_result`] puts it, any other's as [`tool_result`] does.
 pub(crate) fn answer(name: &str, outcome: Result<String, String>) -> Value {
@@ -629,10 +624,10 @@ pub(crate) fn answer(name: &str, outcome: Result<String, String>) -> Value {
 }
 
 /// `listen`'s answer, from what the user said, empty when the take heard no
-/// speech. Its text is the words, or [`NO_SPEECH_TEXT`] for the model.
-/// Beside it, `structuredContent` holds `{ "transcription", "no_speech" }`,
-/// as `POST /v1/stt/transcribe`'s `done` does: the code a client keys off,
-/// whatever its language. A failure is any tool's.
+/// speech. It is `{ "transcription", "no_speech" }`, as
+/// `POST /v1/stt/transcribe`'s `done` gives it: the same fields every client
+/// gets, whatever its language. The model reads them as the text, in compact
+/// JSON, and a plugin as `structuredContent`. A failure is any tool's.
 fn heard_result(outcome: Result<String, String>) -> Value {
     let words = match outcome {
         Ok(words) => words,
@@ -640,14 +635,10 @@ fn heard_result(outcome: Result<String, String>) -> Value {
     };
     let no_speech = words.trim().is_empty();
     let transcription = if no_speech { String::new() } else { words };
-    let text = if no_speech {
-        NO_SPEECH_TEXT.to_string()
-    } else {
-        transcription.clone()
-    };
+    let heard = json!({ "transcription": transcription, "no_speech": no_speech });
     json!({
-        "content": [{ "type": "text", "text": text }],
-        "structuredContent": { "transcription": transcription, "no_speech": no_speech },
+        "content": [{ "type": "text", "text": heard.to_string() }],
+        "structuredContent": heard,
         "isError": false,
     })
 }
@@ -1241,14 +1232,15 @@ mod tests {
         assert_eq!(tool_result(Err("No model.".to_string()))["isError"], true);
     }
 
-    /// `listen` answers the model in words, and a plugin with the code: what
-    /// was said, or that no speech was heard. A failure carries no code.
+    /// `listen` answers the model and a plugin alike, with what was said and
+    /// whether no speech was heard: as JSON text, and as `structuredContent`.
+    /// A failure carries no code.
     #[test]
     fn listen_says_whether_it_heard_speech_by_a_code() {
         assert_eq!(
             answer("listen", Ok("Yes.".to_string())),
             json!({
-                "content": [{ "type": "text", "text": "Yes." }],
+                "content": [{ "type": "text", "text": r#"{"transcription":"Yes.","no_speech":false}"# }],
                 "structuredContent": { "transcription": "Yes.", "no_speech": false },
                 "isError": false,
             })
@@ -1256,10 +1248,15 @@ mod tests {
         assert_eq!(
             answer("listen", Ok("  ".to_string())),
             json!({
-                "content": [{ "type": "text", "text": NO_SPEECH_TEXT }],
+                "content": [{ "type": "text", "text": r#"{"transcription":"","no_speech":true}"# }],
                 "structuredContent": { "transcription": "", "no_speech": true },
                 "isError": false,
             })
+        );
+        // The words are escaped as JSON, quotes and line breaks alike.
+        assert_eq!(
+            answer("listen", Ok("Say \"stop\".\nThen go.".to_string()))["content"][0]["text"],
+            r#"{"transcription":"Say \"stop\".\nThen go.","no_speech":false}"#
         );
         let failed = answer("listen", Err("No model.".to_string()));
         assert_eq!(failed["isError"], true);

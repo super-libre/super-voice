@@ -104,28 +104,41 @@ recording in the way, and so on.
 
 ### What `listen` heard
 
-Silence is not an error. `listen`'s text is what the user said, for the model,
-or `(no speech detected)` when the take heard no speech. Beside the text, its
-`structuredContent` carries the same as a code, with the names
-[`POST /stt/transcribe`](endpoints/v1/transcribe.md#no-speech) gives it:
+Silence is not an error. `listen` answers with the same fields
+[`POST /stt/transcribe`](endpoints/v1/transcribe.md#no-speech) gives a take,
+`transcription` and `no_speech`, whether it heard speech or not: as its
+`structuredContent`, and as its text, in compact JSON, for the model.
+`transcription` is what the user said, empty when `no_speech` is `true`.
+
+When the user spoke:
 
 ```json
 {
-  "content": [{ "type": "text", "text": "(no speech detected)" }],
+  "content": [{ "type": "text", "text": "{\"transcription\":\"Fix the bug.\",\"no_speech\":false}" }],
+  "structuredContent": { "transcription": "Fix the bug.", "no_speech": false },
+  "isError": false
+}
+```
+
+When the take heard no speech:
+
+```json
+{
+  "content": [{ "type": "text", "text": "{\"transcription\":\"\",\"no_speech\":true}" }],
   "structuredContent": { "transcription": "", "no_speech": true },
   "isError": false
 }
 ```
 
-A client, like an assistant's plugin, keys off `no_speech`, never off the
-text, and says it in its own words. `transcription` is what the user said,
-empty when `no_speech` is `true`. `listen` declares no `outputSchema`, so a
-client that validates one has nothing to hold the result to. Some clients
-hand the model `structuredContent` in place of the text; the model then reads
-the same answer as JSON. A failed `listen` carries no `structuredContent`.
+A client, like an assistant's plugin, reads `structuredContent` first, then
+the text, and says no speech in its own words. `listen` declares no `outputSchema`, so a
+client that validates one has nothing to hold the result to. A failed
+`listen` carries no `structuredContent`, and its text says why.
 
-A daemon older than `structuredContent` here answers the text alone. A plugin
-that has to work with one takes `(no speech detected)` as no speech too.
+A daemon older than this JSON answers the text alone: the words as plain
+text, or `(no speech detected)` when the take heard no speech. A plugin that
+has to work with one takes `(no speech detected)` as no speech, and any other
+text as the words.
 
 ### The plugin's tools
 

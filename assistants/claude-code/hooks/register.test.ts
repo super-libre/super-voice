@@ -330,8 +330,17 @@ function talkHears(on: On, words: string) {
   on('session.id', () => ({ value: 'session-1' }))
   on('session.cwd', () => ({ value: '/home/user/project' }))
   on('mcp.call', (_, e) => {
-    const answer =
-      e.tool === 'listen' ? words : JSON.stringify(e.tool === 'turn' ? { spoken: true } : {})
+    if (e.tool === 'listen') {
+      // As Super Voice answers: the same JSON as the text and the structured result.
+      const heard = { transcription: words, no_speech: false }
+      return {
+        value: {
+          content: [{ type: 'text' as const, text: JSON.stringify(heard) }],
+          structuredContent: heard,
+        },
+      }
+    }
+    const answer = JSON.stringify(e.tool === 'turn' ? { spoken: true } : {})
     return { value: { content: [{ type: 'text' as const, text: answer }] } }
   })
   const box = { text: '', cursor: 0 }
@@ -475,7 +484,7 @@ test('Talk that heard no speech, by its code, says so and leaves the box empty',
     if (e.tool === 'listen') {
       return {
         value: {
-          content: [{ type: 'text' as const, text: '(no speech detected)' }],
+          content: [{ type: 'text' as const, text: '{"transcription":"","no_speech":true}' }],
           structuredContent: { transcription: '', no_speech: true },
         },
       }
@@ -522,4 +531,49 @@ test("Claude's listen that heard no speech, by its code, ends the turn with noth
 
   expect(refusal(result)).toBeUndefined()
   expect(filled).toEqual([])
+})
+
+test("Claude's listen puts the words in the box, not its JSON, and answers Claude with the box in JSON", async ($, on) => {
+  mock.clock(on)
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.call', (_, e) => {
+    const answer = e.tool === 'turn' ? { spoken: true } : {}
+    return { value: { content: [{ type: 'text', text: JSON.stringify(answer) }] } }
+  })
+  const box = { text: '', cursor: 0 }
+  on('prompt.read', () => ({ value: { ...box } }))
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    box.text = e.text
+    box.cursor = e.text.length
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context, origin: e.origin }))
+  on('process.run', () => ({ value: { code: 0, stdout: '', stderr: '' } }))
+  // As Super Voice answers: the same JSON as the text and the structured result.
+  const heard = { transcription: 'Fix the bug.', no_speech: false }
+  const text = JSON.stringify(heard)
+  on('tool.run', { tool: LISTEN }, () => ({
+    result: { content: [{ type: 'text', text }], structuredContent: heard },
+    text,
+  }))
+
+  await $.prompt.submit({ text: 'Ask me something.', wait: false, origin: { kind: 'composer' } })
+  const answered = $.tool.call({ tool: LISTEN })
+  // The box is filled as the hook goes on.
+  for (let i = 0; i < 10_000 && filled.length === 0; i++) {
+    await Promise.resolve()
+  }
+  expect(filled).toEqual(['Fix the bug.'])
+  // The user edits the answer and sends it with Enter.
+  await $.prompt.submit({ text: 'Fix the big bug.', wait: false, origin: { kind: 'composer' } })
+  const result = await answered
+
+  // Claude gets the box as the user sent it, in Super Voice's JSON.
+  expect(refusal(result)).toBeUndefined()
+  expect((result as { result?: unknown }).result).toBe(
+    '{"transcription":"Fix the big bug.","no_speech":false}',
+  )
 })
