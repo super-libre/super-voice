@@ -55,6 +55,11 @@ const DEFAULTS: &[(&str, &[&str], &[&str])] = &[
         &["répète", "répétez", "redis"],
         &["attends", "attendez", "une seconde"],
     ),
+    (
+        "es",
+        &["repite", "repítelo", "otra vez"],
+        &["espera", "un momento", "aguarda"],
+    ),
 ];
 
 /// The most phrases a command takes.
@@ -399,6 +404,12 @@ mod tests {
             strip_trailing("Écris ça, une seconde", &["une seconde"]).as_deref(),
             Some("Écris ça")
         );
+        assert!(is_only("¿Repítelo?", &["repítelo"]));
+        assert!(is_only("Otra vez.", &["otra vez"]));
+        assert_eq!(
+            strip_trailing("Anota esto, un momento…", &["un momento"]).as_deref(),
+            Some("Anota esto")
+        );
         assert!(is_only("ちょっと待って", &["ちょっと待って"]));
     }
 
@@ -414,6 +425,8 @@ mod tests {
         assert_eq!(defaults_language(Some("auto"), Some("fr_FR.UTF-8")), "fr");
         assert_eq!(defaults_language(None, Some("fr")), "fr");
         assert_eq!(defaults_language(Some("de"), Some("fr")), "en");
+        assert_eq!(defaults_language(Some("es-419"), Some("en")), "es");
+        assert_eq!(defaults_language(Some("auto"), Some("es_MX.UTF-8")), "es");
         assert_eq!(defaults_language(None, None), "en");
         assert_eq!(
             default_phrases(VoiceCommand::Repeat, "en"),
@@ -430,6 +443,14 @@ mod tests {
         assert_eq!(
             default_phrases(VoiceCommand::KeepListening, "fr"),
             ["attends", "attendez", "une seconde"]
+        );
+        assert_eq!(
+            default_phrases(VoiceCommand::Repeat, "es"),
+            ["repite", "repítelo", "otra vez"]
+        );
+        assert_eq!(
+            default_phrases(VoiceCommand::KeepListening, "es-MX"),
+            ["espera", "un momento", "aguarda"]
         );
         assert_eq!(
             default_phrases(VoiceCommand::KeepListening, "ja"),
