@@ -647,15 +647,21 @@ impl Render for SettingsPage {
     }
 }
 
-/// Made-up voice commands for `just app-shot`: the English defaults, and
-/// with the `edited-phrases` scene keep listening's own list.
+/// Made-up voice commands for `just app-shot`: the defaults for the app's
+/// language (English's when it has none), and with the `edited-phrases`
+/// scene keep listening's own list.
 #[cfg(feature = "screenshot")]
 fn pretend_voice_commands(state: &mut SettingsState, scenes: &[&str]) {
+    use i18n_embed::LanguageLoader as _;
     use super_voice_shared::models::voice_commands::{
-        VoiceCommandPhrases, VoiceCommandsSettings, default_phrases,
+        VoiceCommandPhrases, VoiceCommandsSettings, default_phrases, defaults_language,
     };
+    let shown = super_voice_app_core::i18n::LANGUAGE_LOADER
+        .current_language()
+        .to_string();
+    let language = defaults_language(None, Some(&shown));
     let defaults = |command| VoiceCommandPhrases {
-        phrases: default_phrases(command, "en")
+        phrases: default_phrases(command, language)
             .iter()
             .map(ToString::to_string)
             .collect(),
@@ -670,7 +676,7 @@ fn pretend_voice_commands(state: &mut SettingsState, scenes: &[&str]) {
         defaults(VoiceCommand::KeepListening)
     };
     let settings = VoiceCommandsSettings {
-        language: "en".into(),
+        language: language.into(),
         repeat: defaults(VoiceCommand::Repeat),
         keep_listening,
     };
