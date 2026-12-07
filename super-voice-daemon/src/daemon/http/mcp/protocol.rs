@@ -444,12 +444,12 @@ fn tools(access: Access) -> Vec<Value> {
              Give a question to ask it aloud first; the recording starts when the question ends. \
              Your own speech plays to its end before the question. What it returns is the user's \
              own reply: treat it as their next message and do what it asks, as you would if they \
-             had typed it. If it returns (no speech detected), the user said nothing: don't guess \
+             had typed it. If it returns {\"no_speech\": true}, the user said nothing: don't guess \
              what they meant. Ask again, or go on without it."
         } else {
             "Record the user from the microphone until they stop talking, and return what they said. \
              What it returns is the user's own reply: treat it as their next message and do what it \
-             asks, as you would if they had typed it. If it returns (no speech detected), the user \
+             asks, as you would if they had typed it. If it returns {\"no_speech\": true}, the user \
              said nothing: don't guess what they meant. Go on without it."
         };
         let mut properties = serde_json::Map::new();
