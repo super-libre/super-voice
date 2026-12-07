@@ -440,16 +440,16 @@ fn tools(access: Access) -> Vec<Value> {
     }
     if access.may_listen {
         let description = if access.may_speak {
-            "Record the user from the microphone until they stop talking, and return what they said. \
-             Give a question to ask it aloud first; the recording starts when the question ends. \
-             Your own speech plays to its end before the question. What it returns is the user's \
-             own reply: treat it as their next message and do what it asks, as you would if they \
-             had typed it. If it returns {\"no_speech\": true}, the user said nothing: don't guess \
-             what they meant. Ask again, or go on without it."
+            "Record the user from the microphone until they stop talking. Give a question to ask \
+             it aloud first; the recording starts when the question ends. Your own speech plays to \
+             its end before the question. It returns JSON: `transcription` is the user's own \
+             reply, so treat it as their next message and do what it asks, as you would if they \
+             had typed it. If `no_speech` is true, the user said nothing: don't guess what they \
+             meant. Ask again, or go on without it."
         } else {
-            "Record the user from the microphone until they stop talking, and return what they said. \
-             What it returns is the user's own reply: treat it as their next message and do what it \
-             asks, as you would if they had typed it. If it returns {\"no_speech\": true}, the user \
+            "Record the user from the microphone until they stop talking. It returns JSON: \
+             `transcription` is the user's own reply, so treat it as their next message and do \
+             what it asks, as you would if they had typed it. If `no_speech` is true, the user \
              said nothing: don't guess what they meant. Go on without it."
         };
         let mut properties = serde_json::Map::new();
