@@ -6,16 +6,23 @@
 //! Scenes: `claude-code` opens Claude Code's page, on `sessions`, `timings`
 //! or `behavior`; `no-timings` leaves it with none yet; `connect` and
 //! `key-made` open the dialogs over the list.
+//!
+//! Claude Code's plugin: `plugin-update` has it out of date, `updating`
+//! while Update runs, `updated` just after, its two sessions still on the
+//! old copy and a third started since, `update-failed` after Update failed
+//! (with `details` shown), and `from-folder` installed from a checkout.
+//! `codex-updated` opens Codex's page just after its update.
 
 use chrono::{Duration, Local, NaiveTime, TimeZone as _, Utc};
 use gpui_kit::{Context, Window};
 use super_voice_app_core::pages::assistants::{self as page, Input};
-use super_voice_app_core::state::assistants::{AssistantTab, KeyDialog};
+use super_voice_app_core::state::assistants::{AssistantTab, KeyDialog, PluginUpdate};
 use super_voice_shared::models::assistant_timings::{
     AssistantTimings, Exchange, ModelState, TimingSplit, TimingStat, TimingSummary,
 };
 use super_voice_shared::models::assistants::{
-    Assistant, AssistantId, AssistantList, AssistantSession, AssistantState, CustomKey, NewKey,
+    Assistant, AssistantId, AssistantList, AssistantPlugin, AssistantSession, AssistantState,
+    CustomKey, NewKey,
 };
 
 use super::AssistantsPage;
@@ -30,6 +37,7 @@ pub(super) fn fill(
     // A shot is one frame: the chart is drawn whole, not drawing in.
     assistants.chart_appears = false;
     assistants.state.list = Some(list());
+    plugin_scene(assistants, scenes);
     if !scenes.contains(&"no-timings") {
         assistants
             .state
@@ -40,7 +48,16 @@ pub(super) fn fill(
             .timings
             .insert(AssistantId::Codex, codex_timings());
     }
-    if scenes.contains(&"claude-code") {
+    if scenes.contains(&"codex-updated") {
+        page::update(&mut assistants.state, Input::Open(AssistantId::Codex));
+        assistants.state.plugin_updates.insert(
+            AssistantId::Codex,
+            PluginUpdate::Updated {
+                version: SHIPPED.into(),
+                from: Some(OLD.into()),
+            },
+        );
+    } else if scenes.contains(&"claude-code") {
         page::update(&mut assistants.state, Input::Open(AssistantId::ClaudeCode));
         let tab = if scenes.contains(&"timings") {
             AssistantTab::Timings
@@ -51,6 +68,25 @@ pub(super) fn fill(
         };
         // Not through the page: the shot reads no timings.
         assistants.state.tab = tab;
+        if scenes.contains(&"updated") {
+            assistants.state.plugin_updates.insert(
+                AssistantId::ClaudeCode,
+                PluginUpdate::Updated {
+                    version: SHIPPED.into(),
+                    from: Some(OLD.into()),
+                },
+            );
+        } else if scenes.contains(&"update-failed") {
+            assistants.state.plugin_updates.insert(
+                AssistantId::ClaudeCode,
+                PluginUpdate::Failed {
+                    error: "claude plugin install super-voice@super-voice --scope user failed \
+                            (exit status: 1): Marketplace \"super-voice\" not found"
+                        .into(),
+                    details: scenes.contains(&"details"),
+                },
+            );
+        }
     } else if scenes.contains(&"connect") {
         assistants.send(Input::AskConnect(AssistantId::OpenCode), window, cx);
     } else if scenes.contains(&"key-made") {
@@ -66,6 +102,72 @@ pub(super) fn fill(
     }
     assistants.match_session_filter(window, cx);
     cx.notify();
+}
+
+/// The release the made-up daemon ships, and the one an older plugin has.
+const SHIPPED: &str = "0.3.1";
+const OLD: &str = "0.3.0";
+
+/// A plugin at `installed`, as this made-up daemon says it.
+fn plugin(installed: &str) -> AssistantPlugin {
+    AssistantPlugin {
+        installed_version: Some(installed.into()),
+        shipped_version: SHIPPED.into(),
+        update_available: installed != SHIPPED,
+        from_folder: false,
+    }
+}
+
+/// Claude Code's and Codex's plugins as the plugin scenes have them.
+fn plugin_scene(assistants: &mut AssistantsPage, scenes: &[&str]) {
+    let Some(list) = assistants.state.list.as_mut() else {
+        return;
+    };
+    let out_of_date = ["plugin-update", "updating", "update-failed"]
+        .iter()
+        .any(|scene| scenes.contains(scene));
+    for assistant in &mut list.assistants {
+        if assistant.state != AssistantState::Connected {
+            continue;
+        }
+        assistant.plugin = Some(plugin(SHIPPED));
+        for session in &mut assistant.sessions {
+            session.plugin_version = Some(SHIPPED.into());
+        }
+    }
+    let claude = &mut list.assistants[0];
+    if out_of_date {
+        claude.plugin = Some(plugin(OLD));
+        for session in &mut claude.sessions {
+            session.plugin_version = Some(OLD.into());
+        }
+    }
+    if scenes.contains(&"updated") {
+        // Open before the update, and one started since.
+        for session in &mut claude.sessions {
+            session.plugin_version = Some(OLD.into());
+        }
+        let mut since = session("s3", None, "code/voice-notes", 0, (false, false), Some(0));
+        since.plugin_version = Some(SHIPPED.into());
+        claude.sessions.push(since);
+    }
+    if scenes.contains(&"from-folder") {
+        claude.plugin = Some(AssistantPlugin {
+            installed_version: Some("4a27a77f56bc".into()),
+            shipped_version: SHIPPED.into(),
+            update_available: false,
+            from_folder: true,
+        });
+    }
+    if scenes.contains(&"codex-updated") {
+        let codex = &mut list.assistants[1];
+        for session in &mut codex.sessions {
+            session.plugin_version = Some(OLD.into());
+        }
+    }
+    if scenes.contains(&"updating") {
+        assistants.state.updating.insert(AssistantId::ClaudeCode);
+    }
 }
 
 /// RFC 3339 for `minutes` ago.

@@ -12,6 +12,11 @@
 //! assistant gets a key made by hand, shown once in a dialog with the
 //! address to put beside it; Remove… asks before the key stops working.
 //!
+//! A connected assistant whose plugin is out of date says so on its row, on
+//! its page, with Update before Disconnect…, and in the sidebar, beside the
+//! page's Preview tag. Once updated, its page says what the sessions open
+//! then have to do to run it, and marks each one still on the old copy.
+//!
 //! Timings (in `timings.rs`) shows one wait exchange by exchange in the
 //! kit's bar chart, every wait's typical and slow times grouped by whose
 //! time it is, and the last exchanges filtered by session.
@@ -43,23 +48,24 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
 };
 use super_voice_app_core::pages::assistants::timings::{self, SessionLabel, SessionsSummary};
 use super_voice_app_core::pages::assistants::{
-    self as page, Ago, Effect, Flag, Input, MadeOn, Notice, TimingFact, shown_folder,
+    self as page, Ago, Effect, Flag, FollowUp, Input, MadeOn, Notice, PluginLine, TimingFact,
+    shown_folder,
 };
 use super_voice_app_core::state::assistants::{
-    AssistantTab, AssistantsState, ConnectDialog, KeyDialog, SessionFilter,
+    AssistantTab, AssistantsState, ConnectDialog, KeyDialog, PluginUpdate, SessionFilter,
 };
 use super_voice_shared::models::assistants::{
     Assistant, AssistantId, AssistantSession, AssistantState, CustomKey, NewKey,
 };
 
 use crate::effects::{self, CorePage, Runner, runner};
-use crate::pages::{Page, PageView, PaletteCommand};
+use crate::pages::{Page, PageView, PaletteCommand, SidebarMark};
 use crate::shared::Shared;
 use crate::ui::card::Card;
 use crate::ui::code_line;
@@ -67,7 +73,7 @@ use crate::ui::empty_state::EmptyState;
 use crate::ui::key_list::{self, KeyList, KeyListState};
 use crate::ui::page_header::PageHeader;
 use crate::ui::settings_row::SettingsRow;
-use crate::ui::status::{Dot, StatusPill};
+use crate::ui::status::{Dot, StatusPill, UpdatePill};
 use crate::ui::toast::{self, Toast};
 use crate::ui::width::{self, WindowSize};
 use crate::{t, t_with};
@@ -86,6 +92,8 @@ const INSET: f32 = 44.;
 const DIALOG_WIDTH: f32 = 460.;
 /// The widest an assistant's tabs' content grows.
 const TAB_WIDTH: f32 = 900.;
+/// The command Claude Code runs to load its plugins again.
+const RELOAD_PLUGINS: &str = "/reload-plugins";
 
 /// Which of the core's dialogs is open over the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,6 +242,20 @@ impl PageView for AssistantsPage {
             .detail(t("assistants"))
             .keywords([t("timings"), t("sessions")])
         }));
+        commands.extend(
+            connected(list)
+                .filter(|assistant| page::plugin_out_of_date(assistant))
+                .map(|assistant| {
+                    let name = assistant.id.display_name();
+                    PaletteCommand::new(
+                        element_name("update-plugin", assistant_key(assistant.id)),
+                        t_with("update-assistant-plugin", &[("name", name)]),
+                        Lucide::CircleArrowUp,
+                    )
+                    .detail(t("assistants"))
+                    .keywords([t("update"), t("update-available")])
+                }),
+        );
         commands
     }
 
@@ -248,6 +270,23 @@ impl PageView for AssistantsPage {
         {
             self.send(Input::Open(assistant), window, cx);
         }
+        // Its page, where the update shows how it goes.
+        if let Some(assistant) = AssistantId::ALL
+            .into_iter()
+            .find(|a| element_name("update-plugin", assistant_key(*a)) == id)
+        {
+            self.send(Input::Open(assistant), window, cx);
+            self.send(Input::UpdatePlugin(assistant), window, cx);
+        }
+    }
+
+    /// The update dot, while any connected assistant's plugin is out of date.
+    fn sidebar_mark(&self, _: &App) -> Option<SidebarMark> {
+        self.state
+            .list
+            .as_ref()
+            .filter(|list| page::any_plugin_out_of_date(list))
+            .map(|_| SidebarMark::Update)
     }
 
     #[cfg(feature = "screenshot")]
@@ -315,6 +354,8 @@ impl CorePage for AssistantsPage {
     ) -> Option<Runner<Input>> {
         Some(match effect {
             Effect::List => runner(page::run_list()),
+            Effect::ListSoon => runner(page::run_reread()),
+            Effect::UpdatePlugin(id) => runner(page::run_update_plugin(id)),
             Effect::Timings(id) => runner(page::run_timings(id)),
             Effect::Connect(id) => runner(page::run_connect(id)),
             Effect::Disconnect(id) => runner(page::run_disconnect(id)),
@@ -566,6 +607,19 @@ impl AssistantsPage {
         about
     }
 
+    /// What an assistant's page says under its name: what it does, that it
+    /// has to be restarted once connected from this app, and which plugin it
+    /// has.
+    fn about_page(&self, assistant: &Assistant) -> String {
+        let mut about = self.about(assistant);
+        let updating = self.state.updating.contains(&assistant.id);
+        if let Some(line) = page::plugin_line(assistant, updating) {
+            about.push(' ');
+            about.push_str(&plugin_words(&line));
+        }
+        about
+    }
+
     /// The assistants on this computer.
     fn on_this_computer(&self, window: &Window, cx: &mut Context<Self>) -> Option<Card> {
         let list = self.state.list.as_ref()?;
@@ -668,7 +722,10 @@ impl AssistantsPage {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(id.display_name()),
                             )
-                            .child(StatusPill::new(Dot::Green, t("assistant-connected"))),
+                            .child(StatusPill::new(Dot::Green, t("assistant-connected")))
+                            .when(page::plugin_out_of_date(assistant), |line| {
+                                line.child(UpdatePill::new(t("update-available")))
+                            }),
                     )
                     .child(
                         h_flex()
@@ -732,6 +789,130 @@ impl AssistantsPage {
             ))
     }
 
+    /// The Update button of an assistant's page, while its plugin is out of
+    /// date or updating: no question first, as nothing is taken away.
+    fn update_button(&self, assistant: &Assistant, cx: &mut Context<Self>) -> Option<Button> {
+        let id = assistant.id;
+        let updating = self.state.updating.contains(&id);
+        if !updating && !page::plugin_out_of_date(assistant) {
+            return None;
+        }
+        let button = Button::new(element_id("update-plugin", assistant_key(id)))
+            .primary()
+            .label(if updating {
+                t("updating-plugin")
+            } else {
+                t("update")
+            })
+            .loading(updating)
+            .disabled(updating)
+            .on_click(Self::press(Input::UpdatePlugin(id), cx));
+        Some(if updating {
+            button
+        } else {
+            button.icon(Lucide::CircleArrowUp)
+        })
+    }
+
+    /// How the last update of `assistant`'s plugin went, over its tab: done,
+    /// with what its open sessions need to run it, or failed, with Try again
+    /// and its details.
+    fn plugin_update_notice(
+        &self,
+        assistant: &Assistant,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let id = assistant.id;
+        let name = id.display_name();
+        let update = self.state.plugin_updates.get(&id)?;
+        Some(match update {
+            PluginUpdate::Updated { version, from } => {
+                let message = match page::follow_up(id) {
+                    FollowUp::ReloadPlugins => {
+                        match from.as_deref().filter(|v| page::is_release(v)) {
+                            Some(old) => t_with(
+                                "assistant-reload-sessions",
+                                &[("old", old), ("version", version)],
+                            ),
+                            None => {
+                                t_with("assistant-reload-sessions-unknown", &[("version", version)])
+                            }
+                        }
+                    }
+                    FollowUp::Restart => {
+                        t_with("assistant-restart-after-update", &[("name", name)])
+                    }
+                    FollowUp::Nothing => t_with("assistant-loads-plugin-itself", &[("name", name)]),
+                };
+                let alert = Alert::info("plugin-updated", message)
+                    .icon(IconName::CircleCheck)
+                    .title(t_with("assistant-plugin-updated", &[("version", version)]));
+                v_flex()
+                    .gap_2()
+                    .child(alert)
+                    .when(page::follow_up(id) == FollowUp::ReloadPlugins, |notice| {
+                        notice.child(
+                            h_flex().child(
+                                Button::new("copy-reload-plugins")
+                                    .small()
+                                    .icon(IconName::Copy)
+                                    .label(t("copy-reload-plugins"))
+                                    .on_click(|_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            RELOAD_PLUGINS.to_string(),
+                                        ));
+                                    }),
+                            ),
+                        )
+                    })
+                    .into_any_element()
+            }
+            PluginUpdate::Failed { error, details } => {
+                let muted = cx.theme().muted_foreground;
+                let alert = Alert::error(
+                    "plugin-update-failed",
+                    t_with("assistant-update-failed-description", &[("name", name)]),
+                )
+                .title(t("assistant-update-failed"));
+                v_flex()
+                    .gap_2()
+                    .child(alert)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("retry-plugin-update")
+                                    .small()
+                                    .icon(IconName::RotateCw)
+                                    .label(t("try-again"))
+                                    .on_click(Self::press(Input::UpdatePlugin(id), cx)),
+                            )
+                            .child(
+                                Button::new("plugin-update-details")
+                                    .small()
+                                    .ghost()
+                                    .label(if *details {
+                                        t("hide-details")
+                                    } else {
+                                        t("show-details")
+                                    })
+                                    .on_click(Self::press(Input::TogglePluginDetails(id), cx)),
+                            ),
+                    )
+                    .when(*details, |notice| {
+                        notice.child(
+                            div()
+                                .text_xs()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_color(muted)
+                                .child(error.clone()),
+                        )
+                    })
+                    .into_any_element()
+            }
+        })
+    }
+
     /// A connected assistant's switches, with what each does, a line apart.
     fn switches(assistant: &Assistant, cx: &mut Context<Self>) -> impl IntoElement {
         let id = assistant.id;
@@ -777,8 +958,14 @@ impl AssistantsPage {
         )
     }
 
-    /// The open sessions, in a bordered list.
-    fn sessions(sessions: &[AssistantSession], when: bool, cx: &App) -> impl IntoElement + use<> {
+    /// The open sessions, in a bordered list: `assistant`'s, which marks a
+    /// session still on an older copy of its plugin, or a key's.
+    fn sessions(
+        sessions: &[AssistantSession],
+        assistant: Option<&Assistant>,
+        when: bool,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         v_flex()
@@ -786,7 +973,8 @@ impl AssistantsPage {
             .border_1()
             .border_color(theme.border)
             .children(sessions.iter().enumerate().map(|(ix, session)| {
-                session_row(session, home.as_deref(), when, cx)
+                let old = assistant.and_then(|assistant| page::on_old_copy(session, assistant));
+                session_row(session, old, home.as_deref(), when, cx)
                     .when(ix > 0, |row| row.border_t_1().border_color(theme.border))
             }))
     }
@@ -864,7 +1052,7 @@ impl AssistantsPage {
                                     &[("count", &key.sessions.len().to_string())],
                                 )),
                         )
-                        .child(Self::sessions(&key.sessions, true, cx)),
+                        .child(Self::sessions(&key.sessions, None, true, cx)),
                 )
             })
             .into_any_element()
@@ -917,7 +1105,17 @@ impl AssistantsPage {
         let id = assistant.id;
         let name = id.display_name();
         let muted = cx.theme().muted_foreground;
-        let pill = || StatusPill::new(Dot::Green, t("assistant-connected"));
+        let out_of_date = page::plugin_out_of_date(assistant) && !self.state.updating.contains(&id);
+        let pill = || {
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(StatusPill::new(Dot::Green, t("assistant-connected")))
+                .when(out_of_date, |pills| {
+                    pills.child(UpdatePill::new(t("update-available")))
+                })
+        };
+        let update = self.update_button(assistant, cx);
         if narrow {
             v_flex()
                 .px(padding)
@@ -941,17 +1139,30 @@ impl AssistantsPage {
                     div()
                         .text_sm()
                         .text_color(muted)
-                        .child(self.about(assistant)),
+                        .child(self.about_page(assistant)),
                 )
-                .child(self.disconnect_button(id, cx).w_full())
+                .children(update.map(gpui_kit::Styled::w_full))
+                .child(
+                    self.disconnect_button(id, cx)
+                        .disabled(self.state.updating.contains(&id))
+                        .w_full(),
+                )
                 .into_any_element()
         } else {
-            PageHeader::new(Page::Assistants)
+            let header = PageHeader::new(Page::Assistants)
                 .sub_page(name, Self::press(Input::Close, cx))
                 .lead(tile(cx))
                 .badge(pill())
-                .description(self.about(assistant))
-                .action(self.disconnect_button(id, cx))
+                .description(self.about_page(assistant));
+            let header = match update {
+                Some(update) => header.action(update),
+                None => header,
+            };
+            header
+                .action(
+                    self.disconnect_button(id, cx)
+                        .disabled(self.state.updating.contains(&id)),
+                )
                 .into_any_element()
         }
     }
@@ -991,6 +1202,7 @@ impl AssistantsPage {
             )
             .child(Tab::new().label(t("timings")))
             .child(Tab::new().label(t("behavior")));
+        let notice = self.plugin_update_notice(assistant, cx);
         let content: AnyElement = match self.state.tab {
             AssistantTab::Sessions => Self::sessions_tab(assistant, narrow, cx).into_any_element(),
             AssistantTab::Timings => self.timings_tab(assistant, narrow, cx),
@@ -1043,6 +1255,7 @@ impl AssistantsPage {
                             .pt_4()
                             .pb_6()
                             .gap_6()
+                            .children(notice)
                             .child(content),
                     ),
             )
@@ -1052,6 +1265,22 @@ impl AssistantsPage {
     /// The Sessions tab: the sessions open now, or that there are none.
     fn sessions_tab(assistant: &Assistant, narrow: bool, cx: &App) -> impl IntoElement {
         let name = assistant.id.display_name();
+        // A session on an older copy of the plugin: how it leaves it.
+        let old = assistant
+            .sessions
+            .iter()
+            .find_map(|session| page::on_old_copy(session, assistant));
+        let caption = match old {
+            Some(version) => {
+                let key = match page::follow_up(assistant.id) {
+                    FollowUp::ReloadPlugins => "sessions-old-copy-reload",
+                    FollowUp::Restart => "sessions-old-copy-restart",
+                    FollowUp::Nothing => "sessions-old-copy-by-itself",
+                };
+                t_with(key, &[("version", version)])
+            }
+            None => t_with("sessions-caption", &[("name", name)]),
+        };
         v_flex()
             .gap_2()
             .map(|tab| {
@@ -1061,14 +1290,19 @@ impl AssistantsPage {
                         t_with("sessions-open", &[("count", "0")]),
                     ))
                 } else {
-                    tab.child(Self::sessions(&assistant.sessions, !narrow, cx))
+                    tab.child(Self::sessions(
+                        &assistant.sessions,
+                        Some(assistant),
+                        !narrow,
+                        cx,
+                    ))
                 }
             })
             .child(
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(t_with("sessions-caption", &[("name", name)])),
+                    .child(caption),
             )
     }
 }
@@ -1322,10 +1556,11 @@ fn made_key(key: &NewKey, cx: &App) -> impl IntoElement + use<> {
 }
 
 /// One open session: its name, else its folder's last part, the folder it
-/// works in, whether it speaks or listens, and, with `when`, when it last
-/// did.
+/// works in, the older plugin it still runs, `old`, whether it speaks or
+/// listens, and, with `when`, when it last did.
 fn session_row(
     session: &AssistantSession,
+    old: Option<&str>,
     home: Option<&std::path::Path>,
     when: bool,
     cx: &App,
@@ -1363,12 +1598,21 @@ fn session_row(
                 .flex_1()
                 .min_w_0()
                 .child(div().text_sm().child(name))
-                .when(!about.is_empty(), |text| {
+                .when(!about.is_empty() || old.is_some(), |text| {
                     text.child(
-                        div()
+                        h_flex()
+                            .min_w_0()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(about.join(" · ")),
+                            .child(div().truncate().child(about.join(" · ")))
+                            .when_some(old, |line, version| {
+                                let dot = if about.is_empty() { "" } else { " · " };
+                                line.child(dot).child(
+                                    div().flex_shrink_0().text_color(theme.foreground).child(
+                                        t_with("session-runs-plugin", &[("version", version)]),
+                                    ),
+                                )
+                            }),
                     )
                 }),
         )
@@ -1396,6 +1640,36 @@ fn tile(cx: &App) -> impl IntoElement + use<> {
         .bg(theme.muted)
         .text_color(theme.muted_foreground)
         .child(gpui_kit::component::Icon::new(IconName::Bot).small())
+}
+
+/// What the line under an assistant's name says of its plugin.
+fn plugin_words(line: &PluginLine) -> SharedString {
+    match line {
+        PluginLine::Version(version) => t_with("assistant-plugin-version", &[("version", version)]),
+        PluginLine::Ready {
+            installed: Some(installed),
+            shipped,
+        } => t_with(
+            "assistant-plugin-ready",
+            &[("installed", installed), ("shipped", shipped)],
+        ),
+        PluginLine::Ready {
+            installed: None,
+            shipped,
+        } => t_with("assistant-plugin-ready-unknown", &[("shipped", shipped)]),
+        PluginLine::Updating {
+            installed: Some(installed),
+            shipped,
+        } => t_with(
+            "assistant-plugin-updating",
+            &[("installed", installed), ("shipped", shipped)],
+        ),
+        PluginLine::Updating {
+            installed: None,
+            shipped,
+        } => t_with("assistant-plugin-updating-unknown", &[("shipped", shipped)]),
+        PluginLine::FromFolder => t("assistant-plugin-from-folder"),
+    }
 }
 
 /// What the assistant can do through Super Voice.
@@ -1474,15 +1748,28 @@ mod tests {
             "assistant-connect-failed",
             "assistant-connected",
             "assistant-disconnect-failed",
+            "assistant-loads-plugin-itself",
             "assistant-not-found",
+            "assistant-plugin-from-folder",
+            "assistant-plugin-ready",
+            "assistant-plugin-ready-unknown",
+            "assistant-plugin-updated",
+            "assistant-plugin-updating",
+            "assistant-plugin-updating-unknown",
+            "assistant-plugin-version",
             "assistant-reads-dictated-replies",
             "assistant-reads-replies",
             "assistant-replies-start-in",
+            "assistant-reload-sessions",
+            "assistant-reload-sessions-unknown",
+            "assistant-restart-after-update",
             "assistant-restart-to-use",
             "assistant-session-listening-now",
             "assistant-session-speaking-now",
             "assistant-sessions-listening",
             "assistant-sessions-speaking",
+            "assistant-update-failed",
+            "assistant-update-failed-description",
             "assistant-will-be-able-to",
             "assistants",
             "assistants-intro",
@@ -1500,6 +1787,7 @@ mod tests {
             "connect-plugin-caption",
             "connecting-assistant",
             "copy",
+            "copy-reload-plugins",
             "create",
             "create-key",
             "create-key-ellipsis",
@@ -1516,6 +1804,7 @@ mod tests {
             "exchange-status",
             "exchange-spoken-prompt",
             "exchange-typed-prompt",
+            "hide-details",
             "key",
             "key-create-failed",
             "key-for-another-assistant",
@@ -1531,12 +1820,17 @@ mod tests {
             "remove-key-question",
             "seconds-figure",
             "session-agents",
+            "session-runs-plugin",
             "session-listening",
             "session-speaking",
             "session-unnamed",
             "sessions",
             "sessions-caption",
+            "sessions-old-copy-by-itself",
+            "sessions-old-copy-reload",
+            "sessions-old-copy-restart",
             "sessions-open",
+            "show-details",
             "show-talk-above-prompt",
             "show-talk-above-prompt-description",
             "speech-to-text-models",
@@ -1572,6 +1866,11 @@ mod tests {
             "timings-what",
             "timings-when",
             "today-at",
+            "try-again",
+            "update",
+            "update-assistant-plugin",
+            "update-available",
+            "updating-plugin",
             "use-conversation-as-context",
             "use-conversation-as-context-description",
             "used-hours-ago",

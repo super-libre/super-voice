@@ -20,6 +20,7 @@ icon_assets!(
         BookOpenText,
         Brain,
         Bug,
+        CircleArrowUp,
         Cloud,
         Download,
         Ear,

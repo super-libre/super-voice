@@ -55,6 +55,56 @@ impl RenderOnce for StatusDot {
     }
 }
 
+/// An update ready, on a neutral pill: an icon, a bare dot in the theme's
+/// info colour (not a status colour), and its words.
+///
+/// `UpdatePill::new(t("update-available"))`
+#[derive(IntoElement)]
+pub struct UpdatePill {
+    label: SharedString,
+}
+
+impl UpdatePill {
+    #[must_use]
+    pub fn new(label: impl Into<SharedString>) -> Self {
+        Self {
+            label: label.into(),
+        }
+    }
+}
+
+impl RenderOnce for UpdatePill {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        h_flex()
+            .flex_shrink_0()
+            .gap_1p5()
+            .items_center()
+            .h(px(20.))
+            .px_2()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .text_xs()
+            .text_color(theme.foreground)
+            .whitespace_nowrap()
+            .child(
+                Icon::from(gpui_kit::assets::IconName::CircleArrowUp)
+                    .size_3()
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(theme.info),
+            )
+            .child(self.label)
+    }
+}
+
 /// A dot and its words on a neutral pill, with an optional icon before them.
 ///
 /// `StatusPill::new(Dot::Yellow, t("loading"))`

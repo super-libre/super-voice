@@ -4,12 +4,23 @@ use std::path::Path;
 
 use chrono::{TimeZone, Utc};
 use super_voice_shared::models::assistants::{
-    Assistant, AssistantId, AssistantList, AssistantSession, AssistantState,
+    Assistant, AssistantId, AssistantList, AssistantPlugin, AssistantSession, AssistantState,
 };
 
 use super::*;
-use crate::state::assistants::{AssistantTab, SessionFilter, Wait};
+use crate::state::assistants::{AssistantTab, PluginUpdate, SessionFilter, Wait};
 
+/// A plugin at `installed`, this release being `shipped`.
+fn plugin(installed: &str, shipped: &str) -> AssistantPlugin {
+    AssistantPlugin {
+        installed_version: Some(installed.to_string()),
+        shipped_version: shipped.to_string(),
+        update_available: installed != shipped,
+        from_folder: false,
+    }
+}
+
+/// Claude Code in `state`; connected, with its plugin up to date.
 fn list(state: AssistantState) -> AssistantList {
     AssistantList {
         assistants: vec![Assistant {
@@ -20,11 +31,230 @@ fn list(state: AssistantState) -> AssistantList {
             show_talk: false,
             autosend_dictated_prompts: false,
             sessions: Vec::new(),
-            plugin: None,
+            plugin: (state == AssistantState::Connected).then(|| plugin("0.3.1", "0.3.1")),
         }],
         custom_keys: Vec::new(),
         address: "http://127.0.0.1:7300/v1/mcp".to_string(),
     }
+}
+
+/// Claude Code connected, its plugin at `installed`, this release `0.3.1`.
+fn with_plugin(installed: &str) -> AssistantList {
+    let mut list = list(AssistantState::Connected);
+    list.assistants[0].plugin = Some(plugin(installed, "0.3.1"));
+    list
+}
+
+/// A session of Claude Code's running plugin `version`.
+fn session_on(version: Option<&str>) -> AssistantSession {
+    AssistantSession {
+        id: Some("s1".into()),
+        folder: None,
+        name: None,
+        agents: 0,
+        speaking: false,
+        listening: false,
+        started_at: "2026-12-07T09:00:00Z".into(),
+        last_used_at: None,
+        plugin_version: version.map(str::to_string),
+    }
+}
+
+/// An out-of-date plugin says so for the row, the page and the sidebar;
+/// one up to date, one from the user's folder, or one not read yet, doesn't.
+#[test]
+fn an_out_of_date_plugin_says_so() {
+    let old = with_plugin("0.3.0");
+    assert!(plugin_out_of_date(&old.assistants[0]));
+    assert!(any_plugin_out_of_date(&old));
+    assert!(!any_plugin_out_of_date(&with_plugin("0.3.1")));
+    let mut folder = with_plugin("4a27a77f56bc");
+    if let Some(plugin) = folder.assistants[0].plugin.as_mut() {
+        plugin.update_available = false;
+        plugin.from_folder = true;
+    }
+    assert!(!any_plugin_out_of_date(&folder));
+    let mut unread = with_plugin("0.3.0");
+    unread.assistants[0].plugin = None;
+    assert!(!any_plugin_out_of_date(&unread));
+    let mut gone = with_plugin("0.3.0");
+    gone.assistants[0].state = AssistantState::Found;
+    assert!(!any_plugin_out_of_date(&gone), "only a connected one's");
+}
+
+/// The line under the name says the version it has and the one ready, or
+/// that it updates, or comes from a folder; a commit is not said.
+#[test]
+fn the_page_says_which_plugin_it_has() {
+    let line = |list: &AssistantList, updating| plugin_line(&list.assistants[0], updating);
+    assert_eq!(
+        line(&with_plugin("0.3.1"), false),
+        Some(PluginLine::Version("0.3.1".into()))
+    );
+    assert_eq!(
+        line(&with_plugin("0.3.0"), false),
+        Some(PluginLine::Ready {
+            installed: Some("0.3.0".into()),
+            shipped: "0.3.1".into()
+        })
+    );
+    assert_eq!(
+        line(&with_plugin("4a27a77f56bc"), false),
+        Some(PluginLine::Ready {
+            installed: None,
+            shipped: "0.3.1".into()
+        }),
+        "a copy from GitHub has a commit, not a version"
+    );
+    assert_eq!(
+        line(&with_plugin("0.3.0"), true),
+        Some(PluginLine::Updating {
+            installed: Some("0.3.0".into()),
+            shipped: "0.3.1".into()
+        })
+    );
+    let mut folder = with_plugin("4a27a77f56bc");
+    if let Some(plugin) = folder.assistants[0].plugin.as_mut() {
+        plugin.update_available = false;
+        plugin.from_folder = true;
+    }
+    assert_eq!(line(&folder, false), Some(PluginLine::FromFolder));
+    let mut unread = with_plugin("0.3.0");
+    unread.assistants[0].plugin = None;
+    assert_eq!(line(&unread, false), None);
+
+    for release in ["0.3.1", "0.3.0-beta.7", "1.10.0"] {
+        assert!(is_release(release), "{release}");
+    }
+    for other in ["4a27a77f56bc", "unknown", "", "1", "a.b"] {
+        assert!(!is_release(other), "{other}");
+    }
+}
+
+/// Update is sent once; done, the page says the version it has now and the
+/// one it had; the update shown goes when the page is left.
+#[test]
+fn a_plugin_is_updated_once_and_says_what_it_came_to() {
+    let id = AssistantId::ClaudeCode;
+    let mut state = AssistantsState {
+        list: Some(with_plugin("0.3.0")),
+        ..AssistantsState::default()
+    };
+    update(&mut state, Input::Open(id));
+    assert_eq!(
+        update(&mut state, Input::UpdatePlugin(id)).effects,
+        [Effect::UpdatePlugin(id)]
+    );
+    assert!(state.updating.contains(&id));
+    assert!(
+        update(&mut state, Input::UpdatePlugin(id))
+            .effects
+            .is_empty(),
+        "once at a time"
+    );
+    let done = update(
+        &mut state,
+        Input::PluginUpdated(id, Ok(with_plugin("0.3.1"))),
+    );
+    assert_eq!(done.notice, None);
+    assert!(state.updating.is_empty());
+    assert_eq!(
+        state.plugin_updates.get(&id),
+        Some(&PluginUpdate::Updated {
+            version: "0.3.1".into(),
+            from: Some("0.3.0".into())
+        })
+    );
+    assert!(!any_plugin_out_of_date(state.list.as_ref().expect("list")));
+    update(&mut state, Input::Close);
+    assert!(state.plugin_updates.is_empty(), "the page left forgets it");
+}
+
+/// An update that failed says why on the page, not in a toast, with the
+/// details behind a toggle, reads the list again, and Update stays.
+#[test]
+fn a_failed_update_says_why_and_stays_offered() {
+    let id = AssistantId::ClaudeCode;
+    let mut state = AssistantsState {
+        list: Some(with_plugin("0.3.0")),
+        open: Some(id),
+        ..AssistantsState::default()
+    };
+    update(&mut state, Input::UpdatePlugin(id));
+    let failed = update(
+        &mut state,
+        Input::PluginUpdated(id, Err("claude plugin install failed".into())),
+    );
+    assert_eq!(failed.effects, [Effect::List]);
+    assert_eq!(failed.notice, None, "said on the page");
+    assert_eq!(
+        state.plugin_updates.get(&id),
+        Some(&PluginUpdate::Failed {
+            error: "claude plugin install failed".into(),
+            details: false
+        })
+    );
+    update(&mut state, Input::TogglePluginDetails(id));
+    assert!(matches!(
+        state.plugin_updates.get(&id),
+        Some(PluginUpdate::Failed { details: true, .. })
+    ));
+    assert!(any_plugin_out_of_date(state.list.as_ref().expect("list")));
+    // Trying again takes the failure down.
+    update(&mut state, Input::UpdatePlugin(id));
+    assert!(!state.plugin_updates.contains_key(&id));
+}
+
+/// A session that says an older version than the one installed runs an
+/// older copy; one that says none, or the installed one, doesn't.
+#[test]
+fn a_session_on_an_older_copy_is_marked() {
+    let list = with_plugin("0.3.1");
+    let claude = &list.assistants[0];
+    assert_eq!(
+        on_old_copy(&session_on(Some("0.3.0")), claude),
+        Some("0.3.0")
+    );
+    assert_eq!(on_old_copy(&session_on(Some("0.3.1")), claude), None);
+    assert_eq!(on_old_copy(&session_on(None), claude), None);
+    assert_eq!(follow_up(AssistantId::ClaudeCode), FollowUp::ReloadPlugins);
+    assert_eq!(follow_up(AssistantId::Codex), FollowUp::Restart);
+    assert_eq!(follow_up(AssistantId::Antigravity), FollowUp::Restart);
+    assert_eq!(follow_up(AssistantId::OpenCode), FollowUp::Nothing);
+}
+
+/// While the daemon still reads a connected assistant's plugin, the list is
+/// read again soon, once at a time, and not forever.
+#[test]
+fn the_list_is_read_again_while_a_plugin_is_read() {
+    let mut reading = with_plugin("0.3.1");
+    reading.assistants[0].plugin = None;
+    let mut state = AssistantsState::default();
+    let soon = |outcome: &Outcome| outcome.effects.contains(&Effect::ListSoon);
+    assert!(soon(&update(
+        &mut state,
+        Input::Loaded(Ok(reading.clone()))
+    )));
+    assert!(
+        !soon(&update(&mut state, Input::Loaded(Ok(reading.clone())))),
+        "one on its way already"
+    );
+    for _ in 0..4 {
+        assert!(soon(&update(
+            &mut state,
+            Input::Reread(Ok(reading.clone()))
+        )));
+    }
+    assert!(
+        !soon(&update(&mut state, Input::Reread(Ok(reading.clone())))),
+        "a daemon that never says stops being asked"
+    );
+    assert!(!soon(&update(
+        &mut state,
+        Input::Reread(Ok(with_plugin("0.3.1")))
+    )));
+    assert_eq!(state.plugin_rereads, 0, "said: counted again from nothing");
+    assert!(soon(&update(&mut state, Input::Loaded(Ok(reading)))));
 }
 
 /// Connect is asked first, sent once, and a failure leaves the dialog up to

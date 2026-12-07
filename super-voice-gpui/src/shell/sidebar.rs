@@ -241,11 +241,9 @@ impl NavItem {
             .active(self.active)
             .disable(self.disabled)
             .on_click(move |_, window, cx| pick(page, window, cx))
-            .when_some(self.mark, |item, mark| {
-                item.suffix(move |_, cx| mark_element(mark, cx))
-            })
-            .when(self.mark.is_none() && page.is_preview(), |item| {
-                item.suffix(|_, _| crate::ui::page_header::preview_tag().into_any_element())
+            .when(self.mark.is_some() || page.is_preview(), |item| {
+                let mark = self.mark;
+                item.suffix(move |_, cx| suffix(page.is_preview(), mark, cx))
             })
     }
 
@@ -297,6 +295,48 @@ impl NavItem {
                     .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx)),
             )
             .into_any_element()
+    }
+}
+
+/// What follows a page's name in the expanded sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Suffix {
+    Nothing,
+    /// Its Preview tag.
+    Tag,
+    /// Its mark.
+    Mark(SidebarMark),
+    /// Its Preview tag, then its mark, as Assistants with a plugin update
+    /// has. The mark stays last, so its dot lines up with the other pages'.
+    TagAndMark(SidebarMark),
+}
+
+impl Suffix {
+    /// A page's, `preview` or not, with `mark`.
+    const fn of(preview: bool, mark: Option<SidebarMark>) -> Self {
+        match (preview, mark) {
+            (true, Some(mark)) => Self::TagAndMark(mark),
+            (true, None) => Self::Tag,
+            (false, Some(mark)) => Self::Mark(mark),
+            (false, None) => Self::Nothing,
+        }
+    }
+}
+
+/// What follows a page's name in the expanded sidebar: its Preview tag, its
+/// mark, or both ([`Suffix`]).
+fn suffix(preview: bool, mark: Option<SidebarMark>, cx: &App) -> AnyElement {
+    let tag = || crate::ui::page_header::preview_tag().into_any_element();
+    match Suffix::of(preview, mark) {
+        Suffix::TagAndMark(mark) => h_flex()
+            .gap_2()
+            .items_center()
+            .child(tag())
+            .child(mark_element(mark, cx))
+            .into_any_element(),
+        Suffix::Tag => tag(),
+        Suffix::Mark(mark) => mark_element(mark, cx),
+        Suffix::Nothing => div().into_any_element(),
     }
 }
 
@@ -381,5 +421,31 @@ impl SidebarItem for NavGroup {
             .when(self.heading, |group| group.child(header))
             .child(menu.render(id, window, cx))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Assistants is a preview page: with a plugin update it shows both its
+    /// tag and the update dot, the dot last; without one, the tag alone.
+    #[test]
+    fn a_preview_page_with_an_update_shows_its_tag_and_the_dot() {
+        assert!(Page::Assistants.is_preview());
+        assert!(
+            Page::Assistants.reads_while_hidden(),
+            "its mark comes from what it reads"
+        );
+        assert_eq!(
+            Suffix::of(Page::Assistants.is_preview(), Some(SidebarMark::Update)),
+            Suffix::TagAndMark(SidebarMark::Update)
+        );
+        assert_eq!(Suffix::of(true, None), Suffix::Tag);
+        assert_eq!(
+            Suffix::of(false, Some(SidebarMark::Update)),
+            Suffix::Mark(SidebarMark::Update)
+        );
+        assert_eq!(Suffix::of(false, None), Suffix::Nothing);
     }
 }

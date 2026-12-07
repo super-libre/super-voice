@@ -18,6 +18,16 @@ pub struct AssistantsState {
     pub key: Option<KeyDialog>,
     /// The assistants with a Disconnect running, whose button waits for it.
     pub disconnecting: HashSet<AssistantId>,
+    /// The assistants whose plugin is being updated, whose Update waits.
+    pub updating: HashSet<AssistantId>,
+    /// How each assistant's last plugin update went, while its page shows
+    /// it: until the page is left, or it is updated again or disconnected.
+    pub plugin_updates: HashMap<AssistantId, PluginUpdate>,
+    /// How many times in a row the list was read again soon, for a connected
+    /// assistant whose plugin the daemon was still reading.
+    pub plugin_rereads: u8,
+    /// A read soon is on its way.
+    pub rereading: bool,
     /// The assistants connected since the app started. An assistant reads its
     /// config when it starts, so each row says to restart it.
     pub connected_here: HashSet<AssistantId>,
@@ -43,6 +53,20 @@ impl AssistantsState {
     pub fn dialog_open(&self) -> bool {
         self.connect.is_some() || self.key.is_some()
     }
+}
+
+/// How an assistant's plugin update went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginUpdate {
+    /// It has `version` now, the daemon's own. `from` is the version it had,
+    /// when the daemon knew it.
+    Updated {
+        version: String,
+        from: Option<String>,
+    },
+    /// It could not be updated: `error`, the daemon's words, which the page
+    /// shows once `details` is on. The update is still offered.
+    Failed { error: String, details: bool },
 }
 
 /// A tab of an assistant's page.

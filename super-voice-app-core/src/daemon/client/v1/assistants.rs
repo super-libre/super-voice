@@ -45,6 +45,22 @@ pub async fn connect_assistant(id: AssistantId) -> HttpResult<AssistantList> {
     .await
 }
 
+/// `POST /assistants/{id}/plugin` — write and install the daemon's own
+/// version of the assistant's plugin again. Answers the list.
+///
+/// Without the usual timeout, as connecting: each of the assistant's plugin
+/// commands may take up to two minutes.
+pub async fn update_plugin(id: AssistantId) -> HttpResult<AssistantList> {
+    let path = format!("/assistants/{id}/plugin");
+    with_settings_token(move |socket, token| {
+        let path = path.clone();
+        async move {
+            transport::post_json_no_timeout(socket, &token, &path, &serde_json::json!({})).await
+        }
+    })
+    .await
+}
+
 /// `DELETE /assistants/{id}` — take Super Voice out of the assistant's config
 /// and revoke its key. Answers the list.
 pub async fn disconnect_assistant(id: AssistantId) -> HttpResult<AssistantList> {
