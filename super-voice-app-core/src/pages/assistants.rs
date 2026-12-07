@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Assistants page: asking the daemon where each assistant stands,
-//! connecting and disconnecting one, its switches, and the keys made by hand
-//! for other MCP clients.
+//! connecting and disconnecting one, its switches, how long its exchanges
+//! take, and the keys made by hand for other MCP clients.
 //!
 //! The daemon answers every change with the whole list, so the page shows
 //! what the configs now say. A switch moves at once, and the daemon's answer,
 //! or the list read again after a failure, puts it where the daemon has it.
 
 use chrono::{DateTime, Utc};
-use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
+use super_voice_shared::models::assistant_timings::{AssistantTimings, TimingSummary};
+use super_voice_shared::models::assistants::{
+    Assistant, AssistantId, AssistantList, AssistantState, NewKey,
+};
 
 use crate::daemon::client::v1::assistants as client;
 use crate::state::assistants::{AssistantsState, ConnectDialog, KeyDialog};
@@ -29,10 +32,14 @@ pub enum Flag {
 /// What happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
-    /// Read the list again: the page was opened.
+    /// The page was opened: read the list, and each assistant's timings.
+    Reached,
+    /// Read the list again.
     Refresh,
     /// The daemon's list, or why not.
     Loaded(Result<AssistantList, String>),
+    /// How long an assistant's exchanges take, or why not.
+    TimingsLoaded(AssistantId, Result<AssistantTimings, String>),
     /// Connect was pressed on an assistant's row: ask first.
     AskConnect(AssistantId),
     /// The question was called off.
@@ -74,6 +81,8 @@ pub enum Input {
 pub enum Effect {
     /// Read the list: [`run_list`].
     List,
+    /// Read how long an assistant's exchanges take: [`run_timings`].
+    Timings(AssistantId),
     Connect(AssistantId),
     Disconnect(AssistantId),
     SetFlag(AssistantId, Flag, bool),
@@ -152,15 +161,17 @@ impl Outcome {
 /// Take in `input`, and say what to do.
 pub fn update(state: &mut AssistantsState, input: Input) -> Outcome {
     match input {
+        Input::Reached => {
+            state.timings_asked.clear();
+            Outcome::effect(Effect::List)
+        }
         Input::Refresh => Outcome::effect(Effect::List),
         Input::Loaded(Ok(list)) | Input::FlagSaved(_, Ok(list)) | Input::KeyRemoved(Ok(list)) => {
             if state.list.as_ref() != Some(&list) {
                 let connected = list
                     .assistants
                     .iter()
-                    .filter(|a| {
-                        a.state == super_voice_shared::models::assistants::AssistantState::Connected
-                    })
+                    .filter(|a| a.state == AssistantState::Connected)
                     .count();
                 log::debug!(
                     "assistants: {connected} of {} connected, {} keys made by hand",
@@ -168,7 +179,21 @@ pub fn update(state: &mut AssistantsState, input: Input) -> Outcome {
                     list.custom_keys.len()
                 );
             }
+            let effects = timings_to_read(state, &list);
             state.list = Some(list);
+            Outcome {
+                effects,
+                ..Outcome::default()
+            }
+        }
+        Input::TimingsLoaded(id, Ok(timings)) => {
+            state.timings.insert(id, timings.summary);
+            Outcome::default()
+        }
+        // Not said: the page shows the timings only when it has them. Asked
+        // again once the assistant is used.
+        Input::TimingsLoaded(id, Err(e)) => {
+            log::debug!("assistants: could not read {id}'s timings: {e}");
             Outcome::default()
         }
         Input::Loaded(Err(e)) => Outcome {
@@ -213,6 +238,41 @@ pub fn update(state: &mut AssistantsState, input: Input) -> Outcome {
             Outcome::default()
         }
     }
+}
+
+/// The timings to read now that the daemon says `list`: each connected
+/// assistant's, unless they were asked for already and none of its sessions
+/// has spoken or listened since. A disconnected assistant's are let go.
+fn timings_to_read(state: &mut AssistantsState, list: &AssistantList) -> Vec<Effect> {
+    /// When each of its sessions last spoke or listened.
+    fn uses(assistant: &Assistant) -> Vec<Option<&str>> {
+        assistant
+            .sessions
+            .iter()
+            .map(|session| session.last_used_at.as_deref())
+            .collect()
+    }
+    let mut effects = Vec::new();
+    for assistant in &list.assistants {
+        let id = assistant.id;
+        if assistant.state != AssistantState::Connected {
+            state.timings.remove(&id);
+            state.timings_asked.remove(&id);
+            continue;
+        }
+        let before = state
+            .list
+            .as_ref()
+            .and_then(|list| list.assistants.iter().find(|a| a.id == id))
+            .map(uses);
+        if before.as_ref() != Some(&uses(assistant)) {
+            state.timings_asked.remove(&id);
+        }
+        if state.timings_asked.insert(id) {
+            effects.push(Effect::Timings(id));
+        }
+    }
+    effects
 }
 
 /// Connecting and disconnecting.
@@ -266,12 +326,17 @@ fn connection(state: &mut AssistantsState, input: Input) -> Outcome {
             state.connected_here.remove(&id);
             match result {
                 Ok(list) => {
+                    // Its timings go with it.
+                    let effects = timings_to_read(state, &list);
                     state.list = Some(list);
                     // Its page has nothing left to show: back to the list.
                     if state.open == Some(id) {
                         state.open = None;
                     }
-                    Outcome::default()
+                    Outcome {
+                        effects,
+                        ..Outcome::default()
+                    }
                 }
                 Err(e) => Outcome::failed(Notice::CouldNotDisconnect(id, e)),
             }
@@ -358,6 +423,50 @@ pub fn flags(id: AssistantId) -> Vec<Flag> {
     }
     flags.push(Flag::ConversationContext);
     flags
+}
+
+/// What the page says of how long an assistant's exchanges take, each the
+/// typical time: the median.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TimingFact {
+    /// How soon a reply read aloud starts: "Replies start in 0.8 s."
+    RepliesStart(String),
+    /// How long the assistant takes to answer: "Claude Code answers in 12 s."
+    Answers(String),
+    /// How soon the user's words come back: "Transcripts take 0.4 s."
+    TranscriptsTake(String),
+}
+
+/// What the page says of `summary`, in this order: how soon replies start,
+/// how long the assistant takes to answer, how soon transcripts come. Only
+/// the ones there are times for; none when nothing was timed.
+#[must_use]
+pub fn timing_facts(summary: &TimingSummary) -> Vec<TimingFact> {
+    let mut facts = Vec::new();
+    if let Some(stat) = summary.reply_first_audio {
+        facts.push(TimingFact::RepliesStart(seconds_figure(stat.median_ms)));
+    }
+    if let Some(stat) = summary.answer {
+        facts.push(TimingFact::Answers(seconds_figure(stat.median_ms)));
+    }
+    if let Some(stat) = summary.transcript {
+        facts.push(TimingFact::TranscriptsTake(seconds_figure(stat.median_ms)));
+    }
+    facts
+}
+
+/// `ms` in seconds as the page says it: to a tenth under ten seconds
+/// (`0.8`, `2`), in whole seconds from ten (`12`).
+#[must_use]
+pub fn seconds_figure(ms: u64) -> String {
+    let tenths = ms.saturating_add(50) / 100;
+    if tenths >= 100 {
+        (ms.saturating_add(500) / 1000).to_string()
+    } else if tenths.is_multiple_of(10) {
+        (tenths / 10).to_string()
+    } else {
+        format!("{}.{}", tenths / 10, tenths % 10)
+    }
 }
 
 /// Whether an assistant reads every reply aloud, or only replies to what was
@@ -499,6 +608,17 @@ pub fn made_on_now(created_at: &str) -> MadeOn {
 pub async fn run_list() -> Input {
     Input::Loaded(
         crate::daemon::client::quietly(client::list_assistants())
+            .await
+            .map_err(|e| e.to_string()),
+    )
+}
+
+/// Read `id`'s timings. Said at trace, as the list is: the page reads them
+/// again each time the assistant is used.
+pub async fn run_timings(id: AssistantId) -> Input {
+    Input::TimingsLoaded(
+        id,
+        crate::daemon::client::quietly(client::assistant_timings(id))
             .await
             .map_err(|e| e.to_string()),
     )

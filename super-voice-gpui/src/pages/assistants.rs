@@ -5,7 +5,9 @@
 //! Each assistant the daemon knows has a row: Connect… asks first, in a
 //! dialog that says what the assistant will be able to do; a connected one
 //! shows its switches and its open sessions under its row, and Disconnect…
-//! asks before it takes the assistant's access away. Another assistant gets
+//! asks before it takes the assistant's access away. Under a connected one's
+//! name, a quiet line says how long its exchanges typically take, once the
+//! daemon has timed some. Another assistant gets
 //! a key made by hand, shown once in a dialog with the address to put beside
 //! it; Remove… asks before the key stops working.
 //!
@@ -37,7 +39,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
 };
 use super_voice_app_core::pages::assistants::{
-    self as page, Ago, Effect, Flag, Input, MadeOn, Notice, shown_folder,
+    self as page, Ago, Effect, Flag, Input, MadeOn, Notice, TimingFact, shown_folder,
 };
 use super_voice_app_core::state::assistants::{AssistantsState, ConnectDialog, KeyDialog};
 use super_voice_shared::models::assistants::{
@@ -129,7 +131,7 @@ impl PageView for AssistantsPage {
     // The daemon reads each assistant's config on every request, and an
     // assistant may have been installed, or its config edited by hand.
     fn reached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Input::Refresh, window, cx);
+        self.send(Input::Reached, window, cx);
     }
 
     fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -160,6 +162,9 @@ impl PageView for AssistantsPage {
     #[cfg(feature = "screenshot")]
     fn pretend(&mut self, scenes: &[&str], window: &mut Window, cx: &mut Context<Self>) {
         self.state.list = Some(pretend_list());
+        self.state
+            .timings
+            .insert(AssistantId::ClaudeCode, pretend_timings());
         if scenes.contains(&"connect") {
             self.send(Input::AskConnect(AssistantId::OpenCode), window, cx);
         } else if scenes.contains(&"key-made") {
@@ -234,6 +239,34 @@ fn pretend_list() -> super_voice_shared::models::assistants::AssistantList {
     }
 }
 
+/// Made-up timings for Claude Code: its replies start in 0.8 s, it answers
+/// in 12 s, and transcripts take 0.4 s.
+#[cfg(feature = "screenshot")]
+fn pretend_timings() -> super_voice_shared::models::assistant_timings::TimingSummary {
+    use super_voice_shared::models::assistant_timings::{TimingStat, TimingSummary};
+    let stat = |median_ms, p90_ms| {
+        Some(TimingStat {
+            count: 24,
+            median_ms,
+            p90_ms,
+        })
+    };
+    TimingSummary {
+        turns: 24,
+        spoken_turns: 18,
+        listens: 9,
+        listens_heard: 8,
+        speaks: 3,
+        answer: stat(12_200, 31_000),
+        reply_first_audio: stat(820, 1_400),
+        reply_played: stat(6_300, 14_000),
+        question_first_audio: None,
+        recording: stat(4_100, 9_800),
+        transcript: stat(410, 690),
+        speak_first_audio: stat(700, 1_100),
+    }
+}
+
 impl CorePage for AssistantsPage {
     type Input = Input;
     type Effect = Effect;
@@ -281,6 +314,7 @@ impl CorePage for AssistantsPage {
     ) -> Option<Runner<Input>> {
         Some(match effect {
             Effect::List => runner(page::run_list()),
+            Effect::Timings(id) => runner(page::run_timings(id)),
             Effect::Connect(id) => runner(page::run_connect(id)),
             Effect::Disconnect(id) => runner(page::run_disconnect(id)),
             Effect::SetFlag(id, flag, on) => runner(page::run_set_flag(id, flag, on)),
@@ -446,8 +480,8 @@ impl AssistantsPage {
     }
 
     /// One assistant: its name and what it does or where it stands, and
-    /// Connect… or Disconnect…; under a connected one, its switches and
-    /// sessions.
+    /// Connect… or Disconnect…; under a connected one, how long its
+    /// exchanges take, its switches and its sessions.
     fn assistant(&self, assistant: &Assistant, inset: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = assistant.id;
         let name = id.display_name();
@@ -513,6 +547,7 @@ impl AssistantsPage {
                     v_flex()
                         .when(inset, |details| details.pl(px(INSET)))
                         .pb_3()
+                        .children(self.timings(id, cx))
                         .child(Self::switches(assistant, cx))
                         .child(Self::sessions(&assistant.sessions, cx)),
                 )
@@ -555,6 +590,35 @@ impl AssistantsPage {
                         })),
                 )
         }))
+    }
+
+    /// How long a connected assistant's exchanges typically take, in one
+    /// quiet line, once the daemon has timed some.
+    fn timings(&self, id: AssistantId, cx: &App) -> Option<impl IntoElement + use<>> {
+        let name = id.display_name();
+        let said: Vec<String> = page::timing_facts(self.state.timings.get(&id)?)
+            .into_iter()
+            .map(|fact| match fact {
+                TimingFact::RepliesStart(seconds) => {
+                    t_with("assistant-replies-start", &[("seconds", &seconds)])
+                }
+                TimingFact::Answers(seconds) => t_with(
+                    "assistant-answers-in",
+                    &[("name", name), ("seconds", &seconds)],
+                ),
+                TimingFact::TranscriptsTake(seconds) => {
+                    t_with("assistant-transcripts-take", &[("seconds", &seconds)])
+                }
+            })
+            .map(|said| said.to_string())
+            .collect();
+        (!said.is_empty()).then(|| {
+            div()
+                .pb_1()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(said.join(" "))
+        })
     }
 
     /// The open sessions, in a bordered list under their heading.
@@ -1034,6 +1098,7 @@ mod tests {
             "another-assistant",
             "any-mcp-assistant",
             "any-mcp-assistant-description",
+            "assistant-answers-in",
             "assistant-can-listen",
             "assistant-can-speak",
             "assistant-change-failed",
@@ -1043,7 +1108,9 @@ mod tests {
             "assistant-not-found",
             "assistant-reads-dictated-replies",
             "assistant-reads-replies",
+            "assistant-replies-start",
             "assistant-restart-to-use",
+            "assistant-transcripts-take",
             "assistant-will-be-able-to",
             "assistants-intro",
             "assistants-intro-caption",

@@ -2,8 +2,9 @@
 //! The Assistants page: what the daemon says about each AI assistant, and the
 //! two dialogs the page opens.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use super_voice_shared::models::assistant_timings::TimingSummary;
 use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
 
 /// What the Assistants page shows.
@@ -22,6 +23,11 @@ pub struct AssistantsState {
     pub connected_here: HashSet<AssistantId>,
     /// The connected assistant whose own page is open, in the list's place.
     pub open: Option<AssistantId>,
+    /// How long each connected assistant's exchanges take, once read.
+    pub timings: HashMap<AssistantId, TimingSummary>,
+    /// The assistants whose timings have been asked for since they were last
+    /// used: asked again once one of their sessions speaks or listens.
+    pub timings_asked: HashSet<AssistantId>,
 }
 
 impl AssistantsState {

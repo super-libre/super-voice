@@ -286,3 +286,127 @@ fn a_key_says_when_it_was_made() {
         MadeOn::Unread("last week".into())
     );
 }
+
+/// A connected assistant's timings are read when the page is reached, and
+/// again only once one of its sessions has spoken or listened; one that is
+/// not connected has none, and loses what it had.
+#[test]
+fn timings_are_read_when_the_assistant_is_used() {
+    use super_voice_shared::models::assistant_timings::{AssistantTimings, TimingSummary};
+    let mut state = AssistantsState::default();
+    assert_eq!(update(&mut state, Input::Reached).effects, [Effect::List]);
+    let connected = list(AssistantState::Connected);
+    assert_eq!(
+        update(&mut state, Input::Loaded(Ok(connected.clone()))).effects,
+        [Effect::Timings(AssistantId::ClaudeCode)]
+    );
+    // The list read again, as every two seconds.
+    assert!(
+        update(&mut state, Input::Loaded(Ok(connected.clone())))
+            .effects
+            .is_empty()
+    );
+    let summary = TimingSummary {
+        turns: 1,
+        ..TimingSummary::default()
+    };
+    let outcome = update(
+        &mut state,
+        Input::TimingsLoaded(
+            AssistantId::ClaudeCode,
+            Ok(AssistantTimings {
+                exchanges: Vec::new(),
+                summary: summary.clone(),
+            }),
+        ),
+    );
+    assert_eq!(outcome, Outcome::default());
+    assert_eq!(state.timings.get(&AssistantId::ClaudeCode), Some(&summary));
+
+    // One of its sessions spoke.
+    let mut used = connected.clone();
+    used.assistants[0].sessions = vec![AssistantSession {
+        id: Some("s1".into()),
+        folder: None,
+        name: None,
+        agents: 0,
+        speaking: true,
+        listening: false,
+        started_at: "2026-11-25T09:15:00Z".into(),
+        last_used_at: Some("2026-11-25T09:16:00Z".into()),
+    }];
+    assert_eq!(
+        update(&mut state, Input::Loaded(Ok(used.clone()))).effects,
+        [Effect::Timings(AssistantId::ClaudeCode)]
+    );
+    // A failure is not said, and not asked again until it is used.
+    let failed = update(
+        &mut state,
+        Input::TimingsLoaded(AssistantId::ClaudeCode, Err("gone".into())),
+    );
+    assert_eq!(failed, Outcome::default());
+    assert!(
+        update(&mut state, Input::Loaded(Ok(used)))
+            .effects
+            .is_empty()
+    );
+    // Reached again, it is read again.
+    update(&mut state, Input::Reached);
+    assert_eq!(
+        update(&mut state, Input::Loaded(Ok(connected))).effects,
+        [Effect::Timings(AssistantId::ClaudeCode)]
+    );
+
+    assert!(
+        update(&mut state, Input::Loaded(Ok(list(AssistantState::Found))))
+            .effects
+            .is_empty()
+    );
+    assert!(state.timings.is_empty());
+}
+
+/// The page says how soon replies start, how long the assistant answers in,
+/// and how soon transcripts come, each by its median, and only those it has
+/// times for.
+#[test]
+fn timings_are_said_by_their_medians() {
+    use super_voice_shared::models::assistant_timings::{TimingStat, TimingSummary};
+    let stat = |median_ms| {
+        Some(TimingStat {
+            count: 3,
+            median_ms,
+            p90_ms: median_ms * 2,
+        })
+    };
+    let summary = TimingSummary {
+        turns: 3,
+        answer: stat(12_400),
+        reply_first_audio: stat(820),
+        transcript: stat(400),
+        recording: stat(4_000),
+        ..TimingSummary::default()
+    };
+    assert_eq!(
+        timing_facts(&summary),
+        [
+            TimingFact::RepliesStart("0.8".into()),
+            TimingFact::Answers("12".into()),
+            TimingFact::TranscriptsTake("0.4".into()),
+        ]
+    );
+    let typed_only = TimingSummary {
+        answer: stat(3_000),
+        ..TimingSummary::default()
+    };
+    assert_eq!(timing_facts(&typed_only), [TimingFact::Answers("3".into())]);
+    assert!(timing_facts(&TimingSummary::default()).is_empty());
+
+    assert_eq!(seconds_figure(0), "0");
+    assert_eq!(seconds_figure(49), "0");
+    assert_eq!(seconds_figure(50), "0.1");
+    assert_eq!(seconds_figure(2_000), "2");
+    assert_eq!(seconds_figure(9_940), "9.9");
+    assert_eq!(seconds_figure(9_960), "10");
+    assert_eq!(seconds_figure(12_400), "12");
+    assert_eq!(seconds_figure(12_600), "13");
+}
