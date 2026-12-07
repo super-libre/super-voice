@@ -8,7 +8,7 @@ use super::fake_daemon::{FakeDaemon, Reply};
 use crate::daemon::client::v1::settings::{
     audio_theme, corrections, hotkey, idle_unload, language, notification_method, preview_typing,
     pronunciations, read_method, recording_stop_mode, stop_after_silence, update_beta_optin,
-    update_check_enabled, volume, write_method,
+    update_check_enabled, voice_commands, volume, write_method,
 };
 use crate::state::AudioTheme;
 use super_voice_shared::models::shortcuts::ShortcutId;
@@ -567,5 +567,54 @@ async fn reading_the_pronunciations() {
             .await
             .expect("read")
             .is_empty()
+    );
+}
+
+/// The voice commands are read off their own field, and a list is set, or
+/// reset with `null`, by naming its command.
+#[tokio::test]
+async fn voice_commands_are_read_and_set_by_command() {
+    use super_voice_shared::models::voice_commands::VoiceCommand;
+    let daemon = FakeDaemon::start().await;
+    let answer = json!({
+        "status": "success",
+        "voice_commands": {
+            "language": "fr",
+            "repeat": { "phrases": ["répète"], "default": true },
+            "keep_listening": { "phrases": ["un instant"], "default": false },
+        },
+    });
+    daemon
+        .reply(Reply::json(&answer))
+        .reply(Reply::json(&answer))
+        .reply(Reply::json(&answer));
+
+    let read = voice_commands::get_voice_commands()
+        .await
+        .expect("voice commands read");
+    assert_eq!(read.language, "fr");
+    assert_eq!(read.keep_listening.phrases, ["un instant"]);
+    assert!(!read.keep_listening.default);
+    voice_commands::set_voice_command(
+        VoiceCommand::KeepListening,
+        Some(vec!["un instant".to_string()]),
+    )
+    .await
+    .expect("set");
+    voice_commands::set_voice_command(VoiceCommand::Repeat, None)
+        .await
+        .expect("reset");
+
+    let requests = daemon.requests();
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].path(), "/settings/voice_commands");
+    assert_eq!(requests[1].method, "POST");
+    assert_eq!(
+        requests[1].json(),
+        json!({ "command": "keep_listening", "phrases": ["un instant"] })
+    );
+    assert_eq!(
+        requests[2].json(),
+        json!({ "command": "repeat", "phrases": null })
     );
 }

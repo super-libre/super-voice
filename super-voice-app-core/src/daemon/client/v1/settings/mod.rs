@@ -22,5 +22,6 @@ pub mod recording_stop_mode;
 pub mod stop_after_silence;
 pub mod update_beta_optin;
 pub mod update_check_enabled;
+pub mod voice_commands;
 pub mod volume;
 pub mod write_method;

@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The Settings page: what both features share. The primary language, how
-//! recording and speech failures are reported, and whether an unused model
-//! leaves memory, and after how long.
+//! The Settings page: what both features share. The primary language, the
+//! voice commands' phrases, how recording and speech failures are reported,
+//! and whether an unused model leaves memory, and after how long.
 //!
 //! The logic is the core's (`pages::settings`): the failure notices and
 //! Sleep When Idle move once the daemon has stored them, the primary
 //! language at once. Each control is a kit `Select` or `Switch` in a settings
-//! row, so a narrow window puts it under its words.
+//! row, so a narrow window puts it under its words. Each voice command's
+//! phrases are a list under its row, one field each, as a context's words
+//! are ([`word_list`]).
 
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{
     SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState,
 };
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{IconName, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, px,
+    Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
 use super_voice_app_core::events::Event;
 use super_voice_app_core::languages;
@@ -30,7 +33,9 @@ use super_voice_app_core::pages::settings::{
 use super_voice_app_core::pages::setup::Input as SetupInput;
 use super_voice_app_core::state::language::LanguageState;
 use super_voice_app_core::state::settings::SettingsState;
+use super_voice_app_core::state::word_rows::RowId;
 use super_voice_shared::models::notification_method::NotificationMethod;
+use super_voice_shared::models::voice_commands::VoiceCommand;
 
 use crate::effects::{self, CorePage, Runner, runner};
 use crate::pages::{Page, PageView};
@@ -41,7 +46,13 @@ use crate::ui::settings_row::SettingsRow;
 use crate::ui::status::{Dot, StatusPill};
 use crate::ui::toast::{self, Toast};
 use crate::ui::width;
+use crate::ui::word_list::{self, WordField};
 use crate::{t, t_with};
+
+/// How far down the page the Voice commands card starts, past the Language
+/// card: where a screenshot of it scrolls to.
+#[cfg(feature = "screenshot")]
+const VOICE_COMMANDS_TOP: f32 = 150.;
 
 /// A select's width beside its words.
 const SELECT_WIDTH: Pixels = px(220.);
@@ -126,6 +137,12 @@ pub struct SettingsPage {
     primary_language: Picker<Option<String>>,
     notification_method: Picker<NotificationMethod>,
     idle_unload: Picker<u64>,
+    /// One field per repeat phrase, in the core's order.
+    repeat_fields: Vec<WordField>,
+    /// One field per keep listening phrase.
+    keep_listening_fields: Vec<WordField>,
+    /// The page's scroll, which a screenshot moves to the voice commands.
+    scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -179,6 +196,9 @@ impl PageView for SettingsPage {
             primary_language,
             notification_method,
             idle_unload,
+            repeat_fields: Vec::new(),
+            keep_listening_fields: Vec::new(),
+            scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         page.sync(window, cx);
@@ -207,6 +227,13 @@ impl PageView for SettingsPage {
         self.language.primary_language = None;
         self.state.notification_method = NotificationMethod::Auto;
         self.state.idle_unload_secs = if scenes.contains(&"awake") { 0 } else { 600 };
+        pretend_voice_commands(&mut self.state, scenes);
+        // The voice commands at the top of the window, the Language card
+        // above it scrolled away.
+        if scenes.contains(&"voice-commands") {
+            self.scroll
+                .set_offset(gpui_kit::point(px(0.), px(-VOICE_COMMANDS_TOP)));
+        }
         // The macOS menu bar item's row, which a Linux shot otherwise leaves
         // out.
         self.state.menu_bar_item = if scenes.contains(&"menu-bar-login-items") {
@@ -240,6 +267,8 @@ impl CorePage for SettingsPage {
                     }
                     Notice::CouldNotSaveIdleUnload(e) => ("idle-unload-could-not-save", e),
                     Notice::CouldNotSaveLanguage(e) => ("language-could-not-save", e),
+                    Notice::CouldNotSaveVoiceCommand(e) => ("voice-command-could-not-save", e),
+                    Notice::CouldNotLoadVoiceCommands(e) => ("voice-commands-could-not-load", e),
                 };
                 Toast::error(t_with(key, &[("error", &error)]))
             }),
@@ -251,8 +280,8 @@ impl CorePage for SettingsPage {
     fn effect(
         &mut self,
         effect: Effect,
-        _: &mut Window,
-        _: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<Runner<Input>> {
         Some(match effect {
             Effect::ReadNotificationMethod => runner(page::run_load_notification_method()),
@@ -272,6 +301,16 @@ impl CorePage for SettingsPage {
             Effect::OpenLoginItems => {
                 #[cfg(target_os = "macos")]
                 super_voice_app_core::pages::connection::open_login_items();
+                return None;
+            }
+            Effect::ReadVoiceCommands => runner(page::run_load_voice_commands()),
+            Effect::SaveVoiceCommand(command, phrases) => {
+                runner(page::run_save_voice_command(command, phrases))
+            }
+            Effect::FocusPhrase(command, row) => {
+                if let Some(field) = self.fields(command).iter().find(|f| f.row() == row) {
+                    field.focus(window, cx);
+                }
                 return None;
             }
         })
@@ -304,6 +343,137 @@ impl SettingsPage {
             window,
             cx,
         );
+        for command in VoiceCommand::ALL {
+            let rows = self.state.phrase_rows(command).clone();
+            let mut fields = std::mem::take(self.fields_mut(command));
+            word_list::sync(
+                &mut fields,
+                &rows,
+                &t("voice-command-add-a-phrase"),
+                window,
+                cx,
+                move |this: &mut Self, row, input, event, window, cx| {
+                    this.phrase_event(command, row, input, event, window, cx);
+                },
+            );
+            *self.fields_mut(command) = fields;
+        }
+    }
+
+    /// `command`'s phrase fields.
+    fn fields(&self, command: VoiceCommand) -> &Vec<WordField> {
+        match command {
+            VoiceCommand::Repeat => &self.repeat_fields,
+            VoiceCommand::KeepListening => &self.keep_listening_fields,
+        }
+    }
+
+    fn fields_mut(&mut self, command: VoiceCommand) -> &mut Vec<WordField> {
+        match command {
+            VoiceCommand::Repeat => &mut self.repeat_fields,
+            VoiceCommand::KeepListening => &mut self.keep_listening_fields,
+        }
+    }
+
+    /// What a key in one of `command`'s phrase fields does: typing edits the
+    /// row, Enter keeps the list and opens the next, and leaving keeps it.
+    fn phrase_event(
+        &mut self,
+        command: VoiceCommand,
+        row: RowId,
+        input: &gpui_kit::Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.fields(command).iter().position(|f| f.row() == row) else {
+            return;
+        };
+        let input = match event {
+            InputEvent::Change => Input::PhraseChanged {
+                command,
+                index,
+                value: input.read(cx).value().to_string(),
+            },
+            InputEvent::PressEnter { .. } => Input::PhraseSubmitted { command, index },
+            InputEvent::Blur => Input::PhrasesLeft(command),
+            InputEvent::Focus => return,
+        };
+        self.send(input, window, cx);
+    }
+
+    /// The voice commands: a row each, with its phrases under it, and a
+    /// way back to the defaults once they are the user's own.
+    fn voice_commands(&self, cx: &mut Context<Self>) -> Card {
+        let muted = cx.theme().muted_foreground;
+        let repeat = self.voice_command(VoiceCommand::Repeat, cx);
+        let keep_listening = self.voice_command(VoiceCommand::KeepListening, cx);
+        Card::new().title(t("voice-commands")).child(
+            v_flex()
+                .child(
+                    div()
+                        .pt_1()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(t("voice-commands-description")),
+                )
+                .child(repeat)
+                .child(Separator::horizontal())
+                .child(keep_listening),
+        )
+    }
+
+    fn voice_command(&self, command: VoiceCommand, cx: &mut Context<Self>) -> SettingsRow {
+        let muted = cx.theme().muted_foreground;
+        let (title, description, id) = match command {
+            VoiceCommand::Repeat => (
+                t("repeat-the-last-reply"),
+                t("repeat-the-last-reply-description"),
+                "repeat-phrase",
+            ),
+            VoiceCommand::KeepListening => (
+                t("keep-listening"),
+                t("keep-listening-description"),
+                "keep-listening-phrase",
+            ),
+        };
+        let uses_defaults = page::uses_default_phrases(&self.state, command);
+        let removes = word_list::removes(
+            self.fields(command).len(),
+            cx,
+            move |this: &mut Self, index, window, cx| {
+                this.send(Input::PhraseRemoved { command, index }, window, cx);
+            },
+        );
+        let fields = word_list::rows(self.fields(command), id, &t("remove-phrase"), removes);
+        let note = match &self.state.voice_commands {
+            Some(settings) if uses_defaults => Some(t_with(
+                "voice-commands-defaults-for",
+                &[("language", &languages::friendly_name(&settings.language))],
+            )),
+            Some(settings) if settings.get(command).phrases.is_empty() => {
+                Some(t("voice-command-off"))
+            }
+            _ => None,
+        };
+        let list = v_flex()
+            .gap_2()
+            .children(fields)
+            .children(note.map(|note| div().text_xs().text_color(muted).child(note)));
+        let row = SettingsRow::new(title)
+            .description(description)
+            .detail(list);
+        if uses_defaults {
+            return row;
+        }
+        row.control(
+            Button::new(SharedString::from(format!("restore-{id}")))
+                .small()
+                .label(t("restore-defaults"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.send(Input::PhrasesReset(command), window, cx);
+                })),
+        )
     }
 
     fn language(&self, stacked: bool) -> Card {
@@ -455,6 +625,7 @@ impl Render for SettingsPage {
             .child(
                 div()
                     .id("settings")
+                    .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -467,12 +638,47 @@ impl Render for SettingsPage {
                             .pb_6()
                             .gap_4()
                             .child(self.language(stacked))
+                            .child(self.voice_commands(cx))
                             .child(self.notifications(stacked, cx))
                             .children(self.menu_bar(cx))
                             .child(self.memory(cx)),
                     ),
             )
     }
+}
+
+/// Made-up voice commands for `just app-shot`: the English defaults, and
+/// with the `edited-phrases` scene keep listening's own list.
+#[cfg(feature = "screenshot")]
+fn pretend_voice_commands(state: &mut SettingsState, scenes: &[&str]) {
+    use super_voice_shared::models::voice_commands::{
+        VoiceCommandPhrases, VoiceCommandsSettings, default_phrases,
+    };
+    let defaults = |command| VoiceCommandPhrases {
+        phrases: default_phrases(command, "en")
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        default: true,
+    };
+    let keep_listening = if scenes.contains(&"edited-phrases") {
+        VoiceCommandPhrases {
+            phrases: vec!["hang on".into(), "one moment".into(), "let me think".into()],
+            default: false,
+        }
+    } else {
+        defaults(VoiceCommand::KeepListening)
+    };
+    let settings = VoiceCommandsSettings {
+        language: "en".into(),
+        repeat: defaults(VoiceCommand::Repeat),
+        keep_listening,
+    };
+    let _ = page::update(
+        state,
+        &mut LanguageState::default(),
+        Input::VoiceCommandsLoaded(settings),
+    );
 }
 
 /// A select at the row's width when the row puts it under its words,
@@ -589,6 +795,19 @@ mod tests {
             "open-notifications",
             "status-on",
             "status-off",
+            "voice-commands",
+            "voice-commands-description",
+            "repeat-the-last-reply",
+            "repeat-the-last-reply-description",
+            "keep-listening",
+            "keep-listening-description",
+            "voice-command-add-a-phrase",
+            "remove-phrase",
+            "restore-defaults",
+            "voice-commands-defaults-for",
+            "voice-command-off",
+            "voice-command-could-not-save",
+            "voice-commands-could-not-load",
         ] {
             assert!(
                 super_voice_app_core::i18n::LANGUAGE_LOADER.has(key),

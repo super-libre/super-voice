@@ -1,22 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Settings page: what both features share. The primary language, how
-//! failures are reported, how long an unused model stays in memory, and on
-//! macOS whether the menu bar item shows.
+//! failures are reported, how long an unused model stays in memory, the
+//! voice commands' phrases, and on macOS whether the menu bar item shows.
+//!
+//! Each voice command's phrases are edited one field each, Enter for the
+//! next, as a context's words are. A list is saved when Enter is pressed,
+//! a phrase removed, or a field left, and only when it changed.
 //!
 //! The failure notices and Sleep When Idle change once the daemon has stored
 //! them, so a failed save leaves the page on the value in force. The primary
 //! language shows the pick at once, as the app always has.
 
 use super_voice_shared::models::notification_method::NotificationMethod;
+use super_voice_shared::models::voice_commands::{VoiceCommand, VoiceCommandsSettings};
 
 use crate::daemon::client::v1::settings::language;
 use crate::daemon::client::{
-    get_idle_unload, get_notification_method, set_idle_unload, set_notification_method,
+    get_idle_unload, get_notification_method, get_voice_commands, set_idle_unload,
+    set_notification_method, set_voice_command,
 };
 use crate::state::connection::AgentStatus;
 use crate::state::language::LanguageState;
 pub use crate::state::settings::MenuBarItem;
 use crate::state::settings::SettingsState;
+use crate::state::word_rows::{self, RowId};
 
 /// The idle times offered, in seconds. The first is what turning Sleep When
 /// Idle on picks.
@@ -71,6 +78,30 @@ pub enum Input {
     MenuBarItemToggled(bool),
     /// The user asked for Login Items, to switch the item's agent back on.
     OpenLoginItems,
+    /// The daemon said every voice command's phrases.
+    VoiceCommandsLoaded(VoiceCommandsSettings),
+    /// They couldn't be read: why.
+    VoiceCommandsUnread(String),
+    /// The user typed in one of `command`'s phrase fields.
+    PhraseChanged {
+        command: VoiceCommand,
+        index: usize,
+        value: String,
+    },
+    /// Enter in one of `command`'s phrase fields: save, and open the next.
+    PhraseSubmitted { command: VoiceCommand, index: usize },
+    /// The user removed one of `command`'s phrases.
+    PhraseRemoved { command: VoiceCommand, index: usize },
+    /// The user left `command`'s phrase fields: save what changed.
+    PhrasesLeft(VoiceCommand),
+    /// The user asked for `command`'s default phrases back.
+    PhrasesReset(VoiceCommand),
+    /// The daemon stored `command`'s phrases, and answered with every
+    /// command's, or why not.
+    PhrasesSaved {
+        command: VoiceCommand,
+        result: Result<VoiceCommandsSettings, String>,
+    },
 }
 
 /// What the app should do.
@@ -101,6 +132,13 @@ pub enum Effect {
     /// Open System Settings at Login Items:
     /// `crate::pages::connection::open_login_items`.
     OpenLoginItems,
+    /// Read every voice command's phrases: [`run_load_voice_commands`].
+    ReadVoiceCommands,
+    /// Store a command's phrases, or `None` for the defaults:
+    /// [`run_save_voice_command`].
+    SaveVoiceCommand(VoiceCommand, Option<Vec<String>>),
+    /// Put the cursor in a command's phrase row.
+    FocusPhrase(VoiceCommand, RowId),
 }
 
 /// Something to tell the user. The app says it in its own words.
@@ -109,6 +147,8 @@ pub enum Notice {
     CouldNotSaveNotificationMethod(String),
     CouldNotSaveIdleUnload(String),
     CouldNotSaveLanguage(String),
+    CouldNotSaveVoiceCommand(String),
+    CouldNotLoadVoiceCommands(String),
 }
 
 /// What an input came to.
@@ -153,6 +193,7 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
                 Effect::ReadPrimaryLanguage,
                 Effect::ReadLanguages,
                 Effect::ReadMenuBarItem,
+                Effect::ReadVoiceCommands,
             ],
             ..Outcome::default()
         },
@@ -164,7 +205,9 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
             effects: match name.as_str() {
                 "notification_method" => vec![Effect::ReadNotificationMethod],
                 "idle_unload" => vec![Effect::ReadIdleUnload],
-                "language" => vec![Effect::ReadPrimaryLanguage],
+                // The voice commands' defaults follow the language.
+                "language" => vec![Effect::ReadPrimaryLanguage, Effect::ReadVoiceCommands],
+                "voice_commands" => vec![Effect::ReadVoiceCommands],
                 _ => Vec::new(),
             },
             ..Outcome::default()
@@ -225,7 +268,97 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
             Outcome::effect(Effect::SetMenuBarItem(show))
         }
         Input::OpenLoginItems => Outcome::effect(Effect::OpenLoginItems),
+        voice_commands => update_voice_commands(state, voice_commands),
     }
+}
+
+/// [`update`] for the voice commands' inputs.
+fn update_voice_commands(state: &mut SettingsState, input: Input) -> Outcome {
+    match input {
+        Input::VoiceCommandsLoaded(settings) => {
+            show_voice_commands(state, settings);
+            Outcome::default()
+        }
+        Input::VoiceCommandsUnread(e) => Outcome::notice(Notice::CouldNotLoadVoiceCommands(e)),
+        Input::PhraseChanged {
+            command,
+            index,
+            value,
+        } => {
+            word_rows::set_row(state.phrase_rows_mut(command), index, &value);
+            Outcome::default()
+        }
+        // Enter keeps the list and opens the next row with the cursor in it,
+        // so a list is typed rather than clicked together.
+        Input::PhraseSubmitted { command, index } => {
+            let row = word_rows::insert_row_after(state.phrase_rows_mut(command), index);
+            let mut effects: Vec<Effect> = save_if_changed(state, command).into_iter().collect();
+            effects.push(Effect::FocusPhrase(command, row));
+            Outcome {
+                effects,
+                ..Outcome::default()
+            }
+        }
+        Input::PhraseRemoved { command, index } => {
+            let focus = word_rows::remove_row(state.phrase_rows_mut(command), index);
+            let mut effects: Vec<Effect> = save_if_changed(state, command).into_iter().collect();
+            effects.extend(focus.map(|row| Effect::FocusPhrase(command, row)));
+            Outcome {
+                effects,
+                ..Outcome::default()
+            }
+        }
+        Input::PhrasesLeft(command) => Outcome {
+            effects: save_if_changed(state, command).into_iter().collect(),
+            ..Outcome::default()
+        },
+        Input::PhrasesReset(command) => Outcome::effect(Effect::SaveVoiceCommand(command, None)),
+        Input::PhrasesSaved {
+            result: Ok(settings),
+            ..
+        } => {
+            show_voice_commands(state, settings);
+            Outcome::cleared()
+        }
+        // The rows stay as typed, for the user to fix.
+        Input::PhrasesSaved { result: Err(e), .. } => {
+            Outcome::notice(Notice::CouldNotSaveVoiceCommand(e))
+        }
+        _ => Outcome::default(),
+    }
+}
+
+/// Show the daemon's phrases. A command's rows are rebuilt only when they
+/// hold other phrases, so a save coming back leaves the row being typed in,
+/// and the empty one after it, where they are.
+fn show_voice_commands(state: &mut SettingsState, settings: VoiceCommandsSettings) {
+    for command in VoiceCommand::ALL {
+        let phrases = &settings.get(command).phrases;
+        if word_rows::items(state.phrase_rows(command)) != *phrases
+            || state.phrase_rows(command).is_empty()
+        {
+            *state.phrase_rows_mut(command) = word_rows::rows(phrases);
+        }
+    }
+    state.voice_commands = Some(settings);
+}
+
+/// Save `command`'s phrases when they differ from the daemon's: pressing
+/// Enter, or leaving the field, on a list as it was keeps it the defaults.
+fn save_if_changed(state: &SettingsState, command: VoiceCommand) -> Option<Effect> {
+    let stored = &state.voice_commands.as_ref()?.get(command).phrases;
+    let typed = word_rows::items(state.phrase_rows(command));
+    (typed != *stored).then_some(Effect::SaveVoiceCommand(command, Some(typed)))
+}
+
+/// Whether `command` uses the defaults for the language, as the daemon last
+/// said. True until it has said.
+#[must_use]
+pub fn uses_default_phrases(state: &SettingsState, command: VoiceCommand) -> bool {
+    state
+        .voice_commands
+        .as_ref()
+        .is_none_or(|settings| settings.get(command).default)
 }
 
 /// Where the menu bar item stands, when the app's setting says to `show` it
@@ -286,7 +419,12 @@ async fn read_menu_bar_item() -> Option<MenuBarItem> {
 #[must_use]
 pub fn heard(event: &crate::events::Event) -> Option<Input> {
     crate::events::setting_changed(event)
-        .filter(|name| matches!(*name, "notification_method" | "idle_unload" | "language"))
+        .filter(|name| {
+            matches!(
+                *name,
+                "notification_method" | "idle_unload" | "language" | "voice_commands"
+            )
+        })
         .map(|name| Input::SettingChanged(name.to_string()))
 }
 
@@ -379,6 +517,24 @@ pub async fn run_save_idle_unload(after_secs: u64) -> Input {
             .map(|()| after_secs)
             .map_err(|e| e.to_string()),
     )
+}
+
+/// Read every voice command's phrases.
+pub async fn run_load_voice_commands() -> Input {
+    match get_voice_commands().await {
+        Ok(settings) => Input::VoiceCommandsLoaded(settings),
+        Err(e) => Input::VoiceCommandsUnread(e.to_string()),
+    }
+}
+
+/// Store `command`'s phrases, or with `None` go back to the defaults.
+pub async fn run_save_voice_command(command: VoiceCommand, phrases: Option<Vec<String>>) -> Input {
+    Input::PhrasesSaved {
+        command,
+        result: set_voice_command(command, phrases)
+            .await
+            .map_err(|e| e.to_string()),
+    }
 }
 
 pub async fn run_save_primary_language(tag: Option<String>) -> Input {
@@ -510,6 +666,7 @@ mod tests {
                 Effect::ReadPrimaryLanguage,
                 Effect::ReadLanguages,
                 Effect::ReadMenuBarItem,
+                Effect::ReadVoiceCommands,
             ]
         );
         assert_eq!(
@@ -518,7 +675,11 @@ mod tests {
         );
         assert_eq!(
             run(&mut state, Input::SettingChanged("language".into())).effects,
-            [Effect::ReadPrimaryLanguage]
+            [Effect::ReadPrimaryLanguage, Effect::ReadVoiceCommands]
+        );
+        assert_eq!(
+            run(&mut state, Input::SettingChanged("voice_commands".into())).effects,
+            [Effect::ReadVoiceCommands]
         );
         assert!(
             run(&mut state, Input::SettingChanged("volume".into()))
@@ -574,5 +735,162 @@ mod tests {
             Input::PrimaryLanguageSaved(Ok(())),
         );
         assert_eq!(saved.effects, [Effect::LanguageChanged]);
+    }
+
+    fn english() -> VoiceCommandsSettings {
+        use super_voice_shared::models::voice_commands::VoiceCommandPhrases;
+        VoiceCommandsSettings {
+            language: "en".into(),
+            repeat: VoiceCommandPhrases {
+                phrases: vec!["repeat".into(), "say that again".into()],
+                default: true,
+            },
+            keep_listening: VoiceCommandPhrases {
+                phrases: vec!["hang on".into()],
+                default: true,
+            },
+        }
+    }
+
+    fn phrases(state: &SettingsState, command: VoiceCommand) -> Vec<&str> {
+        state
+            .phrase_rows(command)
+            .iter()
+            .map(|(_, phrase)| phrase.as_str())
+            .collect()
+    }
+
+    /// Each command's phrases show one field each, with an empty one last
+    /// for the next.
+    #[test]
+    fn the_phrases_show_one_field_each() {
+        let mut state = SettingsState::default();
+        run(&mut state, Input::VoiceCommandsLoaded(english()));
+        assert_eq!(
+            phrases(&state, VoiceCommand::Repeat),
+            ["repeat", "say that again", ""]
+        );
+        assert_eq!(
+            phrases(&state, VoiceCommand::KeepListening),
+            ["hang on", ""]
+        );
+        assert!(uses_default_phrases(&state, VoiceCommand::Repeat));
+    }
+
+    /// Enter on a changed list saves it and opens the next field; on a list
+    /// as it was, it only opens the next field, so the defaults stay the
+    /// defaults.
+    #[test]
+    fn enter_saves_a_changed_list_and_opens_the_next_field() {
+        let mut state = SettingsState::default();
+        run(&mut state, Input::VoiceCommandsLoaded(english()));
+        let command = VoiceCommand::KeepListening;
+
+        let unchanged = run(&mut state, Input::PhraseSubmitted { command, index: 0 });
+        assert!(matches!(
+            unchanged.effects.as_slice(),
+            [Effect::FocusPhrase(VoiceCommand::KeepListening, _)]
+        ));
+
+        run(
+            &mut state,
+            Input::PhraseChanged {
+                command,
+                index: 1,
+                value: "one moment".into(),
+            },
+        );
+        let saved = run(&mut state, Input::PhraseSubmitted { command, index: 1 });
+        assert_eq!(
+            saved.effects[0],
+            Effect::SaveVoiceCommand(command, Some(vec!["hang on".into(), "one moment".into()]))
+        );
+        let Effect::FocusPhrase(_, row) = saved.effects[1] else {
+            panic!("the next field is not focused: {:?}", saved.effects);
+        };
+        assert_eq!(state.phrase_rows(command)[2].0, row);
+    }
+
+    /// Removing a phrase saves the list without it; leaving the fields saves
+    /// what was typed; a list stored comes back without moving the rows.
+    #[test]
+    fn removing_or_leaving_saves_and_the_answer_keeps_the_rows() {
+        let mut state = SettingsState::default();
+        run(&mut state, Input::VoiceCommandsLoaded(english()));
+        let command = VoiceCommand::Repeat;
+        let removed = run(&mut state, Input::PhraseRemoved { command, index: 0 });
+        assert_eq!(
+            removed.effects[0],
+            Effect::SaveVoiceCommand(command, Some(vec!["say that again".into()]))
+        );
+
+        run(
+            &mut state,
+            Input::PhraseChanged {
+                command,
+                index: 1,
+                value: "once more".into(),
+            },
+        );
+        let left = run(&mut state, Input::PhrasesLeft(command));
+        assert_eq!(
+            left.effects,
+            [Effect::SaveVoiceCommand(
+                command,
+                Some(vec!["say that again".into(), "once more".into()])
+            )]
+        );
+        let rows_before = state.phrase_rows(command).clone();
+        let mut stored = english();
+        stored.repeat.phrases = vec!["say that again".into(), "once more".into()];
+        stored.repeat.default = false;
+        let saved = run(
+            &mut state,
+            Input::PhrasesSaved {
+                command,
+                result: Ok(stored),
+            },
+        );
+        assert!(saved.clear_notice);
+        assert_eq!(*state.phrase_rows(command), rows_before);
+        assert!(!uses_default_phrases(&state, command));
+    }
+
+    /// A refused list stays as typed, and says why; Restore defaults asks
+    /// for them.
+    #[test]
+    fn a_refused_list_stays_and_defaults_come_back_on_request() {
+        let mut state = SettingsState::default();
+        run(&mut state, Input::VoiceCommandsLoaded(english()));
+        let command = VoiceCommand::Repeat;
+        run(
+            &mut state,
+            Input::PhraseChanged {
+                command,
+                index: 2,
+                value: "hang on".into(),
+            },
+        );
+        let refused = run(
+            &mut state,
+            Input::PhrasesSaved {
+                command,
+                result: Err("`hang on` is already a phrase of `keep_listening`.".into()),
+            },
+        );
+        assert_eq!(
+            refused.notice,
+            Some(Notice::CouldNotSaveVoiceCommand(
+                "`hang on` is already a phrase of `keep_listening`.".into()
+            ))
+        );
+        assert_eq!(
+            phrases(&state, command),
+            ["repeat", "say that again", "hang on"]
+        );
+        assert_eq!(
+            run(&mut state, Input::PhrasesReset(command)).effects,
+            [Effect::SaveVoiceCommand(command, None)]
+        );
     }
 }

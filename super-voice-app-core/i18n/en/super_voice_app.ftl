@@ -1191,3 +1191,18 @@ pronunciation-written = Written as…
 pronunciation-said = Said as…
 remove-pronunciation = Remove this pronunciation
 pronunciation-could-not-save = Couldn't save the pronunciation: { $error }
+
+# Voice commands
+voice-commands = Voice commands
+voice-commands-description = Words Super Voice acts on instead of typing or sending them, in every recording.
+repeat-the-last-reply = Repeat the last reply
+repeat-the-last-reply-description = Say only one of these to hear an assistant's last reply, or its question, again.
+keep-listening = Keep listening
+keep-listening-description = End with one of these before a pause, and the recording goes on until you finish.
+voice-command-add-a-phrase = Add a phrase…
+remove-phrase = Remove this phrase
+restore-defaults = Restore defaults
+voice-commands-defaults-for = Defaults for { $language }.
+voice-command-off = Off. Add a phrase to turn it on.
+voice-command-could-not-save = Couldn't save the phrases: { $error }
+voice-commands-could-not-load = Couldn't load the voice commands: { $error }
