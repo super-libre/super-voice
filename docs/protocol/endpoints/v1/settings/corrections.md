@@ -8,7 +8,9 @@ Every transcript has them applied: each live preview (published on
 [`/events`](../events.md), streamed by `/stt/transcribe`, and typed while
 preview typing is on) and the final transcript, before the post-processor and
 before anything is typed, copied or answered, including to an assistant's MCP
-`listen`. A change applies from the next preview.
+`listen`. A change applies from the next preview. A take that keeps listening
+is corrected once, after its parts are joined; a take that is nothing but a
+[voice command](./voice_commands.md)'s repeat phrase is left as heard.
 
 How a rule matches:
 

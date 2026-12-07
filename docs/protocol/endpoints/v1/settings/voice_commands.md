@@ -28,6 +28,13 @@ else the system's (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, then `LANG`), as its
 base language (`fr` for `fr-CA`). A language Super Voice has no defaults for
 uses English's.
 
+Phrases are matched on what the model heard, before the user's
+[corrections](./corrections.md) and the post-processor. A keep-listening phrase
+is found in each part's own transcript, and the corrections then apply once,
+to the joined one. A take that is nothing but a repeat phrase is passed on as
+heard, neither corrected nor post-processed, so neither can keep it from
+reading as the command.
+
 ## Auth
 
 - **Required scope:** `settings`.
