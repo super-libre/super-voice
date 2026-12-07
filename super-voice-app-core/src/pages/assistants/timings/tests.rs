@@ -79,7 +79,7 @@ fn each_wait_is_read_from_its_exchanges() {
     assert_eq!(Wait::Transcript.of(&reply), None);
     assert_eq!(Wait::QuestionStarts.of(&question), Some(640));
     assert_eq!(Wait::Transcript.of(&question), Some(410));
-    assert_eq!(Wait::OtherSpeechStarts.of(&other), Some(700));
+    assert_eq!(Wait::StatusStarts.of(&other), Some(700));
     assert_eq!(Wait::ReplyStarts.of(&other), None);
 
     let summary = TimingSummary::of(&[reply, question, other]);
@@ -184,7 +184,7 @@ fn each_exchange_is_named_by_what_it_was() {
     );
     assert_eq!(
         ExchangeKind::of(&speak("2026-12-07T09:42:00Z", None, 700)),
-        ExchangeKind::Spoke
+        ExchangeKind::Status
     );
 }
 
@@ -239,7 +239,7 @@ fn the_last_exchanges_are_filtered_and_marked() {
         SessionLabel::Named("Super Voice macOS".into())
     );
     assert_eq!(all[1].transcript, None);
-    assert_eq!(all[10].kind, ExchangeKind::Spoke);
+    assert_eq!(all[10].kind, ExchangeKind::Status);
     assert_eq!(all[10].session, SessionLabel::Ended);
     // The only speak is its own typical and slow time.
     assert_eq!(all[10].speech_starts.map(|figure| figure.slow), Some(false));
@@ -338,7 +338,7 @@ fn each_wait_says_where_its_model_stood() {
     let reply = turn("2026-12-07T09:42:00Z", None, Some(9_000), Some(800));
     assert_eq!(Wait::Answer.start(&reply), Start::Unknown);
     assert_eq!(
-        Wait::OtherSpeechStarts.start(&speak("2026-12-07T09:40:00Z", None, 700)),
+        Wait::StatusStarts.start(&speak("2026-12-07T09:40:00Z", None, 700)),
         Start::Unknown
     );
     assert!(!Start::Unknown.had_to_load());

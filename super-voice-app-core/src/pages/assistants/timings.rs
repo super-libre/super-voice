@@ -39,7 +39,7 @@ impl Wait {
     pub const ALL: [Self; 5] = [
         Self::ReplyStarts,
         Self::QuestionStarts,
-        Self::OtherSpeechStarts,
+        Self::StatusStarts,
         Self::Transcript,
         Self::Answer,
     ];
@@ -63,7 +63,7 @@ impl Wait {
         match self {
             Self::ReplyStarts => summary.reply_first_audio,
             Self::QuestionStarts => summary.question_first_audio,
-            Self::OtherSpeechStarts => summary.speak_first_audio,
+            Self::StatusStarts => summary.speak_first_audio,
             Self::Transcript => summary.transcript,
             Self::Answer => summary.answer,
         }
@@ -76,7 +76,7 @@ impl Wait {
         match (self, exchange) {
             (Self::ReplyStarts, Exchange::Turn { reply_model, .. }) => *reply_model,
             (Self::QuestionStarts, Exchange::Listen { question_model, .. }) => *question_model,
-            (Self::OtherSpeechStarts, Exchange::Speak { speech_model, .. }) => *speech_model,
+            (Self::StatusStarts, Exchange::Speak { speech_model, .. }) => *speech_model,
             (
                 Self::Transcript,
                 Exchange::Listen {
@@ -116,7 +116,7 @@ impl Wait {
                     ..
                 },
             ) => *question_first_audio_ms,
-            (Self::OtherSpeechStarts, Exchange::Speak { first_audio_ms, .. }) => *first_audio_ms,
+            (Self::StatusStarts, Exchange::Speak { first_audio_ms, .. }) => *first_audio_ms,
             (Self::Transcript, Exchange::Listen { transcript_ms, .. }) => *transcript_ms,
             (Self::Answer, Exchange::Turn { answer_ms, .. }) => *answer_ms,
             _ => None,
@@ -248,8 +248,8 @@ pub enum ExchangeKind {
     Listened,
     /// A `listen` that heard no speech.
     HeardNothing,
-    /// A `speak`.
-    Spoke,
+    /// A `speak`: a status update, neither a reply nor a question.
+    Status,
 }
 
 impl ExchangeKind {
@@ -265,7 +265,7 @@ impl ExchangeKind {
             Exchange::Listen { heard: false, .. } => Self::HeardNothing,
             Exchange::Listen { asked: true, .. } => Self::AskedYou,
             Exchange::Listen { .. } => Self::Listened,
-            Exchange::Speak { .. } => Self::Spoke,
+            Exchange::Speak { .. } => Self::Status,
         }
     }
 }
@@ -304,7 +304,7 @@ const fn speech_wait(exchange: &Exchange) -> Wait {
     match exchange {
         Exchange::Turn { .. } => Wait::ReplyStarts,
         Exchange::Listen { .. } => Wait::QuestionStarts,
-        Exchange::Speak { .. } => Wait::OtherSpeechStarts,
+        Exchange::Speak { .. } => Wait::StatusStarts,
     }
 }
 

@@ -77,7 +77,7 @@ fn wait_words(wait: Wait) -> (SharedString, SharedString, SharedString) {
     let key = match wait {
         Wait::ReplyStarts => "wait-reply-starts",
         Wait::QuestionStarts => "wait-question-starts",
-        Wait::OtherSpeechStarts => "wait-other-speech-starts",
+        Wait::StatusStarts => "wait-status-starts",
         Wait::Transcript => "wait-transcript",
         Wait::Answer => "wait-answer",
     };
@@ -88,10 +88,10 @@ fn wait_words(wait: Wait) -> (SharedString, SharedString, SharedString) {
     )
 }
 
-/// A wait's name on the segmented control: shorter for other speech.
+/// A wait's name on the segmented control: shorter for status.
 fn wait_short(wait: Wait) -> SharedString {
     match wait {
-        Wait::OtherSpeechStarts => t("wait-other-speech"),
+        Wait::StatusStarts => t("wait-status"),
         _ => wait_words(wait).0,
     }
 }
@@ -101,7 +101,7 @@ const fn wait_key(wait: Wait) -> &'static str {
     match wait {
         Wait::ReplyStarts => "reply-starts",
         Wait::QuestionStarts => "question-starts",
-        Wait::OtherSpeechStarts => "other-speech-starts",
+        Wait::StatusStarts => "status-starts",
         Wait::Transcript => "transcript",
         Wait::Answer => "answer",
     }
@@ -796,7 +796,7 @@ fn kind_words(kind: ExchangeKind) -> (SharedString, Icon) {
         ExchangeKind::AskedYou => ("exchange-asked-you", Lucide::Ear.into()),
         ExchangeKind::Listened => ("exchange-listened", Lucide::Ear.into()),
         ExchangeKind::HeardNothing => ("exchange-heard-nothing", Lucide::Ear.into()),
-        ExchangeKind::Spoke => ("exchange-spoke", Lucide::Volume2.into()),
+        ExchangeKind::Status => ("exchange-status", Lucide::Volume2.into()),
     };
     (t(key), icon)
 }
@@ -995,7 +995,7 @@ mod tests {
             let key = match wait {
                 Wait::ReplyStarts => "wait-reply-starts",
                 Wait::QuestionStarts => "wait-question-starts",
-                Wait::OtherSpeechStarts => "wait-other-speech-starts",
+                Wait::StatusStarts => "wait-status-starts",
                 Wait::Transcript => "wait-transcript",
                 Wait::Answer => "wait-answer",
             };

@@ -71,8 +71,9 @@ pub enum Wait {
     ReplyStarts,
     /// From a `listen`'s question to the first of it heard.
     QuestionStarts,
-    /// From a `speak` to the first of it heard.
-    OtherSpeechStarts,
+    /// From a status update said aloud with `speak`, which is neither a
+    /// reply nor a question, to the first of it heard.
+    StatusStarts,
     /// From the end of a recording to the user's words.
     Transcript,
     /// From a prompt to the assistant's reply.
