@@ -50,6 +50,7 @@ scope and asked for `daemon_status_changed` or `download_progress`.
 | [`/settings/recording_stop_mode`](../endpoints/v1/settings/recording_stop_mode.md) | POST, GET | Default stop behavior for `/stt/transcribe` (silence_only / silence_and_manual / manual_only)                  |
 | [`/settings/stop_after_silence`](../endpoints/v1/settings/stop_after_silence.md) | POST, GET | Milliseconds of silence after speech before a recording stops (500–60000)                             |
 | [`/settings/corrections`](../endpoints/v1/settings/corrections.md) | POST, GET | How to write words the model keeps mishearing, applied to every transcript |
+| [`/settings/voice_commands`](../endpoints/v1/settings/voice_commands.md) | POST, GET | The phrases that keep a take listening or ask for the last thing said again                              |
 | [`/settings/preview_typing`](../endpoints/v1/settings/preview_typing.md)      | POST, GET  | Toggle live typing of preview text while recording                                                    |
 | [`/settings/hotkey`](../endpoints/v1/settings/hotkey.md)                      | GET, POST, DELETE | The keys the macOS shortcut listener dictates with                                             |
 | [`/settings/read_aloud_hotkey`](../endpoints/v1/settings/read_aloud_hotkey.md) | GET, POST, DELETE | The keys the macOS shortcut listener reads aloud with                                         |

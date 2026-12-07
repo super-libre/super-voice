@@ -2,6 +2,7 @@
 use crate::models::contexts::{DictationContext, ExtraContext};
 use crate::models::read_method::ReadMethod;
 use crate::models::recording_stop_mode::RecordingStopMode;
+use crate::models::voice_commands::VoiceCommand;
 use crate::models::word_rules::{CorrectionRule, PronunciationRule};
 use crate::models::write_method::WriteMethod;
 
@@ -187,6 +188,14 @@ pub enum Command {
         pronunciations: Vec<PronunciationRule>,
     },
     GetPronunciations,
+    /// Every voice command's phrases.
+    GetVoiceCommands,
+    /// Set `command`'s phrases, or with `None` go back to the defaults for
+    /// the language.
+    SetVoiceCommand {
+        command: VoiceCommand,
+        phrases: Option<Vec<String>>,
+    },
     SetWriteMethod {
         method: WriteMethod,
     },

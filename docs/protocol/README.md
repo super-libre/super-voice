@@ -245,6 +245,7 @@ path needs the `settings` scope:
 | `/v1/settings/stop_after_silence` | `GET`, `POST` | `settings` | [settings/stop_after_silence.md](./endpoints/v1/settings/stop_after_silence.md) |
 | `/v1/settings/update_beta_optin` | `GET`, `POST` | `settings` | [settings/update_beta_optin.md](./endpoints/v1/settings/update_beta_optin.md) |
 | `/v1/settings/update_check_enabled` | `GET`, `POST` | `settings` | [settings/update_check_enabled.md](./endpoints/v1/settings/update_check_enabled.md) |
+| `/v1/settings/voice_commands` | `GET`, `POST` | `settings` | [settings/voice_commands.md](./endpoints/v1/settings/voice_commands.md) |
 | `/v1/settings/volume` | `GET`, `POST` | `settings` | [settings/volume.md](./endpoints/v1/settings/volume.md) |
 | `/v1/settings/write_method` | `GET`, `POST` | `settings` | [settings/write_method.md](./endpoints/v1/settings/write_method.md) |
 | `/v1/settings/write_method/test` | `POST` | `settings` | [settings/write_method/test.md](./endpoints/v1/settings/write_method/test.md) |

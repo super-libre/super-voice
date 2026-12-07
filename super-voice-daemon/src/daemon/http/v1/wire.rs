@@ -160,6 +160,23 @@ impl FromDaemon for PronunciationsState {
     }
 }
 
+/// The phrases each voice command listens for.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct VoiceCommandsState {
+    #[schema(example = "success")]
+    status: &'static str,
+    voice_commands: super_voice_shared::models::voice_commands::VoiceCommandsSettings,
+}
+
+impl FromDaemon for VoiceCommandsState {
+    fn from_daemon(resp: DaemonResponse) -> Self {
+        Self {
+            status: "success",
+            voice_commands: resp.voice_commands.unwrap_or_default(),
+        }
+    }
+}
+
 /// How transcripts reach the focused window.
 #[derive(Serialize, ToSchema)]
 pub(crate) struct WriteMethodState {

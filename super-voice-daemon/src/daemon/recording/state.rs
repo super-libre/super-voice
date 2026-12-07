@@ -185,6 +185,25 @@ impl Claim<'_> {
         }
     }
 
+    /// Capture again after the capture ended: the take goes on with a part
+    /// of its own, after the user asked it to keep listening. Returns the
+    /// receiver the new part stops on. `None` when the take is not this
+    /// claim's, or is still capturing.
+    pub(crate) fn resume_capture(&self) -> Option<broadcast::Receiver<()>> {
+        let mut phase = self.state.phase();
+        match &*phase {
+            Phase::Active { id, stop: None } if *id == self.id => {
+                let (stop, stopped) = broadcast::channel(1);
+                *phase = Phase::Active {
+                    id: self.id,
+                    stop: Some(stop),
+                };
+                Some(stopped)
+            }
+            _ => None,
+        }
+    }
+
     /// Capture has ended: a stop now finds the take being transcribed.
     pub(crate) fn capture_ended(&self) {
         if let Phase::Active { id, stop } = &mut *self.state.phase()
@@ -283,6 +302,23 @@ mod tests {
     }
 
     /// Nothing to stop when no recording is under way.
+    /// A take that keeps listening captures again under the same claim, and
+    /// a stop reaches its new part.
+    #[test]
+    fn a_take_resumes_capture_after_it_ended() {
+        let state = RecordingState::default();
+        let (claim, _cancelled) = state.reserve().expect("free");
+        assert!(claim.resume_capture().is_none(), "not started yet");
+        let _stopped = claim.start().expect("not cancelled");
+        assert!(claim.resume_capture().is_none(), "still capturing");
+        claim.capture_ended();
+
+        let mut stopped = claim.resume_capture().expect("resumed");
+        assert!(state.is_capturing());
+        assert_eq!(state.stop(), Stopped::Signalled);
+        assert!(stopped.try_recv().is_ok(), "the new part never heard it");
+    }
+
     #[test]
     fn a_stop_with_no_recording_does_nothing() {
         assert_eq!(RecordingState::default().stop(), Stopped::NothingToStop);

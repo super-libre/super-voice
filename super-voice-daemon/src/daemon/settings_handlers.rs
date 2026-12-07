@@ -11,6 +11,7 @@ use super_voice_shared::models::read_method::ReadMethod;
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
 use super_voice_shared::models::shortcuts::ShortcutId;
 use super_voice_shared::models::update_beta_optin::UpdateBetaOptIn;
+use super_voice_shared::models::voice_commands::{self, VoiceCommand};
 use super_voice_shared::models::word_rules::{self, CorrectionRule, PronunciationRule};
 use super_voice_shared::models::write_method::WriteMethod;
 
@@ -314,6 +315,68 @@ impl SuperSTTDaemon {
     pub async fn handle_get_pronunciations(&self) -> DaemonResponse {
         let rules = word_rules::clean(&self.config.read().await.synthesis.pronunciations);
         DaemonResponse::success().with_pronunciations(rules)
+    }
+
+    /// Every voice command's phrases: the user's own, or the defaults for
+    /// the language.
+    pub async fn handle_get_voice_commands(&self) -> DaemonResponse {
+        let settings = self.config.read().await.voice_commands_settings();
+        DaemonResponse::success().with_voice_commands(settings)
+    }
+
+    /// The phrases `command` listens for now.
+    pub(crate) async fn voice_command_phrases(&self, command: VoiceCommand) -> Vec<String> {
+        self.config.read().await.voice_command_phrases(command)
+    }
+
+    /// Set `command`'s phrases, kept as written (trimmed, without blank rows
+    /// or repeats), or with `None` go back to the defaults for the language.
+    /// Refused with `invalid_value` (HTTP 400), changing nothing, when a
+    /// phrase has no words or is too long, when there are too many, or when
+    /// a phrase is the other command's too.
+    pub async fn handle_set_voice_command(
+        &self,
+        command: VoiceCommand,
+        phrases: Option<Vec<String>>,
+    ) -> DaemonResponse {
+        let phrases = match phrases.as_deref().map(voice_commands::clean_phrases) {
+            None => None,
+            Some(Ok(phrases)) => Some(phrases),
+            Some(Err(refused)) => {
+                return DaemonResponse::error_with_code(
+                    ErrorCode::InvalidValue,
+                    &refused.to_string(),
+                );
+            }
+        };
+        let other = VoiceCommand::ALL
+            .into_iter()
+            .find(|other| *other != command)
+            .unwrap_or(command);
+        if let Some(phrases) = &phrases {
+            let others = self.voice_command_phrases(other).await;
+            if let Some(shared) = voice_commands::shared_phrase(phrases, &others) {
+                return DaemonResponse::error_with_code(
+                    ErrorCode::InvalidValue,
+                    &format!("`{shared}` is already a phrase of `{other}`."),
+                );
+            }
+        }
+        let message = match &phrases {
+            None => format!("{command} uses the defaults for the language"),
+            Some(phrases) => format!("{command} listens for {} phrases", phrases.len()),
+        };
+        let persist = self
+            .set_config_field(|c| c.voice_commands.set(command, phrases))
+            .await;
+        self.publish_shared_setting_changed("voice_commands");
+        info!("{message}");
+        let settings = self.config.read().await.voice_commands_settings();
+        Self::settings_saved(
+            DaemonResponse::success().with_voice_commands(settings),
+            message,
+            persist,
+        )
     }
 
     /// Set where the read-aloud shortcut takes its text from. Text to

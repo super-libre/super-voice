@@ -210,7 +210,8 @@ is about one feature ignores the other's — a speech model loading must not mov
 a dictation app's progress bar. The daemon's own news names no feature and is
 every client's: `update_available`, `shortcuts_paused` and `shortcuts_resumed`, and `settings_changed` for a setting that
 is the daemon's (the global `language`, `idle_unload`, `audio_theme`, `volume`,
-`notification_method`, `update_check_enabled`, `update_beta_optin`), or a
+`notification_method`, `update_check_enabled`, `update_beta_optin`,
+`voice_commands`), or a
 backend's, which can serve both features (`options`: one of a backend's
 [options](./backends/options.md) set or cleared; `secrets`: one of its
 [secrets](./backends/secrets.md) stored or cleared). The rest

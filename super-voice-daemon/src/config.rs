@@ -9,6 +9,9 @@ use super_voice_shared::models::read_method::ReadMethod;
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
 use super_voice_shared::models::shortcuts::ShortcutId;
 use super_voice_shared::models::update_beta_optin::UpdateBetaOptIn;
+use super_voice_shared::models::voice_commands::{
+    self, VoiceCommand, VoiceCommandPhrases, VoiceCommandsSettings,
+};
 use super_voice_shared::models::word_rules::{CorrectionRule, PronunciationRule};
 use super_voice_shared::models::write_method::WriteMethod;
 use super_voice_shared::theme::AudioTheme;
@@ -55,6 +58,86 @@ pub struct DaemonConfig {
     pub shortcuts: ShortcutsConfig,
     #[serde(default)]
     pub assistants: AssistantsConfig,
+    /// The phrases each voice command listens for. Absent from older
+    /// files, which read as the defaults.
+    #[serde(default)]
+    pub voice_commands: VoiceCommandsConfig,
+}
+
+/// The phrases each voice command listens for
+/// ([`super_voice_shared::models::voice_commands`]). `None` is the defaults
+/// for the language ([`DaemonConfig::voice_command_phrases`]), which change
+/// with it; a list is the user's, kept as written, and empty turns the
+/// command off.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceCommandsConfig {
+    /// What a take that is only one of these asks for again: a `listen`'s
+    /// question, or an assistant session's last reply.
+    #[serde(default)]
+    pub repeat: Option<Vec<String>>,
+    /// What a take that stops on silence ends with to go on recording.
+    #[serde(default)]
+    pub keep_listening: Option<Vec<String>>,
+}
+
+impl VoiceCommandsConfig {
+    /// `command`'s own list, `None` when it uses the defaults.
+    #[must_use]
+    pub fn get(&self, command: VoiceCommand) -> Option<&Vec<String>> {
+        match command {
+            VoiceCommand::Repeat => self.repeat.as_ref(),
+            VoiceCommand::KeepListening => self.keep_listening.as_ref(),
+        }
+    }
+
+    /// Set `command`'s own list, or with `None` go back to the defaults.
+    pub fn set(&mut self, command: VoiceCommand, phrases: Option<Vec<String>>) {
+        match command {
+            VoiceCommand::Repeat => self.repeat = phrases,
+            VoiceCommand::KeepListening => self.keep_listening = phrases,
+        }
+    }
+}
+
+impl DaemonConfig {
+    /// The language whose defaults the voice commands use: the primary
+    /// language when one is set, else the system's, else English.
+    #[must_use]
+    pub fn voice_commands_language(&self) -> &'static str {
+        voice_commands::defaults_language(
+            self.primary_language.as_deref(),
+            voice_commands::system_language().as_deref(),
+        )
+    }
+
+    /// The phrases `command` listens for: the user's own, or the defaults
+    /// for the language.
+    #[must_use]
+    pub fn voice_command_phrases(&self, command: VoiceCommand) -> Vec<String> {
+        self.voice_commands
+            .get(command)
+            .cloned()
+            .unwrap_or_else(|| {
+                voice_commands::default_phrases(command, self.voice_commands_language())
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect()
+            })
+    }
+
+    /// Every voice command's phrases, as the settings endpoint answers them.
+    #[must_use]
+    pub fn voice_commands_settings(&self) -> VoiceCommandsSettings {
+        let phrases = |command| VoiceCommandPhrases {
+            phrases: self.voice_command_phrases(command),
+            default: self.voice_commands.get(command).is_none(),
+        };
+        VoiceCommandsSettings {
+            language: self.voice_commands_language().to_string(),
+            repeat: phrases(VoiceCommand::Repeat),
+            keep_listening: phrases(VoiceCommand::KeepListening),
+        }
+    }
 }
 
 /// Keeping a model in memory only while it is in use.
@@ -637,6 +720,7 @@ impl Default for DaemonConfig {
             idle_unload: IdleUnloadConfig::default(),
             shortcuts: ShortcutsConfig::default(),
             assistants: AssistantsConfig::default(),
+            voice_commands: VoiceCommandsConfig::default(),
         }
     }
 }

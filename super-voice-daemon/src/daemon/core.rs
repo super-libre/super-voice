@@ -120,6 +120,10 @@ impl SuperSTTDaemon {
                 self.handle_set_pronunciations(pronunciations).await
             }
             Command::GetPronunciations => self.handle_get_pronunciations().await,
+            Command::GetVoiceCommands => self.handle_get_voice_commands().await,
+            Command::SetVoiceCommand { command, phrases } => {
+                self.handle_set_voice_command(command, phrases).await
+            }
             Command::SetWriteMethod { method } => self.handle_set_write_method(method).await,
             Command::GetWriteMethod => self.handle_get_write_method().await,
             Command::TestWriteMethod => self.handle_test_write_method().await,

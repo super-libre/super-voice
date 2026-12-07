@@ -5,6 +5,7 @@ use crate::models::contexts::{DictationContext, ExtraContext};
 use crate::models::read_method::ReadMethod;
 use crate::models::recording_stop_mode::RecordingStopMode;
 use crate::models::shortcuts::ShortcutId;
+use crate::models::voice_commands::VoiceCommand;
 use crate::models::write_method::WriteMethod;
 use crate::validation::{self, Validate};
 use serde::Deserialize;
@@ -87,6 +88,8 @@ impl TryFrom<DaemonRequest> for Command {
                 pronunciations: rule_list(&request, "pronunciations")?,
             }),
             "get_pronunciations" => Ok(Command::GetPronunciations),
+            "get_voice_commands" => Ok(Command::GetVoiceCommands),
+            "set_voice_command" => cmd_set_voice_command(&request),
             "set_write_method" => cmd_set_write_method(&request),
             "get_write_method" => Ok(Command::GetWriteMethod),
             "test_write_method" => Ok(Command::TestWriteMethod),
@@ -120,12 +123,20 @@ impl TryFrom<DaemonRequest> for Command {
             "get_active_backend" => Ok(Command::GetActiveBackend),
             "clear_active_backend" => Ok(Command::ClearActiveBackend),
             "get_gpu_info" => Ok(Command::GetGpuInfo),
-            "set_context" => cmd_set_context(&request),
-            "delete_context" => cmd_delete_context(&request),
-            "set_active_context" => Ok(cmd_set_active_context(&request)),
-            "set_backend_context" => cmd_set_backend_context(&request),
-            _ => Err(format!("Unknown command: {}", request.command)),
+            _ => context_command(&request),
         }
+    }
+}
+
+/// The dictation contexts' commands, and the refusal of a command no one
+/// knows.
+fn context_command(request: &DaemonRequest) -> Result<Command, String> {
+    match request.command.as_str() {
+        "set_context" => cmd_set_context(request),
+        "delete_context" => cmd_delete_context(request),
+        "set_active_context" => Ok(cmd_set_active_context(request)),
+        "set_backend_context" => cmd_set_backend_context(request),
+        _ => Err(format!("Unknown command: {}", request.command)),
     }
 }
 
@@ -458,6 +469,41 @@ fn rule_list<R: serde::de::DeserializeOwned>(
         .ok_or_else(|| format!("Missing `{key}`: a list of rules"))?
         .clone();
     serde_json::from_value(value).map_err(|e| format!("Invalid `{key}`: {e}"))
+}
+
+/// `command` names the command; `phrases` is its list, or `null` for the
+/// defaults, and must be there either way, so a body that forgot it never
+/// resets a list. Whether the phrases are fit to keep is the daemon's to
+/// check.
+fn cmd_set_voice_command(request: &DaemonRequest) -> Result<Command, String> {
+    let data = request
+        .data
+        .as_ref()
+        .ok_or("Missing data for set_voice_command command")?;
+    let command = data
+        .get("command")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("Missing command for set_voice_command command")?
+        .parse::<VoiceCommand>()
+        .map_err(|_| {
+            format!(
+                "`command` must be one of {}.",
+                VoiceCommand::WIRE_VARIANTS.join(", ")
+            )
+        })?;
+    let phrases =
+        match data.get("phrases") {
+            None => return Err(
+                "Missing phrases for set_voice_command command: a list, or null for the defaults."
+                    .to_string(),
+            ),
+            Some(serde_json::Value::Null) => None,
+            Some(list) => Some(
+                Vec::<String>::deserialize(list)
+                    .map_err(|_| "`phrases` must be a list of strings, or null.".to_string())?,
+            ),
+        };
+    Ok(Command::SetVoiceCommand { command, phrases })
 }
 
 fn cmd_set_read_method(request: &DaemonRequest) -> Result<Command, String> {

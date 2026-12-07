@@ -309,6 +309,48 @@ fn set_stop_after_silence_refuses_what_is_not_a_u32() {
 }
 
 #[test]
+fn set_voice_command_parses_a_list_or_null() {
+    use crate::models::voice_commands::VoiceCommand;
+    let request = make_request(
+        "set_voice_command",
+        Some(json!({ "command": "keep_listening", "phrases": ["hang on", "one moment"] })),
+    );
+    match Command::try_from(request).expect("command should parse") {
+        Command::SetVoiceCommand { command, phrases } => {
+            assert_eq!(command, VoiceCommand::KeepListening);
+            assert_eq!(phrases.unwrap(), ["hang on", "one moment"]);
+        }
+        _ => panic!("expected Command::SetVoiceCommand"),
+    }
+    let request = make_request(
+        "set_voice_command",
+        Some(json!({ "command": "repeat", "phrases": null })),
+    );
+    match Command::try_from(request).expect("command should parse") {
+        Command::SetVoiceCommand { command, phrases } => {
+            assert_eq!(command, VoiceCommand::Repeat);
+            assert_eq!(phrases, None);
+        }
+        _ => panic!("expected Command::SetVoiceCommand"),
+    }
+}
+
+/// A body without `phrases` is refused rather than read as a reset.
+#[test]
+fn set_voice_command_refuses_what_it_cannot_read() {
+    for data in [
+        json!({}),
+        json!({ "command": "repeat" }),
+        json!({ "command": "hang_on", "phrases": [] }),
+        json!({ "command": "repeat", "phrases": "repeat" }),
+        json!({ "command": "repeat", "phrases": [1, 2] }),
+    ] {
+        let request = make_request("set_voice_command", Some(data.clone()));
+        assert!(Command::try_from(request).is_err(), "{data}");
+    }
+}
+
+#[test]
 fn set_read_method_parses() {
     use crate::models::read_method::ReadMethod;
     let request = make_request("set_read_method", Some(json!({ "method": "clipboard" })));

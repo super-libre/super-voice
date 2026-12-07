@@ -9,6 +9,7 @@ pub mod read_method;
 pub mod recording_stop_mode;
 pub mod shortcuts;
 pub mod status;
+pub mod voice_commands;
 #[cfg(test)]
 mod wire_enum;
 pub mod word_rules;

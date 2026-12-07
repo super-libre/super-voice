@@ -31,6 +31,7 @@ pub(crate) mod recording_stop_mode;
 pub(crate) mod stop_after_silence;
 pub(crate) mod update_beta_optin;
 pub(crate) mod update_check_enabled;
+pub(crate) mod voice_commands;
 pub(crate) mod volume;
 pub(crate) mod write_method;
 
@@ -68,6 +69,10 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(
             pronunciations::get_pronunciations,
             pronunciations::set_pronunciations
+        ))
+        .routes(routes!(
+            voice_commands::get_voice_commands,
+            voice_commands::set_voice_command
         ))
         .routes(routes!(
             write_method::get_write_method,

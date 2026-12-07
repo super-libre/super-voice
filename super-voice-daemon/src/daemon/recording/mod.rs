@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod keep_listening;
 mod preview;
 mod realtime;
 pub(crate) mod state;
@@ -47,6 +48,56 @@ pub(crate) fn log_extra_context(extra: Option<&ExtraContext>) {
             )
             .len()
         );
+    }
+}
+
+/// Which part of a take a recorder captures: the first, or one after the
+/// user asked the take to keep listening ([`keep_listening`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Part {
+    First,
+    Next,
+}
+
+/// How each part of a take records: the take's own settings.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PartSettings {
+    pub(super) stop_mode: RecordingStopMode,
+    pub(super) preview_typing: bool,
+    pub(super) cue_theme: AudioTheme,
+}
+
+impl PartSettings {
+    fn of(settings: &TakeSettings) -> Self {
+        Self {
+            stop_mode: settings.stop_mode,
+            preview_typing: settings.preview_typing,
+            cue_theme: settings.cue_theme,
+        }
+    }
+}
+
+/// What a take's next parts record and are heard with: the take's own.
+struct NextParts<'a> {
+    part: PartSettings,
+    write_mode: bool,
+    request_language: Option<&'a str>,
+    extra: Option<&'a ExtraContext>,
+}
+
+impl<'a> NextParts<'a> {
+    const fn new(
+        part: PartSettings,
+        write_mode: bool,
+        request_language: Option<&'a str>,
+        extra: Option<&'a ExtraContext>,
+    ) -> Self {
+        Self {
+            part,
+            write_mode,
+            request_language,
+            extra,
+        }
     }
 }
 
@@ -383,9 +434,9 @@ impl SuperSTTDaemon {
         info!("Starting direct audio recording in daemon with simplified architecture");
 
         // Phase 1: take the microphone and spawn the recorder.
-        let extra = settings.context.clone();
-        let extra = extra.as_ref();
-        let (session, capture_started) = self.spawn_recorder(&claim, settings).await?;
+        let part = PartSettings::of(&settings);
+        let extra = settings.context.as_ref();
+        let (session, capture_started) = self.spawn_recorder(&claim, part, Part::First).await?;
         // Announce capture once the microphone is capturing, not when the
         // recorder is spawned: the start cue plays first, and a widget lit up
         // during it invites speech the take never hears. A recorder that fails
@@ -518,6 +569,12 @@ impl SuperSTTDaemon {
             },
         };
 
+        // A take that stopped on silence after "hang on" goes on.
+        let next = NextParts::new(part, write_mode, request_language, extra);
+        let raw_transcript = self
+            .keep_listening(&claim, typer, &next, raw_transcript, &speech_state)
+            .await;
+
         // Best-effort cleanup of the transcript before it is typed. Both
         // producers converge here on purpose: a streamed take never calls
         // `transcribe_final`, so keeping this inside that call made a realtime
@@ -591,7 +648,14 @@ impl SuperSTTDaemon {
     ) -> Result<(DaemonAudioRecorder, tokio::sync::broadcast::Receiver<()>)> {
         // Cancelled by a stop while it waited for its model.
         let stop = claim.start()?;
+        Ok((self.build_recorder(cue_theme).await?, stop))
+    }
 
+    /// Create the audio recorder for a take, or for a part of one.
+    pub(super) async fn build_recorder(
+        &self,
+        cue_theme: AudioTheme,
+    ) -> Result<DaemonAudioRecorder> {
         // Create audio recorder with this take's cue theme and the current
         // volume. Construction runs the cpal cold-start (default host/output
         // device/config) and a `std::thread::sleep` device-verification spin —
@@ -610,7 +674,7 @@ impl SuperSTTDaemon {
         // Initialize the recorder for threaded operation
         recorder.prepare_for_threaded_recording();
 
-        Ok((recorder, stop))
+        Ok(recorder)
     }
 
     /// Emit "mic capture ended" on the widget bus the instant audio capture

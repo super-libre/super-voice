@@ -163,6 +163,9 @@ pub struct DaemonResponse {
     // How to say words text to speech would read as spelled
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pronunciations: Option<Vec<crate::models::word_rules::PronunciationRule>>,
+    // Every voice command's phrases
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_commands: Option<crate::models::voice_commands::VoiceCommandsSettings>,
 
     // Input method
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -569,6 +572,15 @@ impl DaemonResponse {
         rules: Vec<crate::models::word_rules::PronunciationRule>,
     ) -> Self {
         self.pronunciations = Some(rules);
+        self
+    }
+
+    #[must_use]
+    pub fn with_voice_commands(
+        mut self,
+        settings: crate::models::voice_commands::VoiceCommandsSettings,
+    ) -> Self {
+        self.voice_commands = Some(settings);
         self
     }
 

@@ -325,6 +325,22 @@ async fn a_request_that_does_not_parse_is_a_400() {
             "set_stop_after_silence",
             serde_json::json!({ "after_ms": 5_000_000_000_u64 }),
         ),
+        (
+            "set_voice_command",
+            serde_json::json!({ "command": "repeat", "phrases": ["!!!"] }),
+        ),
+        (
+            "set_voice_command",
+            serde_json::json!({ "command": "repeat", "phrases": ["hang on"] }),
+        ),
+        (
+            "set_voice_command",
+            serde_json::json!({ "command": "repeat" }),
+        ),
+        (
+            "set_voice_command",
+            serde_json::json!({ "command": "shout", "phrases": [] }),
+        ),
     ];
     for (command, data) in cases {
         let mut request = make_request(command);
@@ -3393,6 +3409,68 @@ async fn set_stop_after_silence_stores_the_value_and_refuses_one_out_of_range() 
         .handle_command(make_request("get_stop_after_silence"))
         .await;
     assert_eq!(get_response.stop_after_silence_ms, Some(2_500));
+}
+
+/// A voice command's phrases are the defaults for the language until set,
+/// kept as written once set, and the defaults again once reset. A refused
+/// list changes nothing.
+#[tokio::test]
+async fn voice_commands_are_set_and_reset() {
+    use super_voice_shared::models::voice_commands::VoiceCommand;
+    let daemon = test_daemon().await;
+    daemon.config.write().await.primary_language = Some("en".into());
+
+    let read = daemon
+        .handle_command(make_request("get_voice_commands"))
+        .await;
+    let settings = read.voice_commands.expect("the phrases");
+    assert_eq!(settings.language, "en");
+    assert_eq!(
+        settings.repeat.phrases,
+        ["repeat", "say that again", "come again"]
+    );
+    assert!(settings.repeat.default);
+
+    let mut set = make_request("set_voice_command");
+    set.data = Some(serde_json::json!({
+        "command": "keep_listening",
+        "phrases": [" one moment ", "", "One moment!", "let me think"],
+    }));
+    let set = daemon.handle_command(set).await;
+    assert_eq!(set.status, "success", "{set:?}");
+    let settings = set.voice_commands.expect("the phrases");
+    assert_eq!(
+        settings.keep_listening.phrases,
+        ["one moment", "let me think"]
+    );
+    assert!(!settings.keep_listening.default);
+    assert!(settings.repeat.default);
+    assert_eq!(
+        daemon
+            .voice_command_phrases(VoiceCommand::KeepListening)
+            .await,
+        ["one moment", "let me think"]
+    );
+
+    // A phrase can't be both commands'.
+    let mut shared = make_request("set_voice_command");
+    shared.data = Some(serde_json::json!({ "command": "repeat", "phrases": ["Let me think"] }));
+    let shared = daemon.handle_command(shared).await;
+    assert_eq!(
+        shared.error_code,
+        Some(ErrorCode::InvalidValue),
+        "{shared:?}"
+    );
+
+    let mut reset = make_request("set_voice_command");
+    reset.data = Some(serde_json::json!({ "command": "keep_listening", "phrases": null }));
+    let reset = daemon.handle_command(reset).await;
+    let settings = reset.voice_commands.expect("the phrases");
+    assert!(settings.keep_listening.default);
+    assert_eq!(
+        settings.keep_listening.phrases,
+        ["hang on", "wait", "hold on"]
+    );
 }
 
 /// Setting an idle time starts it counting from the change: a model already

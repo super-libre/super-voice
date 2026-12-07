@@ -927,3 +927,62 @@ fn the_word_lists_are_empty_unless_set_and_survive_the_file() {
     assert_eq!(back.transcription.corrections, corrections);
     assert_eq!(back.synthesis.pronunciations, pronunciations);
 }
+
+/// A file from before voice commands reads as the defaults for the
+/// language; a list the user set is kept as written, an empty one too, and
+/// the defaults follow the primary language.
+#[test]
+fn voice_commands_are_the_defaults_until_set() {
+    use super_voice_shared::models::voice_commands::VoiceCommand;
+    let old = from_ron(
+        r#"(audio: (theme: "classic", volume: 100), primary_language: Some("en"), transcription: ())"#,
+    );
+    assert_eq!(old.voice_commands, VoiceCommandsConfig::default());
+    assert_eq!(
+        old.voice_command_phrases(VoiceCommand::KeepListening),
+        ["hang on", "wait", "hold on"]
+    );
+    let settings = old.voice_commands_settings();
+    assert_eq!(settings.language, "en");
+    assert!(settings.repeat.default && settings.keep_listening.default);
+
+    let mut french = old.clone();
+    french.primary_language = Some("fr-CA".into());
+    assert_eq!(
+        french.voice_command_phrases(VoiceCommand::Repeat),
+        ["répète", "répétez", "redis"]
+    );
+
+    let mut set = old;
+    set.voice_commands
+        .set(VoiceCommand::Repeat, Some(vec!["One more time".into()]));
+    set.voice_commands
+        .set(VoiceCommand::KeepListening, Some(Vec::new()));
+    let back = round_trip(&set);
+    assert_eq!(
+        back.voice_command_phrases(VoiceCommand::Repeat),
+        ["One more time"]
+    );
+    assert!(
+        back.voice_command_phrases(VoiceCommand::KeepListening)
+            .is_empty()
+    );
+    let settings = back.voice_commands_settings();
+    assert!(!settings.repeat.default && !settings.keep_listening.default);
+
+    let mut reset = back;
+    reset.voice_commands.set(VoiceCommand::Repeat, None);
+    assert_eq!(
+        round_trip(&reset).voice_command_phrases(VoiceCommand::Repeat),
+        ["repeat", "say that again", "come again"]
+    );
+
+    let written = from_ron(
+        r#"(audio: (theme: "classic", volume: 100), transcription: (), voice_commands: (keep_listening: Some(["un instant"])))"#,
+    );
+    assert_eq!(written.voice_commands.repeat, None);
+    assert_eq!(
+        written.voice_commands.keep_listening,
+        Some(vec!["un instant".to_string()])
+    );
+}
