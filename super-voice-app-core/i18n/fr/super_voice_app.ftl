@@ -779,8 +779,9 @@ timings-slow = Lent
 timings-times = Fois
 timings-slow-figure = lent { $seconds } s
 timings-idle = Inactif
-timings-idle-tooltip = Le modèle était inactif et a dû se charger d’abord.
-timings-not-loaded-tooltip = Le modèle n’était pas encore chargé et a dû se charger d’abord.
+timings-idle-tooltip = Le modèle était inactif quand cette demande a commencé, il a donc dû se charger d'abord.
+timings-not-loaded-tooltip = Le modèle n'était pas chargé quand cette demande a commencé, il a donc dû se charger d'abord.
+timings-idle-at-start = Inactif au début
 timings-when-idle = { $seconds } s si inactif
 timings-idle-count = { $count ->
     [one] 1 inactif

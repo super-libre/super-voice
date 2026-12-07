@@ -420,7 +420,7 @@ impl AssistantsPage {
                 let mut title = format!("{} · {session}", when(&bar.at));
                 if idle {
                     title.push_str(" · ");
-                    title.push_str(&t("timings-idle"));
+                    title.push_str(&t("timings-idle-at-start"));
                 }
                 ChartBar {
                     band: ix.to_string().into(),
