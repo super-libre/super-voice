@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The Assistants page's made-up state, for `just app-shot`: Claude Code and
+//! Codex connected, `OpenCode` found, Antigravity not found, a key made by
+//! hand, and Claude Code's timings over its last 50 exchanges.
+//!
+//! Scenes: `claude-code` opens Claude Code's page, on `sessions`, `timings`
+//! or `behavior`; `no-timings` leaves it with none yet; `connect` and
+//! `key-made` open the dialogs over the list.
+
+use chrono::{Duration, Local, NaiveTime, TimeZone as _, Utc};
+use gpui_kit::{Context, Window};
+use super_voice_app_core::pages::assistants::{self as page, Input};
+use super_voice_app_core::state::assistants::{AssistantTab, KeyDialog};
+use super_voice_shared::models::assistant_timings::{
+    AssistantTimings, Exchange, TimingStat, TimingSummary,
+};
+use super_voice_shared::models::assistants::{
+    Assistant, AssistantId, AssistantList, AssistantSession, AssistantState, CustomKey, NewKey,
+};
+
+use super::AssistantsPage;
+use crate::effects::CorePage as _;
+
+pub(super) fn fill(
+    assistants: &mut AssistantsPage,
+    scenes: &[&str],
+    window: &mut Window,
+    cx: &mut Context<AssistantsPage>,
+) {
+    // A shot is one frame: the chart is drawn whole, not drawing in.
+    assistants.chart_appears = false;
+    assistants.state.list = Some(list());
+    if !scenes.contains(&"no-timings") {
+        assistants
+            .state
+            .timings
+            .insert(AssistantId::ClaudeCode, claude_code_timings());
+        assistants
+            .state
+            .timings
+            .insert(AssistantId::Codex, codex_timings());
+    }
+    if scenes.contains(&"claude-code") {
+        page::update(&mut assistants.state, Input::Open(AssistantId::ClaudeCode));
+        let tab = if scenes.contains(&"timings") {
+            AssistantTab::Timings
+        } else if scenes.contains(&"behavior") {
+            AssistantTab::Behavior
+        } else {
+            AssistantTab::Sessions
+        };
+        // Not through the page: the shot reads no timings.
+        assistants.state.tab = tab;
+    } else if scenes.contains(&"connect") {
+        assistants.send(Input::AskConnect(AssistantId::OpenCode), window, cx);
+    } else if scenes.contains(&"key-made") {
+        // The key as the daemon makes it, without the list read that
+        // follows, which a shot can't answer.
+        assistants.send(Input::AskKey, window, cx);
+        assistants.state.key = Some(KeyDialog::Made(NewKey {
+            id: "k2".into(),
+            name: "Zed".into(),
+            key: "sv_live_7f3a9c2e81b44d0f9a6c5e1b2d3f4a5b".into(),
+            address: "http://127.0.0.1:7300/v1/mcp".into(),
+        }));
+    }
+    assistants.match_session_filter(window, cx);
+    cx.notify();
+}
+
+/// RFC 3339 for `minutes` ago.
+fn ago(minutes: i64) -> String {
+    (Utc::now() - Duration::minutes(minutes)).to_rfc3339()
+}
+
+fn session(
+    id: &str,
+    name: Option<&str>,
+    folder: &str,
+    agents: usize,
+    state: (bool, bool),
+    used: Option<i64>,
+) -> AssistantSession {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/me".into());
+    let (speaking, listening) = state;
+    AssistantSession {
+        id: Some(id.into()),
+        folder: Some(format!("{home}/{folder}")),
+        name: name.map(Into::into),
+        agents,
+        speaking,
+        listening,
+        started_at: ago(90),
+        last_used_at: used.map(ago),
+    }
+}
+
+/// The made-up list. Claude Code has two sessions, one named and
+/// listening, one named by its folder (an older plugin's); Codex has one,
+/// speaking.
+fn list() -> AssistantList {
+    let assistant = |id, state| Assistant {
+        id,
+        state,
+        announce_when_needed: true,
+        conversation_context: true,
+        show_talk: true,
+        autosend_dictated_prompts: false,
+        sessions: Vec::new(),
+    };
+    let mut claude = assistant(AssistantId::ClaudeCode, AssistantState::Connected);
+    claude.sessions = vec![
+        session(
+            "s1",
+            Some("Super Voice macOS"),
+            "super-libre/super-voice",
+            1,
+            (false, true),
+            Some(0),
+        ),
+        session(
+            "s2",
+            None,
+            "super-libre/super-engine",
+            0,
+            (false, false),
+            Some(6),
+        ),
+    ];
+    let mut codex = assistant(AssistantId::Codex, AssistantState::Connected);
+    codex.conversation_context = false;
+    codex.sessions = vec![session(
+        "c1",
+        None,
+        "code/voice-notes",
+        0,
+        (true, false),
+        Some(0),
+    )];
+    AssistantList {
+        assistants: vec![
+            claude,
+            codex,
+            assistant(AssistantId::OpenCode, AssistantState::Found),
+            assistant(AssistantId::Antigravity, AssistantState::NotFound),
+        ],
+        custom_keys: vec![CustomKey {
+            id: "k1".into(),
+            name: "My editor".into(),
+            created_at: "2026-11-16T11:03:00Z".into(),
+            sessions: Vec::new(),
+        }],
+        address: "http://127.0.0.1:7300/v1/mcp".into(),
+    }
+}
+
+/// Codex's: only the summary, which its row in the list says.
+fn codex_timings() -> AssistantTimings {
+    let stat = |median_ms, p90_ms| {
+        Some(TimingStat {
+            count: 18,
+            median_ms,
+            p90_ms,
+        })
+    };
+    AssistantTimings {
+        exchanges: Vec::new(),
+        summary: TimingSummary {
+            turns: 18,
+            spoken_turns: 12,
+            answer: stat(26_000, 64_000),
+            reply_first_audio: stat(910, 1_700),
+            ..TimingSummary::default()
+        },
+    }
+}
+
+/// Fifty reply starts, the newest last, with three cold starts among them.
+const REPLY_STARTS: [u64; 50] = [
+    910, 840, 770, 3610, 880, 820, 790, 760, 950, 830, 800, 870, 1640, 790, 810, 760, 820, 840,
+    780, 900, 860, 2980, 820, 790, 760, 810, 830, 770, 880, 1510, 820, 790, 760, 840, 800, 820,
+    790, 3840, 830, 790, 860, 810, 770, 800, 820, 910, 790, 860, 770, 820,
+];
+
+/// Claude Code's last 50 exchanges, the newest first, as the daemon answers
+/// them, and the summary of the 236 it keeps.
+fn claude_code_timings() -> AssistantTimings {
+    // Today at 9:42 in the viewer's time zone, the newest.
+    let newest = Local
+        .from_local_datetime(
+            &Local::now()
+                .date_naive()
+                .and_time(NaiveTime::from_hms_opt(9, 42, 0).unwrap_or_default()),
+        )
+        .earliest()
+        .map_or_else(Utc::now, |at| at.with_timezone(&Utc));
+    let at = |minutes: i64| (newest - Duration::minutes(minutes)).to_rfc3339();
+    // Every exchange but the few listens and speaks is a turn; the newest
+    // is the last reply start.
+    let mut exchanges = Vec::new();
+    let mut replies = REPLY_STARTS.iter().rev();
+    for ix in 0..50_i64 {
+        let minutes = ix * 3 + ix / 7;
+        let session = match ix {
+            0..=1 | 4..=6 | 8..=20 => Some("s1"),
+            2 | 3 => Some("s2"),
+            _ => None,
+        };
+        let session = session.map(str::to_string);
+        exchanges.push(match ix {
+            1 => Exchange::Listen {
+                at: at(minutes),
+                session,
+                asked: true,
+                question_first_audio_ms: Some(640),
+                recording_ms: Some(4_200),
+                transcript_ms: Some(410),
+                heard: true,
+            },
+            5 => Exchange::Listen {
+                at: at(minutes),
+                session,
+                asked: false,
+                question_first_audio_ms: None,
+                recording_ms: Some(2_000),
+                transcript_ms: Some(380),
+                heard: false,
+            },
+            2 | 27 | 41 => Exchange::Speak {
+                at: at(minutes),
+                session,
+                first_audio_ms: Some(if ix == 27 { 4_100 } else { 700 }),
+                played_ms: Some(3_100),
+            },
+            _ => Exchange::Turn {
+                at: at(minutes),
+                session,
+                spoken: ix % 4 != 3,
+                answer_ms: Some(match ix {
+                    3 => 48_200,
+                    6 => 21_600,
+                    _ => 6_000 + u64::try_from(ix % 9).unwrap_or(0) * 1_300,
+                }),
+                read_aloud: true,
+                reply_first_audio_ms: replies.next().copied(),
+                reply_played_ms: Some(6_300),
+            },
+        });
+    }
+    let stat = |count, median_ms, p90_ms| {
+        Some(TimingStat {
+            count,
+            median_ms,
+            p90_ms,
+        })
+    };
+    AssistantTimings {
+        exchanges,
+        summary: TimingSummary {
+            turns: 142,
+            spoken_turns: 96,
+            listens: 61,
+            listens_heard: 57,
+            speaks: 33,
+            answer: stat(138, 12_400, 41_000),
+            reply_first_audio: stat(92, 820, 1_640),
+            reply_played: stat(92, 6_300, 18_900),
+            question_first_audio: stat(24, 640, 1_210),
+            recording: stat(61, 4_200, 11_800),
+            transcript: stat(61, 410, 930),
+            speak_first_audio: stat(33, 700, 3_900),
+        },
+    }
+}

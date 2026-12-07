@@ -2,19 +2,25 @@
 //! The Assistants page: the AI assistants on this computer, connected to
 //! Super Voice or not, and keys for any other assistant that supports MCP.
 //!
-//! Each assistant the daemon knows has a row: Connect… asks first, in a
-//! dialog that says what the assistant will be able to do; a connected one
-//! shows its switches and its open sessions under its row, and Disconnect…
-//! asks before it takes the assistant's access away. Under a connected one's
-//! name, a quiet line says how long its exchanges typically take, once the
-//! daemon has timed some. Another assistant gets
-//! a key made by hand, shown once in a dialog with the address to put beside
-//! it; Remove… asks before the key stops working.
+//! The page is a short list, one row per assistant. A connected one's row
+//! says its sessions and, once the daemon has timed some, how soon its
+//! replies start and how long it takes to answer; it opens the assistant's
+//! own page, in the list's place (Assistants › Claude Code), with three
+//! tabs: Sessions, Timings and Behavior. Disconnect… is in that page's
+//! header and asks first. Connect… stays on the other rows, and asks first,
+//! in a dialog that says what the assistant will be able to do. Another
+//! assistant gets a key made by hand, shown once in a dialog with the
+//! address to put beside it; Remove… asks before the key stops working.
 //!
-//! The logic is the core's (`pages::assistants`), which holds the Connect
-//! and key dialogs' state; this view opens and closes the kit's dialogs to
-//! match it. Sessions start, speak, listen and end on their own, so the list
-//! is read again every two seconds while the page is on screen.
+//! Timings (in `timings.rs`) shows one wait exchange by exchange in the
+//! kit's bar chart, every wait's typical and slow times grouped by whose
+//! time it is, and the last exchanges filtered by session.
+//!
+//! The logic is the core's (`pages::assistants`), which holds the page's
+//! state and the Connect and key dialogs'; this view opens and closes the
+//! kit's dialogs to match it. Sessions start, speak, listen and end on their
+//! own, so the list is read again every two seconds while the page is on
+//! screen.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -27,10 +33,13 @@ use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input as TextInput, InputEvent, InputState};
+use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -38,10 +47,13 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
 };
+use super_voice_app_core::pages::assistants::timings::{self, SessionLabel, SessionsSummary};
 use super_voice_app_core::pages::assistants::{
     self as page, Ago, Effect, Flag, Input, MadeOn, Notice, TimingFact, shown_folder,
 };
-use super_voice_app_core::state::assistants::{AssistantsState, ConnectDialog, KeyDialog};
+use super_voice_app_core::state::assistants::{
+    AssistantTab, AssistantsState, ConnectDialog, KeyDialog, SessionFilter,
+};
 use super_voice_shared::models::assistants::{
     Assistant, AssistantId, AssistantSession, AssistantState, CustomKey, NewKey,
 };
@@ -51,6 +63,8 @@ use crate::pages::{Page, PageView, PaletteCommand};
 use crate::shared::Shared;
 use crate::ui::card::Card;
 use crate::ui::code_line;
+use crate::ui::empty_state::EmptyState;
+use crate::ui::key_list::{self, KeyList, KeyListState};
 use crate::ui::page_header::PageHeader;
 use crate::ui::settings_row::SettingsRow;
 use crate::ui::status::{Dot, StatusPill};
@@ -58,15 +72,20 @@ use crate::ui::toast::{self, Toast};
 use crate::ui::width::{self, WindowSize};
 use crate::{t, t_with};
 
+#[cfg(feature = "screenshot")]
+mod pretend;
+mod timings_tab;
+
 /// How often the list is read again while the page is on screen.
 const POLL: Duration = Duration::from_secs(2);
 /// A page not drawn for this long is off screen: the reading stops.
 const UNSEEN: Duration = Duration::from_secs(3);
-/// How far a connected assistant's switches and sessions sit in, under its
-/// name.
+/// How far a key's sessions sit in, under its name.
 const INSET: f32 = 44.;
 /// The dialogs' width, when the window leaves room for it.
 const DIALOG_WIDTH: f32 = 460.;
+/// The widest an assistant's tabs' content grows.
+const TAB_WIDTH: f32 = 900.;
 
 /// Which of the core's dialogs is open over the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,13 +94,32 @@ enum Open {
     Key,
 }
 
+/// One of the session filter's choices.
+#[derive(Clone)]
+struct Choice {
+    title: SharedString,
+    value: SessionFilter,
+}
+
+impl SelectItem for Choice {
+    type Value = SessionFilter;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &SessionFilter {
+        &self.value
+    }
+}
+
 pub struct AssistantsPage {
     state: AssistantsState,
     shared: Shared,
     /// The key's name, in the key dialog.
     key_name: Entity<InputState>,
     /// The dialog this view has open, to match the core's.
-    open: Option<Open>,
+    dialog: Option<Open>,
     /// A dialog is asked to open and the window has not opened it yet.
     opening: Rc<Cell<bool>>,
     /// The buttons that open a dialog, by their element's name, so the
@@ -92,6 +130,14 @@ pub struct AssistantsPage {
     /// What failed, while a dialog is open: said in the dialog, beside what
     /// failed, rather than in a toast behind it.
     dialog_error: Option<SharedString>,
+    /// The connected assistants' rows, as the keyboard reaches them.
+    rows: KeyListState,
+    /// The Timings tab's session filter, and the choices it was last given.
+    sessions: Entity<SelectState<Vec<Choice>>>,
+    session_choices: Vec<(SessionFilter, SharedString)>,
+    /// Whether the chart draws in as it is first shown. Not in a shot,
+    /// which is one frame.
+    chart_appears: bool,
     /// When the page was last drawn, for the reading every two seconds.
     drawn: Cell<Instant>,
     poll: Option<Task<()>>,
@@ -101,27 +147,45 @@ pub struct AssistantsPage {
 impl PageView for AssistantsPage {
     fn new(_: Page, shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let key_name = cx.new(|cx| InputState::new(window, cx));
-        let subscriptions = vec![cx.subscribe_in(
-            &key_name,
-            window,
-            |this, state, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
-                    let name = state.read(cx).value().to_string();
-                    this.send(Input::KeyNameChanged(name), window, cx);
-                }
-                InputEvent::PressEnter { .. } => this.send(Input::CreateKey, window, cx),
-                InputEvent::Focus | InputEvent::Blur => {}
-            },
-        )];
+        let sessions = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &key_name,
+                window,
+                |this, state, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        let name = state.read(cx).value().to_string();
+                        this.send(Input::KeyNameChanged(name), window, cx);
+                    }
+                    InputEvent::PressEnter { .. } => this.send(Input::CreateKey, window, cx),
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            ),
+            cx.subscribe_in(
+                &sessions,
+                window,
+                |this, _, event: &SelectEvent<Vec<Choice>>, window, cx| {
+                    let SelectEvent::Confirm(Some(filter)) = event else {
+                        return;
+                    };
+                    let filter: SessionFilter = filter.clone();
+                    this.send(Input::FilterSessions(filter), window, cx);
+                },
+            ),
+        ];
         Self {
             state: AssistantsState::default(),
             shared: shared.clone(),
             key_name,
-            open: None,
+            dialog: None,
             opening: Rc::default(),
             openers: RefCell::default(),
             opened_by: None,
             dialog_error: None,
+            rows: KeyListState::new(cx),
+            sessions,
+            session_choices: Vec::new(),
+            chart_appears: true,
             drawn: Cell::new(Instant::now()),
             poll: None,
             _subscriptions: subscriptions,
@@ -142,129 +206,65 @@ impl PageView for AssistantsPage {
         self.keep_reading(window, cx);
     }
 
-    fn commands(&self, _: &App) -> Vec<PaletteCommand> {
-        if self.state.list.is_none() {
-            return Vec::new();
+    /// From an assistant's page, back to the list.
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.state.open.is_none() {
+            return false;
         }
-        vec![
+        self.send(Input::Close, window, cx);
+        true
+    }
+
+    fn commands(&self, _: &App) -> Vec<PaletteCommand> {
+        let Some(list) = self.state.list.as_ref() else {
+            return Vec::new();
+        };
+        let mut commands = vec![
             PaletteCommand::new("create-key", t("create-key"), Lucide::KeyRound)
                 .detail(t("another-assistant"))
                 .keywords([t("any-mcp-assistant")]),
-        ]
+        ];
+        commands.extend(connected(list).map(|assistant| {
+            let name = assistant.id.display_name();
+            PaletteCommand::new(
+                element_name("open", assistant_key(assistant.id)),
+                t_with("open-assistant", &[("name", name)]),
+                IconName::Bot,
+            )
+            .detail(t("assistants"))
+            .keywords([t("timings"), t("sessions")])
+        }));
+        commands
     }
 
     fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if id == "create-key" {
             self.send(Input::AskKey, window, cx);
+            return;
+        }
+        if let Some(assistant) = AssistantId::ALL
+            .into_iter()
+            .find(|a| element_name("open", assistant_key(*a)) == id)
+        {
+            self.send(Input::Open(assistant), window, cx);
         }
     }
 
     #[cfg(feature = "screenshot")]
     fn pretend(&mut self, scenes: &[&str], window: &mut Window, cx: &mut Context<Self>) {
-        self.state.list = Some(pretend_list());
-        self.state
-            .timings
-            .insert(AssistantId::ClaudeCode, pretend_timings());
-        if scenes.contains(&"connect") {
-            self.send(Input::AskConnect(AssistantId::OpenCode), window, cx);
-        } else if scenes.contains(&"key-made") {
-            // The key as the daemon makes it, without the list read that
-            // follows, which a shot can't answer.
-            self.send(Input::AskKey, window, cx);
-            self.state.key = Some(KeyDialog::Made(NewKey {
-                id: "k2".into(),
-                name: "Zed".into(),
-                key: "sv_live_7f3a9c2e81b44d0f9a6c5e1b2d3f4a5b".into(),
-                address: "http://127.0.0.1:7300/v1/mcp".into(),
-            }));
-            cx.notify();
-        }
+        pretend::fill(self, scenes, window, cx);
     }
 }
 
-/// The made-up list: Claude Code connected with two sessions, one named and
-/// listening, one named by its folder; Codex not found, `OpenCode` found, and
-/// one key made by hand.
-#[cfg(feature = "screenshot")]
-fn pretend_list() -> super_voice_shared::models::assistants::AssistantList {
-    use super_voice_shared::models::assistants::AssistantList;
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/me".into());
-    let assistant = |id, state| Assistant {
-        id,
-        state,
-        announce_when_needed: true,
-        conversation_context: true,
-        show_talk: true,
-        autosend_dictated_prompts: false,
-        sessions: Vec::new(),
-    };
-    let mut claude = assistant(AssistantId::ClaudeCode, AssistantState::Connected);
-    claude.sessions = vec![
-        AssistantSession {
-            id: Some("s1".into()),
-            folder: Some(format!("{home}/super-libre/super-voice")),
-            name: Some("Super Voice macOS".into()),
-            agents: 1,
-            speaking: false,
-            listening: true,
-            started_at: "2026-11-25T09:15:00Z".into(),
-            last_used_at: None,
-        },
-        // An older plugin's session, named by its folder.
-        AssistantSession {
-            id: Some("s2".into()),
-            folder: Some(format!("{home}/super-libre/super-engine")),
-            name: None,
-            agents: 0,
-            speaking: false,
-            listening: false,
-            started_at: "2026-11-25T08:40:00Z".into(),
-            last_used_at: None,
-        },
-    ];
-    AssistantList {
-        assistants: vec![
-            claude,
-            assistant(AssistantId::Codex, AssistantState::NotFound),
-            assistant(AssistantId::OpenCode, AssistantState::Found),
-            assistant(AssistantId::Antigravity, AssistantState::NotFound),
-        ],
-        custom_keys: vec![CustomKey {
-            id: "k1".into(),
-            name: "My editor".into(),
-            created_at: "2026-11-16T11:03:00Z".into(),
-            sessions: Vec::new(),
-        }],
-        address: "http://127.0.0.1:7300/v1/mcp".into(),
-    }
-}
-
-/// Made-up timings for Claude Code: its replies start in 0.8 s, it answers
-/// in 12 s, and transcripts take 0.4 s.
-#[cfg(feature = "screenshot")]
-fn pretend_timings() -> super_voice_shared::models::assistant_timings::TimingSummary {
-    use super_voice_shared::models::assistant_timings::{TimingStat, TimingSummary};
-    let stat = |median_ms, p90_ms| {
-        Some(TimingStat {
-            count: 24,
-            median_ms,
-            p90_ms,
-        })
-    };
-    TimingSummary {
-        turns: 24,
-        spoken_turns: 18,
-        listens: 9,
-        listens_heard: 8,
-        speaks: 3,
-        answer: stat(12_200, 31_000),
-        reply_first_audio: stat(820, 1_400),
-        reply_played: stat(6_300, 14_000),
-        question_first_audio: None,
-        recording: stat(4_100, 9_800),
-        transcript: stat(410, 690),
-        speak_first_audio: stat(700, 1_100),
-    }
+/// The connected assistants in `list`, in the order the page lists them.
+fn connected(
+    list: &super_voice_shared::models::assistants::AssistantList,
+) -> impl Iterator<Item = &Assistant> {
+    AssistantId::ALL.into_iter().filter_map(|id| {
+        list.assistants
+            .iter()
+            .find(|a| a.id == id && a.state == AssistantState::Connected)
+    })
 }
 
 impl CorePage for AssistantsPage {
@@ -289,6 +289,7 @@ impl CorePage for AssistantsPage {
         // The dialogs first: one that opens takes the focus, and the key's
         // name field takes it from the dialog.
         self.match_dialogs(window, cx);
+        self.match_session_filter(window, cx);
         effects::run_effects(self, outcome.effects, window, cx);
         match outcome.notice {
             // What the dialog is doing went wrong: said in it, beside what
@@ -334,6 +335,38 @@ impl CorePage for AssistantsPage {
     }
 }
 
+impl KeyList for AssistantsPage {
+    fn key_list(&self) -> &KeyListState {
+        &self.rows
+    }
+
+    fn key_list_mut(&mut self) -> &mut KeyListState {
+        &mut self.rows
+    }
+
+    /// The connected assistants, which open a page.
+    fn rows(&self, _: &App) -> Vec<String> {
+        self.state.list.as_ref().map_or_else(Vec::new, |list| {
+            connected(list)
+                .map(|assistant| assistant_key(assistant.id).to_string())
+                .collect()
+        })
+    }
+
+    fn picked(&self) -> Option<String> {
+        None
+    }
+
+    fn open_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(assistant) = AssistantId::ALL
+            .into_iter()
+            .find(|a| assistant_key(*a) == id)
+        {
+            self.send(Input::Open(assistant), window, cx);
+        }
+    }
+}
+
 impl AssistantsPage {
     /// Read the list again every two seconds while the page is on screen
     /// and the daemon answers.
@@ -374,15 +407,15 @@ impl AssistantsPage {
         // The dialog is drawn by the window's root from the core's state:
         // draw it again for what changed (a key made, an error), and open it
         // again if the window lost it without the core closing it.
-        if wanted == self.open {
+        if wanted == self.dialog {
             if wanted.is_none() || self.opening.get() || window.has_active_dialog(cx) {
                 window.refresh();
                 return;
             }
-            self.open = None;
+            self.dialog = None;
         }
-        let close = self.open.is_some();
-        self.open = wanted;
+        let close = self.dialog.is_some();
+        self.dialog = wanted;
         self.opening.set(wanted.is_some());
         let this = cx.weak_entity();
         let opening = self.opening.clone();
@@ -403,6 +436,47 @@ impl AssistantsPage {
             }
             opening.set(false);
             window.refresh();
+        });
+    }
+
+    /// Give the session filter the choices the open assistant's timings
+    /// have, named as its sessions are now, and the core's pick.
+    fn match_session_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.state.open else {
+            return;
+        };
+        let sessions = self
+            .assistant(id)
+            .map_or_else(Vec::new, |assistant| assistant.sessions.clone());
+        let choices: Vec<(SessionFilter, SharedString)> = timings::session_choices(&self.state, id)
+            .into_iter()
+            .map(|filter| {
+                let title = match &filter {
+                    SessionFilter::All => t("timings-all-sessions"),
+                    SessionFilter::Ended => t("timings-ended-sessions"),
+                    SessionFilter::Session(session) => {
+                        session_words(&timings::session_label(Some(session), &sessions))
+                    }
+                };
+                (filter, title)
+            })
+            .collect();
+        let picked = self.state.session_filter.clone();
+        let changed = choices != self.session_choices;
+        if changed {
+            self.session_choices.clone_from(&choices);
+        }
+        self.sessions.update(cx, |select, cx| {
+            if changed {
+                let items = choices
+                    .into_iter()
+                    .map(|(value, title)| Choice { title, value })
+                    .collect();
+                select.set_items(items, window, cx);
+            }
+            if select.selected_value() != Some(&picked) {
+                select.set_selected_value(&picked, window, cx);
+            }
         });
     }
 
@@ -458,197 +532,263 @@ impl AssistantsPage {
             .clone()
     }
 
+    /// The assistant `id`, as the daemon last said.
+    fn assistant(&self, id: AssistantId) -> Option<&Assistant> {
+        self.state
+            .list
+            .as_ref()?
+            .assistants
+            .iter()
+            .find(|a| a.id == id)
+    }
+
+    /// The assistant whose page is open, while it is connected.
+    fn open_assistant(&self) -> Option<&Assistant> {
+        self.assistant(self.state.open?)
+            .filter(|assistant| assistant.state == AssistantState::Connected)
+    }
+
+    /// What an assistant does, and, once connected from this app, that it
+    /// has to be restarted: it reads its config when it starts.
+    fn about(&self, assistant: &Assistant) -> String {
+        let id = assistant.id;
+        let mut about = match assistant.state {
+            AssistantState::NotFound => t("assistant-not-found").to_string(),
+            _ => does(id).to_string(),
+        };
+        if assistant.state == AssistantState::Connected && self.state.connected_here.contains(&id) {
+            about.push(' ');
+            about.push_str(&t_with(
+                "assistant-restart-to-use",
+                &[("name", id.display_name())],
+            ));
+        }
+        about
+    }
+
     /// The assistants on this computer.
-    fn on_this_computer(&self, inset: bool, cx: &mut Context<Self>) -> Option<Card> {
+    fn on_this_computer(&self, window: &Window, cx: &mut Context<Self>) -> Option<Card> {
         let list = self.state.list.as_ref()?;
+        let ringed = key_list::ringed(self, window, cx);
         let rows: Vec<AnyElement> = AssistantId::ALL
             .into_iter()
             .filter_map(|id| list.assistants.iter().find(|a| a.id == id))
             .enumerate()
             .flat_map(|(ix, assistant)| {
                 let separator = (ix > 0).then(|| Separator::horizontal().into_any_element());
-                separator
-                    .into_iter()
-                    .chain([self.assistant(assistant, inset, cx)])
+                let row = if assistant.state == AssistantState::Connected {
+                    let ringed = ringed.as_deref() == Some(assistant_key(assistant.id));
+                    self.connected_row(assistant, ringed, window, cx)
+                } else {
+                    self.other_row(assistant, cx)
+                };
+                separator.into_iter().chain([row])
             })
             .collect();
         Some(
             Card::new()
                 .title(t("on-this-computer"))
-                .child(v_flex().children(rows)),
+                .child(key_list::wire(div().id("assistant-rows"), self, cx).children(rows)),
         )
     }
 
-    /// One assistant: its name and what it does or where it stands, and
-    /// Connect… or Disconnect…; under a connected one, how long its
-    /// exchanges take, its switches and its sessions.
-    fn assistant(&self, assistant: &Assistant, inset: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// A connected assistant: its name and status, its sessions and two of
+    /// its numbers in a line under it, and a chevron. The row opens its page.
+    fn connected_row(
+        &self,
+        assistant: &Assistant,
+        ringed: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = assistant.id;
+        let (foreground, muted, radius, hover) = {
+            let theme = cx.theme();
+            (
+                theme.foreground,
+                theme.muted_foreground,
+                theme.radius,
+                theme.list_hover,
+            )
+        };
+        let mut facts = vec![
+            div()
+                .child(sessions_words(timings::sessions_summary(
+                    &assistant.sessions,
+                )))
+                .into_any_element(),
+        ];
+        if let Some(summary) = self.state.timings.get(&id).map(|t| &t.summary) {
+            facts.extend(page::timing_facts(summary).into_iter().map(|fact| {
+                let (label, seconds) = match fact {
+                    TimingFact::RepliesStart(seconds) => (t("assistant-replies-start-in"), seconds),
+                    TimingFact::Answers(seconds) => (t("assistant-answers-in"), seconds),
+                };
+                h_flex()
+                    .gap_1()
+                    .child(label)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(foreground)
+                            .child(t_with("seconds-figure", &[("seconds", &seconds)])),
+                    )
+                    .into_any_element()
+            }));
+        }
+        let restart = self
+            .state
+            .connected_here
+            .contains(&id)
+            .then(|| t_with("assistant-restart-to-use", &[("name", id.display_name())]));
+        let row = h_flex()
+            .id(element_id("open", assistant_key(id)))
+            .mx_neg_2()
+            .px_2()
+            .py_3()
+            .gap_3()
+            .items_center()
+            .rounded(radius)
+            .cursor_pointer()
+            .hover(|row| row.bg(hover))
+            .on_click(Self::press(Input::Open(id), cx))
+            .child(tile(cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(id.display_name()),
+                            )
+                            .child(StatusPill::new(Dot::Green, t("assistant-connected"))),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_x_4()
+                            .gap_y_0p5()
+                            .text_sm()
+                            .text_color(muted)
+                            .children(facts),
+                    )
+                    .when_some(restart, |text, restart| {
+                        text.child(div().text_sm().text_color(muted).child(restart))
+                    }),
+            )
+            .child(Icon::new(IconName::ChevronRight).small().text_color(muted));
+        key_list::row(row, ringed, window, cx).into_any_element()
+    }
+
+    /// An assistant not connected: what it does or that it isn't here, and
+    /// Connect…, which asks first.
+    fn other_row(&self, assistant: &Assistant, cx: &mut Context<Self>) -> AnyElement {
         let id = assistant.id;
         let name = id.display_name();
-        let connected = assistant.state == AssistantState::Connected;
-        let mut about = match assistant.state {
-            AssistantState::NotFound => t("assistant-not-found").to_string(),
-            _ => does(id).to_string(),
-        };
-        // An assistant reads its config when it starts.
-        if connected && self.state.connected_here.contains(&id) {
-            about.push(' ');
-            about.push_str(&t_with("assistant-restart-to-use", &[("name", name)]));
-        }
-        let control = if connected {
-            let disconnecting = self.state.disconnecting.contains(&id);
-            let opener = self.opener(&element_name("disconnect", assistant_key(id)), cx);
-            Button::new(element_id("disconnect", assistant_key(id)))
-                .track_focus(&opener)
-                .label(t("disconnect-ellipsis"))
-                .loading(disconnecting)
-                .disabled(disconnecting)
-                .on_click(Self::confirm(
-                    t_with("disconnect-assistant-question", &[("name", name)]),
-                    t_with("disconnect-assistant-description", &[("name", name)]),
-                    t("disconnect"),
-                    Input::Disconnect(id),
-                    opener,
-                    cx,
-                ))
-        } else {
-            Button::new(element_id("connect", assistant_key(id)))
-                .track_focus(&self.opener(&element_name("connect", assistant_key(id)), cx))
-                .label(t("connect-ellipsis"))
-                .disabled(assistant.state == AssistantState::NotFound)
-                .on_click(Self::press(Input::AskConnect(id), cx))
-        };
-        let title = h_flex()
-            .gap_2()
-            .items_center()
-            .child(name)
-            .when(connected, |title| {
-                title.child(StatusPill::new(Dot::Green, t("assistant-connected")))
-            });
-        v_flex()
+        let control = Button::new(element_id("connect", assistant_key(id)))
+            .track_focus(&self.opener(&element_name("connect", assistant_key(id)), cx))
+            .label(t("connect-ellipsis"))
+            .disabled(assistant.state == AssistantState::NotFound)
+            .on_click(Self::press(Input::AskConnect(id), cx));
+        h_flex()
             .w_full()
+            .gap_3()
+            .items_start()
+            .child(div().mt_3().child(tile(cx)))
             .child(
-                h_flex()
-                    .w_full()
-                    .gap_3()
-                    .items_start()
-                    .child(tile(cx))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            SettingsRow::new(name)
-                                .description(about)
-                                .control(control)
-                                .heading(title),
-                        ),
-                    ),
+                div().flex_1().min_w_0().child(
+                    SettingsRow::new(name)
+                        .description(self.about(assistant))
+                        .control(control),
+                ),
             )
-            .when(connected, |row| {
-                row.child(
-                    v_flex()
-                        .when(inset, |details| details.pl(px(INSET)))
-                        .pb_3()
-                        .children(self.timings(id, cx))
-                        .child(Self::switches(assistant, cx))
-                        .child(Self::sessions(&assistant.sessions, cx)),
-                )
-            })
             .into_any_element()
     }
 
-    /// A connected assistant's switches, with what each does.
+    /// The Disconnect… button of an assistant's page, which asks first.
+    fn disconnect_button(&self, id: AssistantId, cx: &mut Context<Self>) -> Button {
+        let name = id.display_name();
+        let disconnecting = self.state.disconnecting.contains(&id);
+        let opener = self.opener(&element_name("disconnect", assistant_key(id)), cx);
+        Button::new(element_id("disconnect", assistant_key(id)))
+            .track_focus(&opener)
+            .label(t("disconnect-ellipsis"))
+            .loading(disconnecting)
+            .disabled(disconnecting)
+            .on_click(Self::confirm(
+                t_with("disconnect-assistant-question", &[("name", name)]),
+                t_with("disconnect-assistant-description", &[("name", name)]),
+                t("disconnect"),
+                Input::Disconnect(id),
+                opener,
+                cx,
+            ))
+    }
+
+    /// A connected assistant's switches, with what each does, a line apart.
     fn switches(assistant: &Assistant, cx: &mut Context<Self>) -> impl IntoElement {
         let id = assistant.id;
         let name = id.display_name();
-        v_flex().children(page::flags(id).into_iter().map(|flag| {
-            let (title, description) = match flag {
-                Flag::ShowTalk => (
-                    t("show-talk-above-prompt"),
-                    t("show-talk-above-prompt-description"),
-                ),
-                Flag::AutosendDictatedPrompts => (
-                    t("autosend-dictated-prompts"),
-                    t("autosend-dictated-prompts-description"),
-                ),
-                Flag::AnnounceWhenNeeded => (
-                    t("announce-when-needed"),
-                    t_with("announce-when-needed-description", &[("name", name)]),
-                ),
-                Flag::ConversationContext => (
-                    t("use-conversation-as-context"),
-                    t("use-conversation-as-context-description"),
-                ),
-            };
-            SettingsRow::new(title.clone())
-                .description(description)
-                .inline()
-                .control(
-                    Switch::new(element_id(assistant_key(id), flag_key(flag)))
-                        .checked(page::flag_on(assistant, flag))
-                        .accessibility_label(title)
-                        .on_change(cx.listener(move |this, on: &bool, window, cx| {
-                            this.send(Input::SetFlag(id, flag, *on), window, cx);
-                        })),
-                )
-        }))
+        v_flex().children(
+            page::flags(id)
+                .into_iter()
+                .enumerate()
+                .flat_map(|(ix, flag)| {
+                    let (title, description) = match flag {
+                        Flag::ShowTalk => (
+                            t("show-talk-above-prompt"),
+                            t("show-talk-above-prompt-description"),
+                        ),
+                        Flag::AutosendDictatedPrompts => (
+                            t("autosend-dictated-prompts"),
+                            t("autosend-dictated-prompts-description"),
+                        ),
+                        Flag::AnnounceWhenNeeded => (
+                            t("announce-when-needed"),
+                            t_with("announce-when-needed-description", &[("name", name)]),
+                        ),
+                        Flag::ConversationContext => (
+                            t("use-conversation-as-context"),
+                            t("use-conversation-as-context-description"),
+                        ),
+                    };
+                    let row = SettingsRow::new(title.clone())
+                        .description(description)
+                        .inline()
+                        .control(
+                            Switch::new(element_id(assistant_key(id), flag_key(flag)))
+                                .checked(page::flag_on(assistant, flag))
+                                .accessibility_label(title)
+                                .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                                    this.send(Input::SetFlag(id, flag, *on), window, cx);
+                                })),
+                        )
+                        .into_any_element();
+                    let separator = (ix > 0).then(|| Separator::horizontal().into_any_element());
+                    separator.into_iter().chain([row])
+                }),
+        )
     }
 
-    /// How long a connected assistant's exchanges typically take, in one
-    /// quiet line, once the daemon has timed some.
-    fn timings(&self, id: AssistantId, cx: &App) -> Option<impl IntoElement + use<>> {
-        let name = id.display_name();
-        let said: Vec<String> = page::timing_facts(self.state.timings.get(&id)?)
-            .into_iter()
-            .map(|fact| match fact {
-                TimingFact::RepliesStart(seconds) => {
-                    t_with("assistant-replies-start", &[("seconds", &seconds)])
-                }
-                TimingFact::Answers(seconds) => t_with(
-                    "assistant-answers-in",
-                    &[("name", name), ("seconds", &seconds)],
-                ),
-                TimingFact::TranscriptsTake(seconds) => {
-                    t_with("assistant-transcripts-take", &[("seconds", &seconds)])
-                }
-            })
-            .map(|said| said.to_string())
-            .collect();
-        (!said.is_empty()).then(|| {
-            div()
-                .pb_1()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(said.join(" "))
-        })
-    }
-
-    /// The open sessions, in a bordered list under their heading.
-    fn sessions(sessions: &[AssistantSession], cx: &App) -> impl IntoElement + use<> {
+    /// The open sessions, in a bordered list.
+    fn sessions(sessions: &[AssistantSession], when: bool, cx: &App) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         v_flex()
-            .gap_1p5()
-            .pt_1()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(t_with(
-                        "sessions-open",
-                        &[("count", &sessions.len().to_string())],
-                    )),
-            )
-            .when(!sessions.is_empty(), |list| {
-                list.child(
-                    v_flex()
-                        .rounded(theme.radius)
-                        .border_1()
-                        .border_color(theme.border)
-                        .children(sessions.iter().enumerate().map(|(ix, session)| {
-                            session_row(session, home.as_deref(), cx)
-                                .when(ix > 0, |row| row.border_t_1().border_color(theme.border))
-                        })),
-                )
-            })
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .children(sessions.iter().enumerate().map(|(ix, session)| {
+                session_row(session, home.as_deref(), when, cx)
+                    .when(ix > 0, |row| row.border_t_1().border_color(theme.border))
+            }))
     }
 
     /// Any other assistant: Create key…, and the keys made so far with their
@@ -711,19 +851,27 @@ impl AssistantsPage {
             .child(row)
             .when(!key.sessions.is_empty(), |row| {
                 row.child(
-                    div()
+                    v_flex()
                         .when(inset, |sessions| sessions.pl(px(INSET)))
                         .pb_3()
-                        .child(Self::sessions(&key.sessions, cx)),
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(t_with(
+                                    "sessions-open",
+                                    &[("count", &key.sessions.len().to_string())],
+                                )),
+                        )
+                        .child(Self::sessions(&key.sessions, true, cx)),
                 )
             })
             .into_any_element()
     }
-}
 
-impl Render for AssistantsPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.drawn.set(Instant::now());
+    /// The list: the assistants on this computer, then another assistant.
+    fn list_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let padding = width::page_padding(window);
         let inset = WindowSize::of(window) != WindowSize::Narrow;
         v_flex()
@@ -743,7 +891,7 @@ impl Render for AssistantsPage {
                             .pt_2()
                             .pb_6()
                             .gap_4()
-                            .children(self.on_this_computer(inset, cx))
+                            .children(self.on_this_computer(window, cx))
                             .children(self.another_assistant(inset, cx))
                             .child(
                                 div()
@@ -753,6 +901,225 @@ impl Render for AssistantsPage {
                             ),
                     ),
             )
+            .into_any_element()
+    }
+
+    /// An assistant's page's header: its tile, name and status, what it
+    /// does, and Disconnect…. Wide, the page header with its breadcrumb;
+    /// narrow, in the page under the back button, Disconnect… a whole row.
+    fn assistant_header(
+        &self,
+        assistant: &Assistant,
+        narrow: bool,
+        padding: gpui_kit::Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = assistant.id;
+        let name = id.display_name();
+        let muted = cx.theme().muted_foreground;
+        let pill = || StatusPill::new(Dot::Green, t("assistant-connected"));
+        if narrow {
+            v_flex()
+                .px(padding)
+                .pt_3()
+                .pb_1()
+                .gap_2p5()
+                .child(
+                    h_flex()
+                        .gap_2p5()
+                        .items_center()
+                        .child(tile(cx))
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(name),
+                        )
+                        .child(pill()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(self.about(assistant)),
+                )
+                .child(self.disconnect_button(id, cx).w_full())
+                .into_any_element()
+        } else {
+            PageHeader::new(Page::Assistants)
+                .sub_page(name, Self::press(Input::Close, cx))
+                .lead(tile(cx))
+                .badge(pill())
+                .description(self.about(assistant))
+                .action(self.disconnect_button(id, cx))
+                .into_any_element()
+        }
+    }
+
+    /// A connected assistant's own page, in the list's place: its header,
+    /// its tabs, and the tab shown. Narrow, a back button over it, and the
+    /// header in the page, since the title bar names the page.
+    fn assistant_page(
+        &self,
+        assistant: &Assistant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = assistant.id;
+        let narrow = WindowSize::of(window) == WindowSize::Narrow;
+        let padding = width::page_padding(window);
+        let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
+        let header = self.assistant_header(assistant, narrow, padding, cx);
+        let count = assistant.sessions.len();
+        let tabs = TabBar::new("assistant-tabs")
+            .underline()
+            .selected_index(
+                AssistantTab::ALL
+                    .iter()
+                    .position(|tab| *tab == self.state.tab)
+                    .unwrap_or(0),
+            )
+            .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                if let Some(tab) = AssistantTab::ALL.get(*ix) {
+                    this.send(Input::ShowTab(*tab), window, cx);
+                }
+            }))
+            .child(
+                Tab::new()
+                    .label(t("sessions"))
+                    .suffix(div().text_xs().text_color(muted).child(count.to_string())),
+            )
+            .child(Tab::new().label(t("timings")))
+            .child(Tab::new().label(t("behavior")));
+        let content: AnyElement = match self.state.tab {
+            AssistantTab::Sessions => Self::sessions_tab(assistant, narrow, cx).into_any_element(),
+            AssistantTab::Timings => self.timings_tab(assistant, narrow, cx),
+            AssistantTab::Behavior => Card::new()
+                .child(Self::switches(assistant, cx))
+                .into_any_element(),
+        };
+        v_flex()
+            .size_full()
+            .when(narrow, |page| {
+                page.child(
+                    h_flex()
+                        .pl_2()
+                        .pr_3()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(border)
+                        .child(
+                            Button::new("back")
+                                .ghost()
+                                .icon(IconName::ArrowLeft)
+                                .label(t("assistants"))
+                                .accessibility_label(t_with(
+                                    "back-to",
+                                    &[("page", &t("assistants"))],
+                                ))
+                                .on_click(Self::press(Input::Close, cx)),
+                        ),
+                )
+            })
+            .child(header)
+            .child(
+                div()
+                    .px(padding)
+                    .border_b_1()
+                    .border_color(border)
+                    .child(tabs),
+            )
+            .child(
+                div()
+                    .id(element_id("assistant", assistant_key(id)))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .max_w(px(TAB_WIDTH) + padding * 2.)
+                            .px(padding)
+                            .pt_4()
+                            .pb_6()
+                            .gap_6()
+                            .child(content),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The Sessions tab: the sessions open now, or that there are none.
+    fn sessions_tab(assistant: &Assistant, narrow: bool, cx: &App) -> impl IntoElement {
+        let name = assistant.id.display_name();
+        v_flex()
+            .gap_2()
+            .map(|tab| {
+                if assistant.sessions.is_empty() {
+                    tab.child(EmptyState::new(
+                        IconName::Bot,
+                        t_with("sessions-open", &[("count", "0")]),
+                    ))
+                } else {
+                    tab.child(Self::sessions(&assistant.sessions, !narrow, cx))
+                }
+            })
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t_with("sessions-caption", &[("name", name)])),
+            )
+    }
+}
+
+impl Render for AssistantsPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drawn.set(Instant::now());
+        match self.open_assistant().cloned() {
+            Some(assistant) => self.assistant_page(&assistant, window, cx),
+            None => self.list_page(window, cx),
+        }
+    }
+}
+
+/// What a row in the list says of an assistant's sessions: "2 sessions open,
+/// 1 listening"; with one open, "1 session open, speaking".
+fn sessions_words(summary: SessionsSummary) -> SharedString {
+    let mut words = vec![t_with(
+        "sessions-open",
+        &[("count", &summary.open.to_string())],
+    )];
+    let one = summary.open == 1;
+    for (count, many, now) in [
+        (
+            summary.listening,
+            "assistant-sessions-listening",
+            "assistant-session-listening-now",
+        ),
+        (
+            summary.speaking,
+            "assistant-sessions-speaking",
+            "assistant-session-speaking-now",
+        ),
+    ] {
+        if count > 0 {
+            words.push(if one {
+                t(now)
+            } else {
+                t_with(many, &[("count", &count.to_string())])
+            });
+        }
+    }
+    words.join(", ").into()
+}
+
+/// How an exchange's session is named.
+fn session_words(label: &SessionLabel) -> SharedString {
+    match label {
+        SessionLabel::Named(name) => name.clone().into(),
+        SessionLabel::Unnamed => t("session-unnamed"),
+        SessionLabel::Ended => t("timings-ended-session"),
     }
 }
 
@@ -955,10 +1322,12 @@ fn made_key(key: &NewKey, cx: &App) -> impl IntoElement + use<> {
 }
 
 /// One open session: its name, else its folder's last part, the folder it
-/// works in, whether it speaks or listens, and when it last did.
+/// works in, whether it speaks or listens, and, with `when`, when it last
+/// did.
 fn session_row(
     session: &AssistantSession,
     home: Option<&std::path::Path>,
+    when: bool,
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = cx.theme();
@@ -1004,7 +1373,7 @@ fn session_row(
                 }),
         )
         .children(state)
-        .when_some(ago, |row, ago| {
+        .when_some(ago.filter(|_| when), |row, ago| {
             row.child(
                 div()
                     .text_xs()
@@ -1018,7 +1387,6 @@ fn session_row(
 fn tile(cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     div()
-        .mt_3()
         .flex_shrink_0()
         .size(px(32.))
         .flex()
@@ -1098,6 +1466,7 @@ mod tests {
             "another-assistant",
             "any-mcp-assistant",
             "any-mcp-assistant-description",
+            "app-title",
             "assistant-answers-in",
             "assistant-can-listen",
             "assistant-can-speak",
@@ -1108,15 +1477,21 @@ mod tests {
             "assistant-not-found",
             "assistant-reads-dictated-replies",
             "assistant-reads-replies",
-            "assistant-replies-start",
+            "assistant-replies-start-in",
             "assistant-restart-to-use",
-            "assistant-transcripts-take",
+            "assistant-session-listening-now",
+            "assistant-session-speaking-now",
+            "assistant-sessions-listening",
+            "assistant-sessions-speaking",
             "assistant-will-be-able-to",
+            "assistants",
             "assistants-intro",
             "assistants-intro-caption",
             "assistants-load-failed",
             "autosend-dictated-prompts",
             "autosend-dictated-prompts-description",
+            "back-to",
+            "behavior",
             "cancel",
             "connect",
             "connect-assistant-question",
@@ -1134,6 +1509,13 @@ mod tests {
             "disconnect-assistant-question",
             "disconnect-ellipsis",
             "done",
+            "exchange-asked-you",
+            "exchange-heard-nothing",
+            "exchange-listened",
+            "exchange-reply-alone",
+            "exchange-spoke",
+            "exchange-spoken-prompt",
+            "exchange-typed-prompt",
             "key",
             "key-create-failed",
             "key-for-another-assistant",
@@ -1142,23 +1524,64 @@ mod tests {
             "key-shown-only-now",
             "name",
             "on-this-computer",
+            "open-assistant",
             "remove",
             "remove-ellipsis",
             "remove-key-description",
             "remove-key-question",
+            "seconds-figure",
             "session-agents",
             "session-listening",
             "session-speaking",
             "session-unnamed",
+            "sessions",
+            "sessions-caption",
             "sessions-open",
             "show-talk-above-prompt",
             "show-talk-above-prompt-description",
+            "speech-to-text-models",
+            "text-to-speech-models",
+            "timings",
+            "timings-all-sessions",
+            "timings-chart-caption",
+            "timings-chart-newest",
+            "timings-chart-older",
+            "timings-empty-body",
+            "timings-empty-title",
+            "timings-ended-session",
+            "timings-ended-sessions",
+            "timings-footnote",
+            "timings-models-footnote",
+            "timings-recent",
+            "timings-recent-footnote",
+            "timings-session",
+            "timings-slow",
+            "timings-slow-figure",
+            "timings-speech-starts",
+            "timings-starts",
+            "timings-times",
+            "timings-typical",
+            "timings-wait",
+            "timings-waits",
+            "timings-what",
+            "timings-when",
             "today-at",
             "use-conversation-as-context",
             "use-conversation-as-context-description",
             "used-hours-ago",
             "used-minutes-ago",
             "used-now",
+            "wait-answer",
+            "wait-answer-description",
+            "wait-other-speech",
+            "wait-other-speech-starts",
+            "wait-other-speech-starts-description",
+            "wait-question-starts",
+            "wait-question-starts-description",
+            "wait-reply-starts",
+            "wait-reply-starts-description",
+            "wait-transcript",
+            "wait-transcript-description",
             "yesterday-at",
         ] {
             assert!(

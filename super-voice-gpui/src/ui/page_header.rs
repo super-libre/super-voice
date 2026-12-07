@@ -2,6 +2,12 @@
 //! A page's header: where it is (its feature, then its name), its title, a
 //! line about it, and its actions on the right.
 //!
+//! A page can open a page of its own in its place, such as one assistant's
+//! on the Assistants page ([`PageHeader::sub_page`]): the breadcrumb then has
+//! a third part, the page's name in it goes back, and the title is the sub
+//! page's, with what leads it and a badge after it, the line about it under
+//! it.
+//!
 //! The description sits beside the title in a wide window when it fits there
 //! on one line, and under the title otherwise, as in a compact window. In a
 //! narrow window the title bar names the page, so the header keeps only its
@@ -11,7 +17,7 @@
 //! PageHeader::new(Page::SttModels).description(t("models-description")).action(button)
 //! ```
 
-use gpui_kit::component::breadcrumb::Breadcrumb;
+use gpui_kit::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,8 +25,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, FontWeight, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
-    Styled as _, Window, canvas, div, px, rems,
+    AnyElement, App, ClickEvent, FontWeight, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    SharedString, Styled as _, Window, canvas, div, px, rems,
 };
 
 use super::width::{self, WindowSize};
@@ -88,12 +94,58 @@ fn title(page: Page) -> impl IntoElement {
         )
 }
 
+type OnBack = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// A page opened in its page's place: its name, and what goes back.
+struct SubPage {
+    name: SharedString,
+    on_back: OnBack,
+    lead: Option<AnyElement>,
+    badge: Option<AnyElement>,
+}
+
+/// The breadcrumb and title of a sub page: "General › Assistants › Claude
+/// Code", the middle part going back, over what leads the name, the name and
+/// its badge.
+fn sub_title(page: Page, sub: SubPage) -> impl IntoElement {
+    let on_back = sub.on_back;
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_0p5()
+        .child(
+            Breadcrumb::new()
+                .child(t(page.section().key()))
+                .child(
+                    BreadcrumbItem::new(t(page.key()))
+                        .on_click(move |event, window, cx| on_back(event, window, cx)),
+                )
+                .child(sub.name.clone()),
+        )
+        .child(
+            h_flex()
+                .gap_2p5()
+                .items_center()
+                .min_w_0()
+                .children(sub.lead)
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(sub.name),
+                )
+                .children(sub.badge),
+        )
+}
+
 /// A page's header.
 #[derive(IntoElement)]
 pub struct PageHeader {
     page: Page,
     description: Option<SharedString>,
     actions: Vec<AnyElement>,
+    sub_page: Option<SubPage>,
 }
 
 impl PageHeader {
@@ -103,7 +155,43 @@ impl PageHeader {
             page,
             description: None,
             actions: Vec::new(),
+            sub_page: None,
         }
+    }
+
+    /// A page opened in the page's place, named `name`; `on_back` goes back
+    /// to the page, from its name in the breadcrumb.
+    #[must_use]
+    pub fn sub_page(
+        mut self,
+        name: impl Into<SharedString>,
+        on_back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.sub_page = Some(SubPage {
+            name: name.into(),
+            on_back: Rc::new(on_back),
+            lead: None,
+            badge: None,
+        });
+        self
+    }
+
+    /// What leads a sub page's name, such as its tile.
+    #[must_use]
+    pub fn lead(mut self, lead: impl IntoElement) -> Self {
+        if let Some(sub) = self.sub_page.as_mut() {
+            sub.lead = Some(lead.into_any_element());
+        }
+        self
+    }
+
+    /// What follows a sub page's name, such as its status.
+    #[must_use]
+    pub fn badge(mut self, badge: impl IntoElement) -> Self {
+        if let Some(sub) = self.sub_page.as_mut() {
+            sub.badge = Some(badge.into_any_element());
+        }
+        self
     }
 
     /// One line about the page.
@@ -121,8 +209,48 @@ impl PageHeader {
     }
 }
 
+impl PageHeader {
+    /// A sub page's header: its breadcrumb and title, its actions on the
+    /// right, and the line about it under them.
+    fn render_sub_page(mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Some(sub) = self.sub_page.take() else {
+            return div().into_any_element();
+        };
+        v_flex()
+            .px(width::page_padding(window))
+            .pt_4()
+            .pb_3()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_end()
+                    .child(sub_title(self.page, sub))
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap_2()
+                            .items_center()
+                            .children(self.actions),
+                    ),
+            )
+            .when_some(self.description, |header, text| {
+                header.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(text),
+                )
+            })
+            .into_any_element()
+    }
+}
+
 impl RenderOnce for PageHeader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.sub_page.is_some() {
+            return self.render_sub_page(window, cx);
+        }
         let size = WindowSize::of(window);
         let padding = width::page_padding(window);
         // How wide the actions were drawn last: what the description
@@ -170,13 +298,13 @@ impl RenderOnce for PageHeader {
                 })
                 .into_any_element();
         }
-        let title = title(self.page);
         let description = |text: SharedString| {
             div()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child(text)
         };
+        let title = title(self.page);
         // Beside the title only when it fits there on one line: wrapped
         // beside it, it would start on the breadcrumb's line.
         let beside = size == WindowSize::Wide
