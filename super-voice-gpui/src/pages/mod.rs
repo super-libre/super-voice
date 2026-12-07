@@ -39,6 +39,7 @@ mod take;
 mod tts_behavior;
 mod updates;
 mod voices;
+mod word_rules;
 
 use std::cell::Cell;
 use std::rc::Rc;

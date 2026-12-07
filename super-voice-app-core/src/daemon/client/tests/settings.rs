@@ -6,9 +6,9 @@ use serde_json::json;
 
 use super::fake_daemon::{FakeDaemon, Reply};
 use crate::daemon::client::v1::settings::{
-    audio_theme, hotkey, idle_unload, language, notification_method, preview_typing, read_method,
-    recording_stop_mode, stop_after_silence, update_beta_optin, update_check_enabled, volume,
-    write_method,
+    audio_theme, corrections, hotkey, idle_unload, language, notification_method, preview_typing,
+    pronunciations, read_method, recording_stop_mode, stop_after_silence, update_beta_optin,
+    update_check_enabled, volume, write_method,
 };
 use crate::state::AudioTheme;
 use super_voice_shared::models::shortcuts::ShortcutId;
@@ -504,4 +504,68 @@ async fn the_beta_optin_posts_its_value() {
     assert_eq!(request.method, "POST");
     assert_eq!(request.path(), "/settings/update_beta_optin");
     assert_eq!(request.json(), json!({ "value": "enabled" }));
+}
+
+/// A list is posted whole, under its own key, and the answer is the list as
+/// the daemon stored it.
+#[tokio::test]
+async fn setting_the_corrections_answers_with_the_list_as_stored() {
+    use super_voice_shared::models::word_rules::CorrectionRule;
+    let daemon = FakeDaemon::start().await;
+    daemon.reply(Reply::json(&json!({
+        "status": "success",
+        "corrections": [{ "heard": "super boys", "written": "Super Voice" }],
+    })));
+
+    let rule = CorrectionRule {
+        heard: "super boys".into(),
+        written: "Super Voice".into(),
+    };
+    let stored = corrections::set_corrections(vec![rule.clone(), CorrectionRule::default()])
+        .await
+        .expect("set");
+
+    assert_eq!(stored, [rule]);
+    let request = daemon.request();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path(), "/settings/corrections");
+    assert_eq!(
+        request.json(),
+        json!({ "corrections": [
+            { "heard": "super boys", "written": "Super Voice" },
+            { "heard": "", "written": "" },
+        ] })
+    );
+}
+
+/// The pronunciations are read off their own field, and a daemon older than
+/// the setting reads as none.
+#[tokio::test]
+async fn reading_the_pronunciations() {
+    use super_voice_shared::models::word_rules::PronunciationRule;
+    let daemon = FakeDaemon::start().await;
+    daemon.reply(Reply::json(&json!({
+        "status": "success",
+        "pronunciations": [{ "written": "nginx", "said_as": "engine x" }],
+    })));
+    assert_eq!(
+        pronunciations::get_pronunciations().await.expect("read"),
+        [PronunciationRule {
+            written: "nginx".into(),
+            said_as: "engine x".into(),
+        }]
+    );
+    let request = daemon.request();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path(), "/settings/pronunciations");
+    drop(daemon);
+
+    let older = FakeDaemon::start().await;
+    older.reply(Reply::json(&json!({ "status": "success" })));
+    assert!(
+        pronunciations::get_pronunciations()
+            .await
+            .expect("read")
+            .is_empty()
+    );
 }

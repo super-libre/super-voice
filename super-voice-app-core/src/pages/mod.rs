@@ -30,6 +30,7 @@ pub mod shortcuts;
 pub mod speech;
 pub mod updates;
 pub mod voices;
+pub mod word_rules;
 
 /// Where an export dialog opens, for a note or a clip: the Documents folder,
 /// or home. Left alone, a dialog opens wherever the app was started from.

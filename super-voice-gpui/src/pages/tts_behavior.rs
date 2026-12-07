@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Text to speech › Behavior: what the Read aloud shortcut reads (Linux), and
-//! a test: type something and hear it, see what the daemon is doing and how
-//! loud, and on Linux read aloud now the way the shortcut does.
+//! Text to speech › Behavior: what the Read aloud shortcut reads (Linux), how
+//! to say words read as spelled otherwise, and a test: type something and
+//! hear it, see what the daemon is doing and how loud, and on Linux read
+//! aloud now the way the shortcut does.
 //!
 //! Two core pages: the speech test (`pages::speech`) and Read aloud
 //! (`pages::read_aloud`). What the test shows follows the daemon's events, so
@@ -24,9 +25,11 @@ use super_voice_app_core::events::{self, Event};
 use super_voice_app_core::pages::read_aloud::{self, Notice as ReadNotice};
 use super_voice_app_core::pages::speech::{self, Notice as SpeechNotice, Saying};
 use super_voice_app_core::state::SpeechState;
+use super_voice_app_core::state::word_rules::WordList;
 use super_voice_shared::models::read_method::ReadMethod;
 
 use crate::effects::{self, CorePage, Runner, runner};
+use crate::pages::word_rules::WordRulesEditor;
 use crate::pages::{Page, PageView, PaletteCommand};
 use crate::shared::Shared;
 use crate::ui::card::Card;
@@ -90,6 +93,8 @@ pub struct TtsBehaviorPage {
     read_method: ReadMethod,
     text: Entity<InputState>,
     read_from: Entity<SelectState<Vec<ReadFrom>>>,
+    /// The pronunciations' editor.
+    pronunciations: Entity<WordRulesEditor>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -133,11 +138,14 @@ impl PageView for TtsBehaviorPage {
                 },
             ),
         ];
+        let pronunciations =
+            cx.new(|cx| WordRulesEditor::new(WordList::Pronunciations, window, cx));
         Self {
             speech: SpeechState::default(),
             read_method: ReadMethod::default(),
             text,
             read_from,
+            pronunciations,
             _subscriptions: subscriptions,
         }
     }
@@ -146,9 +154,13 @@ impl PageView for TtsBehaviorPage {
         if READS_ALOUD {
             self.send(In::Read(read_aloud::Input::Load), window, cx);
         }
+        self.pronunciations
+            .update(cx, |editor, cx| editor.reached(window, cx));
     }
 
     fn heard(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) {
+        self.pronunciations
+            .update(cx, |editor, cx| editor.heard(event, window, cx));
         match event {
             Event::Speaking {
                 is_speaking,
@@ -211,6 +223,17 @@ impl PageView for TtsBehaviorPage {
 
     #[cfg(feature = "screenshot")]
     fn pretend(&mut self, scenes: &[&str], window: &mut Window, cx: &mut Context<Self>) {
+        self.pronunciations.update(cx, |editor, cx| {
+            editor.pretend(
+                &[
+                    ("kubectl", "cube control"),
+                    ("nginx", "engine x"),
+                    ("Menjivar", "Men-hee-var"),
+                ],
+                window,
+                cx,
+            );
+        });
         if !scenes.contains(&"speaking") {
             return;
         }
@@ -334,6 +357,15 @@ impl TtsBehaviorPage {
         )
     }
 
+    /// How to say words read as spelled otherwise.
+    fn pronunciation(&self) -> impl IntoElement {
+        Card::new().child(
+            SettingsRow::new(t("pronunciation"))
+                .description(t("pronunciation-description"))
+                .detail(self.pronunciations.clone()),
+        )
+    }
+
     /// The test: text to speak and Speak or Stop, what the daemon is doing
     /// and how loud, and on Linux, Read now.
     fn test(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -445,6 +477,7 @@ impl Render for TtsBehaviorPage {
                             .pb_6()
                             .gap_4()
                             .children(READS_ALOUD.then(|| self.read_aloud()))
+                            .child(self.pronunciation())
                             .child(self.test(cx)),
                     ),
             )
@@ -458,6 +491,8 @@ mod tests {
     #[test]
     fn every_word_is_in_the_catalog() {
         for key in [
+            "pronunciation",
+            "pronunciation-description",
             "read",
             "read-failed",
             "read-aloud-now",

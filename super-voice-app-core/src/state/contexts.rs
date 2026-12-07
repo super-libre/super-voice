@@ -254,7 +254,7 @@ pub struct RowId(u64);
 
 impl RowId {
     /// An id no other row has had.
-    fn unique() -> Self {
+    pub(crate) fn unique() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
