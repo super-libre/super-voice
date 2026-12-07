@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super_voice_shared::models::assistant_timings::TimingSummary;
+use super_voice_shared::models::assistant_timings::AssistantTimings;
 use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
 
 /// What the Assistants page shows.
@@ -23,8 +23,15 @@ pub struct AssistantsState {
     pub connected_here: HashSet<AssistantId>,
     /// The connected assistant whose own page is open, in the list's place.
     pub open: Option<AssistantId>,
-    /// How long each connected assistant's exchanges take, once read.
-    pub timings: HashMap<AssistantId, TimingSummary>,
+    /// The tab its page shows.
+    pub tab: AssistantTab,
+    /// The wait the Timings tab's chart shows, and its table's selected row.
+    pub wait: Wait,
+    /// Whose exchanges the Timings tab's last exchanges are.
+    pub session_filter: SessionFilter,
+    /// How long each connected assistant's exchanges take, once read: the
+    /// last ones, and the summary of all the daemon keeps.
+    pub timings: HashMap<AssistantId, AssistantTimings>,
     /// The assistants whose timings have been asked for since they were last
     /// used: asked again once one of their sessions speaks or listens.
     pub timings_asked: HashSet<AssistantId>,
@@ -36,6 +43,52 @@ impl AssistantsState {
     pub fn dialog_open(&self) -> bool {
         self.connect.is_some() || self.key.is_some()
     }
+}
+
+/// A tab of an assistant's page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AssistantTab {
+    /// The sessions it has open. The page opens on it.
+    #[default]
+    Sessions,
+    /// How long its exchanges take.
+    Timings,
+    /// Its switches.
+    Behavior,
+}
+
+impl AssistantTab {
+    /// The tabs, in the order the page shows them.
+    pub const ALL: [Self; 3] = [Self::Sessions, Self::Timings, Self::Behavior];
+}
+
+/// One of the waits an exchange has, in the order the page lists them:
+/// Super Voice's first, then the assistant's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Wait {
+    /// From a reply to the first of it heard.
+    #[default]
+    ReplyStarts,
+    /// From a `listen`'s question to the first of it heard.
+    QuestionStarts,
+    /// From a `speak` to the first of it heard.
+    OtherSpeechStarts,
+    /// From the end of a recording to the user's words.
+    Transcript,
+    /// From a prompt to the assistant's reply.
+    Answer,
+}
+
+/// Whose exchanges the last exchanges show.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SessionFilter {
+    /// Every session's.
+    #[default]
+    All,
+    /// The open session with this id's.
+    Session(String),
+    /// Those of sessions that have ended, or that had no id.
+    Ended,
 }
 
 /// The Connect dialog: the assistant it asks about.

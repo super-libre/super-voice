@@ -3,6 +3,10 @@
 //! connecting and disconnecting one, its switches, how long its exchanges
 //! take, and the keys made by hand for other MCP clients.
 //!
+//! The page is a list of the assistants. A connected one opens a page of its
+//! own in the list's place, with three tabs: its sessions, its timings and
+//! its switches. What the Timings tab shows is worked out in [`timings`].
+//!
 //! The daemon answers every change with the whole list, so the page shows
 //! what the configs now say. A switch moves at once, and the daemon's answer,
 //! or the list read again after a failure, puts it where the daemon has it.
@@ -14,7 +18,11 @@ use super_voice_shared::models::assistants::{
 };
 
 use crate::daemon::client::v1::assistants as client;
-use crate::state::assistants::{AssistantsState, ConnectDialog, KeyDialog};
+use crate::state::assistants::{
+    AssistantTab, AssistantsState, ConnectDialog, KeyDialog, SessionFilter, Wait,
+};
+
+pub mod timings;
 
 /// One of a connected assistant's switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,8 +46,9 @@ pub enum Input {
     Refresh,
     /// The daemon's list, or why not.
     Loaded(Result<AssistantList, String>),
-    /// How long an assistant's exchanges take, or why not.
-    TimingsLoaded(AssistantId, Result<AssistantTimings, String>),
+    /// How long an assistant's exchanges take, or why not. Boxed: it is
+    /// many times the size of every other input.
+    TimingsLoaded(AssistantId, Result<Box<AssistantTimings>, String>),
     /// Connect was pressed on an assistant's row: ask first.
     AskConnect(AssistantId),
     /// The question was called off.
@@ -60,6 +69,12 @@ pub enum Input {
     Open(AssistantId),
     /// Back to the list.
     Close,
+    /// A tab of the assistant's page was picked.
+    ShowTab(AssistantTab),
+    /// A wait was picked for the Timings tab's chart, or its row in the table.
+    ChooseWait(Wait),
+    /// The last exchanges were filtered by session.
+    FilterSessions(SessionFilter),
     /// Create key was pressed: ask for its name.
     AskKey,
     /// The key's name field changed.
@@ -180,6 +195,7 @@ pub fn update(state: &mut AssistantsState, input: Input) -> Outcome {
                 );
             }
             let effects = timings_to_read(state, &list);
+            close_if_gone(state, &list);
             state.list = Some(list);
             Outcome {
                 effects,
@@ -187,7 +203,8 @@ pub fn update(state: &mut AssistantsState, input: Input) -> Outcome {
             }
         }
         Input::TimingsLoaded(id, Ok(timings)) => {
-            state.timings.insert(id, timings.summary);
+            state.timings.insert(id, *timings);
+            keep_filter_in_reach(state);
             Outcome::default()
         }
         // Not said: the page shows the timings only when it has them. Asked
@@ -229,7 +246,25 @@ pub fn update(state: &mut AssistantsState, input: Input) -> Outcome {
             Outcome::fresh(Effect::SetFlag(id, flag, on))
         }
         Input::FlagSaved(id, Err(e)) => Outcome::failed(Notice::CouldNotChange(id, e)),
+        Input::Open(_)
+        | Input::Close
+        | Input::ShowTab(_)
+        | Input::ChooseWait(_)
+        | Input::FilterSessions(_) => navigation(state, input),
+    }
+}
+
+/// Moving about the page: an assistant's page, its tabs, its chart's wait
+/// and its exchanges' session.
+fn navigation(state: &mut AssistantsState, input: Input) -> Outcome {
+    match input {
         Input::Open(id) => {
+            // Another assistant's page opens on its sessions, with all of
+            // them; the wait picked stays, as it is the user's interest.
+            if state.open != Some(id) {
+                state.tab = AssistantTab::Sessions;
+                state.session_filter = SessionFilter::All;
+            }
             state.open = Some(id);
             Outcome::default()
         }
@@ -237,6 +272,55 @@ pub fn update(state: &mut AssistantsState, input: Input) -> Outcome {
             state.open = None;
             Outcome::default()
         }
+        Input::ShowTab(tab) => {
+            state.tab = tab;
+            // The timings as they are now: read again as the tab opens.
+            match state.open.filter(|_| tab == AssistantTab::Timings) {
+                Some(id) => {
+                    state.timings_asked.insert(id);
+                    Outcome::effect(Effect::Timings(id))
+                }
+                None => Outcome::default(),
+            }
+        }
+        Input::ChooseWait(wait) => {
+            state.wait = wait;
+            Outcome::default()
+        }
+        Input::FilterSessions(filter) => {
+            state.session_filter = filter;
+            keep_filter_in_reach(state);
+            Outcome::default()
+        }
+        _ => Outcome::default(),
+    }
+}
+
+/// Back to the list when the assistant whose page is open is no longer
+/// connected, as when it was disconnected from elsewhere: its page has
+/// nothing left to show.
+fn close_if_gone(state: &mut AssistantsState, list: &AssistantList) {
+    let Some(id) = state.open else {
+        return;
+    };
+    let connected = list
+        .assistants
+        .iter()
+        .any(|a| a.id == id && a.state == AssistantState::Connected);
+    if !connected {
+        state.open = None;
+    }
+}
+
+/// All sessions again when the session the last exchanges are filtered by
+/// has none left among them.
+fn keep_filter_in_reach(state: &mut AssistantsState) {
+    if state.session_filter == SessionFilter::All {
+        return;
+    }
+    let choices = state.open.map(|id| timings::session_choices(state, id));
+    if !choices.is_some_and(|choices| choices.contains(&state.session_filter)) {
+        state.session_filter = SessionFilter::All;
     }
 }
 
@@ -425,21 +509,19 @@ pub fn flags(id: AssistantId) -> Vec<Flag> {
     flags
 }
 
-/// What the page says of how long an assistant's exchanges take, each the
-/// typical time: the median.
+/// The two numbers an assistant's row in the list gives, each the typical
+/// time: the median.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimingFact {
-    /// How soon a reply read aloud starts: "Replies start in 0.8 s."
+    /// How soon a reply read aloud starts: "Replies start in 0.8 s".
     RepliesStart(String),
-    /// How long the assistant takes to answer: "Claude Code answers in 12 s."
+    /// How long the assistant takes to answer: "Answers in 12 s".
     Answers(String),
-    /// How soon the user's words come back: "Transcripts take 0.4 s."
-    TranscriptsTake(String),
 }
 
-/// What the page says of `summary`, in this order: how soon replies start,
-/// how long the assistant takes to answer, how soon transcripts come. Only
-/// the ones there are times for; none when nothing was timed.
+/// What the list says of `summary`: how soon replies start, then how long
+/// the assistant takes to answer. Only the ones there are times for; none
+/// when nothing was timed.
 #[must_use]
 pub fn timing_facts(summary: &TimingSummary) -> Vec<TimingFact> {
     let mut facts = Vec::new();
@@ -448,9 +530,6 @@ pub fn timing_facts(summary: &TimingSummary) -> Vec<TimingFact> {
     }
     if let Some(stat) = summary.answer {
         facts.push(TimingFact::Answers(seconds_figure(stat.median_ms)));
-    }
-    if let Some(stat) = summary.transcript {
-        facts.push(TimingFact::TranscriptsTake(seconds_figure(stat.median_ms)));
     }
     facts
 }
@@ -620,6 +699,7 @@ pub async fn run_timings(id: AssistantId) -> Input {
         id,
         crate::daemon::client::quietly(client::assistant_timings(id))
             .await
+            .map(Box::new)
             .map_err(|e| e.to_string()),
     )
 }

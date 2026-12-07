@@ -8,6 +8,7 @@ use super_voice_shared::models::assistants::{
 };
 
 use super::*;
+use crate::state::assistants::{AssistantTab, SessionFilter, Wait};
 
 fn list(state: AssistantState) -> AssistantList {
     AssistantList {
@@ -310,18 +311,16 @@ fn timings_are_read_when_the_assistant_is_used() {
         turns: 1,
         ..TimingSummary::default()
     };
+    let timings = AssistantTimings {
+        exchanges: Vec::new(),
+        summary,
+    };
     let outcome = update(
         &mut state,
-        Input::TimingsLoaded(
-            AssistantId::ClaudeCode,
-            Ok(AssistantTimings {
-                exchanges: Vec::new(),
-                summary: summary.clone(),
-            }),
-        ),
+        Input::TimingsLoaded(AssistantId::ClaudeCode, Ok(Box::new(timings.clone()))),
     );
     assert_eq!(outcome, Outcome::default());
-    assert_eq!(state.timings.get(&AssistantId::ClaudeCode), Some(&summary));
+    assert_eq!(state.timings.get(&AssistantId::ClaudeCode), Some(&timings));
 
     // One of its sessions spoke.
     let mut used = connected.clone();
@@ -365,9 +364,8 @@ fn timings_are_read_when_the_assistant_is_used() {
     assert!(state.timings.is_empty());
 }
 
-/// The page says how soon replies start, how long the assistant answers in,
-/// and how soon transcripts come, each by its median, and only those it has
-/// times for.
+/// The list says how soon replies start and how long the assistant answers
+/// in, each by its median, and only those it has times for.
 #[test]
 fn timings_are_said_by_their_medians() {
     use super_voice_shared::models::assistant_timings::{TimingStat, TimingSummary};
@@ -391,7 +389,6 @@ fn timings_are_said_by_their_medians() {
         [
             TimingFact::RepliesStart("0.8".into()),
             TimingFact::Answers("12".into()),
-            TimingFact::TranscriptsTake("0.4".into()),
         ]
     );
     let typed_only = TimingSummary {
@@ -409,4 +406,149 @@ fn timings_are_said_by_their_medians() {
     assert_eq!(seconds_figure(9_960), "10");
     assert_eq!(seconds_figure(12_400), "12");
     assert_eq!(seconds_figure(12_600), "13");
+}
+
+/// An assistant's page opens on its sessions, in the list's place; Back, or
+/// the assistant no longer connected, goes back to the list.
+#[test]
+fn an_assistant_opens_its_own_page() {
+    let mut state = AssistantsState {
+        list: Some(list(AssistantState::Connected)),
+        ..AssistantsState::default()
+    };
+    state.tab = AssistantTab::Behavior;
+    state.session_filter = SessionFilter::Ended;
+    assert_eq!(
+        update(&mut state, Input::Open(AssistantId::ClaudeCode)),
+        Outcome::default()
+    );
+    assert_eq!(state.open, Some(AssistantId::ClaudeCode));
+    assert_eq!(
+        state.tab,
+        AssistantTab::Sessions,
+        "it opens on its sessions"
+    );
+    assert_eq!(state.session_filter, SessionFilter::All);
+
+    // Opened again, as from the palette, it stays where it was.
+    update(&mut state, Input::ShowTab(AssistantTab::Behavior));
+    update(&mut state, Input::Open(AssistantId::ClaudeCode));
+    assert_eq!(state.tab, AssistantTab::Behavior);
+
+    update(&mut state, Input::Close);
+    assert_eq!(state.open, None);
+
+    // Disconnected from elsewhere: the list read again closes its page.
+    update(&mut state, Input::Open(AssistantId::ClaudeCode));
+    update(
+        &mut state,
+        Input::Loaded(Ok(list(AssistantState::Connected))),
+    );
+    assert_eq!(state.open, Some(AssistantId::ClaudeCode));
+    update(&mut state, Input::Loaded(Ok(list(AssistantState::Found))));
+    assert_eq!(state.open, None);
+}
+
+/// The Timings tab reads the timings again as it opens; the other tabs read
+/// nothing, and no tab reads with no assistant open.
+#[test]
+fn the_timings_tab_reads_the_timings_again() {
+    let mut state = AssistantsState::default();
+    assert!(
+        update(&mut state, Input::ShowTab(AssistantTab::Timings))
+            .effects
+            .is_empty(),
+        "no assistant open"
+    );
+    update(&mut state, Input::Open(AssistantId::ClaudeCode));
+    assert!(
+        update(&mut state, Input::ShowTab(AssistantTab::Behavior))
+            .effects
+            .is_empty()
+    );
+    assert_eq!(state.tab, AssistantTab::Behavior);
+    assert_eq!(
+        update(&mut state, Input::ShowTab(AssistantTab::Timings)).effects,
+        [Effect::Timings(AssistantId::ClaudeCode)]
+    );
+    assert_eq!(state.tab, AssistantTab::Timings);
+    assert!(state.timings_asked.contains(&AssistantId::ClaudeCode));
+}
+
+/// The wait picked stays picked from one assistant's page to the next.
+#[test]
+fn the_wait_picked_stays() {
+    let mut state = AssistantsState::default();
+    assert_eq!(state.wait, Wait::ReplyStarts);
+    update(&mut state, Input::Open(AssistantId::ClaudeCode));
+    update(&mut state, Input::ChooseWait(Wait::Answer));
+    update(&mut state, Input::Open(AssistantId::Codex));
+    assert_eq!(state.wait, Wait::Answer);
+}
+
+/// The last exchanges are filtered by a session that has some, and go back
+/// to all sessions when it has none left.
+#[test]
+fn the_session_filter_stays_in_reach() {
+    use super_voice_shared::models::assistant_timings::{
+        AssistantTimings, Exchange, TimingSummary,
+    };
+    let speak = |session: Option<&str>| Exchange::Speak {
+        at: "2026-12-07T09:40:03Z".into(),
+        session: session.map(Into::into),
+        first_audio_ms: Some(700),
+        played_ms: Some(3_100),
+    };
+    let mut connected = list(AssistantState::Connected);
+    connected.assistants[0].sessions = vec![AssistantSession {
+        id: Some("s1".into()),
+        folder: None,
+        name: Some("Super Voice macOS".into()),
+        agents: 0,
+        speaking: false,
+        listening: false,
+        started_at: "2026-11-25T09:15:00Z".into(),
+        last_used_at: None,
+    }];
+    let mut state = AssistantsState {
+        list: Some(connected),
+        ..AssistantsState::default()
+    };
+    update(&mut state, Input::Open(AssistantId::ClaudeCode));
+    let timings = |exchanges: Vec<Exchange>| AssistantTimings {
+        summary: TimingSummary::of(&exchanges),
+        exchanges,
+    };
+    update(
+        &mut state,
+        Input::TimingsLoaded(
+            AssistantId::ClaudeCode,
+            Ok(Box::new(timings(vec![
+                speak(Some("s1")),
+                speak(Some("gone")),
+            ]))),
+        ),
+    );
+    update(
+        &mut state,
+        Input::FilterSessions(SessionFilter::Session("s1".into())),
+    );
+    assert_eq!(state.session_filter, SessionFilter::Session("s1".into()));
+    // A session with no exchanges is not a choice.
+    update(
+        &mut state,
+        Input::FilterSessions(SessionFilter::Session("s9".into())),
+    );
+    assert_eq!(state.session_filter, SessionFilter::All);
+
+    update(&mut state, Input::FilterSessions(SessionFilter::Ended));
+    // Read again with only s1's: no ended session is left.
+    update(
+        &mut state,
+        Input::TimingsLoaded(
+            AssistantId::ClaudeCode,
+            Ok(Box::new(timings(vec![speak(Some("s1"))]))),
+        ),
+    );
+    assert_eq!(state.session_filter, SessionFilter::All);
 }
