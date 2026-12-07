@@ -28,7 +28,7 @@ fn french_dynamic_message_preserves_model_name() {
 }
 
 #[test]
-fn french_catalog_covers_english_messages_and_variables() {
+fn each_catalog_covers_english_messages_and_variables() {
     fn messages(path: &str) -> HashMap<String, HashSet<String>> {
         let resource = Localizations::get(path).unwrap();
         let text = std::str::from_utf8(&resource.data).unwrap();
@@ -56,10 +56,31 @@ fn french_catalog_covers_english_messages_and_variables() {
         }
         messages
     }
-    assert_eq!(
-        messages("en/super_voice_app.ftl"),
-        messages("fr/super_voice_app.ftl")
-    );
+    let english = messages("en/super_voice_app.ftl");
+    assert_eq!(english, messages("fr/super_voice_app.ftl"));
+    assert_eq!(english, messages("es-419/super_voice_app.ftl"));
+}
+
+/// Spanish has one catalog, Latin American, and every Spanish locale
+/// reads it.
+#[test]
+fn every_spanish_locale_reads_the_latin_american_catalog() {
+    for locale in ["es", "es-419", "es-MX", "es-ES", "es-AR", "es-US"] {
+        let spanish = loader_for(locale);
+        assert_eq!(spanish.get("models"), "Modelos", "{locale}");
+        assert_eq!(spanish.get("recording"), "Grabación", "{locale}");
+    }
+}
+
+#[test]
+fn spanish_picks_its_plural_form() {
+    let spanish = loader_for("es-MX");
+    let count = |n: i64| {
+        let args = HashMap::from([("count", FluentValue::from(n))]);
+        spanish.get_args_concrete("notes-count", args)
+    };
+    assert_eq!(count(1), "\u{2068}1\u{2069} nota");
+    assert_eq!(count(3), "\u{2068}3\u{2069} notas");
 }
 
 /// The loader finds its fallback language under the crate's own name. A
