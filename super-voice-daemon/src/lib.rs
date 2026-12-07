@@ -24,6 +24,7 @@ pub mod services;
 pub mod shortcuts;
 pub mod stt_models;
 pub mod tts;
+pub mod word_rules;
 
 // Re-export the main run function, and the status it exits with when another
 // daemon already serves its socket.

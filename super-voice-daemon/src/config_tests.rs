@@ -892,3 +892,38 @@ fn a_take_stops_after_three_seconds_of_silence_unless_set_otherwise() {
         Duration::from_mins(1)
     );
 }
+
+#[test]
+fn the_word_lists_are_empty_unless_set_and_survive_the_file() {
+    use super_voice_shared::models::word_rules::{CorrectionRule, PronunciationRule};
+
+    // A config from before the lists.
+    let old = from_ron(
+        r#"(audio: (theme: "classic", volume: 100), transcription: (preferred_model: "whisper-tiny"), synthesis: (read_method: "clipboard"))"#,
+    );
+    assert!(old.transcription.corrections.is_empty());
+    assert!(old.synthesis.pronunciations.is_empty());
+    assert!(DaemonConfig::default().transcription.corrections.is_empty());
+    assert!(DaemonConfig::default().synthesis.pronunciations.is_empty());
+
+    let set = from_ron(
+        r#"(
+    audio: (theme: "classic", volume: 100),
+    transcription: (corrections: [(heard: "super boys", written: "Super Voice")]),
+    synthesis: (pronunciations: [(written: "kubectl", said_as: "cube control")]),
+)"#,
+    );
+    let corrections = vec![CorrectionRule {
+        heard: "super boys".into(),
+        written: "Super Voice".into(),
+    }];
+    let pronunciations = vec![PronunciationRule {
+        written: "kubectl".into(),
+        said_as: "cube control".into(),
+    }];
+    assert_eq!(set.transcription.corrections, corrections);
+    assert_eq!(set.synthesis.pronunciations, pronunciations);
+    let back = round_trip(&set);
+    assert_eq!(back.transcription.corrections, corrections);
+    assert_eq!(back.synthesis.pronunciations, pronunciations);
+}

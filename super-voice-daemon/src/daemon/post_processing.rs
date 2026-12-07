@@ -13,6 +13,9 @@
 //! user asked to dictate; a cleanup step that is down must not cost them the
 //! words. Failures are logged, and the raw text is what gets typed.
 //!
+//! The user's corrections are applied here too, first, for the same reason
+//! (see [`super::corrections`]).
+//!
 //! This is also where a take is written to the log: the raw transcript, and
 //! right after it the processed one when a processor ran. Reading the two
 //! together is how to judge what the processor did to a take.
@@ -66,6 +69,10 @@ impl SuperSTTDaemon {
         // Whole, and before any early return: this is the one line that says
         // what the model heard, whether or not a processor rewrites it.
         info!("Raw transcript: '{text}'");
+        // The user's corrections go in first, so the processor works on the
+        // words the user meant, and every caller gets them whether or not a
+        // processor runs.
+        let text = self.correct_final(text).await;
         // Empty input covers "no speech": there is nothing to clean up, and a
         // processor handed an empty string tends to invent one.
         if text.trim().is_empty() {

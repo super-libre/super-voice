@@ -18,11 +18,13 @@
 //! lives in the macro call and nowhere else.
 
 pub(crate) mod audio_theme;
+pub(crate) mod corrections;
 pub(crate) mod hotkey;
 pub(crate) mod idle_unload;
 pub(crate) mod language;
 pub(crate) mod notification_method;
 pub(crate) mod preview_typing;
+pub(crate) mod pronunciations;
 pub(crate) mod read_aloud_hotkey;
 pub(crate) mod read_method;
 pub(crate) mod recording_stop_mode;
@@ -58,6 +60,14 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(
             stop_after_silence::get_stop_after_silence,
             stop_after_silence::set_stop_after_silence
+        ))
+        .routes(routes!(
+            corrections::get_corrections,
+            corrections::set_corrections
+        ))
+        .routes(routes!(
+            pronunciations::get_pronunciations,
+            pronunciations::set_pronunciations
         ))
         .routes(routes!(
             write_method::get_write_method,

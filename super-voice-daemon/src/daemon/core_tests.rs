@@ -4141,3 +4141,80 @@ async fn words_that_could_not_be_typed_go_to_the_clipboard() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0].0, "Couldn't type");
 }
+
+/// The corrections are stored cleaned, read back, applied to a final
+/// transcript before anything else sees it, and a list over the limits is
+/// refused without touching the stored one.
+#[tokio::test]
+async fn corrections_are_stored_and_applied_to_a_final_transcript() {
+    let daemon = test_daemon().await;
+    let get = daemon.handle_command(make_request("get_corrections")).await;
+    assert_eq!(get.corrections, Some(Vec::new()));
+
+    let mut set = make_request("set_corrections");
+    set.data = Some(serde_json::json!({ "corrections": [
+        { "heard": " super  boys ", "written": "Super Voice" },
+        { "heard": "clawed code", "written": "Claude Code" },
+        { "heard": "", "written": "nothing" },
+        { "heard": "Super Boys", "written": "Super Toys" },
+    ] }));
+    let set = daemon.handle_command(set).await;
+    assert_eq!(set.status, "success", "{set:?}");
+    let stored = set.corrections.expect("the list as stored");
+    assert_eq!(stored.len(), 2, "{stored:?}");
+    assert_eq!(stored[0].heard, "super boys");
+
+    // No post-processor is on: the corrected transcript is the final one.
+    let text = daemon
+        .post_process_final("ask clawed code about super boys".to_string(), None, None)
+        .await;
+    assert_eq!(text, "ask Claude Code about Super Voice");
+
+    let too_many: Vec<_> = (0..=super_voice_shared::models::word_rules::MAX_RULES)
+        .map(|n| serde_json::json!({ "heard": format!("word{n}"), "written": "x" }))
+        .collect();
+    let mut refused = make_request("set_corrections");
+    refused.data = Some(serde_json::json!({ "corrections": too_many }));
+    let refused = daemon.handle_command(refused).await;
+    assert_eq!(
+        refused.error_code,
+        Some(ErrorCode::InvalidValue),
+        "{refused:?}"
+    );
+    let get = daemon.handle_command(make_request("get_corrections")).await;
+    assert_eq!(get.corrections, Some(stored));
+}
+
+/// The pronunciations are stored, read back, and handed to the speech
+/// engine.
+#[tokio::test]
+async fn pronunciations_are_stored_and_reach_the_speech_engine() {
+    let daemon = test_daemon().await;
+    let get = daemon
+        .handle_command(make_request("get_pronunciations"))
+        .await;
+    assert_eq!(get.pronunciations, Some(Vec::new()));
+
+    let mut set = make_request("set_pronunciations");
+    set.data = Some(serde_json::json!({ "pronunciations": [
+        { "written": "kubectl", "said_as": "cube control" },
+    ] }));
+    let set = daemon.handle_command(set).await;
+    assert_eq!(set.status, "success", "{set:?}");
+    assert_eq!(
+        daemon.config.read().await.synthesis.pronunciations[0].said_as,
+        "cube control"
+    );
+    let get = daemon
+        .handle_command(make_request("get_pronunciations"))
+        .await;
+    assert_eq!(get.pronunciations, set.pronunciations);
+
+    let long = "a".repeat(super_voice_shared::models::word_rules::MAX_RULE_CHARS + 1);
+    let mut refused = make_request("set_pronunciations");
+    refused.data = Some(serde_json::json!({ "pronunciations": [
+        { "written": long, "said_as": "x" },
+    ] }));
+    let refused = daemon.handle_command(refused).await;
+    assert_eq!(refused.error_code, Some(ErrorCode::InvalidValue));
+}

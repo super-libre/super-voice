@@ -959,3 +959,56 @@ fn an_unknown_stop_mode_lists_the_ones_there_are() {
     );
     assert!(!err.contains("RecordingStopMode"), "{err}");
 }
+
+#[test]
+fn set_corrections_and_pronunciations_parse() {
+    use crate::models::word_rules::{CorrectionRule, PronunciationRule};
+    let request = make_request(
+        "set_corrections",
+        Some(json!({ "corrections": [{ "heard": "super boys", "written": "Super Voice" }] })),
+    );
+    match Command::try_from(request).expect("command should parse") {
+        Command::SetCorrections { corrections } => assert_eq!(
+            corrections,
+            [CorrectionRule {
+                heard: "super boys".into(),
+                written: "Super Voice".into(),
+            }]
+        ),
+        _ => panic!("expected Command::SetCorrections"),
+    }
+    let request = make_request(
+        "set_pronunciations",
+        Some(json!({ "pronunciations": [{ "written": "nginx", "said_as": "engine x" }] })),
+    );
+    match Command::try_from(request).expect("command should parse") {
+        Command::SetPronunciations { pronunciations } => assert_eq!(
+            pronunciations,
+            [PronunciationRule {
+                written: "nginx".into(),
+                said_as: "engine x".into(),
+            }]
+        ),
+        _ => panic!("expected Command::SetPronunciations"),
+    }
+    // An empty list is a list: it clears the rules.
+    let request = make_request("set_corrections", Some(json!({ "corrections": [] })));
+    assert!(matches!(
+        Command::try_from(request),
+        Ok(Command::SetCorrections { corrections }) if corrections.is_empty()
+    ));
+}
+
+/// A list is required, and has to be a list of rules.
+#[test]
+fn set_corrections_refuses_what_is_not_a_list_of_rules() {
+    for data in [
+        json!({}),
+        json!({ "corrections": "super boys" }),
+        json!({ "corrections": [1, 2] }),
+        json!({ "pronunciations": [] }),
+    ] {
+        let request = make_request("set_corrections", Some(data.clone()));
+        assert!(Command::try_from(request).is_err(), "{data}");
+    }
+}

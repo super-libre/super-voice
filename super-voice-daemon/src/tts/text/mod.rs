@@ -8,6 +8,7 @@
 //!
 //! - [`normalize`] strips markup that would otherwise be read out literally.
 //! - [`chunk`] splits normalized text on sentence boundaries.
+//! - [`pronounce`] says the user's words the way they asked, chunk by chunk.
 //!
 //! Both are streaming-first, because text arrives from an LLM a token at a
 //! time and neither markup nor sentence boundaries can be resolved from a
@@ -15,3 +16,4 @@
 
 pub mod chunk;
 pub mod normalize;
+pub mod pronounce;

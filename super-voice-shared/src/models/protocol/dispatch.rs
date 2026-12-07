@@ -12,6 +12,10 @@ use serde::Deserialize;
 impl TryFrom<DaemonRequest> for Command {
     type Error = String;
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm per command name: the table is the protocol, read top to bottom"
+    )]
     fn try_from(request: DaemonRequest) -> Result<Self, Self::Error> {
         // Validate the request first
         if let Err(e) = request.validate() {
@@ -75,6 +79,14 @@ impl TryFrom<DaemonRequest> for Command {
             "get_recording_stop_mode" => Ok(Command::GetRecordingStopMode),
             "set_stop_after_silence" => cmd_set_stop_after_silence(&request),
             "get_stop_after_silence" => Ok(Command::GetStopAfterSilence),
+            "set_corrections" => Ok(Command::SetCorrections {
+                corrections: rule_list(&request, "corrections")?,
+            }),
+            "get_corrections" => Ok(Command::GetCorrections),
+            "set_pronunciations" => Ok(Command::SetPronunciations {
+                pronunciations: rule_list(&request, "pronunciations")?,
+            }),
+            "get_pronunciations" => Ok(Command::GetPronunciations),
             "set_write_method" => cmd_set_write_method(&request),
             "get_write_method" => Ok(Command::GetWriteMethod),
             "test_write_method" => Ok(Command::TestWriteMethod),
@@ -430,6 +442,22 @@ fn cmd_set_stop_after_silence(request: &DaemonRequest) -> Result<Command, String
     let after_ms = u32::try_from(after_ms)
         .map_err(|_| format!("`after_ms` is out of range, not `{after_ms}`."))?;
     Ok(Command::SetStopAfterSilence { after_ms })
+}
+
+/// The list of rules a `set_corrections` or `set_pronunciations` carries
+/// under `data.<key>`. Blank rules and the limits are the daemon's to handle:
+/// this is only the parse.
+fn rule_list<R: serde::de::DeserializeOwned>(
+    request: &DaemonRequest,
+    key: &str,
+) -> Result<Vec<R>, String> {
+    let value = request
+        .data
+        .as_ref()
+        .and_then(|data| data.get(key))
+        .ok_or_else(|| format!("Missing `{key}`: a list of rules"))?
+        .clone();
+    serde_json::from_value(value).map_err(|e| format!("Invalid `{key}`: {e}"))
 }
 
 fn cmd_set_read_method(request: &DaemonRequest) -> Result<Command, String> {

@@ -156,6 +156,14 @@ pub struct DaemonResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_after_silence_ms: Option<u32>,
 
+    // How to write the words the model keeps mishearing
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrections: Option<Vec<crate::models::word_rules::CorrectionRule>>,
+
+    // How to say words text to speech would read as spelled
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pronunciations: Option<Vec<crate::models::word_rules::PronunciationRule>>,
+
     // Input method
     #[serde(skip_serializing_if = "Option::is_none")]
     pub write_method: Option<String>,
@@ -543,6 +551,24 @@ impl DaemonResponse {
     #[must_use]
     pub fn with_stop_after_silence_ms(mut self, after_ms: u32) -> Self {
         self.stop_after_silence_ms = Some(after_ms);
+        self
+    }
+
+    #[must_use]
+    pub fn with_corrections(
+        mut self,
+        rules: Vec<crate::models::word_rules::CorrectionRule>,
+    ) -> Self {
+        self.corrections = Some(rules);
+        self
+    }
+
+    #[must_use]
+    pub fn with_pronunciations(
+        mut self,
+        rules: Vec<crate::models::word_rules::PronunciationRule>,
+    ) -> Self {
+        self.pronunciations = Some(rules);
         self
     }
 

@@ -23,6 +23,11 @@ impl SuperTTSDaemon {
         // Before the HTTP server exists, so no voice can be mid-create.
         voices.sweep_incomplete();
 
+        let speech = crate::tts::daemon::speech::SpeechEngine::new()
+            .with_events(Arc::clone(&shared.events))
+            .with_voices(Arc::clone(&voices));
+        speech.set_pronunciations(&config.synthesis.pronunciations);
+
         SuperTTSDaemon {
             // Empty until a model loads.
             model: Arc::default(),
@@ -37,12 +42,9 @@ impl SuperTTSDaemon {
             notifier: Arc::new(tokio::sync::Mutex::new(
                 crate::output::notification::Notifier::desktop(),
             )),
-            // The speech engine publishes onto the daemon's one bus.
-            speech: Arc::new(
-                crate::tts::daemon::speech::SpeechEngine::new()
-                    .with_events(Arc::clone(&shared.events))
-                    .with_voices(Arc::clone(&voices)),
-            ),
+            // The speech engine publishes onto the daemon's one bus, and
+            // says the user's words as the config says.
+            speech: Arc::new(speech),
             voices,
             secrets: shared.secrets,
             recording: shared.recording,

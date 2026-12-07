@@ -39,8 +39,11 @@ use tokio::sync::{mpsc, oneshot};
 use crate::tts::audio::playback::{DeviceFormat, Playback, mixer};
 use crate::tts::daemon::types::SharedLoadedModel;
 use crate::tts::text::chunk::{ChunkPolicy, Chunker};
+use crate::tts::text::pronounce;
 use crate::tts::tts_models::v1::{SynthesisSink, SynthesizeRequest};
+use crate::word_rules::WordReplacer;
 use super_engine_daemon::stage::StageExt;
+use super_voice_shared::models::word_rules::PronunciationRule;
 
 /// Longest `text` accepted when the model declares no `max_input_chars`.
 ///
@@ -324,6 +327,9 @@ pub struct SpeechEngine {
     /// They use the model without claiming the utterance slot, and the model
     /// must not be put to sleep under them.
     synthesizing: Arc<AtomicUsize>,
+    /// The user's pronunciations, ready to apply. Each utterance takes the
+    /// list in force when it begins; see [`crate::tts::text::pronounce`].
+    pronunciations: parking_lot::RwLock<Arc<WordReplacer>>,
 }
 
 impl std::fmt::Debug for SpeechEngine {
@@ -491,6 +497,7 @@ impl SpeechEngine {
             newest_started: AtomicU64::new(0),
             announced: Mutex::default(),
             synthesizing: Arc::default(),
+            pronunciations: parking_lot::RwLock::default(),
         }
     }
 
@@ -510,6 +517,7 @@ impl SpeechEngine {
             newest_started: AtomicU64::new(0),
             announced: Mutex::default(),
             synthesizing: Arc::default(),
+            pronunciations: parking_lot::RwLock::default(),
         }
     }
 
@@ -534,6 +542,16 @@ impl SpeechEngine {
     pub fn with_voices(mut self, library: Arc<crate::tts::voices::VoiceLibrary>) -> Self {
         self.voices = Some(library);
         self
+    }
+
+    /// Say the words `rules` name as they say, from the next utterance on.
+    pub fn set_pronunciations(&self, rules: &[PronunciationRule]) {
+        *self.pronunciations.write() = Arc::new(WordReplacer::new(rules));
+    }
+
+    /// The pronunciations in force.
+    fn pronunciations(&self) -> Arc<WordReplacer> {
+        Arc::clone(&self.pronunciations.read())
     }
 
     /// Whether a [`synthesize_wav`](Self::synthesize_wav) is running.
@@ -976,6 +994,8 @@ impl SpeechEngine {
             options: options.into_owned(),
             normalizer: crate::tts::text::normalize::Normalizer::new(),
             chunker: Chunker::new(policy),
+            policy,
+            pronunciations: self.pronunciations(),
             sink: Some(PlaybackSink {
                 tx,
                 params: None,
@@ -1108,6 +1128,11 @@ impl SpeechEngine {
         let mut chunks = chunker.push(&normalizer.push(text));
         chunks.extend(chunker.push(&normalizer.finish()));
         chunks.extend(chunker.finish());
+        let pronunciations = self.pronunciations();
+        let chunks: Vec<String> = chunks
+            .iter()
+            .flat_map(|chunk| pronounce::said_as(&pronunciations, policy, chunk))
+            .collect();
 
         let mut out = crate::tts::daemon::synthesis::Assembler::default();
         for chunk in chunks.iter().filter(|c| !c.trim().is_empty()) {
@@ -1161,6 +1186,11 @@ pub struct SpeakSession {
     options: OwnedSpeakOptions,
     normalizer: crate::tts::text::normalize::Normalizer,
     chunker: Chunker,
+    /// The chunker's policy, which a chunk the pronunciations grew past the
+    /// model's limit is split again by.
+    policy: ChunkPolicy,
+    /// The pronunciations this utterance began with.
+    pronunciations: Arc<WordReplacer>,
     /// Taken in `end`/`cancel` to close the channel and stop the pump.
     sink: Option<PlaybackSink>,
     events: mpsc::UnboundedReceiver<SpeechEvent>,
@@ -1248,7 +1278,7 @@ impl SpeakSession {
         let normalized = self.normalizer.push(delta);
         let chunks = self.chunker.push(&normalized);
         for chunk in chunks {
-            self.synthesize(&chunk).await?;
+            self.say(&chunk).await?;
         }
         self.publish_progress();
         Ok(())
@@ -1298,7 +1328,7 @@ impl SpeakSession {
             let mut chunks = self.chunker.push(&tail);
             chunks.extend(self.chunker.finish());
             for chunk in chunks {
-                self.synthesize(&chunk).await?;
+                self.say(&chunk).await?;
             }
         }
         self.finished = true;
@@ -1389,6 +1419,15 @@ impl SpeakSession {
         self.stop_progress();
         self.playback.cancel();
         self.finish_now();
+    }
+
+    /// Synthesize one chunk, with the pronunciations applied, and queue its
+    /// audio.
+    async fn say(&mut self, chunk: &str) -> Result<(), SpeakError> {
+        for piece in pronounce::said_as(&self.pronunciations, self.policy, chunk) {
+            self.synthesize(&piece).await?;
+        }
+        Ok(())
     }
 
     /// Synthesize one chunk and queue its audio.

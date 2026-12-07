@@ -1222,3 +1222,43 @@ async fn an_announced_request_overtaken_by_a_newer_one_says_no_stop() {
     );
     assert_eq!(states[1].1.as_deref(), Some(newer.id.as_str()));
 }
+
+/// The backend is sent the words as the user said to say them, on both the
+/// speak path and a synthesis, and markup does not hide a word from its rule.
+#[tokio::test]
+async fn the_backend_is_sent_the_pronunciations() {
+    use super_voice_shared::models::word_rules::PronunciationRule;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, _library) = engine(dir.path());
+    engine.set_pronunciations(&[PronunciationRule {
+        written: "kubectl".into(),
+        said_as: "cube control".into(),
+    }]);
+    let log = Arc::new(ToneLog::default());
+    let model = tone_model("tone", Arc::clone(&log), false).await;
+
+    engine
+        .synthesize_wav(&model, "Run `kubectl` now. Kubectl again.", None, None)
+        .await
+        .expect("a file");
+    let texts = log.texts.lock().unwrap().join(" ");
+    assert_eq!(texts, "Run cube control now. cube control again.");
+
+    log.texts.lock().unwrap().clear();
+    engine
+        .speak(&model, "Then **KUBECTL** apply.", None, None)
+        .await
+        .expect("spoken");
+    let texts = log.texts.lock().unwrap().join(" ");
+    assert_eq!(texts, "Then cube control apply.");
+
+    // Cleared, the words are read as written again.
+    engine.set_pronunciations(&[]);
+    log.texts.lock().unwrap().clear();
+    engine
+        .synthesize_wav(&model, "Run kubectl.", None, None)
+        .await
+        .expect("a file");
+    assert_eq!(log.texts.lock().unwrap().join(" "), "Run kubectl.");
+}

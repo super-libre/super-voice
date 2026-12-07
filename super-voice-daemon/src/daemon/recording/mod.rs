@@ -522,8 +522,9 @@ impl SuperSTTDaemon {
         // producers converge here on purpose: a streamed take never calls
         // `transcribe_final`, so keeping this inside that call made a realtime
         // model the one model that typed raw text while post-processing was
-        // enabled. Previews stay raw by design — only the final transcript
-        // is rewritten.
+        // enabled. Previews are not post-processed by design: only the final
+        // transcript is rewritten. The user's corrections reach both, the
+        // previews in `emit_preview`.
         let language = self.resolve_active_language(request_language).await;
         let transcription_result = self
             .post_process_final(raw_transcript, language, extra)

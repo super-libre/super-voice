@@ -372,6 +372,73 @@ async fn settings_scope_endpoints() {
     .await;
     assert_eq!(body["stop_after_silence_ms"], 2500);
 
+    // --- /corrections and /pronunciations: empty, round-trip, cleaned ---
+    for (path, key, rule, blank) in [
+        (
+            "/settings/corrections",
+            "corrections",
+            serde_json::json!({ "heard": " super  boys ", "written": "Super Voice" }),
+            serde_json::json!({ "heard": "", "written": "x" }),
+        ),
+        (
+            "/settings/pronunciations",
+            "pronunciations",
+            serde_json::json!({ "written": " kubectl ", "said_as": "cube control" }),
+            serde_json::json!({ "written": "nginx", "said_as": " " }),
+        ),
+    ] {
+        let (s, body) = raw_get_json(&http_socket, path, &settings_token).await;
+        assert_eq!(s, StatusCode::OK, "GET {path}: {body}");
+        assert_eq!(body["status"], "success");
+        assert_eq!(body[key], serde_json::json!([]), "empty by default: {body}");
+
+        let (s, body) = raw_post_json(
+            &http_socket,
+            path,
+            &settings_token,
+            serde_json::json!({ key: [rule.clone(), blank, rule] }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "POST {path}: {body}");
+        let stored = body[key].as_array().expect("the list as stored").clone();
+        assert_eq!(stored.len(), 1, "blank and repeated rules dropped: {body}");
+        let (_, body) = raw_get_json(&http_socket, path, &settings_token).await;
+        assert_eq!(body[key], serde_json::Value::Array(stored.clone()));
+
+        // Too many rules, a rule too long, or no list: a 400 that changes
+        // nothing.
+        let field = if key == "corrections" {
+            "heard"
+        } else {
+            "written"
+        };
+        let other = if key == "corrections" {
+            "written"
+        } else {
+            "said_as"
+        };
+        let many: Vec<_> = (0..=500)
+            .map(|n| serde_json::json!({ field: format!("word{n}"), other: "x" }))
+            .collect();
+        let long = serde_json::json!([{ field: "a".repeat(201), other: "x" }]);
+        for refused in [
+            serde_json::json!({ key: many }),
+            serde_json::json!({ key: long }),
+            serde_json::json!({ key: "not a list" }),
+        ] {
+            let (s, body) = raw_post_json(&http_socket, path, &settings_token, refused).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "POST {path}: {body}");
+            assert_eq!(body["error_code"], "invalid_value", "POST {path}: {body}");
+        }
+        let (_, body) = raw_get_json(&http_socket, path, &settings_token).await;
+        assert_eq!(body[key], serde_json::Value::Array(stored));
+    }
+    let (_, body) = raw_get_json(&http_socket, "/settings/corrections", &settings_token).await;
+    assert_eq!(
+        body["corrections"],
+        serde_json::json!([{ "heard": "super boys", "written": "Super Voice" }])
+    );
+
     // --- GET /write_method ---
     let (s, body) = raw_get_json(&http_socket, "/settings/write_method", &settings_token).await;
     assert_eq!(s, StatusCode::OK, "GET /write_method: {body}");

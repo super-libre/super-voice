@@ -11,6 +11,7 @@ pub mod shortcuts;
 pub mod status;
 #[cfg(test)]
 mod wire_enum;
+pub mod word_rules;
 pub mod write_method;
 
 pub use super_engine_protocol::models::{audio_level, self_update, theme, update_beta_optin};

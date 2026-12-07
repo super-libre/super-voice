@@ -9,6 +9,7 @@ use super_voice_shared::models::read_method::ReadMethod;
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
 use super_voice_shared::models::shortcuts::ShortcutId;
 use super_voice_shared::models::update_beta_optin::UpdateBetaOptIn;
+use super_voice_shared::models::word_rules::{CorrectionRule, PronunciationRule};
 use super_voice_shared::models::write_method::WriteMethod;
 use super_voice_shared::theme::AudioTheme;
 
@@ -503,6 +504,11 @@ pub struct TranscriptionConfig {
     /// within [`STOP_AFTER_SILENCE_MS`].
     #[serde(default = "default_stop_after_silence_ms")]
     pub stop_after_silence_ms: u32,
+    /// How to write the words the model keeps mishearing: applied to every
+    /// transcript, its previews and its final text, before the
+    /// post-processor. Stored [cleaned](super_voice_shared::models::word_rules::clean).
+    #[serde(default)]
+    pub corrections: Vec<CorrectionRule>,
     /// Relative install dir (subdir of [`DaemonConfig::backends_dir`]) of the selected active
     /// backend, or `None` when idle. Metadata (name/source/models) is read from
     /// that dir's `backend.toml`. An active backend with an empty
@@ -531,6 +537,11 @@ pub struct SynthesisConfig {
         deserialize_with = "super_voice_shared::utils::serde_helpers::deserialize_or_default"
     )]
     pub read_method: ReadMethod,
+    /// How to say the words text to speech would read as spelled: applied
+    /// to every text spoken, before synthesis. Stored
+    /// [cleaned](super_voice_shared::models::word_rules::clean).
+    #[serde(default)]
+    pub pronunciations: Vec<PronunciationRule>,
 }
 
 pub use super_voice_shared::models::recording_stop_mode::{
@@ -614,6 +625,7 @@ impl Default for DaemonConfig {
                 recording_stop_mode: RecordingStopMode::default(),
                 write_method: WriteMethod::default(),
                 stop_after_silence_ms: default_stop_after_silence_ms(),
+                corrections: Vec::new(),
                 active_backend: None,
             },
             synthesis: SynthesisConfig::default(),

@@ -124,6 +124,42 @@ impl FromDaemon for StopAfterSilenceState {
     }
 }
 
+/// How to write the words the model keeps mishearing.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct CorrectionsState {
+    #[schema(example = "success")]
+    status: &'static str,
+    /// Every rule, in order, as stored.
+    corrections: Vec<super_voice_shared::models::word_rules::CorrectionRule>,
+}
+
+impl FromDaemon for CorrectionsState {
+    fn from_daemon(resp: DaemonResponse) -> Self {
+        Self {
+            status: "success",
+            corrections: resp.corrections.unwrap_or_default(),
+        }
+    }
+}
+
+/// How to say the words text to speech would read as spelled.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct PronunciationsState {
+    #[schema(example = "success")]
+    status: &'static str,
+    /// Every rule, in order, as stored.
+    pronunciations: Vec<super_voice_shared::models::word_rules::PronunciationRule>,
+}
+
+impl FromDaemon for PronunciationsState {
+    fn from_daemon(resp: DaemonResponse) -> Self {
+        Self {
+            status: "success",
+            pronunciations: resp.pronunciations.unwrap_or_default(),
+        }
+    }
+}
+
 /// How transcripts reach the focused window.
 #[derive(Serialize, ToSchema)]
 pub(crate) struct WriteMethodState {

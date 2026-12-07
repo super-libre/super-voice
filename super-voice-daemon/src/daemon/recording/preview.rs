@@ -391,6 +391,10 @@ impl SuperSTTDaemon {
         if text.trim().is_empty() {
             return;
         }
+        // Corrected before it goes anywhere: published, streamed and typed
+        // alike (see `crate::daemon::corrections`).
+        let corrected = self.apply_corrections(text.to_string()).await;
+        let text = corrected.as_str();
         let processed = crate::output::preview::preprocess_text(text, true);
 
         info!(

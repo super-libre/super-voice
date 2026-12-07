@@ -71,11 +71,13 @@ async fn raw_post_json(
 const SETTINGS_READS: &[(&str, &str)] = &[
     ("/settings/audio_theme", "audio_theme"),
     ("/settings/audio_theme/list", "available_audio_themes"),
+    ("/settings/corrections", "corrections"),
     ("/settings/hotkey", "hotkey"),
     ("/settings/idle_unload", "idle_unload_after_secs"),
     ("/settings/language", "language"),
     ("/settings/notification_method", "notification_method"),
     ("/settings/preview_typing", "preview_typing_enabled"),
+    ("/settings/pronunciations", "pronunciations"),
     ("/settings/read_aloud_hotkey", "read_aloud_hotkey"),
     ("/settings/read_method", "read_method"),
     ("/settings/recording_stop_mode", "recording_stop_mode"),
