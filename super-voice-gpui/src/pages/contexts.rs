@@ -41,6 +41,7 @@ use crate::ui::page_header::PageHeader;
 use crate::ui::status::{Dot, StatusPill};
 use crate::ui::toast::{self, Toast};
 use crate::ui::width;
+use crate::ui::word_list::{self, WordField};
 use crate::{t, t_with};
 
 /// The list's width beside the editor: 300 px, 248 in a compact window.
@@ -62,20 +63,13 @@ pub struct ContextsPage {
     name: Entity<InputState>,
     prompt: Entity<TextareaState>,
     /// One field per vocabulary row of the draft, in its order.
-    terms: Vec<Term>,
+    terms: Vec<WordField>,
     /// The context the editor's fields hold.
     editing: Option<String>,
     /// The list, as the keyboard reaches it.
     keys: KeyListState,
     shared: Shared,
     _subscriptions: Vec<Subscription>,
-}
-
-/// A vocabulary row's field.
-struct Term {
-    row: RowId,
-    input: Entity<InputState>,
-    _subscription: Subscription,
 }
 
 impl PageView for ContextsPage {
@@ -265,8 +259,8 @@ impl CorePage for ContextsPage {
             Effect::Delete(id) => Some(runner(page::run_delete(id))),
             Effect::Save(context) => Some(runner(page::run_save(context))),
             Effect::FocusTerm(row) => {
-                if let Some(term) = self.terms.iter().find(|term| term.row == row) {
-                    term.input.update(cx, |input, cx| input.focus(window, cx));
+                if let Some(term) = self.terms.iter().find(|term| term.row() == row) {
+                    term.focus(window, cx);
                 }
                 None
             }
@@ -312,50 +306,37 @@ impl ContextsPage {
                 .update(cx, |input, cx| input.set_value(prompt, window, cx));
         }
         let rows: Vec<(RowId, String)> = draft.terms.clone();
-        let mut kept = std::mem::take(&mut self.terms);
-        for (row, value) in rows {
-            let term = match kept.iter().position(|term| term.row == row) {
-                Some(at) => {
-                    let term = kept.swap_remove(at);
-                    if term.input.read(cx).value().as_ref() != value {
-                        term.input
-                            .update(cx, |input, cx| input.set_value(value, window, cx));
-                    }
-                    term
-                }
-                None => Self::term(row, &value, window, cx),
-            };
-            self.terms.push(term);
-        }
+        word_list::sync(
+            &mut self.terms,
+            &rows,
+            &t("contexts-add-a-word"),
+            window,
+            cx,
+            Self::term_event,
+        );
     }
 
-    /// A field for the vocabulary row `row`.
-    fn term(row: RowId, value: &str, window: &mut Window, cx: &mut Context<Self>) -> Term {
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t("contexts-add-a-word"))
-                .default_value(value.to_string())
-        });
-        let subscription =
-            cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
-                let Some(index) = this.terms.iter().position(|term| term.row == row) else {
-                    return;
-                };
-                match event {
-                    InputEvent::Change => {
-                        let value = input.read(cx).value().to_string();
-                        this.send(Input::TermChanged { index, value }, window, cx);
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        this.send(Input::TermSubmitted(index), window, cx);
-                    }
-                    _ => {}
-                }
-            });
-        Term {
-            row,
-            input,
-            _subscription: subscription,
+    /// What a key in the vocabulary row `row`'s field does.
+    fn term_event(
+        &mut self,
+        row: RowId,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.terms.iter().position(|term| term.row() == row) else {
+            return;
+        };
+        match event {
+            InputEvent::Change => {
+                let value = input.read(cx).value().to_string();
+                self.send(Input::TermChanged { index, value }, window, cx);
+            }
+            InputEvent::PressEnter { .. } => {
+                self.send(Input::TermSubmitted(index), window, cx);
+            }
+            _ => {}
         }
     }
 
@@ -712,29 +693,14 @@ impl ContextsPage {
     /// One field per word, with a button that removes it; the last, empty
     /// one is where the next word goes.
     fn term_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let last = self.terms.len().saturating_sub(1);
-        let terms: Vec<AnyElement> = self
-            .terms
-            .iter()
-            .enumerate()
-            .map(|(index, term)| {
-                let remove = (index != last).then(|| {
-                    Button::new(SharedString::from(format!("remove-{}", term.row.get())))
-                        .ghost()
-                        .small()
-                        .icon(IconName::Close)
-                        .accessibility_label(t("remove-word"))
-                        .tooltip(t("remove-word"))
-                        .on_click(Self::press(Input::TermRemoved(index), cx))
-                });
-                h_flex()
-                    .gap_1()
-                    .child(div().flex_1().child(TextInput::new(&term.input)))
-                    .child(div().w(px(28.)).children(remove))
-                    .into_any_element()
-            })
-            .collect();
-        terms
+        let removes = word_list::removes(
+            self.terms.len(),
+            cx,
+            |this: &mut Self, index, window, cx| {
+                this.send(Input::TermRemoved(index), window, cx);
+            },
+        );
+        word_list::rows(&self.terms, "remove", &t("remove-word"), removes)
     }
 
     /// Delete (an existing context's), Cancel and Save.
