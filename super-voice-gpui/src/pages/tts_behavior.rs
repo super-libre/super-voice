@@ -359,8 +359,8 @@ impl TtsBehaviorPage {
 
     /// How to say words read as spelled otherwise.
     fn pronunciation(&self) -> impl IntoElement {
-        Card::new().child(
-            SettingsRow::new(t("pronunciation"))
+        Card::new().title(t("pronunciation")).child(
+            SettingsRow::new(t("pronunciation-words"))
                 .description(t("pronunciation-description"))
                 .detail(self.pronunciations.clone()),
         )
@@ -493,6 +493,7 @@ mod tests {
         for key in [
             "pronunciation",
             "pronunciation-description",
+            "pronunciation-words",
             "read",
             "read-failed",
             "read-aloud-now",

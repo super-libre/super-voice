@@ -188,7 +188,7 @@ pub const fn keys(list: WordList) -> Keys {
             could_not_save: "corrections-could-not-save",
         },
         WordList::Pronunciations => Keys {
-            title: "pronunciation",
+            title: "pronunciation-words",
             description: "pronunciation-description",
             find: "pronunciation-written",
             replace: "pronunciation-said",
