@@ -12,7 +12,7 @@ use std::time::Duration;
 use futures_util::{Stream, StreamExt};
 use super_voice_shared::models::protocol::PreviewSource;
 
-use crate::daemon::client::{RecordEvent, record_command_stream, stop_record_command};
+use crate::daemon::client::{RecordEvent, Transcript, record_command_stream, stop_record_command};
 use crate::notes::{self, Note};
 use crate::state::TextBuffer;
 use crate::state::notes::{FileJob, NoteTake, NotesState, OpenNote, TakeTarget};
@@ -49,7 +49,7 @@ pub enum Input {
         source: Option<PreviewSource>,
     },
     /// The take's transcript, or why there is none.
-    Transcribed(Result<String, String>),
+    Transcribed(Result<Transcript, String>),
     /// A new note's file was made.
     Created(Result<Note, String>),
     /// Open a note in place of the list.
@@ -322,18 +322,18 @@ fn start_take<B>(state: &mut NotesState<B>, target: TakeTarget, out: &mut Outcom
 /// and the app closes.
 fn take_finished<B: TextBuffer>(
     state: &mut NotesState<B>,
-    result: Result<String, String>,
+    result: Result<Transcript, String>,
     out: &mut Outcome,
 ) {
     let Some(take) = state.take.take() else {
         return;
     };
     let said = match result {
-        Ok(text) if text.trim().is_empty() => {
+        Ok(Transcript::NoSpeech) => {
             out.notice = Some(Notice::NoSpeech);
             None
         }
-        Ok(text) => Some(text.trim().to_string()),
+        Ok(Transcript::Words(text)) => Some(text.trim().to_string()),
         Err(e) if e.contains("recording_in_progress") => {
             out.notice = Some(Notice::AnotherRecording);
             None
@@ -688,6 +688,11 @@ pub fn write_now(jobs: Vec<FileJob>, new_note: Option<String>) {
 mod tests {
     use super::*;
 
+    /// A take that heard `text`.
+    fn said(text: &str) -> Transcript {
+        Transcript::Words(text.into())
+    }
+
     type State = NotesState<String>;
 
     fn note(id: &str, text: &str) -> Note {
@@ -739,7 +744,7 @@ mod tests {
             update(&mut state, Input::DictateMore).effects,
             [Effect::StartTake]
         );
-        let out = update(&mut state, Input::Transcribed(Ok(" second ".into())));
+        let out = update(&mut state, Input::Transcribed(Ok(said(" second "))));
         let text = notes::append("first", "second");
         assert_eq!(state.open.as_ref().expect("open").content, text);
         assert_eq!(
@@ -760,7 +765,7 @@ mod tests {
         // A second press while recording starts nothing.
         assert_eq!(update(&mut state, Input::Record).effects, []);
         assert_eq!(
-            update(&mut state, Input::Transcribed(Ok("hello".into()))).effects,
+            update(&mut state, Input::Transcribed(Ok(said("hello")))).effects,
             [Effect::Create("hello".into())]
         );
     }
@@ -769,7 +774,7 @@ mod tests {
     fn a_new_note_opens_once_its_take_is_kept() {
         let mut state = State::default();
         update(&mut state, Input::Record);
-        update(&mut state, Input::Transcribed(Ok("hello".into())));
+        update(&mut state, Input::Transcribed(Ok(said("hello"))));
         update(&mut state, Input::Created(Ok(note("new", "hello"))));
         assert_eq!(state.open.as_ref().map(|o| o.id.as_str()), Some("new"));
         assert_eq!(
@@ -784,7 +789,7 @@ mod tests {
         let mut state = State::default();
         state.put(note("a", "older"));
         update(&mut state, Input::Record);
-        update(&mut state, Input::Transcribed(Ok("hello".into())));
+        update(&mut state, Input::Transcribed(Ok(said("hello"))));
         update(&mut state, Input::Open("a".into()));
         update(&mut state, Input::Created(Ok(note("new", "hello"))));
         assert_eq!(state.open.as_ref().map(|o| o.id.as_str()), Some("a"));
@@ -794,7 +799,7 @@ mod tests {
         let mut state = open("doomed");
         update(&mut state, Input::DictateMore);
         update(&mut state, Input::DeleteConfirmed);
-        let out = update(&mut state, Input::Transcribed(Ok("more".into())));
+        let out = update(&mut state, Input::Transcribed(Ok(said("more"))));
         assert_eq!(out.effects, [Effect::Create("more".into())]);
         update(&mut state, Input::Created(Ok(note("more", "more"))));
         assert!(state.open.is_none());
@@ -809,7 +814,7 @@ mod tests {
             [Effect::StopTake, Effect::GiveUpLater]
         );
         assert_eq!(
-            update(&mut state, Input::Transcribed(Ok("last words".into()))).effects,
+            update(&mut state, Input::Transcribed(Ok(said("last words")))).effects,
             [
                 Effect::WriteNow {
                     jobs: Vec::new(),
@@ -823,7 +828,7 @@ mod tests {
     #[test]
     fn a_take_that_heard_nothing_or_was_refused_says_why() {
         for (result, notice) in [
-            (Ok("  ".to_string()), Notice::NoSpeech),
+            (Ok(Transcript::NoSpeech), Notice::NoSpeech),
             (
                 Err("recording_in_progress".to_string()),
                 Notice::AnotherRecording,

@@ -20,7 +20,17 @@ pub enum RecordEvent {
         source: Option<PreviewSource>,
     },
     /// Final transcription result.
-    Final(Result<String, String>),
+    Final(Result<Transcript, String>),
+}
+
+/// What a take came to, as the daemon said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Transcript {
+    /// What was said.
+    Words(String),
+    /// The take heard no speech: the daemon's `no_speech`, which the app
+    /// says in its own words.
+    NoSpeech,
 }
 
 /// Start a recording and stream `RecordEvent`s as the daemon emits SSE
@@ -28,7 +38,7 @@ pub enum RecordEvent {
 /// signals the daemon to stop the recording.
 ///
 /// Nothing is typed: the transcript comes back here, as the daemon gave it,
-/// empty when nothing was said. Only [`stop_record_command`] or the daemon's
+/// or that the take heard no speech. Only [`stop_record_command`] or the daemon's
 /// time limit ends the take, never a pause: the Behavior tab's test and a note
 /// on the Notes tab both have a Stop button.
 ///
@@ -99,8 +109,16 @@ async fn run_take(channel: tokio::sync::mpsc::Sender<RecordEvent>) {
                 TranscribeEvent::Preview { text, source } => {
                     let _ = channel.send(RecordEvent::Preview { text, source }).await;
                 }
-                TranscribeEvent::Done(text) => {
-                    let _ = channel.send(RecordEvent::Final(Ok(text))).await;
+                TranscribeEvent::Done {
+                    transcription,
+                    no_speech,
+                } => {
+                    let transcript = if no_speech {
+                        Transcript::NoSpeech
+                    } else {
+                        Transcript::Words(transcription)
+                    };
+                    let _ = channel.send(RecordEvent::Final(Ok(transcript))).await;
                     return Ok(());
                 }
                 TranscribeEvent::Error(msg) => {

@@ -613,6 +613,45 @@ pub(crate) fn tool_result(outcome: Result<String, String>) -> Value {
     json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
 }
 
+/// What the model reads when `listen` heard no speech. A plugin keys off
+/// `no_speech` in the structured result instead: this text is what plugins
+/// released before that field matched, and still match on an older daemon.
+pub(crate) const NO_SPEECH_TEXT: &str = "(no speech detected)";
+
+/// The answer of tool `name`, with its `outcome`: `listen`'s as
+/// [`heard_result`] puts it, any other's as [`tool_result`] does.
+pub(crate) fn answer(name: &str, outcome: Result<String, String>) -> Value {
+    if name == "listen" {
+        heard_result(outcome)
+    } else {
+        tool_result(outcome)
+    }
+}
+
+/// `listen`'s answer, from what the user said, empty when the take heard no
+/// speech. Its text is the words, or [`NO_SPEECH_TEXT`] for the model.
+/// Beside it, `structuredContent` holds `{ "transcription", "no_speech" }`,
+/// as `POST /v1/stt/transcribe`'s `done` does: the code a client keys off,
+/// whatever its language. A failure is any tool's.
+fn heard_result(outcome: Result<String, String>) -> Value {
+    let words = match outcome {
+        Ok(words) => words,
+        failed @ Err(_) => return tool_result(failed),
+    };
+    let no_speech = words.trim().is_empty();
+    let transcription = if no_speech { String::new() } else { words };
+    let text = if no_speech {
+        NO_SPEECH_TEXT.to_string()
+    } else {
+        transcription.clone()
+    };
+    json!({
+        "content": [{ "type": "text", "text": text }],
+        "structuredContent": { "transcription": transcription, "no_speech": no_speech },
+        "isError": false,
+    })
+}
+
 /// The answer to request `id`.
 pub(crate) fn result(id: &Value, result: Value) -> Value {
     let mut message = json!({ "jsonrpc": "2.0", "id": id });
@@ -1200,5 +1239,36 @@ mod tests {
             json!({ "content": [{ "type": "text", "text": "Speaking." }], "isError": false })
         );
         assert_eq!(tool_result(Err("No model.".to_string()))["isError"], true);
+    }
+
+    /// `listen` answers the model in words, and a plugin with the code: what
+    /// was said, or that no speech was heard. A failure carries no code.
+    #[test]
+    fn listen_says_whether_it_heard_speech_by_a_code() {
+        assert_eq!(
+            answer("listen", Ok("Yes.".to_string())),
+            json!({
+                "content": [{ "type": "text", "text": "Yes." }],
+                "structuredContent": { "transcription": "Yes.", "no_speech": false },
+                "isError": false,
+            })
+        );
+        assert_eq!(
+            answer("listen", Ok("  ".to_string())),
+            json!({
+                "content": [{ "type": "text", "text": NO_SPEECH_TEXT }],
+                "structuredContent": { "transcription": "", "no_speech": true },
+                "isError": false,
+            })
+        );
+        let failed = answer("listen", Err("No model.".to_string()));
+        assert_eq!(failed["isError"], true);
+        assert!(failed.get("structuredContent").is_none(), "{failed}");
+        // Another tool's answer has no code.
+        assert!(
+            answer("speak", Ok("Speaking.".to_string()))
+                .get("structuredContent")
+                .is_none()
+        );
     }
 }

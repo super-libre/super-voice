@@ -22,7 +22,7 @@ see [auth.md](../auth.md).
 | `recording_stopped`    | `{ client_id, timestamp }` — emitted when mic capture ends        |
 | `recording_state`      | `{ is_recording: bool }` — coarse on/off ping                    |
 | `transcribing_started` | `{ client_id, timestamp }` — model decode begins                 |
-| `transcribing_stopped` | `{ client_id, timestamp, transcription_success, error? }` — decode + typing finished |
+| `transcribing_stopped` | `{ client_id, timestamp, transcription_success, no_speech, error? }` — decode + typing finished; `no_speech` is `true` when the take succeeded and heard no speech |
 
 Full payload semantics, the closing frames (`event: shutdown`, `event: revoked`),
 and the SSE framing rules live on [`/events`](../endpoints/v1/events.md). A

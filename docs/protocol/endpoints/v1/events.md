@@ -76,7 +76,7 @@ whole subscription.
 | `recording_stopped`    | `recording_events` | `{ client_id, timestamp }` — emitted when mic capture ends, before transcription           |
 | `recording_state`      | `recording_events` | `{ is_recording: bool }` — `true` at capture start, `false` when the mic releases (mic-capture phase only; not the whole cycle) |
 | `transcribing_started` | `recording_events` | `{ client_id, timestamp }` — model decode of the captured audio has begun                 |
-| `transcribing_stopped` | `recording_events` | `{ client_id, timestamp, transcription_success, error? }` — decode + typing finished       |
+| `transcribing_stopped` | `recording_events` | `{ client_id, timestamp, transcription_success, no_speech, error? }` — decode + typing finished; see [no speech](#no-speech) |
 
 For one daemon-mic capture the lifecycle events fire in this order:
 `recording_started` → (`partial_stt` … — `global_transcriptions` scope only) → `recording_stopped` →
@@ -99,12 +99,24 @@ as "the cycle is over", and return to idle only on `transcribing_stopped`.
   (Phase 4). It is skipped entirely when the cycle fails during audio capture,
   and when the capture contained no speech — in the latter case the cycle still
   completes successfully, with `final_stt` carrying empty text.
-- `final_stt` is emitted only on a successful transcription (including "no
-  speech detected", where `text` is empty). A failed cycle reports its error
+- `final_stt` is emitted only on a successful transcription (including a
+  take that heard no speech, where `text` is empty and `no_speech` is `true`). A failed cycle reports its error
   via `transcribing_stopped.error`; no `final_stt` is emitted.
 - `transcribing_stopped` always closes the cycle — success or failure —
   and is the unconditional signal clients use to return to idle, regardless
   of whether they observed `transcribing_started` or `final_stt`.
+
+#### No speech
+
+A take that succeeds and comes to no words heard no speech: the user stayed
+quiet, or stopped the recording before saying anything. The daemon says so
+with `no_speech: true` on `transcribing_stopped` and on `final_stt`, whose
+`text` is then empty. It is `false` on every other take, and on a failed one.
+
+`no_speech` is a code, not words: a client that tells the user nothing was
+heard says it in its own words and language, and keys off this field, never
+off the daemon's English `message` strings. A daemon older than the field
+omits it; there, an empty `final_stt` `text` says the same.
 
 ### Audio fan-out
 
@@ -130,7 +142,7 @@ as a separate grant.
 | Topic         | Scope                   | Payload                                              |
 |---------------|-------------------------|------------------------------------------------------|
 | `partial_stt` | `global_transcriptions` | `{ "text", "confidence", "source" }` — live preview text. `source` is `"stream"` (a realtime model's running transcript: `text` is everything heard so far and extends the last event) or `"window"` (a sliding window the daemon re-transcribed: `text` is only the last few seconds and replaces the last event); see [previews](./transcribe.md#previews). Absent from a daemon older than the field. |
-| `final_stt`   | `global_transcriptions` | `{ "text", "confidence" }` — final transcription     |
+| `final_stt`   | `global_transcriptions` | `{ "text", "confidence", "no_speech" }` — final transcription. `no_speech` is `true` when the take heard no speech, and `text` is then empty; see [no speech](#no-speech) |
 | `typing_failed` | `global_transcriptions` | `{ "client_id", "timestamp", "reason", "copied", "text" }` — a write-mode dictation was transcribed and could not be typed. `text` is the words as they would have been typed; when `copied` is `true` they are on the clipboard instead. `reason` is `"not_allowed"` (the daemon may not type: on macOS, Device Control, called Accessibility before macOS 27, is off for it; see `stt.can_type` on [`GET /status`](./status.md)), `"secure_input"` (another app held secure keyboard entry, such as a password field) or `"failed"` (anything else, including a keyboard that could not be built). Published after `final_stt` and before `transcribing_stopped`. A daemon older than the topic refused such a dictation before recording it. |
 
 These carry the transcription text of every app, not just the subscriber's own —

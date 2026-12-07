@@ -62,9 +62,13 @@ pub enum TranscribeEvent {
         source: Option<PreviewSource>,
     },
     /// Final transcription, after the recording stopped and the model
-    /// produced its result. The string is the transcribed text or an
-    /// empty string if no speech was detected.
-    Done(String),
+    /// produced its result: the transcribed text, and whether the take heard
+    /// no speech, in which case the text is empty. A client says so in its
+    /// own words.
+    Done {
+        transcription: String,
+        no_speech: bool,
+    },
     /// Daemon-side error. Recording is no longer running.
     Error(String),
 }
@@ -92,8 +96,13 @@ pub async fn transcribe(
     while let Some(event) = stream.next().await {
         match event {
             TranscribeEvent::Preview { text, .. } => last_preview = text,
-            TranscribeEvent::Done(text) => {
-                return Ok(DaemonResponse::success().with_transcription(text));
+            TranscribeEvent::Done {
+                transcription,
+                no_speech,
+            } => {
+                return Ok(DaemonResponse::success()
+                    .with_transcription(transcription)
+                    .with_no_speech(no_speech));
             }
             TranscribeEvent::Error(msg) => {
                 return Ok(DaemonResponse::error(&msg));
@@ -160,13 +169,22 @@ fn parse_event(event: &SseEvent) -> Option<TranscribeEvent> {
                 .and_then(|v| v.as_str())
                 .and_then(|s| s.parse().ok()),
         }),
-        Some("done") => Some(TranscribeEvent::Done(
-            payload
+        Some("done") => {
+            let transcription = payload
                 .get("transcription")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
-                .to_string(),
-        )),
+                .to_string();
+            // A daemon older than `no_speech` says it with an empty text.
+            let no_speech = payload
+                .get("no_speech")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or_else(|| transcription.trim().is_empty());
+            Some(TranscribeEvent::Done {
+                transcription,
+                no_speech,
+            })
+        }
         Some("error") => Some(TranscribeEvent::Error(
             payload
                 .get("message")
@@ -245,5 +263,34 @@ mod tests {
             source_of(preview(r#"{"text":"hello","source":"delta"}"#)),
             ("hello".to_string(), None)
         );
+    }
+
+    fn done(data: &str) -> (String, bool) {
+        match parse_event(&SseEvent {
+            event: Some("done".to_string()),
+            data: data.to_string(),
+        }) {
+            Some(TranscribeEvent::Done {
+                transcription,
+                no_speech,
+            }) => (transcription, no_speech),
+            other => panic!("expected done, got {other:?}"),
+        }
+    }
+
+    /// `done` says whether the take heard no speech. A daemon older than the
+    /// field says it with an empty transcription.
+    #[test]
+    fn done_says_whether_the_take_heard_no_speech() {
+        assert_eq!(
+            done(r#"{"transcription":"","no_speech":true}"#),
+            (String::new(), true)
+        );
+        assert_eq!(
+            done(r#"{"transcription":"hi","no_speech":false}"#),
+            ("hi".to_string(), false)
+        );
+        assert_eq!(done(r#"{"transcription":"  "}"#), ("  ".to_string(), true));
+        assert_eq!(done(r#"{"transcription":"hi"}"#), ("hi".to_string(), false));
     }
 }

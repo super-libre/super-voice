@@ -100,8 +100,32 @@ It never logs a key or a token.
 
 A tool that cannot do its work answers with a result whose `isError` is `true`
 and whose text says why, so the model can tell the user: no model loaded, a
-recording in the way, and so on. Silence is not an error: `listen` answers
-`(no speech detected)`.
+recording in the way, and so on.
+
+### What `listen` heard
+
+Silence is not an error. `listen`'s text is what the user said, for the model,
+or `(no speech detected)` when the take heard no speech. Beside the text, its
+`structuredContent` carries the same as a code, with the names
+[`POST /stt/transcribe`](endpoints/v1/transcribe.md#no-speech) gives it:
+
+```json
+{
+  "content": [{ "type": "text", "text": "(no speech detected)" }],
+  "structuredContent": { "transcription": "", "no_speech": true },
+  "isError": false
+}
+```
+
+A client, like an assistant's plugin, keys off `no_speech`, never off the
+text, and says it in its own words. `transcription` is what the user said,
+empty when `no_speech` is `true`. `listen` declares no `outputSchema`, so a
+client that validates one has nothing to hold the result to. Some clients
+hand the model `structuredContent` in place of the text; the model then reads
+the same answer as JSON. A failed `listen` carries no `structuredContent`.
+
+A daemon older than `structuredContent` here answers the text alone. A plugin
+that has to work with one takes `(no speech detected)` as no speech too.
 
 ### The plugin's tools
 

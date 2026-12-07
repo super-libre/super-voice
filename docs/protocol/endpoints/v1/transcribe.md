@@ -14,7 +14,7 @@ dispatched on the request body:
 | Daemon-mic, fire-and-forget               | absent          | (ignored)         | `false`  | `202` with `{ message: "Recording started" }`           |
 | Daemon-mic, wait for final result         | absent          | `false`           | `true`   | `200 text/event-stream` with a single `event: done`     |
 | Daemon-mic, stream preview + final        | absent          | `true`            | `true`   | `200 text/event-stream` with `event: preview` frames then `event: done` |
-| Pre-captured audio (one-shot)             | `[f32]` present | (must be `false` or absent) | (implicit `true`) | `200` JSON with `{ "transcription": "..." }`     |
+| Pre-captured audio (one-shot)             | `[f32]` present | (must be `false` or absent) | (implicit `true`) | `200` JSON with `{ "transcription": "...", "no_speech": false }` |
 
 To stop an in-flight daemon-mic capture, see
 [`POST /stt/transcribe/stop`](./transcribe/stop.md).
@@ -109,16 +109,16 @@ scope, and a crash mid-take leaves nothing to restore. See
 | Path                                | Response                                                                |
 |-------------------------------------|-------------------------------------------------------------------------|
 | Daemon-mic, `wait: false`           | `202` with `{ "status": "success", "message": "Recording started" }`     |
-| Daemon-mic, `wait: true`, no stream | `200 text/event-stream` with a single `event: done` carrying `{ "transcription": "..." }` |
-| Daemon-mic, `wait: true`, streaming | `200 text/event-stream`: zero or more `event: preview` / `data: { "text": "...", "source": "..." }` blocks, then a single `event: done` / `data: { "transcription": "..." }` block |
-| Pre-captured (`audio_data`)         | `200` with `{ "status": "success", "transcription": "..." }`             |
+| Daemon-mic, `wait: true`, no stream | `200 text/event-stream` with a single `event: done` carrying `{ "transcription": "...", "no_speech": false }` |
+| Daemon-mic, `wait: true`, streaming | `200 text/event-stream`: zero or more `event: preview` / `data: { "text": "...", "source": "..." }` blocks, then a single `event: done` / `data: { "transcription": "...", "no_speech": false }` block |
+| Pre-captured (`audio_data`)         | `200` with `{ "status": "success", "transcription": "...", "no_speech": false }` |
 
 **SSE events emitted on a streaming response:**
 
 | `event:`   | `data:` payload                       | When                                                                  |
 |------------|---------------------------------------|-----------------------------------------------------------------------|
 | `preview`  | `{ "text": "hello wor…", "source": "window" }` | Streaming preview while audio keeps arriving; see [previews](#previews) for what `text` spans |
-| `done`     | `{ "transcription": "hello world" }`  | Final transcription; stream closes after this. Empty when the captured take had no speech — that capture still completes successfully. |
+| `done`     | `{ "transcription": "hello world", "no_speech": false }` | Final transcription; stream closes after this. See [no speech](#no-speech). |
 | `error`    | `{ "message": "..." }`                | Fatal error before `done`; stream closes after this                   |
 
 The daemon also writes SSE comment frames (lines starting with `:`) —
@@ -131,6 +131,18 @@ transcription pass after capture ends, which on CPU can run for
 tens of seconds). Without the comment frames the underlying HTTP
 connection would go idle and intermediaries (hyper's client, any
 proxy in between) would drop it before the `done` event lands.
+
+## No speech
+
+A take that heard no speech is not a failure: it completes successfully, with
+an empty `transcription` and `"no_speech": true`. That is the `done` frame of a
+daemon-mic capture, and the JSON of pre-captured audio. `no_speech` is `false`
+on every result that holds words.
+
+`no_speech` is a code, not words. A client that tells the user nothing was
+heard says it in its own words and language, keyed off this field. A daemon
+older than the field omits it; there, an empty `transcription` says the same.
+The [events](./events.md#no-speech) carry the same code.
 
 ## Previews
 

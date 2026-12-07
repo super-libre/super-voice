@@ -10,7 +10,7 @@
 use futures_util::{Stream, StreamExt};
 use super_voice_shared::models::protocol::PreviewSource;
 
-use crate::daemon::client::{RecordEvent, record_command_stream, stop_record_command};
+use crate::daemon::client::{RecordEvent, Transcript, record_command_stream, stop_record_command};
 use crate::state::Microphone;
 use crate::state::recording_test::{Heard, RecordingTest};
 
@@ -27,7 +27,7 @@ pub enum Input {
         source: Option<PreviewSource>,
     },
     /// The take is over: its transcript, or why it failed.
-    Transcribed(Result<String, String>),
+    Transcribed(Result<Transcript, String>),
     /// The daemon is back after the app lost it: what the test showed
     /// belonged to a session that is gone.
     Reconnected,
@@ -64,9 +64,9 @@ pub fn update(test: &mut RecordingTest, microphone: &mut Microphone, input: Inpu
         }
         Input::Transcribed(result) => {
             test.heard = Some(match result {
-                // A blank transcript is a recording of nothing, not a failure.
-                Ok(words) if words.trim().is_empty() => Heard::Nothing,
-                Ok(words) => Heard::Words(words),
+                // Hearing no speech is not a failure.
+                Ok(Transcript::NoSpeech) => Heard::Nothing,
+                Ok(Transcript::Words(words)) => Heard::Words(words),
                 Err(e) => Heard::Failed(e),
             });
             // The live line gives way to the transcript.
@@ -135,6 +135,7 @@ pub async fn run_stop() {
 #[cfg(test)]
 mod tests {
     use super::{Effect, Input, update};
+    use crate::daemon::client::Transcript;
     use crate::state::Microphone;
     use crate::state::recording_test::{Heard, RecordingTest};
 
@@ -167,7 +168,7 @@ mod tests {
         update(
             &mut test,
             &mut microphone,
-            Input::Transcribed(Ok("Hello there.".into())),
+            Input::Transcribed(Ok(Transcript::Words("Hello there.".into()))),
         );
         assert_eq!(test.heard, Some(Heard::Words("Hello there.".into())));
         assert_eq!(test.preview, "");
@@ -189,13 +190,13 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_transcript_is_nothing_heard_and_an_error_a_failure() {
+    fn no_speech_is_nothing_heard_and_an_error_a_failure() {
         let mut test = RecordingTest::default();
         let mut microphone = Microphone::default();
         update(
             &mut test,
             &mut microphone,
-            Input::Transcribed(Ok("  ".into())),
+            Input::Transcribed(Ok(Transcript::NoSpeech)),
         );
         assert_eq!(test.heard, Some(Heard::Nothing));
         update(
@@ -216,6 +217,10 @@ mod tests {
         microphone.speech = true;
         assert_eq!(hearing_key(&microphone), "hearing-speech");
         assert_eq!(heard_text(Some(&Heard::Words("hi".into()))), "hi");
+        assert_eq!(
+            heard_text(Some(&Heard::Nothing)),
+            crate::i18n::text("no-speech-detected", &[])
+        );
         let failed = heard_text(Some(&Heard::Failed("no model".into())));
         assert!(failed.contains("no model") && !failed.contains('\u{2068}'));
         for key in [
@@ -223,6 +228,7 @@ mod tests {
             "hearing-silence",
             "microphone-closed",
             "test-transcript-shows-here",
+            "no-speech-detected",
         ] {
             assert!(crate::i18n::LANGUAGE_LOADER.has(key), "no message {key}");
         }

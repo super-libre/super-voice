@@ -481,12 +481,12 @@ async fn cmd_record(
             resp.message.unwrap_or_else(|| "record failed".to_string()),
         ));
     }
-    if let Some(transcription) = resp.transcription {
-        if transcription.trim().is_empty() {
-            println!("(no speech detected)");
-        } else {
-            println!("{transcription}");
-        }
+    // The daemon says a take heard no speech by its code; the words for it
+    // are the CLI's own.
+    if resp.heard_no_speech() {
+        println!("(no speech detected)");
+    } else if let Some(transcription) = resp.transcription {
+        println!("{transcription}");
     } else if let Some(message) = resp.message {
         println!("{message}");
     } else {

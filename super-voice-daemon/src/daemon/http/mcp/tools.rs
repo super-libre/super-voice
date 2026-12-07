@@ -926,13 +926,16 @@ async fn record_answer(
     Some(heard(response))
 }
 
-/// What the user said, or what the model is told when nothing was recorded.
+/// What the user said: empty when the take heard no speech, which `listen`'s
+/// answer says by its code. Or what the model is told when nothing was
+/// recorded.
 fn heard(response: DaemonResponse) -> Result<String, String> {
     if response.status == "success" {
-        return Ok(response
-            .transcription
-            .filter(|text| !text.trim().is_empty())
-            .unwrap_or_else(|| "(no speech detected)".to_string()));
+        return Ok(if response.heard_no_speech() {
+            String::new()
+        } else {
+            response.transcription.unwrap_or_default()
+        });
     }
     Err(match response.error_code {
         Some(ErrorCode::ModelNotLoaded) => {
@@ -2014,11 +2017,15 @@ mod tests {
     }
 
     #[test]
-    fn what_was_heard_is_the_text_or_says_there_was_none() {
-        let said = DaemonResponse::success().with_transcription("Yes.".to_string());
+    fn what_was_heard_is_the_text_or_none() {
+        let said = DaemonResponse::success()
+            .with_transcription("Yes.".to_string())
+            .with_no_speech(false);
         assert_eq!(heard(said), Ok("Yes.".to_string()));
-        let silence = DaemonResponse::success().with_transcription("  ".to_string());
-        assert_eq!(heard(silence), Ok("(no speech detected)".to_string()));
+        let silence = DaemonResponse::success()
+            .with_transcription(String::new())
+            .with_no_speech(true);
+        assert_eq!(heard(silence), Ok(String::new()));
         let busy = DaemonResponse::error_with_code(ErrorCode::RecordingInProgress, "busy");
         assert!(heard(busy).is_err_and(|e| e.contains("already recording")));
     }

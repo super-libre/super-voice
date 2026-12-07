@@ -388,7 +388,7 @@ fn stream_call(
                             Err(format!("Super Voice could not {name}: {e}"))
                         }
                     };
-                    let answer = protocol::result(&id, protocol::tool_result(outcome));
+                    let answer = protocol::result(&id, protocol::answer(name, outcome));
                     let _ = frames.send(Ok(super_engine_daemon::events::sse_frame(
                         "message",
                         &answer.to_string(),
