@@ -467,3 +467,59 @@ test('a spoken prompt Super Voice answered itself never reaches Claude', async (
   expect(told).toContainEqual(expect.objectContaining({ event: 'prompt', text: 'Repeat.' }))
   expect(sent).toEqual([])
 })
+
+test('Talk that heard no speech, by its code, says so and leaves the box empty', async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.call', (_, e) => {
+    if (e.tool === 'listen') {
+      return {
+        value: {
+          content: [{ type: 'text' as const, text: '(no speech detected)' }],
+          structuredContent: { transcription: '', no_speech: true },
+        },
+      }
+    }
+    return { value: { content: [{ type: 'text' as const, text: '{}' }] } }
+  })
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+
+  const ui = await pressTalk($)
+
+  expect(toasts).toEqual(['No speech heard.'])
+  expect(filled).toEqual([])
+  await ui.unmount()
+})
+
+test("Claude's listen that heard no speech, by its code, ends the turn with nothing in the box", async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.call', (_, e) => {
+    const answer = e.tool === 'turn' ? { spoken: true } : {}
+    return { value: { content: [{ type: 'text', text: JSON.stringify(answer) }] } }
+  })
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context, origin: e.origin }))
+  // As a client that hands on the structured result as the text answers.
+  const text = JSON.stringify({ transcription: '', no_speech: true })
+  on('tool.run', { tool: LISTEN }, () => ({ result: text, text }))
+
+  await $.prompt.submit({ text: 'Ask me something.', wait: false, origin: { kind: 'composer' } })
+  const result = await $.tool.call({ tool: LISTEN })
+
+  expect(refusal(result)).toBeUndefined()
+  expect(filled).toEqual([])
+})

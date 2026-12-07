@@ -15,7 +15,11 @@ const UNREACHABLE: Answer = { text: 'Super Voice is not reachable.', isError: tr
 
 type Message = {
   id?: number
-  result?: { content?: Array<{ type?: string; text?: string }>; isError?: boolean }
+  result?: {
+    content?: Array<{ type?: string; text?: string }>
+    structuredContent?: unknown
+    isError?: boolean
+  }
   error?: { message?: string }
 }
 
@@ -58,7 +62,11 @@ export class SuperVoice {
         return { text: message.error.message ?? '', isError: true }
       }
       const text = (message.result?.content ?? []).map(block => (block.type === 'text' ? (block.text ?? '') : '')).join('')
-      return { text, isError: message.result?.isError === true }
+      return {
+        text,
+        isError: message.result?.isError === true,
+        structured: message.result?.structuredContent,
+      }
     } catch {
       return UNREACHABLE
     }

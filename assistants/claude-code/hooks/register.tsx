@@ -22,11 +22,12 @@ import { readTitle } from './title'
 import {
   type Answer,
   MODEL_TOOL_NAMES,
-  NO_SPEECH,
   NOT_SPOKEN_TO,
   PLUGIN_TOOL_NAMES,
   SPOKEN_NOTE,
   fieldsOf,
+  heardOf,
+  structuredOf,
 } from './voice'
 
 const speaking = atom({ plugin: 'super-voice', key: 'isSpeaking' } as const, false)
@@ -224,7 +225,7 @@ async function call(
   try {
     const result = await $.mcp.call(server, tool, { ...args, session: await sessionOf($, id) })
     const text = result.content.map(block => (block.type === 'text' ? block.text : '')).join('')
-    return { text, isError: result.isError }
+    return { text, isError: result.isError, structured: result.structuredContent }
   } catch {
     return { text: '', isError: true }
   }
@@ -480,11 +481,11 @@ async function recordAndFill($: EngineInterface) {
     await call($, 'stop')
     $.ui.toast('Talk stopped: it recorded longer than Claude Code waits.')
   } else {
-    words = heard.text.trim()
-  }
-  if (words === NO_SPEECH) {
-    $.ui.toast('No speech heard.')
-    words = ''
+    const said = heardOf(heard)
+    if (said.noSpeech) {
+      $.ui.toast('No speech heard.')
+    }
+    words = said.words
   }
   if (!words) {
     await setTalk($, { phase: 'idle' })
@@ -809,15 +810,20 @@ export const register: Register = on => {
     if (heard.deny !== undefined || heard.isError) {
       return heard
     }
-    const words = (heard.text ?? '').trim()
+    const text = (heard.text ?? '').trim()
     // Claude Code moved the call to the background: its answer is that
     // notice, not what the user said. The recording goes on, and its words
     // reach Claude as the task's notification when it ends, so nothing goes
     // in the prompt box now.
-    if (movedToBackground(words) !== undefined) {
+    if (movedToBackground(text) !== undefined) {
       return heard
     }
-    if (!words || words === NO_SPEECH) {
+    const { words, noSpeech } = heardOf({
+      text,
+      isError: false,
+      structured: structuredOf(heard.result),
+    })
+    if (noSpeech) {
       // Nothing was said: the user stopped the recording or stayed quiet. The
       // question is dismissed, so Claude's turn ends here, as the user's Esc
       // would end it, with nothing for it to answer.

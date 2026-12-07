@@ -13,7 +13,7 @@ import { Plugin } from '@opencode/plugin'
 import { SuperVoice, type Target } from './mcp'
 import { type ReadInput, type SessionInput, type Status, Voice } from './rpc'
 import { talkArgs } from './terms'
-import { MODEL_TOOL_NAMES, NOT_SPOKEN_TO, PLUGIN_TOOL_NAMES, SPOKEN_NOTE, fieldsOf } from './voice'
+import { MODEL_TOOL_NAMES, NOT_SPOKEN_TO, PLUGIN_TOOL_NAMES, SPOKEN_NOTE, fieldsOf, heardOf } from './voice'
 
 /** Super Voice's entry in OpenCode's config, which names its tools. */
 const SERVER = 'super-voice'
@@ -201,7 +201,11 @@ export default Plugin.define({
         const { sessionID } = input as SessionInput
         const { prompt, reply } = await lastExchange(sessionID)
         const heard = await call('listen', sessionID, talkArgs(prompt, reply), context.signal)
-        return heard.isError ? { error: heard.text } : { text: heard.text }
+        if (heard.isError) {
+          return { error: heard.text }
+        }
+        const { words, noSpeech } = heardOf(heard)
+        return { text: words, noSpeech }
       },
       read: async input => {
         const { sessionID, back } = input as ReadInput
