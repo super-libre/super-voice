@@ -12,7 +12,7 @@ use gpui_kit::{Context, Window};
 use super_voice_app_core::pages::assistants::{self as page, Input};
 use super_voice_app_core::state::assistants::{AssistantTab, KeyDialog};
 use super_voice_shared::models::assistant_timings::{
-    AssistantTimings, Exchange, TimingStat, TimingSummary,
+    AssistantTimings, Exchange, ModelState, TimingSplit, TimingStat, TimingSummary,
 };
 use super_voice_shared::models::assistants::{
     Assistant, AssistantId, AssistantList, AssistantSession, AssistantState, CustomKey, NewKey,
@@ -161,6 +161,9 @@ fn codex_timings() -> AssistantTimings {
             count: 18,
             median_ms,
             p90_ms,
+            idle_count: 0,
+            loaded: None,
+            idle: None,
         })
     };
     AssistantTimings {
@@ -174,6 +177,9 @@ fn codex_timings() -> AssistantTimings {
         },
     }
 }
+
+/// A reply start this long found its model idle.
+const COLD: u64 = 2_500;
 
 /// Fifty reply starts, the newest last, with three cold starts among them.
 const REPLY_STARTS: [u64; 50] = [
@@ -216,6 +222,8 @@ fn claude_code_timings() -> AssistantTimings {
                 recording_ms: Some(4_200),
                 transcript_ms: Some(410),
                 heard: true,
+                question_model: Some(ModelState::Loaded),
+                transcript_model: Some(ModelState::Loaded),
             },
             5 => Exchange::Listen {
                 at: at(minutes),
@@ -225,50 +233,98 @@ fn claude_code_timings() -> AssistantTimings {
                 recording_ms: Some(2_000),
                 transcript_ms: Some(380),
                 heard: false,
+                question_model: None,
+                transcript_model: Some(ModelState::Loaded),
             },
-            2 | 27 | 41 => Exchange::Speak {
+            2 | 7 | 41 => Exchange::Speak {
                 at: at(minutes),
                 session,
-                first_audio_ms: Some(if ix == 27 { 4_100 } else { 700 }),
+                first_audio_ms: Some(if ix == 7 { 4_100 } else { 700 }),
                 played_ms: Some(3_100),
-            },
-            _ => Exchange::Turn {
-                at: at(minutes),
-                session,
-                spoken: ix % 4 != 3,
-                answer_ms: Some(match ix {
-                    3 => 48_200,
-                    6 => 21_600,
-                    _ => 6_000 + u64::try_from(ix % 9).unwrap_or(0) * 1_300,
+                speech_model: Some(if ix == 7 {
+                    ModelState::Idle
+                } else {
+                    ModelState::Loaded
                 }),
-                read_aloud: true,
-                reply_first_audio_ms: replies.next().copied(),
-                reply_played_ms: Some(6_300),
             },
+            _ => {
+                // The seventh is the newest cold start.
+                let first = replies
+                    .next()
+                    .copied()
+                    .map(|ms| if ix == 6 { 3_840 } else { ms });
+                Exchange::Turn {
+                    at: at(minutes),
+                    session,
+                    spoken: ix % 4 != 3,
+                    answer_ms: Some(match ix {
+                        3 => 48_200,
+                        6 => 21_600,
+                        _ => 6_000 + u64::try_from(ix % 9).unwrap_or(0) * 1_300,
+                    }),
+                    read_aloud: true,
+                    reply_first_audio_ms: first,
+                    reply_played_ms: Some(6_300),
+                    // The cold starts: the speech model slept between them.
+                    reply_model: first.map(|ms| {
+                        if ms > COLD {
+                            ModelState::Idle
+                        } else {
+                            ModelState::Loaded
+                        }
+                    }),
+                }
+            }
         });
     }
+    AssistantTimings {
+        exchanges,
+        summary: claude_code_summary(),
+    }
+}
+
+/// The summary of the 236 exchanges the daemon keeps of Claude Code's.
+fn claude_code_summary() -> TimingSummary {
     let stat = |count, median_ms, p90_ms| {
         Some(TimingStat {
             count,
             median_ms,
             p90_ms,
+            idle_count: 0,
+            loaded: None,
+            idle: None,
         })
     };
-    AssistantTimings {
-        exchanges,
-        summary: TimingSummary {
-            turns: 142,
-            spoken_turns: 96,
-            listens: 61,
-            listens_heard: 57,
-            speaks: 33,
-            answer: stat(138, 12_400, 41_000),
-            reply_first_audio: stat(92, 820, 1_640),
-            reply_played: stat(92, 6_300, 18_900),
-            question_first_audio: stat(24, 640, 1_210),
-            recording: stat(61, 4_200, 11_800),
-            transcript: stat(61, 410, 930),
-            speak_first_audio: stat(33, 700, 3_900),
-        },
+    // A wait some of whose starts found the model idle: the loaded ones'
+    // times, and the idle ones' apart.
+    let split = |count, all: (u64, u64), idle_count, loaded: (u64, u64), idle: (u64, u64)| {
+        Some(TimingStat {
+            count,
+            median_ms: all.0,
+            p90_ms: all.1,
+            idle_count,
+            loaded: Some(TimingSplit {
+                median_ms: loaded.0,
+                p90_ms: loaded.1,
+            }),
+            idle: Some(TimingSplit {
+                median_ms: idle.0,
+                p90_ms: idle.1,
+            }),
+        })
+    };
+    TimingSummary {
+        turns: 142,
+        spoken_turns: 96,
+        listens: 61,
+        listens_heard: 57,
+        speaks: 33,
+        answer: stat(138, 12_400, 41_000),
+        reply_first_audio: split(92, (820, 1_640), 5, (810, 1_150), (3_400, 3_840)),
+        reply_played: stat(92, 6_300, 18_900),
+        question_first_audio: stat(24, 640, 1_210),
+        recording: stat(61, 4_200, 11_800),
+        transcript: stat(61, 410, 930),
+        speak_first_audio: split(33, (700, 3_900), 3, (690, 900), (3_800, 4_100)),
     }
 }

@@ -778,6 +778,14 @@ timings-typical = Habituel
 timings-slow = Lent
 timings-times = Fois
 timings-slow-figure = lent { $seconds } s
+timings-idle = Inactif
+timings-idle-tooltip = Le modèle était inactif et a dû se charger d’abord.
+timings-not-loaded-tooltip = Le modèle n’était pas encore chargé et a dû se charger d’abord.
+timings-when-idle = { $seconds } s si inactif
+timings-idle-count = { $count ->
+    [one] 1 inactif
+   *[other] { $count } inactifs
+}
 wait-reply-starts = Début de la réponse
 wait-reply-starts-description = De sa réponse au premier mot que vous entendez.
 wait-question-starts = Début de la question
@@ -794,8 +802,8 @@ wait-question-starts-info = Quand l’assistant vous demande quelque chose, de s
 wait-other-speech-starts-info = Pour tout ce que l’assistant dit d’autre à voix haute, comme un point d’avancement, de sa demande au premier mot que vous entendez.
 wait-transcript-info = De la fin de votre parole au moment où vos mots sont prêts, corrections et nettoyage compris.
 wait-answer-info = Du moment où vous envoyez une invite à l’arrivée de la réponse de l’assistant. C’est le temps propre de l’assistant. Super Voice ne peut pas le raccourcir.
-timings-typical-info = La moitié des attentes ont été plus rapides que cela.
-timings-slow-info = Une attente sur dix a pris plus longtemps que cela. Un temps lent bien au-dessus de l’habituel signifie souvent qu’un modèle chargeait.
+timings-typical-info = La moitié des attentes ont été plus rapides que cela. Les attentes commencées avec le modèle inactif sont données à part, en dessous.
+timings-slow-info = Une attente sur dix a pris plus longtemps que cela. Les attentes commencées avec le modèle inactif sont données à part, en dessous, car charger le modèle prend le plus de temps.
 timings-footnote = Habituel : la moitié a été plus rapide. Lent : 1 sur 10 a pris plus longtemps. { $count ->
     [one] D’après le dernier échange.
    *[other] D’après les { $count } derniers échanges.
@@ -803,7 +811,7 @@ timings-footnote = Habituel : la moitié a été plus rapide. Lent : 1 sur 10 a 
 timings-models-footnote = Les attentes de Super Voice dépendent de ses modèles.
 speech-to-text-models = Modèles de la transcription vocale
 text-to-speech-models = Modèles de la synthèse vocale
-timings-chart-caption = Chaque barre est l’un des 50 derniers échanges, le plus récent à droite. Pointez une barre pour voir quand et dans quelle session.
+timings-chart-caption = Chaque barre est l’un des 50 derniers échanges, le plus récent à droite. Une barre plus claire a commencé avec le modèle inactif. Pointez une barre pour voir quand et dans quelle session.
 timings-chart-older = Plus ancien
 timings-chart-newest = Plus récent
 timings-recent = 50 derniers échanges

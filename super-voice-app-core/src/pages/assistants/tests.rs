@@ -374,6 +374,9 @@ fn timings_are_said_by_their_medians() {
             count: 3,
             median_ms,
             p90_ms: median_ms * 2,
+            idle_count: 0,
+            loaded: None,
+            idle: None,
         })
     };
     let summary = TimingSummary {
@@ -498,6 +501,7 @@ fn the_session_filter_stays_in_reach() {
         session: session.map(Into::into),
         first_audio_ms: Some(700),
         played_ms: Some(3_100),
+        speech_model: None,
     };
     let mut connected = list(AssistantState::Connected);
     connected.assistants[0].sessions = vec![AssistantSession {

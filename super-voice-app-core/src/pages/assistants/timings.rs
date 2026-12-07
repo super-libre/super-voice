@@ -8,11 +8,18 @@
 //! shows one wait exchange by exchange, the newest on the right; the last
 //! exchanges follow, filtered by session, a value past the slow mark marked.
 //!
+//! A wait that began with its model out of memory includes the model's
+//! load, so it is told apart: the daemon says where the model stood as each
+//! wait began, and splits each wait's times the same way. Where a wait has
+//! both, the page gives the times with the model loaded, and those with it
+//! idle on a line of their own ([`Shown`]); an exchange's time and the
+//! chart's bar say when the model was idle ([`Start`]).
+//!
 //! The list's rows say each connected assistant's sessions in a few words
 //! ([`SessionsSummary`]).
 
 use super_voice_shared::models::assistant_timings::{
-    AssistantTimings, Exchange, TimingStat, TimingSummary,
+    AssistantTimings, Exchange, ModelState, TimingSplit, TimingStat, TimingSummary,
 };
 use super_voice_shared::models::assistants::{AssistantId, AssistantSession};
 
@@ -62,6 +69,35 @@ impl Wait {
         }
     }
 
+    /// Where the model serving it stood as it began in `exchange`, when the
+    /// daemon knows. The answer is the assistant's, with no model of ours.
+    #[must_use]
+    pub const fn model(self, exchange: &Exchange) -> Option<ModelState> {
+        match (self, exchange) {
+            (Self::ReplyStarts, Exchange::Turn { reply_model, .. }) => *reply_model,
+            (Self::QuestionStarts, Exchange::Listen { question_model, .. }) => *question_model,
+            (Self::OtherSpeechStarts, Exchange::Speak { speech_model, .. }) => *speech_model,
+            (
+                Self::Transcript,
+                Exchange::Listen {
+                    transcript_model, ..
+                },
+            ) => *transcript_model,
+            _ => None,
+        }
+    }
+
+    /// How it began in `exchange`.
+    #[must_use]
+    pub const fn start(self, exchange: &Exchange) -> Start {
+        match self.model(exchange) {
+            Some(ModelState::Idle) => Start::Idle,
+            Some(ModelState::NotLoaded) => Start::NotLoaded,
+            Some(ModelState::Loaded) => Start::Loaded,
+            None => Start::Unknown,
+        }
+    }
+
     /// How long it took in `exchange`, when the exchange has it.
     #[must_use]
     pub const fn of(self, exchange: &Exchange) -> Option<u64> {
@@ -88,6 +124,64 @@ impl Wait {
     }
 }
 
+/// Where a wait's model stood as the wait began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// Loaded: the wait is the model's work alone.
+    Loaded,
+    /// Idle: it had to load first.
+    Idle,
+    /// Not loaded yet: it had to load first.
+    NotLoaded,
+    /// Not known, as for a wait timed before the daemon said.
+    Unknown,
+}
+
+impl Start {
+    /// Whether the model had to load first, which the page marks.
+    #[must_use]
+    pub const fn had_to_load(self) -> bool {
+        matches!(self, Self::Idle | Self::NotLoaded)
+    }
+}
+
+/// A wait's times as the page gives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    /// The typical and slow times: those with the model loaded when some
+    /// waits began idle and some loaded, else all of them.
+    pub typical_ms: u64,
+    pub slow_ms: u64,
+    /// The times of the waits that began with the model idle, given apart.
+    pub idle: Option<TimingSplit>,
+    /// How many waits began with the model idle.
+    pub idle_count: usize,
+    pub count: usize,
+}
+
+/// How the page gives `stat`.
+#[must_use]
+pub fn shown(stat: TimingStat) -> Shown {
+    let apart = stat.loaded.zip(stat.idle).filter(|_| stat.idle_count > 0);
+    let (main, idle) = match apart {
+        Some((loaded, idle)) => (loaded, Some(idle)),
+        None => (
+            TimingSplit {
+                median_ms: stat.median_ms,
+                p90_ms: stat.p90_ms,
+            },
+            None,
+        ),
+    };
+    Shown {
+        typical_ms: main.median_ms,
+        slow_ms: main.p90_ms,
+        idle,
+        idle_count: stat.idle_count,
+        count: stat.count,
+    }
+}
+
 /// The waits the chart's segmented control offers: every one in a wide
 /// window; in a narrow one the three that come most, and `chosen` in its
 /// place among them when it is another, so the pick always shows.
@@ -110,6 +204,8 @@ pub struct Bar {
     /// The session's id, when it said one.
     pub session: Option<String>,
     pub ms: u64,
+    /// Where the model stood as the wait began.
+    pub start: Start,
 }
 
 /// The chart of `wait` over the last exchanges: each that has it, the oldest
@@ -125,6 +221,7 @@ pub fn bars(timings: &AssistantTimings, wait: Wait) -> Vec<Bar> {
                 at: at(exchange).to_string(),
                 session: session(exchange).map(str::to_string),
                 ms,
+                start: wait.start(exchange),
             })
         })
         .collect()
@@ -173,12 +270,17 @@ impl ExchangeKind {
     }
 }
 
-/// A time in the last exchanges, and whether it is slow: longer than nine in
-/// ten of its wait, which the page marks (never by colour alone).
+/// A time in the last exchanges, whether it is slow, which the page marks
+/// (never by colour alone), and where its model stood as it began.
+///
+/// Slow is longer than nine in ten of its wait begun the same way: a wait
+/// that began with the model idle is weighed against the others that did,
+/// so the load it includes does not make it slow on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Figure {
     pub ms: u64,
     pub slow: bool,
+    pub start: Start,
 }
 
 /// One of the last exchanges, as its row shows it.
@@ -215,11 +317,13 @@ pub fn exchange_rows(
     sessions: &[AssistantSession],
 ) -> Vec<ExchangeRow> {
     let figure = |wait: Wait, exchange: &Exchange| {
+        let start = wait.start(exchange);
         wait.of(exchange).map(|ms| Figure {
             ms,
             slow: wait
                 .stat(&timings.summary)
-                .is_some_and(|stat| ms > stat.p90_ms),
+                .is_some_and(|stat| ms > slow_mark(stat, start)),
+            start,
         })
     };
     timings
@@ -235,6 +339,17 @@ pub fn exchange_rows(
             answer: figure(Wait::Answer, exchange),
         })
         .collect()
+}
+
+/// The time past which a wait that began as `start` is slow: the 90th
+/// percentile of the waits begun the same way, or of all of them.
+fn slow_mark(times: TimingStat, start: Start) -> u64 {
+    let side = match start {
+        Start::Loaded => times.loaded,
+        Start::Idle | Start::NotLoaded => times.idle,
+        Start::Unknown => None,
+    };
+    side.map_or(times.p90_ms, |side| side.p90_ms)
 }
 
 /// Whether `filter` keeps an exchange of `session`.

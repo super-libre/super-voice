@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super_voice_shared::models::assistant_timings::{AssistantTimings, Exchange, TimingSummary};
+use super_voice_shared::models::assistant_timings::{
+    AssistantTimings, Exchange, ModelState, TimingSplit, TimingStat, TimingSummary,
+};
 use super_voice_shared::models::assistants::{
     Assistant, AssistantId, AssistantList, AssistantSession, AssistantState,
 };
@@ -29,6 +31,7 @@ fn turn(at: &str, session: Option<&str>, answer_ms: Option<u64>, first: Option<u
         read_aloud: first.is_some(),
         reply_first_audio_ms: first,
         reply_played_ms: first.map(|_| 3_000),
+        reply_model: first.map(|_| ModelState::Loaded),
     }
 }
 
@@ -41,6 +44,8 @@ fn listen(at: &str, session: Option<&str>, asked: bool, heard: bool) -> Exchange
         recording_ms: Some(4_200),
         transcript_ms: Some(410),
         heard,
+        question_model: asked.then_some(ModelState::Loaded),
+        transcript_model: Some(ModelState::Idle),
     }
 }
 
@@ -50,6 +55,7 @@ fn speak(at: &str, session: Option<&str>, first: u64) -> Exchange {
         session: session.map(Into::into),
         first_audio_ms: Some(first),
         played_ms: Some(3_100),
+        speech_model: None,
     }
 }
 
@@ -134,12 +140,14 @@ fn the_chart_has_the_newest_on_the_right() {
             Bar {
                 at: "2026-12-07T09:12:00Z".into(),
                 session: Some("s2".into()),
-                ms: 3_840
+                ms: 3_840,
+                start: Start::Loaded,
             },
             Bar {
                 at: "2026-12-07T09:42:00Z".into(),
                 session: Some("s1".into()),
-                ms: 820
+                ms: 820,
+                start: Start::Loaded,
             },
         ]
     );
@@ -214,14 +222,16 @@ fn the_last_exchanges_are_filtered_and_marked() {
         all[0].speech_starts,
         Some(Figure {
             ms: 3_800,
-            slow: true
+            slow: true,
+            start: Start::Loaded,
         })
     );
     assert_eq!(
         all[1].speech_starts,
         Some(Figure {
             ms: 800,
-            slow: false
+            slow: false,
+            start: Start::Loaded,
         })
     );
     assert_eq!(
@@ -315,4 +325,95 @@ fn the_list_sums_up_the_sessions() {
         }
     );
     assert_eq!(sessions_summary(&[]), SessionsSummary::default());
+}
+
+/// Where the model stood as a wait began is read per wait: a listen's
+/// question and transcript each have their own; the answer has none.
+#[test]
+fn each_wait_says_where_its_model_stood() {
+    let heard = listen("2026-12-07T09:41:00Z", None, true, true);
+    assert_eq!(Wait::QuestionStarts.start(&heard), Start::Loaded);
+    assert_eq!(Wait::Transcript.start(&heard), Start::Idle);
+    assert!(Wait::Transcript.start(&heard).had_to_load());
+    let reply = turn("2026-12-07T09:42:00Z", None, Some(9_000), Some(800));
+    assert_eq!(Wait::Answer.start(&reply), Start::Unknown);
+    assert_eq!(
+        Wait::OtherSpeechStarts.start(&speak("2026-12-07T09:40:00Z", None, 700)),
+        Start::Unknown
+    );
+    assert!(!Start::Unknown.had_to_load());
+    assert!(Start::NotLoaded.had_to_load());
+}
+
+/// With waits begun both idle and loaded, the page gives the loaded ones'
+/// times and the idle ones' apart; else every wait's, together.
+#[test]
+fn idle_starts_are_given_apart() {
+    let split = |median_ms, p90_ms| TimingSplit { median_ms, p90_ms };
+    let stat = TimingStat {
+        count: 10,
+        median_ms: 900,
+        p90_ms: 3_800,
+        idle_count: 2,
+        loaded: Some(split(820, 1_100)),
+        idle: Some(split(3_400, 3_800)),
+    };
+    assert_eq!(
+        shown(stat),
+        Shown {
+            typical_ms: 820,
+            slow_ms: 1_100,
+            idle: Some(split(3_400, 3_800)),
+            idle_count: 2,
+            count: 10,
+        }
+    );
+    let all_loaded = TimingStat {
+        idle_count: 0,
+        idle: None,
+        ..stat
+    };
+    assert_eq!(
+        (shown(all_loaded).typical_ms, shown(all_loaded).idle),
+        (900, None)
+    );
+    let all_idle = TimingStat {
+        loaded: None,
+        idle_count: 10,
+        ..stat
+    };
+    assert_eq!(
+        (shown(all_idle).typical_ms, shown(all_idle).idle_count),
+        (900, 10)
+    );
+}
+
+/// A time is slow against the waits begun the same way: an idle start is
+/// weighed against the other idle ones, not the loaded ones.
+#[test]
+fn an_idle_start_is_slow_only_among_idle_ones() {
+    let reply = |ms, model| Exchange::Turn {
+        at: "2026-12-07T09:42:00Z".into(),
+        session: None,
+        spoken: true,
+        answer_ms: Some(9_000),
+        read_aloud: true,
+        reply_first_audio_ms: Some(ms),
+        reply_played_ms: Some(3_000),
+        reply_model: Some(model),
+    };
+    let mut exchanges: Vec<Exchange> = (0..9).map(|_| reply(800, ModelState::Loaded)).collect();
+    exchanges.push(reply(3_400, ModelState::Idle));
+    exchanges.push(reply(3_500, ModelState::Idle));
+    exchanges.push(reply(1_500, ModelState::Loaded));
+    let rows = exchange_rows(&timings(exchanges), &SessionFilter::All, &[]);
+    let figures: Vec<(u64, bool, Start)> = rows
+        .iter()
+        .filter_map(|row| row.speech_starts)
+        .map(|f| (f.ms, f.slow, f.start))
+        .collect();
+    assert_eq!(figures[0], (800, false, Start::Loaded));
+    assert_eq!(figures[9], (3_400, false, Start::Idle));
+    assert_eq!(figures[10], (3_500, false, Start::Idle));
+    assert_eq!(figures[11], (1_500, true, Start::Loaded));
 }

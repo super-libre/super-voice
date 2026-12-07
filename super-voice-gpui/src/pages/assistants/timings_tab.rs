@@ -19,6 +19,7 @@
 //!
 //! What the tab shows is the core's (`pages::assistants::timings`).
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::chart::BarChart;
@@ -31,16 +32,16 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Corners, ElementId, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Corners, ElementId, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use super_voice_app_core::pages::assistants::timings::{
-    self, ExchangeKind, ExchangeRow, Figure, Owner,
+    self, ExchangeKind, ExchangeRow, Figure, Owner, Shown, Start,
 };
 use super_voice_app_core::pages::assistants::{self as page, Input, MadeOn};
 use super_voice_app_core::state::assistants::Wait;
-use super_voice_shared::models::assistant_timings::{AssistantTimings, TimingStat};
+use super_voice_shared::models::assistant_timings::AssistantTimings;
 use super_voice_shared::models::assistants::Assistant;
 
 use super::{AssistantsPage, element_id, session_words};
@@ -55,6 +56,8 @@ const CHART_HEIGHT_NARROW: f32 = 150.;
 /// The figures' columns in the waits table.
 const FIGURE_WIDTH: f32 = 96.;
 const TIMES_WIDTH: f32 = 80.;
+/// How strong a bar whose model had to load first is, against the others.
+const IDLE_OPACITY: f32 = 0.4;
 /// The widest an information tooltip grows before it wraps.
 const TOOLTIP_WIDTH: f32 = 320.;
 
@@ -65,6 +68,8 @@ struct ChartBar {
     /// When, and in which session: "09:12 · Super Voice macOS".
     title: SharedString,
     seconds: f64,
+    /// Whether its model had to load first: a lighter bar.
+    idle: bool,
 }
 
 /// The words of a wait: its name, what it measures, and its tooltip.
@@ -316,9 +321,9 @@ impl AssistantsPage {
                             .w_full()
                             .gap_3()
                             .items_center()
+                            .justify_between()
                             .child(heading(t("timings-recent")))
-                            .child(div().flex_1())
-                            .child(filter),
+                            .child(div().flex_shrink_0().child(filter)),
                     )
                 }
             })
@@ -365,14 +370,14 @@ impl AssistantsPage {
                 .child(div().text_color(muted).child(label))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(seconds(ms)))
         };
-        let stat = wait.stat(&timings.summary);
+        let shown = wait.stat(&timings.summary).map(timings::shown);
         let figures = h_flex()
             .gap_4()
             .text_sm()
             .when(!narrow, gpui_kit::Styled::ml_auto)
-            .when_some(stat, |row, stat| {
-                row.child(figure(t("timings-typical"), stat.median_ms))
-                    .child(figure(t("timings-slow"), stat.p90_ms))
+            .when_some(shown, |row, shown| {
+                row.child(figure(t("timings-typical"), shown.typical_ms))
+                    .child(figure(t("timings-slow"), shown.slow_ms))
             });
         h_flex()
             .flex_wrap()
@@ -411,10 +416,17 @@ impl AssistantsPage {
                     session_words(&timings::session_label(bar.session.as_deref(), &sessions));
                 #[allow(clippy::cast_precision_loss)]
                 let seconds = bar.ms as f64 / 1000.;
+                let idle = bar.start.had_to_load();
+                let mut title = format!("{} · {session}", when(&bar.at));
+                if idle {
+                    title.push_str(" · ");
+                    title.push_str(&t("timings-idle"));
+                }
                 ChartBar {
                     band: ix.to_string().into(),
-                    title: format!("{} · {session}", when(&bar.at)).into(),
+                    title: title.into(),
                     seconds,
+                    idle,
                 }
             })
             .collect();
@@ -425,7 +437,13 @@ impl AssistantsPage {
             .appear_key(wait_key(wait))
             .band(|bar: &ChartBar| bar.band.clone())
             .value(|bar: &ChartBar| bar.seconds)
-            .fill(move |_, _, _, _| color)
+            .fill(move |bar: &ChartBar, _, _, _| {
+                if bar.idle {
+                    color.opacity(IDLE_OPACITY)
+                } else {
+                    color
+                }
+            })
             .label_axis(false)
             .value_axis(true)
             // From the slowest down to zero, and halfway: the kit spaces its
@@ -453,7 +471,15 @@ impl AssistantsPage {
         };
         v_flex()
             .gap_2()
-            .child(div().w_full().h(px(height)).child(chart))
+            .child(
+                div()
+                    .id("timings-chart-area")
+                    .w_full()
+                    .h(px(height))
+                    .child(chart)
+                    // For `just app-shot`'s pointer to find it.
+                    .test_support(),
+            )
             .child(
                 h_flex()
                     .justify_between()
@@ -536,9 +562,6 @@ impl AssistantsPage {
     ) -> impl IntoElement {
         let theme = cx.theme();
         let (muted, selected) = (theme.muted_foreground, theme.list_active);
-        let figure = |stat: Option<TimingStat>, pick: fn(TimingStat) -> u64| {
-            stat.map_or_else(|| SharedString::from("·"), |stat| seconds(pick(stat)))
-        };
         let head_with_info = |label: SharedString, id: &str, words: SharedString| {
             TableHead::new().w(px(FIGURE_WIDTH)).text_right().child(
                 h_flex()
@@ -549,7 +572,7 @@ impl AssistantsPage {
             )
         };
         let mut body = TableBody::new();
-        for (owner, name, icon, waits) in Self::grouped(assistant) {
+        for (_, name, icon, waits) in Self::grouped(assistant) {
             body = body.child(
                 TableRow::new().child(
                     TableCell::new()
@@ -560,7 +583,8 @@ impl AssistantsPage {
                 ),
             );
             for wait in waits {
-                let stat = wait.stat(&timings.summary);
+                let shown = wait.stat(&timings.summary).map(timings::shown);
+                let [typical, slow, times] = shown_cells(shown, muted);
                 let row = TableRow::new()
                     .when(wait == self.state.wait, |row| row.bg(selected))
                     .hover(|row| row.bg(cx.theme().table_hover))
@@ -569,20 +593,20 @@ impl AssistantsPage {
                         TableCell::new()
                             .w(px(FIGURE_WIDTH))
                             .text_right()
-                            .child(figure(stat, |s| s.median_ms)),
+                            .child(typical),
                     )
                     .child(
                         TableCell::new()
                             .w(px(FIGURE_WIDTH))
                             .text_right()
-                            .child(figure(stat, |s| s.p90_ms)),
+                            .child(slow),
                     )
                     .child(
                         TableCell::new()
                             .w(px(TIMES_WIDTH))
                             .text_right()
                             .text_color(muted)
-                            .child(stat.map_or(0, |s| s.count).to_string()),
+                            .child(times),
                     );
                 body = body.child(PressableRow {
                     id: element_id("wait", wait_key(wait)),
@@ -591,7 +615,6 @@ impl AssistantsPage {
                         this.send(Input::ChooseWait(wait), window, cx);
                     })),
                 });
-                let _ = owner;
             }
         }
         Table::new()
@@ -648,7 +671,7 @@ impl AssistantsPage {
                     .into_any_element(),
             );
             for wait in waits {
-                let stat = wait.stat(&timings.summary);
+                let shown = wait.stat(&timings.summary).map(timings::shown);
                 rows.push(
                     h_flex()
                         .id(element_id("wait", wait_key(wait)))
@@ -675,16 +698,28 @@ impl AssistantsPage {
                                 .flex_shrink_0()
                                 .items_end()
                                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(
-                                    stat.map_or_else(
+                                    shown.map_or_else(
                                         || SharedString::from("·"),
-                                        |s| seconds(s.median_ms),
+                                        |shown| seconds(shown.typical_ms),
                                     ),
                                 ))
-                                .when_some(stat, |figures, stat| {
-                                    figures.child(div().text_xs().text_color(muted).child(t_with(
-                                        "timings-slow-figure",
-                                        &[("seconds", &page::seconds_figure(stat.p90_ms))],
-                                    )))
+                                .when_some(shown, |figures, shown| {
+                                    figures
+                                        .child(div().text_xs().text_color(muted).child(t_with(
+                                            "timings-slow-figure",
+                                            &[("seconds", &page::seconds_figure(shown.slow_ms))],
+                                        )))
+                                        .when_some(shown.idle, |figures, idle| {
+                                            figures.child(div().text_xs().text_color(muted).child(
+                                                t_with(
+                                                    "timings-when-idle",
+                                                    &[(
+                                                        "seconds",
+                                                        &page::seconds_figure(idle.median_ms),
+                                                    )],
+                                                ),
+                                            ))
+                                        })
                                 }),
                         )
                         .into_any_element(),
@@ -698,6 +733,58 @@ impl AssistantsPage {
             .overflow_hidden()
             .children(rows)
     }
+}
+
+/// A figure, with a muted line under it when there is one.
+fn stacked(main: SharedString, under: Option<SharedString>, muted: Hsla) -> AnyElement {
+    v_flex()
+        .items_end()
+        .child(main)
+        .when_some(under, |cell, under| {
+            cell.child(div().text_xs().text_color(muted).child(under))
+        })
+        .into_any_element()
+}
+
+/// A wait's typical, slow and times cells: with the model loaded, and
+/// under each, the waits that began with it idle; a dot when the wait was
+/// never taken.
+fn shown_cells(shown: Option<Shown>, muted: Hsla) -> [AnyElement; 3] {
+    let Some(shown) = shown else {
+        return [
+            stacked("·".into(), None, muted),
+            stacked("·".into(), None, muted),
+            stacked("0".into(), None, muted),
+        ];
+    };
+    let when_idle = |ms: u64| {
+        t_with(
+            "timings-when-idle",
+            &[("seconds", &page::seconds_figure(ms))],
+        )
+    };
+    [
+        stacked(
+            seconds(shown.typical_ms),
+            shown.idle.map(|idle| when_idle(idle.median_ms)),
+            muted,
+        ),
+        stacked(
+            seconds(shown.slow_ms),
+            shown.idle.map(|idle| when_idle(idle.p90_ms)),
+            muted,
+        ),
+        stacked(
+            shown.count.to_string().into(),
+            (shown.idle_count > 0).then(|| {
+                t_with(
+                    "timings-idle-count",
+                    &[("count", &shown.idle_count.to_string())],
+                )
+            }),
+            muted,
+        ),
+    ]
 }
 
 /// What an exchange was, in words, and its icon.
@@ -716,17 +803,55 @@ fn kind_words(kind: ExchangeKind) -> (SharedString, Icon) {
 
 /// A time in the last exchanges: semibold when slow, a dot when there is
 /// none.
-fn figure_cell(figure: Option<Figure>, cx: &App) -> AnyElement {
+fn figure_cell(figure: Option<Figure>, id: &str, cx: &App) -> AnyElement {
     match figure {
-        Some(figure) => div()
-            .when(figure.slow, |text| text.font_weight(FontWeight::SEMIBOLD))
-            .child(seconds(figure.ms))
+        Some(figure) => h_flex()
+            .gap_1p5()
+            .items_center()
+            .when(figure.start.had_to_load(), |cell| {
+                cell.child(idle_badge(id, figure.start, cx))
+            })
+            .child(
+                div()
+                    .when(figure.slow, |text| text.font_weight(FontWeight::SEMIBOLD))
+                    .child(seconds(figure.ms)),
+            )
             .into_any_element(),
         None => div()
             .text_color(cx.theme().muted_foreground)
             .child("·")
             .into_any_element(),
     }
+}
+
+/// "Idle" beside a time whose model had to load first: words on a neutral
+/// pill, as the app's status is, with no dot and no tint, and a tooltip
+/// saying what it means.
+fn idle_badge(id: &str, start: Start, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let words = t(if start == Start::NotLoaded {
+        "timings-not-loaded-tooltip"
+    } else {
+        "timings-idle-tooltip"
+    });
+    div()
+        .id(SharedString::from(id.to_string()))
+        .flex_shrink_0()
+        .px_1p5()
+        .rounded_full()
+        .border_1()
+        .border_color(theme.border)
+        .text_xs()
+        .font_weight(FontWeight::NORMAL)
+        .text_color(theme.muted_foreground)
+        .tooltip(move |window, cx| {
+            Tooltip::new(words.clone())
+                .max_w(px(TOOLTIP_WIDTH))
+                .build(window, cx)
+        })
+        .child(t("timings-idle"))
+        // For `just app-shot`'s pointer to find it.
+        .test_support()
 }
 
 /// The last exchanges, as the kit's table.
@@ -751,53 +876,52 @@ fn exchange_table(rows: &[ExchangeRow], cx: &App) -> impl IntoElement + use<> {
                     .child(figure_head(t("wait-answer"), 96.)),
             ),
         )
-        .child(TableBody::new().children(rows.iter().map(|row| {
-            let (words, icon) = kind_words(row.kind);
-            let session = session_words(&row.session);
-            let ended = matches!(
-                row.session,
-                super_voice_app_core::pages::assistants::timings::SessionLabel::Ended
-            );
-            TableRow::new()
-                .child(
-                    TableCell::new()
-                        .w(px(96.))
-                        .text_color(muted)
-                        .child(when(&row.at)),
-                )
-                .child(
-                    TableCell::new().child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(icon.small().text_color(muted))
-                            .child(words),
-                    ),
-                )
-                .child(
-                    TableCell::new()
-                        .when(ended, |cell| cell.text_color(muted))
-                        .child(div().truncate().child(session)),
-                )
-                .child(
-                    TableCell::new()
-                        .w(px(120.))
-                        .text_right()
-                        .child(figure_cell(row.speech_starts, cx)),
-                )
-                .child(
-                    TableCell::new()
-                        .w(px(104.))
-                        .text_right()
-                        .child(figure_cell(row.transcript, cx)),
-                )
-                .child(
-                    TableCell::new()
-                        .w(px(96.))
-                        .text_right()
-                        .child(figure_cell(row.answer, cx)),
-                )
-        })))
+        .child(
+            TableBody::new().children(rows.iter().enumerate().map(|(ix, row)| {
+                let (words, icon) = kind_words(row.kind);
+                let session = session_words(&row.session);
+                let ended = matches!(
+                    row.session,
+                    super_voice_app_core::pages::assistants::timings::SessionLabel::Ended
+                );
+                TableRow::new()
+                    .child(
+                        TableCell::new()
+                            .w(px(96.))
+                            .text_color(muted)
+                            .child(when(&row.at)),
+                    )
+                    .child(
+                        TableCell::new().child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(icon.small().text_color(muted))
+                                .child(words),
+                        ),
+                    )
+                    .child(
+                        TableCell::new()
+                            .when(ended, |cell| cell.text_color(muted))
+                            .child(div().truncate().child(session)),
+                    )
+                    .child(TableCell::new().w(px(120.)).text_right().child(figure_cell(
+                        row.speech_starts,
+                        &format!("idle-{ix}-starts"),
+                        cx,
+                    )))
+                    .child(TableCell::new().w(px(104.)).text_right().child(figure_cell(
+                        row.transcript,
+                        &format!("idle-{ix}-transcript"),
+                        cx,
+                    )))
+                    .child(TableCell::new().w(px(96.)).text_right().child(figure_cell(
+                        row.answer,
+                        &format!("idle-{ix}-answer"),
+                        cx,
+                    )))
+            })),
+        )
 }
 
 /// The last exchanges as rows, in a narrow window: what and when, the
@@ -812,10 +936,10 @@ fn exchange_rows(rows: &[ExchangeRow], cx: &App) -> impl IntoElement + use<> {
         .children(rows.iter().enumerate().map(|(ix, row)| {
             let (words, icon) = kind_words(row.kind);
             let mut times: Vec<AnyElement> = Vec::new();
-            for (label, figure) in [
-                (t("timings-starts"), row.speech_starts),
-                (t("wait-transcript"), row.transcript),
-                (t("wait-answer"), row.answer),
+            for (label, figure, key) in [
+                (t("timings-starts"), row.speech_starts, "starts"),
+                (t("wait-transcript"), row.transcript, "transcript"),
+                (t("wait-answer"), row.answer, "answer"),
             ] {
                 if figure.is_some() {
                     if !times.is_empty() {
@@ -825,7 +949,7 @@ fn exchange_rows(rows: &[ExchangeRow], cx: &App) -> impl IntoElement + use<> {
                         h_flex()
                             .gap_1()
                             .child(label)
-                            .child(figure_cell(figure, cx))
+                            .child(figure_cell(figure, &format!("idle-{ix}-{key}"), cx))
                             .into_any_element(),
                     );
                 }
