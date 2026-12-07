@@ -10,11 +10,17 @@
 //! 2. A take ([`CaptureWatch`]): `recording_started` and `recording_stopped`
 //!    carry when they happened, and are read once the take is over.
 //!
+//! 3. Where a model stood as a wait began ([`model_state_now`]): read from
+//!    its slot without waiting on it, as the app's model states are.
+//!
 //! What was said is never read: only the events' times and ids.
 
 use crate::daemon::events::{EventBus, RecordingStartedEvent, RecordingStoppedEvent};
+use crate::daemon::pipeline_handlers::model_state;
 use chrono::{DateTime, Utc};
 use std::time::Duration;
+use super_engine_daemon::stage::{Stage, StageExt};
+use super_voice_shared::models::protocol::ModelState;
 use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -37,6 +43,15 @@ pub(crate) struct SpeechTimes {
     pub(crate) first_audio_ms: Option<u64>,
     /// How long it played, to its end or until it was stopped.
     pub(crate) played_ms: Option<u64>,
+}
+
+/// Where `stage`'s model stands now, as the app shows it: `loaded`, `idle`
+/// when the next request loads it, or `not_loaded`. Read without waiting on
+/// the model: `None` while a load or an unload holds it.
+pub(crate) async fn model_state_now(stage: &impl Stage) -> Option<ModelState> {
+    let loaded = stage.slot().try_read().ok()?.is_some();
+    let on_demand = !loaded && stage.loads_on_demand().await;
+    Some(model_state(loaded, on_demand))
 }
 
 /// Milliseconds in `duration`.

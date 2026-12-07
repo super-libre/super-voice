@@ -3268,7 +3268,15 @@ async fn the_model_slot_says_whether_the_model_is_idle() {
             .expect("a model slot")
             .state
     };
+    // As an assistant's timing reads it, without waiting on the model.
+    let timed = async || {
+        crate::daemon::http::mcp::timing::model_state_now(
+            &daemon.stage(PipelineStage::Transcription),
+        )
+        .await
+    };
     assert_eq!(state().await, ModelState::Loaded);
+    assert_eq!(timed().await, Some(ModelState::Loaded));
 
     daemon.model.backdate(Duration::from_secs(60));
     assert!(
@@ -3278,9 +3286,11 @@ async fn the_model_slot_says_whether_the_model_is_idle() {
             .await
     );
     assert_eq!(state().await, ModelState::Idle);
+    assert_eq!(timed().await, Some(ModelState::Idle));
 
     daemon.config.write().await.idle_unload.after_secs = 0;
     assert_eq!(state().await, ModelState::NotLoaded, "idle unload off");
+    assert_eq!(timed().await, Some(ModelState::NotLoaded));
 
     daemon.config.write().await.idle_unload.after_secs = 30;
     let response = daemon.handle_unload_active_model().await;

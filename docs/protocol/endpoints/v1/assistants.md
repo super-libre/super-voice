@@ -311,25 +311,38 @@ long the user spoke and how soon their words came back.
     {
       "kind": "turn", "at": "2026-12-07T09:42:10.512Z", "session": "0f3c…",
       "spoken": true, "answer_ms": 12400, "read_aloud": true,
-      "reply_first_audio_ms": 820, "reply_played_ms": 6300
+      "reply_first_audio_ms": 820, "reply_played_ms": 6300, "reply_model": "loaded"
     },
     {
       "kind": "listen", "at": "2026-12-07T09:41:52.004Z", "session": "0f3c…",
-      "asked": false, "recording_ms": 4200, "transcript_ms": 410, "heard": true
+      "asked": false, "recording_ms": 4200, "transcript_ms": 3900, "heard": true,
+      "transcript_model": "idle"
     },
     {
       "kind": "speak", "at": "2026-12-07T09:40:03.871Z", "session": "0f3c…",
-      "first_audio_ms": 700, "played_ms": 3100
+      "first_audio_ms": 700, "played_ms": 3100, "speech_model": "loaded"
     }
   ],
   "summary": {
     "turns": 1, "spoken_turns": 1, "listens": 1, "listens_heard": 1, "speaks": 1,
-    "answer": { "count": 1, "median_ms": 12400, "p90_ms": 12400 },
-    "reply_first_audio": { "count": 1, "median_ms": 820, "p90_ms": 820 },
-    "reply_played": { "count": 1, "median_ms": 6300, "p90_ms": 6300 },
-    "recording": { "count": 1, "median_ms": 4200, "p90_ms": 4200 },
-    "transcript": { "count": 1, "median_ms": 410, "p90_ms": 410 },
-    "speak_first_audio": { "count": 1, "median_ms": 700, "p90_ms": 700 }
+    "answer": { "count": 1, "median_ms": 12400, "p90_ms": 12400, "idle_count": 0 },
+    "reply_first_audio": {
+      "count": 1, "median_ms": 820, "p90_ms": 820, "idle_count": 0,
+      "loaded": { "median_ms": 820, "p90_ms": 820 }
+    },
+    "reply_played": {
+      "count": 1, "median_ms": 6300, "p90_ms": 6300, "idle_count": 0,
+      "loaded": { "median_ms": 6300, "p90_ms": 6300 }
+    },
+    "recording": { "count": 1, "median_ms": 4200, "p90_ms": 4200, "idle_count": 0 },
+    "transcript": {
+      "count": 1, "median_ms": 3900, "p90_ms": 3900, "idle_count": 1,
+      "idle": { "median_ms": 3900, "p90_ms": 3900 }
+    },
+    "speak_first_audio": {
+      "count": 1, "median_ms": 700, "p90_ms": 700, "idle_count": 0,
+      "loaded": { "median_ms": 700, "p90_ms": 700 }
+    }
   }
 }
 ```
@@ -344,18 +357,30 @@ Each exchange is one of three `kind`s, with `at`, when it ended, and
 |          | `read_aloud`              | Whether the reply was read aloud. |
 |          | `reply_first_audio_ms`    | From the reply to the first of it heard. A wait for the session's own speech to end counts. |
 |          | `reply_played_ms`         | How long the reply played, to its end or until it was stopped. |
+|          | `reply_model`             | Where the text to speech model stood when the reply's speech was asked for. |
 | `listen` | `asked`                   | Whether a question was spoken first. |
 |          | `question_first_audio_ms` | From the call to the first of the question heard. |
 |          | `recording_ms`            | How long the microphone recorded. |
 |          | `transcript_ms`           | From the end of the recording to the user's words. |
 |          | `heard`                   | Whether speech was heard. |
+|          | `question_model`          | Where the text to speech model stood when the question was asked. |
+|          | `transcript_model`        | Where the speech to text model stood when the take began. |
 | `speak`  | `first_audio_ms`          | From the call to the first of it heard. |
 |          | `played_ms`               | How long it played, to its end or until it was stopped. |
+|          | `speech_model`            | Where the text to speech model stood when the call came. |
 
 A time that could not be taken, like the first audio of speech stopped before
 it played, is absent. A `listen` that failed, was cancelled, or was stopped
-before the microphone opened is not kept, nor a `speak` that never started. The first audio is taken from `speech_progress`: the first report
-that has played some of the utterance, less what it has played.
+before the microphone opened is not kept, nor a `speak` that never started. The
+first audio is taken from `speech_progress`: the first report that has played
+some of the utterance, less what it has played.
+
+A `*_model` field says where the model serving the wait stood as it began, as
+the app's model states say it: `loaded`, `idle` (out of memory, and this
+request loads it) or `not_loaded` (out of memory, and nothing loads it). It is
+read from the model's slot without waiting on it, and is absent when it is
+unknown: while a load or an unload holds the slot, on a line kept before the
+field was, or for a reply that was not read.
 
 `summary` counts each kind (`turns`, `spoken_turns`, `listens`,
 `listens_heard`, `speaks`) and gives each number's `count`, `median_ms` and
@@ -365,8 +390,19 @@ that has played some of the utterance, less what it has played.
 assistant with no exchange yet answers empty `exchanges` and a `summary` of
 zeros.
 
-Only times, durations and yes or no are kept: never what the user or the
-assistant said. The daemon keeps each assistant's as JSON Lines, one exchange
+Each number is also split by where the model serving its wait stood as it
+began. `idle_count` is how many of its samples began with the model `idle` or
+`not_loaded`. `loaded` and `idle` hold the `median_ms` and `p90_ms` of those
+that began `loaded`, and of those that began `idle` or `not_loaded`, each
+absent when it has no samples. A sample whose model's state is unknown counts
+only in the whole. The number and its model: `reply_first_audio` and
+`reply_played`, `reply_model`; `question_first_audio`, `question_model`;
+`transcript`, `transcript_model`; `speak_first_audio`, `speech_model`.
+`answer` and `recording` wait on no model of Super Voice's, so they are never
+split, and their `idle_count` is 0.
+
+Only times, durations, yes or no and the models' states are kept: never what
+the user or the assistant said. The daemon keeps each assistant's as JSON Lines, one exchange
 a line, the oldest first, in `assistant-timings/<id>.jsonl` under its state
 directory (`$XDG_STATE_HOME/super-voice`, or `~/.local/state/super-voice`; on
 macOS `~/Library/Application Support/super-voice`). A file is cut back to its

@@ -409,7 +409,15 @@ recorded, how long the words took from the end of the recording \
 first heard, and how long it played. A time that could not be taken, like the first audio \
 of speech stopped before it played, is absent.
 
-Only times, durations and yes or no are kept: never what the user or the assistant said. \
+Each wait also says where the model serving it stood as it began, as the app's model states \
+say it: `loaded`, `idle` or `not_loaded`. That is `reply_model` for a turn's reply, \
+`question_model` and `transcript_model` for a `listen`, and `speech_model` for a `speak`. \
+Each is absent when it is unknown. The summary's numbers are split the same way: \
+`idle_count` is how many began with the model `idle` or `not_loaded`, and `loaded` and \
+`idle` hold the median and 90th percentile of each side, absent when it has none.
+
+Only times, durations, yes or no and the models' states are kept: never what the user or \
+the assistant said. \
 The daemon keeps them in its state directory, `assistant-timings/<id>.jsonl`, one \
 exchange a line. An assistant with none yet answers empty `exchanges` and a `summary` \
 of zeros.",
@@ -472,6 +480,7 @@ mod tests {
             session: None,
             first_audio_ms: Some(first_audio_ms),
             played_ms: None,
+            speech_model: None,
         }
     }
 

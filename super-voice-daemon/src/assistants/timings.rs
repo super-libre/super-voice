@@ -238,6 +238,7 @@ mod tests {
             session: Some("s1".into()),
             first_audio_ms: Some(first_audio_ms),
             played_ms: Some(1000),
+            speech_model: None,
         }
     }
 
