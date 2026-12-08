@@ -2631,6 +2631,142 @@
         ]
       }
     },
+    "/v1/settings/corrections": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read how to write words the model mishears (scope: settings)",
+        "description": "Answers with the corrections applied to every transcript, in order.",
+        "operationId": "get_corrections",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionsState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set how to write words the model mishears (scope: settings)",
+        "description": "Replaces the list of corrections: words or phrases the transcription model keeps mishearing (`heard`), and how to write them (`written`). Every transcript has them applied, its live previews and its final text, before the post-processor and before anything is typed or answered. A rule matches whole words or phrases, without regard to case, and its `written` goes in exactly as given; where two rules match at the same place, the longer wins.\n\nEach side is trimmed, and a rule missing either side, or looking for the same words as an earlier rule, is dropped; the answer is the list as stored. At most 500 rules, each side at most 200 characters; more is a `400`. An empty list clears them.",
+        "operationId": "set_corrections",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCorrectionsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionsState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The value was rejected — out of range, or not one of the accepted tokens.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/settings/hotkey": {
       "get": {
         "tags": [
@@ -3440,6 +3576,142 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PreviewTypingState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/settings/pronunciations": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read how to say words (scope: settings)",
+        "description": "Answers with the pronunciations applied to every text spoken, in order.",
+        "operationId": "get_pronunciations",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PronunciationsState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set how to say words (scope: settings)",
+        "description": "Replaces the list of pronunciations: words or phrases as they are written (`written`), and how to say them (`said_as`). Every text Super Voice speaks has them applied before synthesis: `/tts/speak`, its stream, the read-aloud shortcut and `/tts/synthesize`. A rule matches whole words or phrases, without regard to case, after markup is stripped; where two rules match at the same place, the longer wins. An utterance already speaking keeps the list it began with.\n\nEach side is trimmed, and a rule missing either side, or looking for the same words as an earlier rule, is dropped; the answer is the list as stored. At most 500 rules, each side at most 200 characters; more is a `400`. An empty list clears them.",
+        "operationId": "set_pronunciations",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPronunciationsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PronunciationsState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The value was rejected — out of range, or not one of the accepted tokens.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -4313,6 +4585,142 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UpdateCheckEnabledState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/settings/voice_commands": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read the voice commands' phrases (scope: settings)",
+        "description": "Answers with each voice command's phrases, and whether they are the defaults for `language`: the primary language when one is set, else the system's, and English when Super Voice has no defaults for either.",
+        "operationId": "get_voice_commands",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceCommandsState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set a voice command's phrases (scope: settings)",
+        "description": "Sets the phrases `command` listens for, or with `phrases: null` goes back to the defaults for the language, which then follow it. Phrases are kept as written, trimmed, without empty ones or ones with the same words as one before; an empty list turns the command off. Matching ignores case and punctuation and takes whole words only. Refused with `400 invalid_value`, changing nothing: a phrase with no words, one longer than 8 words or 80 characters, more than 20 phrases, or a phrase the other command has too. The answer is every command's phrases, as `GET` gives them, and `settings_changed` names `voice_commands`.",
+        "operationId": "set_voice_command",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetVoiceCommandBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceCommandsState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_value`: the list was refused, and why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -12091,6 +12499,43 @@
           }
         }
       },
+      "CorrectionRule": {
+        "type": "object",
+        "description": "How to write a word or phrase the model keeps mishearing.",
+        "properties": {
+          "heard": {
+            "type": "string",
+            "description": "The word or phrase as the model writes it.",
+            "example": "super boys"
+          },
+          "written": {
+            "type": "string",
+            "description": "What is written in its place, exactly as given.",
+            "example": "Super Voice"
+          }
+        }
+      },
+      "CorrectionsState": {
+        "type": "object",
+        "description": "How to write the words the model keeps mishearing.",
+        "required": [
+          "status",
+          "corrections"
+        ],
+        "properties": {
+          "corrections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorrectionRule"
+            },
+            "description": "Every rule, in order, as stored."
+          },
+          "status": {
+            "type": "string",
+            "example": "success"
+          }
+        }
+      },
       "CudaHostInfo": {
         "type": "object",
         "description": "The installed NVIDIA driver's CUDA version, e.g. `\"13.3\"`.",
@@ -13253,6 +13698,43 @@
           }
         }
       },
+      "PronunciationRule": {
+        "type": "object",
+        "description": "How to say a word or phrase that text to speech would otherwise read as\nit is spelled.",
+        "properties": {
+          "said_as": {
+            "type": "string",
+            "description": "What is said in its place, spelled the way it sounds.",
+            "example": "cube control"
+          },
+          "written": {
+            "type": "string",
+            "description": "The word or phrase as it is written in the text.",
+            "example": "kubectl"
+          }
+        }
+      },
+      "PronunciationsState": {
+        "type": "object",
+        "description": "How to say the words text to speech would read as spelled.",
+        "required": [
+          "status",
+          "pronunciations"
+        ],
+        "properties": {
+          "pronunciations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PronunciationRule"
+            },
+            "description": "Every rule, in order, as stored."
+          },
+          "status": {
+            "type": "string",
+            "example": "success"
+          }
+        }
+      },
       "ReadAloudHotkeyState": {
         "type": "object",
         "description": "The keys the macOS shortcut listener reads aloud with.",
@@ -13781,6 +14263,22 @@
           }
         }
       },
+      "SetCorrectionsBody": {
+        "type": "object",
+        "description": "Set how to write words the model mishears",
+        "required": [
+          "corrections"
+        ],
+        "properties": {
+          "corrections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorrectionRule"
+            },
+            "description": "Every rule, in order. Replaces the stored list."
+          }
+        }
+      },
       "SetDeviceBody": {
         "type": "object",
         "description": "Which accelerator the model should run on.",
@@ -13870,6 +14368,22 @@
           }
         }
       },
+      "SetPronunciationsBody": {
+        "type": "object",
+        "description": "Set how to say words",
+        "required": [
+          "pronunciations"
+        ],
+        "properties": {
+          "pronunciations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PronunciationRule"
+            },
+            "description": "Every rule, in order. Replaces the stored list."
+          }
+        }
+      },
       "SetReadAloudHotkeyBody": {
         "type": "object",
         "description": "Set the macOS read-aloud shortcut's keys",
@@ -13934,6 +14448,34 @@
           "value": {
             "type": "string",
             "description": "One of the accepted `snake_case` opt-in tokens. An unknown token is a `400`."
+          }
+        }
+      },
+      "SetVoiceCommandBody": {
+        "type": "object",
+        "description": "Set a voice command's phrases, or go back to the defaults.",
+        "required": [
+          "command",
+          "phrases"
+        ],
+        "properties": {
+          "command": {
+            "$ref": "#/components/schemas/VoiceCommand",
+            "description": "The command: `repeat` or `keep_listening`."
+          },
+          "phrases": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The phrases, or `null` for the defaults for the language. Required\neither way, so a body that leaves it out never resets a list.",
+            "example": [
+              "hang on",
+              "one moment"
+            ]
           }
         }
       },
@@ -15030,6 +15572,80 @@
           "label": {
             "type": "string",
             "description": "Display name for a picker."
+          }
+        }
+      },
+      "VoiceCommand": {
+        "type": "string",
+        "enum": [
+          "repeat",
+          "keep_listening"
+        ]
+      },
+      "VoiceCommandPhrases": {
+        "type": "object",
+        "description": "One command's phrases, and whether they are the defaults for the\nlanguage.",
+        "required": [
+          "phrases",
+          "default"
+        ],
+        "properties": {
+          "default": {
+            "type": "boolean",
+            "description": "Whether these are the defaults for `language`, which change with it,\nrather than a list the user set."
+          },
+          "phrases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The phrases in force, as written. Empty turns the command off.",
+            "example": [
+              "hang on",
+              "wait",
+              "hold on"
+            ]
+          }
+        }
+      },
+      "VoiceCommandsSettings": {
+        "type": "object",
+        "description": "Every voice command's phrases, as `GET /v1/settings/voice_commands`\nanswers them.",
+        "required": [
+          "language",
+          "repeat",
+          "keep_listening"
+        ],
+        "properties": {
+          "keep_listening": {
+            "$ref": "#/components/schemas/VoiceCommandPhrases",
+            "description": "The phrases that keep a take listening."
+          },
+          "language": {
+            "type": "string",
+            "description": "The language whose defaults a command uses until the user sets its\nphrases: the primary language when one is set, else the system's.\nEnglish when Super Voice has no defaults for either.",
+            "example": "en"
+          },
+          "repeat": {
+            "$ref": "#/components/schemas/VoiceCommandPhrases",
+            "description": "The phrases that ask for the last thing said again."
+          }
+        }
+      },
+      "VoiceCommandsState": {
+        "type": "object",
+        "description": "The phrases each voice command listens for.",
+        "required": [
+          "status",
+          "voice_commands"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "success"
+          },
+          "voice_commands": {
+            "$ref": "#/components/schemas/VoiceCommandsSettings"
           }
         }
       },
