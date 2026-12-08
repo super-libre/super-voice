@@ -30,6 +30,19 @@ test('a sentence that starts with a capital is not a name', () => {
   expect(pickTerms('Moved it. Done for now, OK?')).toEqual([])
 })
 
+test('a quote that starts with a capital is not a name', () => {
+  expect(pickTerms('Did the log show "This dictation is for a session"?')).toEqual([])
+  expect(pickTerms('Say “Okay” and then "Super Voice" again.')).toEqual(['Super Voice'])
+})
+
+test('an id a machine made is not a term', () => {
+  expect(
+    pickTerms(
+      'utterance utt_2e521e8a-8f6a-4180-b789-edc26bc5e051 at 7c52e7513, from voxtral-mini-3b and agyCli',
+    ),
+  ).toEqual(['voxtral-mini-3b', 'agyCli'])
+})
+
 test('a term comes once, and the list stops at its limit', () => {
   expect(pickTerms('`agy` and agyCli, then `AGY` and agyCli')).toEqual(['agy', 'agyCli'])
   const many = Array.from({ length: MAX_TERMS + 10 }, (_, n) => `fieldName${n}`).join(' ')
