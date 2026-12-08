@@ -140,6 +140,16 @@ text, or `(no speech detected)` when the take heard no speech. A plugin that
 has to work with one takes `(no speech detected)` as no speech, and any other
 text as the words.
 
+Claude Code's and OpenCode's plugins from before the JSON took any text but
+`(no speech detected)` as the user's words, and would send the JSON as the
+user's prompt. So `listen` answers a session of either one's key in that old
+form, with no `structuredContent`, until its plugin says its
+`plugin_version` ([Sessions](#sessions), item 1). Plugins say it since a
+change that came after the JSON, so any version said is one that reads it. A
+newer plugin that says none, as one read from a checkout, reads the old form
+too. Codex's and the Antigravity CLI's plugins never read `listen`'s answer,
+and a client with no plugin gets the JSON.
+
 ### The plugin's tools
 
 Every assistant Super Voice connects also gets five tools its plugin calls

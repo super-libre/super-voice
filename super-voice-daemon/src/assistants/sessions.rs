@@ -257,6 +257,15 @@ impl Sessions {
         self.read(who, Entry::label).flatten()
     }
 
+    /// The version of Super Voice's plugin `who`'s session runs, as its
+    /// plugin last said it. `None` when it has said none: an older plugin,
+    /// one read from a checkout, or no plugin at all.
+    #[must_use]
+    pub fn plugin_version(&self, who: &Who) -> Option<String> {
+        self.read(who, |entry| entry.plugin_version.clone())
+            .flatten()
+    }
+
     /// `who` asked to speak, on `task`.
     pub fn asked_to_speak(&self, who: &Who, task: AbortHandle) {
         self.with(who, |entry| entry.speaking = Some(task));
@@ -534,10 +543,15 @@ mod tests {
         let mut one = who("a", Some("s1"));
         sessions.touch(&one);
         assert_eq!(sessions.list()[0].plugin_version, None);
+        assert_eq!(sessions.plugin_version(&one), None);
         one.named.plugin_version = Some("0.3.0".to_string());
         sessions.touch(&one);
-        sessions.touch(&who("a", Some("s1")));
+        // The model's call, which says none, is told the plugin's.
+        let model = who("a", Some("s1"));
+        sessions.touch(&model);
         assert_eq!(sessions.list()[0].plugin_version.as_deref(), Some("0.3.0"));
+        assert_eq!(sessions.plugin_version(&model).as_deref(), Some("0.3.0"));
+        assert_eq!(sessions.plugin_version(&who("a", Some("s2"))), None);
         one.named.plugin_version = Some("0.3.1".to_string());
         sessions.touch(&one);
         assert_eq!(sessions.list()[0].plugin_version.as_deref(), Some("0.3.1"));
