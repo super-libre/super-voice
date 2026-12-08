@@ -221,12 +221,12 @@ fn models_feature(row: &Row) -> Feature {
 /// What the backend is: why it can't run or what went wrong, its
 /// description and tags, the stages that run it, what it runs on, its models
 /// and its facts.
-pub fn body(row: &Row, narrow: bool, this: &WeakEntity<LibraryPage>, cx: &App) -> AnyElement {
+pub fn body(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     v_flex()
         .w_full()
         .gap_4()
-        .children(notice(row))
+        .children(notice(row, cx))
         .child(
             v_flex()
                 .gap_3()
@@ -243,7 +243,7 @@ pub fn body(row: &Row, narrow: bool, this: &WeakEntity<LibraryPage>, cx: &App) -
         .children(in_use(row, this, cx))
         .children(runs_on(row, this, cx))
         .children(models(row, cx))
-        .child(section(t("about"), None, facts(row, narrow, cx)))
+        .child(section(t("about"), None, facts(row, cx)))
         .into_any_element()
 }
 
@@ -270,29 +270,41 @@ fn section(title: SharedString, right: Option<AnyElement>, content: AnyElement) 
         .into_any_element()
 }
 
-/// Why it can't be installed or used, or what went wrong with it.
-fn notice(row: &Row) -> Option<AnyElement> {
+/// Why it can't be installed or used, or what went wrong with it: a
+/// neutral notice, its icon in the status's colour, so its words keep their
+/// contrast.
+fn notice(row: &Row, cx: &App) -> Option<AnyElement> {
+    let theme = cx.theme();
     let id = SharedString::from(format!("notice-{}", row.source));
+    let warning = |icon: Icon| icon.text_color(theme.warning);
+    let error = || Icon::new(IconName::CircleX).text_color(theme.danger);
     let alert = match &row.state {
         RowState::CannotRun(reason) => match reason {
-            Some(reason) => Alert::warning(id, reason.clone())
-                .title(t("this-backend-cannot-run-on-this-computer")),
-            None => Alert::warning(id, t("this-backend-cannot-run-on-this-computer")),
-        },
-        RowState::NeedsNewerApp(version) => Alert::warning(
+            Some(reason) => {
+                Alert::new(id, reason.clone()).title(t("this-backend-cannot-run-on-this-computer"))
+            }
+            None => Alert::new(id, t("this-backend-cannot-run-on-this-computer")),
+        }
+        .icon(warning(IconName::TriangleAlert.into())),
+        RowState::NeedsNewerApp(version) => Alert::new(
             id,
             match version {
                 Some(version) => format!("{} ({version})", t("needs-a-newer-super-voice")).into(),
                 None => t("needs-a-newer-super-voice"),
             },
-        ),
-        RowState::NeedsKey => Alert::warning(id, t("library-key-notice"))
-            .icon(Lucide::KeyRound)
-            .title(t("api-key-required")),
-        RowState::Failed(message) => Alert::error(id, t_with("failed-detail", &[("err", message)])),
+        )
+        .icon(warning(IconName::TriangleAlert.into())),
+        RowState::NeedsKey => {
+            Alert::new(id, t_with("library-key-notice", &[("backend", &row.name)]))
+                .icon(warning(Lucide::KeyRound.into()))
+                .title(t("api-key-required"))
+        }
+        RowState::Failed(message) => {
+            Alert::new(id, t_with("failed-detail", &[("err", message)])).icon(error())
+        }
         _ => {
-            let error = row.uninstall_error.as_ref()?;
-            Alert::error(id, t_with("uninstall-failed", &[("err", error)]))
+            let failed = row.uninstall_error.as_ref()?;
+            Alert::new(id, t_with("uninstall-failed", &[("err", failed)])).icon(error())
         }
     };
     Some(alert.into_any_element())
@@ -532,7 +544,7 @@ fn runs_on(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> Option<AnyEle
 }
 
 /// The facts a person agrees to by installing it.
-fn facts(row: &Row, narrow: bool, cx: &App) -> AnyElement {
+fn facts(row: &Row, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let Facts {
         runs_as,
@@ -557,7 +569,7 @@ fn facts(row: &Row, narrow: bool, cx: &App) -> AnyElement {
         .small()
         .bordered(true)
         .columns(1)
-        .label_width(px(if narrow { 112. } else { 120. }))
+        .label_width(px(136.))
         .item(t("runs-as"), runs_as, 1);
     if !needs.is_empty() {
         list = list.item(t("needs"), needs.join(", "), 1);

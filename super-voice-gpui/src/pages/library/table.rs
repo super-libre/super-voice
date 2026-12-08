@@ -15,13 +15,14 @@
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, IntoElement, ParentElement as _, Pixels, SharedString,
-    Styled as _, Window, div, px,
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, SharedString, Styled as _, Window, div, px,
 };
 use super_voice_app_core::pages::library::{Row, RowState};
 use super_voice_app_core::rules::backends::ModelKind;
@@ -94,8 +95,10 @@ pub fn layout(rows: &[Row], width: Pixels, margin: Pixels, window: &Window) -> L
             state = state.max(xs(&t("library-update-ready"), FontWeight::NORMAL) + px(13.));
         }
     }
-    let kind = (kind + px(2.)).ceil().clamp(px(120.), px(220.));
-    let state = (state + px(2.)).ceil().clamp(px(110.), px(240.));
+    // At least what most languages need, so the columns barely move when
+    // the rows arrive.
+    let kind = (kind + px(2.)).ceil().clamp(px(140.), px(220.));
+    let state = (state + px(2.)).ceil().clamp(px(132.), px(240.));
     let name = width - LEFT - RIGHT - GAP * 2. - kind - state;
     if name >= NAME_ROOM {
         Layout::Columns { kind, state }
@@ -209,6 +212,9 @@ impl ListDelegate for Catalogue {
         let theme = cx.theme();
         let selected = self.selected.as_deref() == Some(row.source.as_str());
         // The selection's edge goes all round: a fill alone is faint.
+        // A selected row's edge takes a pixel at each side from its padding,
+        // so its columns stay in line with the other rows'.
+        let edge = if selected { px(1.) } else { px(0.) };
         let item = ListItem::new(SharedString::from(format!("row-{}", row.source)))
             .accessibility_label(row.name.clone())
             .text_sm()
@@ -222,11 +228,22 @@ impl ListDelegate for Catalogue {
         Some(match self.layout {
             Layout::Columns { kind, state } => item
                 .h(ROW)
-                .pl(LEFT)
-                .pr(RIGHT)
+                .pl(LEFT - edge)
+                .pr(RIGHT - edge)
                 .child(columns(row, kind, state, cx)),
-            Layout::Stacked { margin } => item.h(STACKED_ROW).px(margin).child(stacked(row, cx)),
+            Layout::Stacked { margin } => item
+                .h(STACKED_ROW)
+                .px(margin - edge)
+                .child(stacked(row, cx)),
         })
+    }
+
+    fn render_loading(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> impl IntoElement {
+        loading_rows(self.layout, cx)
     }
 
     fn set_selected_index(
@@ -237,6 +254,65 @@ impl ListDelegate for Catalogue {
     ) {
         self.selected = ix.and_then(|ix| self.row(ix)).map(|row| row.source.clone());
     }
+}
+
+/// Rows of skeletons while the backends are read, shaped like the rows
+/// that come: a tile, a name and description, and the columns.
+fn loading_rows(layout: Layout, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let bar = |w: f32, h: f32| Skeleton::new().w(px(w)).h(px(h)).rounded(px(4.));
+    let row = |i: usize| {
+        let (margin, columns) = match layout {
+            Layout::Columns { kind, state } => (LEFT, Some((kind, state))),
+            Layout::Stacked { margin } => (margin, None),
+        };
+        h_flex()
+            .id(SharedString::from(format!("loading-{i}")))
+            .h(if columns.is_some() { ROW } else { STACKED_ROW })
+            .pl(margin)
+            .pr(if columns.is_some() { RIGHT } else { margin })
+            .gap(GAP)
+            .items_center()
+            .border_b_1()
+            .border_color(theme.table_row_border)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_3()
+                    .items_center()
+                    .child(Skeleton::new().size(TILE).rounded(theme.radius_lg))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .gap_2()
+                            .child(bar(96., 12.))
+                            .child(bar(180., 10.))
+                            .when(columns.is_none(), |text| text.child(bar(140., 10.))),
+                    ),
+            )
+            .when_some(columns, |row, (kind, state)| {
+                row.child(
+                    v_flex()
+                        .w(kind)
+                        .flex_shrink_0()
+                        .gap_2()
+                        .child(bar(96., 12.))
+                        .child(bar(64., 10.)),
+                )
+                .child(
+                    div()
+                        .w(state)
+                        .flex_shrink_0()
+                        .child(Skeleton::new().w(px(72.)).h(px(20.)).rounded_full()),
+                )
+            })
+    };
+    v_flex()
+        .w_full()
+        .pt(HEADING)
+        .children((0..4).map(row))
+        .into_any_element()
 }
 
 /// The head over the rows in columns: their names.

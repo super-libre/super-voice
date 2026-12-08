@@ -125,6 +125,35 @@ impl<T: Clone + PartialEq + 'static> SelectItem for Choice<T> {
 
 type ChoiceState<T> = Entity<SelectState<Vec<Choice<T>>>>;
 
+/// The search field's width beside the filters: its placeholder, its icon
+/// and its padding.
+fn search_width(window: &Window) -> Pixels {
+    let words = crate::ui::page_header::text_width(
+        &t("search-backends-or-models-progress"),
+        0.875,
+        gpui_kit::FontWeight::NORMAL,
+        window,
+    );
+    (words + px(64.)).ceil().clamp(px(200.), px(340.))
+}
+
+/// A filter's Select, as wide as its longest choice in the language shown,
+/// with room for its padding and chevron.
+fn select_width<T>(choices: &[Choice<T>], window: &Window) -> Pixels {
+    let words = choices
+        .iter()
+        .map(|choice| {
+            crate::ui::page_header::text_width(
+                &choice.title,
+                0.875,
+                gpui_kit::FontWeight::NORMAL,
+                window,
+            )
+        })
+        .fold(px(0.), Pixels::max);
+    (words + px(52.)).ceil().clamp(px(120.), px(240.))
+}
+
 pub struct LibraryPage {
     registry: RegistryState,
     library: LibraryState,
@@ -728,7 +757,7 @@ impl LibraryPage {
                     .pb_4()
                     .gap_4()
                     .child(inspector::actions(&row, page.more_open, &this, cx))
-                    .child(inspector::body(&row, true, &this, cx)),
+                    .child(inspector::body(&row, &this, cx)),
             )
         });
         cx.notify();
@@ -966,24 +995,32 @@ impl LibraryPage {
             Inspector::Beside => {
                 let filters = &self.registry.filters;
                 bar.flex_nowrap()
-                    .child(div().flex_1().min_w(px(160.)).max_w(px(260.)).child(search))
+                    // As wide as its placeholder, so it reads whole while
+                    // there is room.
                     .child(
                         div()
-                            .w(px(140.))
+                            .w(search_width(window))
+                            .flex_shrink(1.)
+                            .min_w(px(160.))
+                            .child(search),
+                    )
+                    .child(
+                        div()
+                            .w(select_width(&feature_choices(), window))
                             .flex_shrink_0()
                             .child(Select::new(&self.feature).accessibility_label(t("feature"))),
                     )
                     .when(filters.feature.has_kinds(), |bar| {
                         bar.child(
                             div()
-                                .w(px(140.))
+                                .w(select_width(&kind_choices(), window))
                                 .flex_shrink_0()
                                 .child(Select::new(&self.kind).accessibility_label(t("kind"))),
                         )
                     })
                     .child(
                         div()
-                            .w(px(140.))
+                            .w(select_width(&runs_choices(), window))
                             .flex_shrink_0()
                             .child(Select::new(&self.runs).accessibility_label(t("runs-on"))),
                     )
@@ -1335,7 +1372,7 @@ impl LibraryPage {
             .gap_4()
             .child(inspector::heading(row, true, cx))
             .child(inspector::actions(row, self.more_open, &this, cx))
-            .child(inspector::body(row, padding < px(20.), &this, cx))
+            .child(inspector::body(row, &this, cx))
             .into_any_element()
     }
 
@@ -1343,6 +1380,8 @@ impl LibraryPage {
     fn beside(&self, rows: usize, selected: Option<&Row>, cx: &mut Context<Self>) -> AnyElement {
         let inspector = match selected {
             Some(row) => self.inspector_page(row, px(16.), cx),
+            // Nothing in the table to pick: nothing to say here either.
+            None if rows == 0 => div().into_any_element(),
             None => div()
                 .size_full()
                 .flex()
