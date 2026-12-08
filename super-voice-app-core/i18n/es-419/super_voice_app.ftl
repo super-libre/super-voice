@@ -1144,7 +1144,7 @@ library-check-failed = No se pudo leer
 library-kind-and-runs = Tipo y dónde se ejecuta
 library-show-in-models = Mostrar en Modelos
 library-pick-framework = Elige uno para descargar su compilación.
-library-key-notice = Agrega su clave de API en Configurar para usar sus modelos.
+library-key-notice = Agrega tu clave de API de { $backend } en Configurar para usar sus modelos.
 library-version-ready = versión { $version } lista
 library-build-size = La descarga pesa { $size }.
 

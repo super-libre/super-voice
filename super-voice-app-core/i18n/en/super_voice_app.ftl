@@ -1144,7 +1144,7 @@ library-check-failed = Couldn't read it
 library-kind-and-runs = Kind and where it runs
 library-show-in-models = Show in Models
 library-pick-framework = Pick one to download its build.
-library-key-notice = Add its API key in Configure to use its models.
+library-key-notice = Add your { $backend } API key in Configure to use its models.
 library-version-ready = { $version } is ready
 library-build-size = The download is { $size }.
 
