@@ -47,7 +47,7 @@ fn crumbs(page: Page) -> SharedString {
 
 /// How wide `text` is on one line, at `size` rems and `weight`, in the
 /// window's font.
-fn text_width(text: &str, size: f32, weight: FontWeight, window: &Window) -> Pixels {
+pub fn text_width(text: &str, size: f32, weight: FontWeight, window: &Window) -> Pixels {
     let style = window.text_style();
     let mut run = style.to_run(text.len());
     run.font.weight = weight;

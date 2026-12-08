@@ -1,19 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The Library's made-up state for `just app-shot`: Whisper, S1-mini, Kokoro
-//! and `OpenAI` installed (Whisper with an update ready, `OpenAI` without its
-//! key); Voxtral installing from the catalog, beside Qwen ASR, Qwen TTS and
-//! Deepgram.
+//! The Library's made-up state for `just app-shot`, after the registry's live
+//! index: Whisper, S1-mini, Kokoro and `OpenAI` installed (Whisper with an
+//! update ready, `OpenAI` without its key); Voxtral installing from the
+//! catalog, beside Qwen ASR, Qwen TTS, Mistral, Deepgram and Tidy. Whisper
+//! transcribes, S1-mini post-processes (idle) and Kokoro speaks (not loaded
+//! yet, as the sidebar says).
 //!
 //! Scenes: `library-installing` picks Voxtral, `library-update` Whisper,
-//! `library-add` opens "Install manually" with a repository checked,
-//! `library-empty` searches for what isn't there, `library-uninstall` asks
-//! before uninstalling Whisper.
+//! `library-s1` S1-mini (a build to download), `library-key` `OpenAI`,
+//! `library-build` asks about S1-mini's Vulkan build, `library-add` opens
+//! "Install manually" with a repository checked, `library-empty` searches for
+//! what isn't there, `library-uninstall` asks before uninstalling Whisper,
+//! `library-menu` opens Whisper's "…" menu, `library-states` puts a backend
+//! in each state there is (failed, can't run here, needs a newer Super
+//! Voice), `library-none` picks nothing, and `library-loading` leaves the
+//! page as it is before the daemon answers.
 
 use gpui_kit::{Context, Window};
 use serde_json::json;
 use super_voice_app_core::daemon::backends::BackendInfo;
+use super_voice_app_core::daemon::client::{ModelState, StageState};
 use super_voice_app_core::pages::add_backend as add;
 use super_voice_app_core::pages::library::Input;
+use super_voice_app_core::state::Stage;
 use super_voice_app_core::state::registry::RefreshOutcome;
 use super_voice_shared::registry::RegistryBackend;
 use super_voice_shared::registry::events::{InstallPhase, RegistryEvent};
@@ -29,113 +38,141 @@ const OPENAI: &str = "github.com/super-libre/super-stt-openai";
 const VOXTRAL: &str = "github.com/super-libre/super-stt-voxtral";
 const QWEN_ASR: &str = "github.com/super-libre/super-stt-qwen-asr";
 const QWEN_TTS: &str = "github.com/super-libre/super-tts-qwen";
+const MISTRAL: &str = "github.com/super-libre/super-voice-mistral";
 const DEEPGRAM: &str = "github.com/super-libre/super-stt-deepgram";
+const TIDY: &str = "github.com/super-libre/super-stt-tidy";
 
-/// An installed backend.
-fn installed(source: &str, name: &str, description: &str, models: &[(&str, &str)]) -> BackendInfo {
-    let online = source == OPENAI;
+const MB: u64 = 1_048_576;
+
+/// Whether a backend runs online, and the address it reaches.
+fn online(source: &str) -> Option<&'static str> {
+    match source {
+        OPENAI => Some("api.openai.com"),
+        MISTRAL => Some("api.mistral.ai"),
+        DEEPGRAM => Some("api.deepgram.com"),
+        _ => None,
+    }
+}
+
+/// What a backend can do besides its models: its `supports`.
+fn supports(source: &str, models: &[(&str, &str)]) -> Vec<&'static str> {
+    let mut supports = if online(source).is_some() {
+        vec!["online"]
+    } else if source == KOKORO || source == TIDY {
+        vec!["cpu"]
+    } else {
+        vec!["gpu", "cpu"]
+    };
+    if models.iter().any(|(_, role)| *role != "synthesis") && source != KOKORO {
+        supports.push("dictation_context");
+    }
+    if source == QWEN_TTS || source == MISTRAL {
+        supports.push("voice_cloning");
+    }
+    supports
+}
+
+/// An installed backend, running on `accel`.
+fn installed(
+    source: &str,
+    name: &str,
+    version: &str,
+    description: &str,
+    accel: &[&str],
+    models: &[(&str, &str)],
+) -> BackendInfo {
+    let host = online(source);
     serde_json::from_value(json!({
         "source": source,
         "name": name,
         "description": description,
-        "version": match name { "Whisper" => "0.2.1", "S1-mini" => "0.3.0", "Kokoro" => "1.1.0", _ => "0.5.0" },
-        "kind": if online { "wasm" } else { "subprocess" },
-        "allowed_hosts": if online { vec!["api.openai.com"] } else { vec!["huggingface.co"] },
-        "installed_accel": if online { vec![] } else { vec!["cuda", "cpu"] },
+        "version": version,
+        "kind": if host.is_some() { "wasm" } else { "subprocess" },
+        "allowed_hosts": host.map_or_else(Vec::new, |h| vec![h]),
+        "installed_accel": accel,
         "models": models.iter().map(|(name, role)| json!({
             "name": name,
             "role": role,
-            "supported_devices": if online { vec!["none"] } else { vec!["cuda", "cpu"] },
-            "accepts_context": online || *role == "post_processor",
+            "supported_devices": if host.is_some() { vec!["none"] } else { accel.to_vec() },
+            "accepts_context": *role != "synthesis",
         })).collect::<Vec<_>>(),
-        "secrets": if online {
-            json!([{ "name": "api_key", "label": "API key", "required": true }])
+        "secrets": if host.is_some() {
+            json!([{ "name": "api_key", "label": format!("{name} API key"), "required": true }])
         } else {
             json!([])
         },
         "options": [],
-        "supports": if online {
-            vec!["online", "dictation_context"]
-        } else if models.first().is_some_and(|(_, role)| *role == "post_processor") {
-            vec!["gpu", "cpu", "dictation_context"]
-        } else {
-            vec!["gpu", "cpu"]
-        },
+        "supports": supports(source, models),
     }))
     .expect("an installed backend")
 }
 
-/// A catalog entry.
+/// A catalog entry, with its builds for this computer: `(accel, MB, on
+/// disk)`.
 fn entry(
     source: &str,
     name: &str,
     version: &str,
     description: &str,
+    builds: &[(&str, u64, bool)],
     models: &[(&str, &str)],
 ) -> RegistryBackend {
-    let online = source == OPENAI || source == DEEPGRAM;
+    let host = online(source);
     serde_json::from_value(json!({
-        "id": name.to_lowercase(),
+        "id": name.to_lowercase().replace(' ', "-"),
         "source": source,
         "version": version,
         "name": name,
         "description": description,
-        "license": if online { "MIT" } else { "Apache-2.0" },
-        "kind": if online { "wasm" } else { "subprocess" },
+        "license": "GPL-3.0-only",
+        "kind": if host.is_some() { "wasm" } else { "subprocess" },
         "contract": "v4",
-        "online": online,
-        "supports_gpu": !online,
-        "supports_cpu": !online,
-        "supports": if online { vec!["online"] } else { vec!["gpu", "cpu"] },
-        "allowed_hosts": match source {
-            OPENAI => vec!["api.openai.com"],
-            DEEPGRAM => vec!["api.deepgram.com"],
-            _ => vec!["huggingface.co"],
-        },
+        "online": host.is_some(),
+        "supports_gpu": host.is_none() && source != KOKORO && source != TIDY,
+        "supports_cpu": host.is_none(),
+        "supports": supports(source, models),
+        "allowed_hosts": host.map_or_else(|| vec!["huggingface.co"], |h| vec![h]),
         "models": models.iter().map(|(name, role)| json!({
             "name": name,
             "role": role,
-            "supported_devices": if online { vec!["none"] } else { vec!["cuda", "cpu"] },
+            "supported_devices": if host.is_some() { vec!["none"] } else { vec!["cuda", "cpu"] },
         })).collect::<Vec<_>>(),
-        "secrets": if online {
-            json!([{ "name": "api_key", "label": "API key", "required": true }])
+        "secrets": if host.is_some() {
+            json!([{ "name": "api_key", "label": format!("{name} API key"), "required": true }])
         } else {
             json!([])
         },
         "options": [],
         "compatibility": {
             "compatible": true,
-            "selected_asset": if online {
+            "selected_asset": if host.is_some() {
                 json!({ "target": "wasm32-wasip2", "accel": "cpu" })
             } else {
                 json!({ "target": "x86_64-linux", "accel": ["cuda", "cpu"] })
             },
         },
-        "builds": if online { json!([]) } else { json!([
-            { "accel": "cuda", "size": 61_865_984 },
-            { "accel": "vulkan", "size": 39_845_888 },
-            { "accel": "cpu", "size": 20_971_520 },
-        ]) },
+        "builds": builds.iter().map(|(accel, mb, on_disk)| json!({
+            "accel": accel,
+            "size": mb * MB,
+            "on_disk": on_disk,
+        })).collect::<Vec<_>>(),
         "update_available": false,
     }))
     .expect("a catalog entry")
 }
 
-impl LibraryPage {
-    pub(super) fn pretend_scenes(
-        &mut self,
-        scenes: &[&str],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.registry.backends = catalog();
-        self.registry.generated_at = Some("2026-11-25T09:14:00Z".into());
-        self.registry.last_refresh = Some(RefreshOutcome::Ok);
-        self.library.backends = backends();
-        self.library.missing_keys.insert(OPENAI.into());
-        self.pretend_rest(scenes, window, cx);
-    }
-}
+const WHISPER_MODELS: &[(&str, &str)] = &[
+    ("large-v3-turbo", "transcription"),
+    ("large-v3", "transcription"),
+    ("medium.en", "transcription"),
+    ("small.en", "transcription"),
+    ("base.en", "transcription"),
+    ("tiny.en", "transcription"),
+];
+const S1_MINI_DESCRIPTION: &str = "S1-mini by Superwhisper, a small local model that cleans up \
+    dictated text. Removes fillers, resolves corrections, fixes punctuation and casing, and \
+    writes out numbers and dates. English only.";
+const KOKORO_DESCRIPTION: &str = "Kokoro-82M local text-to-speech, 24 kHz, 54 preset voices.";
 
 /// The backends installed.
 fn backends() -> Vec<BackendInfo> {
@@ -143,31 +180,36 @@ fn backends() -> Vec<BackendInfo> {
         installed(
             WHISPER,
             "Whisper",
-            "Local Whisper speech to text.",
-            &[
-                ("large-v3-turbo", "transcription"),
-                ("large-v3", "transcription"),
-                ("small.en", "transcription"),
-            ],
+            "0.2.1",
+            "Local Whisper speech-to-text.",
+            &["cuda", "cpu"],
+            WHISPER_MODELS,
         ),
         installed(
             S1_MINI,
             "S1-mini",
-            "Cleans up text before it is typed.",
+            "0.2.2",
+            S1_MINI_DESCRIPTION,
+            &["cuda", "cpu"],
             &[("s1-mini-q4_k_m", "post_processor")],
         ),
         installed(
             KOKORO,
             "Kokoro",
-            "Small local text to speech with built-in voices.",
+            "0.2.0",
+            KOKORO_DESCRIPTION,
+            &["cpu"],
             &[("kokoro-82m", "synthesis")],
         ),
         installed(
             OPENAI,
             "OpenAI",
-            "OpenAI's hosted speech to text.",
+            "0.2.1",
+            "Cloud speech-to-text via the OpenAI API.",
+            &[],
             &[
                 ("gpt-4o-transcribe", "transcription"),
+                ("gpt-4o-mini-transcribe", "transcription"),
                 ("whisper-1", "transcription"),
             ],
         ),
@@ -179,26 +221,56 @@ fn catalog() -> Vec<RegistryBackend> {
     let mut whisper = entry(
         WHISPER,
         "Whisper",
-        "0.2.2",
-        "Local Whisper speech to text.",
-        &[("large-v3-turbo", "transcription")],
+        "0.3.0",
+        "Local Whisper speech-to-text.",
+        &[("cuda", 59, true), ("cpu", 20, true)],
+        WHISPER_MODELS,
     );
     whisper.installed_version = Some("0.2.1".into());
     whisper.update_available = true;
-    vec![
+    let mut s1_mini = entry(
+        S1_MINI,
+        "S1-mini",
+        "0.2.2",
+        S1_MINI_DESCRIPTION,
+        &[("cuda", 0, true), ("vulkan", 31, false), ("cpu", 0, true)],
+        &[("s1-mini-q4_k_m", "post_processor")],
+    );
+    s1_mini.installed_version = Some("0.2.2".into());
+    let mut kokoro = entry(
+        KOKORO,
+        "Kokoro",
+        "0.2.0",
+        KOKORO_DESCRIPTION,
+        &[("cpu", 0, true)],
+        &[("kokoro-82m", "synthesis")],
+    );
+    kokoro.installed_version = Some("0.2.0".into());
+    let mut catalog = vec![
         whisper,
+        s1_mini,
+        kokoro,
         entry(
             VOXTRAL,
             "Voxtral",
-            "0.4.0",
-            "Mistral's Voxtral speech to text, local.",
-            &[("voxtral-mini-3b", "transcription")],
+            "0.2.1",
+            "Local Voxtral speech-to-text.",
+            &[("cuda", 55, false), ("vulkan", 32, false)],
+            &[
+                ("voxtral-mini-3b-2507", "transcription"),
+                ("voxtral-small-24b-2507", "transcription"),
+            ],
         ),
         entry(
             QWEN_ASR,
             "Qwen ASR",
-            "0.3.1",
-            "Qwen's speech recognition, local, in many languages.",
+            "0.1.3",
+            "Local Qwen3-ASR speech-to-text.",
+            &[
+                ("cuda", 57, false),
+                ("vulkan", 33, false),
+                ("cpu", 16, false),
+            ],
             &[
                 ("qwen3-asr-0.6b", "transcription"),
                 ("qwen3-asr-1.7b", "transcription"),
@@ -207,21 +279,128 @@ fn catalog() -> Vec<RegistryBackend> {
         entry(
             QWEN_TTS,
             "Qwen TTS",
-            "0.2.0",
-            "Qwen's text to speech, local, with voices you clone.",
-            &[("qwen3-tts-0.6b", "synthesis")],
+            "0.1.0",
+            "Qwen local text-to-speech, 24 kHz, 10 languages. Serves the Qwen3-TTS \
+             checkpoints: nine preset voices, or a voice built from a description.",
+            &[("cuda", 56, false), ("vulkan", 33, false)],
+            &[
+                ("qwen3-tts-0.6b-custom-voice", "synthesis"),
+                ("qwen3-tts-1.7b-custom-voice", "synthesis"),
+                ("qwen3-tts-1.7b-voice-design", "synthesis"),
+            ],
+        ),
+    ];
+    catalog.extend(more_catalog());
+    catalog
+}
+
+/// The rest of the catalog: Mistral, Deepgram and Tidy.
+fn more_catalog() -> Vec<RegistryBackend> {
+    vec![
+        entry(
+            MISTRAL,
+            "Mistral",
+            "0.3.1",
+            "Cloud speech-to-text and text-to-speech via the Mistral (Voxtral) API.",
+            &[],
+            &[
+                ("voxtral-mini-transcribe-3", "transcription"),
+                ("voxtral-mini-tts-3", "synthesis"),
+            ],
         ),
         entry(
             DEEPGRAM,
             "Deepgram",
-            "0.1.4",
-            "Deepgram's hosted speech to text.",
+            "0.2.1",
+            "Cloud speech-to-text via the Deepgram API.",
+            &[],
             &[("nova-3", "transcription")],
+        ),
+        entry(
+            TIDY,
+            "Tidy",
+            "0.2.1",
+            "Tidies up dictated text before it is typed. Removes filler sounds, collapses \
+             stutters, repairs punctuation and spacing, fixes sentence casing, and spells your \
+             vocabulary your way.",
+            &[("cpu", 1, false)],
+            &[("rules-v1", "post_processor")],
+        ),
+    ]
+}
+
+/// What each stage runs: Whisper transcribing, S1-mini post-processing
+/// (idle), Kokoro speaking (not loaded yet).
+fn stages() -> Vec<(Stage, StageState)> {
+    let view = |source: &str, name: &str, model: &str, state| StageState {
+        source: Some(source.into()),
+        name: Some(name.into()),
+        enabled: true,
+        model: Some(model.into()),
+        loaded: state == ModelState::Loaded,
+        state,
+        device: None,
+    };
+    vec![
+        (
+            Stage::Transcription,
+            view(WHISPER, "Whisper", "large-v3-turbo", ModelState::Loaded),
+        ),
+        (
+            Stage::PostProcessing,
+            view(S1_MINI, "S1-mini", "s1-mini-q4_k_m", ModelState::Idle),
+        ),
+        (
+            Stage::Synthesis,
+            view(KOKORO, "Kokoro", "kokoro-82m", ModelState::NotLoaded),
         ),
     ]
 }
 
 impl LibraryPage {
+    pub(super) fn pretend_scenes(
+        &mut self,
+        scenes: &[&str],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if scenes.contains(&"library-loading") {
+            self.sync(window, cx);
+            cx.notify();
+            return;
+        }
+        self.registry.backends = catalog();
+        if scenes.contains(&"library-states") {
+            for entry in &mut self.registry.backends {
+                match entry.source.as_str() {
+                    QWEN_ASR => {
+                        entry.compatibility.compatible = false;
+                        entry.compatibility.reason =
+                            Some("It has no build for aarch64 Linux.".into());
+                        entry.builds.clear();
+                    }
+                    MISTRAL => {
+                        entry.compatibility.compatible = false;
+                        entry.compatibility.needs_client_update = true;
+                        entry.min_client = Some("0.4.0".into());
+                    }
+                    _ => {}
+                }
+            }
+            self.registry.install_errors.insert(
+                QWEN_TTS.into(),
+                "The download stopped: connection reset.".into(),
+            );
+            self.registry.filters.include_incompatible = true;
+        }
+        self.registry.generated_at = Some("2026-12-07T18:15:00Z".into());
+        self.registry.last_refresh = Some(RefreshOutcome::Ok);
+        self.library.backends = backends();
+        self.library.stages = stages().into_iter().collect();
+        self.library.missing_keys.insert(OPENAI.into());
+        self.pretend_rest(scenes, window, cx);
+    }
+
     fn pretend_rest(&mut self, scenes: &[&str], window: &mut Window, cx: &mut Context<Self>) {
         // Voxtral is 38% through its download.
         for msg in [
@@ -233,8 +412,8 @@ impl LibraryPage {
                 install_id: "ins_1".into(),
                 source: VOXTRAL.into(),
                 phase: InstallPhase::Downloading,
-                bytes_done: Some(23_508_828),
-                bytes_total: Some(61_865_984),
+                bytes_done: Some(21_915_238),
+                bytes_total: Some(57_671_680),
             }),
         ] {
             super::page::update(&mut self.registry, &mut self.library, msg);
@@ -242,10 +421,18 @@ impl LibraryPage {
         let layout = width::inspector(width::content(window));
         let pick = if scenes.contains(&"library-installing") {
             Some(VOXTRAL)
-        } else if scenes.contains(&"library-update") || scenes.contains(&"library-uninstall") {
+        } else if scenes.contains(&"library-s1") || scenes.contains(&"library-build") {
+            Some(S1_MINI)
+        } else if scenes.contains(&"library-key") {
+            Some(OPENAI)
+        } else if scenes.contains(&"library-update")
+            || scenes.contains(&"library-uninstall")
+            || scenes.contains(&"library-menu")
+            || (layout == Inspector::Beside
+                && !scenes.contains(&"library-empty")
+                && !scenes.contains(&"library-none"))
+        {
             Some(WHISPER)
-        } else if layout == Inspector::Beside && !scenes.contains(&"library-empty") {
-            Some(QWEN_ASR)
         } else {
             None
         };
@@ -266,14 +453,25 @@ impl LibraryPage {
             );
             self.library.pending_in_use = true;
         }
+        if scenes.contains(&"library-build") {
+            super::page::update(
+                &mut self.registry,
+                &mut self.library,
+                Input::AskBuild {
+                    source: S1_MINI.into(),
+                    framework: "vulkan".into(),
+                },
+            );
+        }
         if scenes.contains(&"library-add") {
             let url = "https://github.com/super-libre/super-stt-qwen-asr";
             add::update(&mut self.registry, add::Input::Url(url.into()));
             let mut preview = entry(
                 QWEN_ASR,
                 "Qwen ASR",
-                "0.3.1",
-                "Qwen's speech recognition, local, in many languages.",
+                "0.1.3",
+                "Local Qwen3-ASR speech-to-text.",
+                &[],
                 &[
                     ("qwen3-asr-0.6b", "transcription"),
                     ("qwen3-asr-1.7b", "transcription"),

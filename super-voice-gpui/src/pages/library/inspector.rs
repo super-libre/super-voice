@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The inspector: what a backend is before it is installed, and what can be
-//! done with it. Its name and version, what it is for (tags), the facts a
-//! person agrees to by installing it (how it runs, what it needs and
-//! reaches, what it runs on, its license and source), its models by kind,
-//! and its actions: Install, or Update, Configure… and Uninstall….
+//! The inspector: a page about one backend. Its tile, name, version and
+//! state; what can be done with it (Install, or Update, Configure… and a menu
+//! with Show in Models and Uninstall…), or its install under way; why it
+//! can't run or what went wrong; what it is (its description and tags); the
+//! stages that run it; the frameworks it runs on, with the builds it can
+//! download; its models by kind; and the facts a person agrees to by
+//! installing it (how it runs, what it needs and reaches, its license and
+//! source).
 //!
 //! The same parts beside the table, in a sheet, and on a page of their own.
 
@@ -12,36 +15,36 @@ use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::description_list::DescriptionList;
 use gpui_kit::component::link::Link;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, div, px,
 };
+use super_voice_app_core::daemon::client::ModelState;
 use super_voice_app_core::pages::add_backend::{Facts, RunsAs};
-use super_voice_app_core::pages::library::{Framework, Input, Installing, Row, RowState, Runs};
+use super_voice_app_core::pages::library::{Input, Installing, Row, RowState, Use};
 use super_voice_app_core::pages::readiness::Feature;
 use super_voice_app_core::rules::gpu::accel_name;
 use super_voice_app_core::rules::load::{Size, size};
 
+use super::table::{state_cell, tile};
 use super::{LibraryPage, Msg, kind_words, phase_words};
 use crate::ui::status::{Dot, StatusPill};
 use crate::{t, t_with};
 
-/// The backend's tile, name and version, and its status when it needs
-/// saying. `large` beside the table and on a page; smaller as a sheet's
-/// title.
+/// The backend's tile, name and version (and the update ready), and its
+/// state when it needs saying. `large` beside the table and on a page;
+/// smaller as a sheet's title.
 pub fn heading(row: &Row, large: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let icon: Icon = match row.runs {
-        Runs::Local => Lucide::Brain.into(),
-        Runs::Cloud => Lucide::Cloud.into(),
-    };
     let version = if row.installed {
         t_with("library-version", &[("version", &row.version)])
     } else {
@@ -53,29 +56,13 @@ pub fn heading(row: &Row, large: bool, cx: &App) -> AnyElement {
             ],
         )
     };
-    let status = match &row.state {
-        RowState::NeedsKey => Some(StatusPill::new(Dot::Yellow, t("api-key-required"))),
-        RowState::Failed(_) => Some(StatusPill::new(Dot::Red, t("failed"))),
-        _ => None,
-    };
+    let installing = matches!(row.installing, Installing::Running { .. });
     h_flex()
         .w_full()
         .min_w_0()
-        .gap_2p5()
+        .gap_3()
         .items_center()
-        .child(
-            div()
-                .flex_shrink_0()
-                .size(px(if large { 32. } else { 28. }))
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon.size_4().text_color(theme.muted_foreground)),
-        )
+        .child(tile(row, px(if large { 40. } else { 32. }), cx))
         .child(
             v_flex()
                 .flex_1()
@@ -94,52 +81,204 @@ pub fn heading(row: &Row, large: bool, cx: &App) -> AnyElement {
                         .child(row.name.clone()),
                 )
                 .child(
-                    div()
+                    h_flex()
+                        .min_w_0()
                         .text_xs()
                         .font_weight(FontWeight::NORMAL)
                         .text_color(theme.muted_foreground)
-                        .truncate()
-                        .child(version),
+                        .child(div().flex_shrink_0().child(version))
+                        .when_some(row.update_to.clone(), |line, update| {
+                            line.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(theme.foreground)
+                                    .child(format!(
+                                        " · {}",
+                                        t_with("library-version-ready", &[("version", &update)])
+                                    )),
+                            )
+                        }),
                 ),
         )
-        .children(status)
+        .when(!installing, |heading| {
+            heading.children(match row.state {
+                RowState::NeedsKey | RowState::InUse | RowState::Failed(_) => {
+                    state_cell(row, true, cx)
+                }
+                _ => None,
+            })
+        })
         .into_any_element()
 }
 
-/// What the backend is: why it can't be installed, when it can't; its
-/// description, tags, facts and models; an install under way.
-pub fn body(row: &Row, narrow: bool, this: &WeakEntity<LibraryPage>, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let _ = this;
-    v_flex()
-        .w_full()
-        .gap_3()
-        .children(notice(row))
-        .when_some(row.description.clone(), |body, description| {
-            body.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(description),
+/// What can be done with it, at the top: Install; or Update, Configure… and
+/// a menu with Show in Models and Uninstall…; or its install under way.
+pub fn actions(row: &Row, more_open: bool, this: &WeakEntity<LibraryPage>, cx: &App) -> AnyElement {
+    if let Some(progress) = progress(row, cx) {
+        return progress;
+    }
+    let source = row.source.clone();
+    let bar = h_flex().w_full().flex_wrap().gap_2().items_center();
+    if !row.installed {
+        return bar
+            .child(
+                Button::new("install")
+                    .primary()
+                    .icon(Lucide::Download)
+                    .label(t_with("install-backend", &[("value0", &row.name)]))
+                    .disabled(!row.installable())
+                    .on_click(LibraryPage::press(
+                        this,
+                        Msg::Library(Input::Install(source)),
+                    )),
+            )
+            .into_any_element();
+    }
+    let configure = {
+        let this = this.clone();
+        let source = source.clone();
+        move |_: &gpui_kit::ClickEvent, window: &mut gpui_kit::Window, cx: &mut App| {
+            let source = source.clone();
+            _ = this.update(cx, |page, cx| page.configure(&source, window, cx));
+        }
+    };
+    bar.when_some(row.update_to.clone(), |bar, version| {
+        bar.child(
+            Button::new("update")
+                .primary()
+                .icon(Lucide::Download)
+                .label(t_with("update-to-version", &[("version", &version)]))
+                .on_click(LibraryPage::press(
+                    this,
+                    Msg::Library(Input::Update(source.clone())),
+                )),
+        )
+    })
+    .child(
+        Button::new("configure")
+            .outline()
+            .label(t("library-configure"))
+            .on_click(configure),
+    )
+    .child(more_menu(row, more_open, this))
+    .into_any_element()
+}
+
+/// The "…" beside Configure: Show in Models, and Uninstall….
+/// `open`: its menu is open, and the button shows pressed.
+fn more_menu(row: &Row, open: bool, this: &WeakEntity<LibraryPage>) -> impl IntoElement + use<> {
+    let on_open = this.clone();
+    let this = this.clone();
+    let source = row.source.clone();
+    let feature = models_feature(row);
+    Button::new("library-more-actions")
+        .outline()
+        .icon(IconName::Ellipsis)
+        .tooltip(t("more-actions"))
+        .selected(open)
+        .dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu: PopupMenu, _, _| {
+            let show = this.clone();
+            menu.item(
+                PopupMenuItem::new(t("library-show-in-models"))
+                    .icon(Lucide::Brain)
+                    .on_click(move |_, window, cx| {
+                        _ = show.update(cx, |page, cx| page.show_in_models(feature, window, cx));
+                    }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(t("library-uninstall"))
+                    .icon(IconName::Close)
+                    .on_click(LibraryPage::press(
+                        &this,
+                        Msg::Library(Input::AskUninstall(source.clone())),
+                    )),
             )
         })
-        .child(tags(row))
-        .child(facts(row, narrow, cx))
+        .on_open_change(move |open: &bool, _, cx| {
+            let open = *open;
+            _ = on_open.update(cx, |page, cx| {
+                page.more_open = open;
+                cx.notify();
+            });
+        })
+}
+
+/// The feature whose Models page shows `row`: the first stage that runs it,
+/// or the first feature it serves.
+fn models_feature(row: &Row) -> Feature {
+    row.uses
+        .first()
+        .map(|used| match used.stage {
+            super_voice_app_core::state::Stage::Synthesis => Feature::TextToSpeech,
+            _ => Feature::SpeechToText,
+        })
+        .or_else(|| row.features.first().copied())
+        .unwrap_or(Feature::SpeechToText)
+}
+
+/// What the backend is: why it can't run or what went wrong, its
+/// description and tags, the stages that run it, what it runs on, its models
+/// and its facts.
+pub fn body(row: &Row, narrow: bool, this: &WeakEntity<LibraryPage>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    v_flex()
+        .w_full()
+        .gap_4()
+        .children(notice(row))
+        .child(
+            v_flex()
+                .gap_3()
+                .when_some(row.description.clone(), |about, description| {
+                    about.child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(description),
+                    )
+                })
+                .children(tags(row)),
+        )
+        .children(in_use(row, this, cx))
+        .children(runs_on(row, this, cx))
         .children(models(row, cx))
-        .children(progress(row, cx))
+        .child(section(t("about"), None, facts(row, narrow, cx)))
         .into_any_element()
 }
 
-/// Why it can't be installed, or what went wrong with it.
+/// A section of the inspector: its heading, with a control at its right,
+/// then its content.
+fn section(title: SharedString, right: Option<AnyElement>, content: AnyElement) -> AnyElement {
+    v_flex()
+        .gap_2()
+        .child(
+            h_flex()
+                .min_h(px(24.))
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title),
+                )
+                .children(right),
+        )
+        .child(content)
+        .into_any_element()
+}
+
+/// Why it can't be installed or used, or what went wrong with it.
 fn notice(row: &Row) -> Option<AnyElement> {
     let id = SharedString::from(format!("notice-{}", row.source));
     let alert = match &row.state {
-        RowState::CannotRun(reason) => Alert::warning(
-            id,
-            reason
-                .clone()
-                .map_or_else(|| t("this-backend-cannot-run-on-this-computer"), Into::into),
-        ),
+        RowState::CannotRun(reason) => match reason {
+            Some(reason) => Alert::warning(id, reason.clone())
+                .title(t("this-backend-cannot-run-on-this-computer")),
+            None => Alert::warning(id, t("this-backend-cannot-run-on-this-computer")),
+        },
         RowState::NeedsNewerApp(version) => Alert::warning(
             id,
             match version {
@@ -147,6 +286,9 @@ fn notice(row: &Row) -> Option<AnyElement> {
                 None => t("needs-a-newer-super-voice"),
             },
         ),
+        RowState::NeedsKey => Alert::warning(id, t("library-key-notice"))
+            .icon(Lucide::KeyRound)
+            .title(t("api-key-required")),
         RowState::Failed(message) => Alert::error(id, t_with("failed-detail", &[("err", message)])),
         _ => {
             let error = row.uninstall_error.as_ref()?;
@@ -156,26 +298,9 @@ fn notice(row: &Row) -> Option<AnyElement> {
     Some(alert.into_any_element())
 }
 
-/// What it is for and what it can do, as tags: its features, then what it
-/// runs on, where it sends audio, and whether it hears a dictation context
-/// or speaks in cloned voices.
-fn tags(row: &Row) -> AnyElement {
-    let tag = |icon: Icon, words: SharedString| {
-        Tag::secondary().small().child(
-            h_flex()
-                .gap_1()
-                .items_center()
-                .child(icon.size_3())
-                .child(words),
-        )
-    };
-    let with_tip = |id: &str, tag: Tag, tip: SharedString| {
-        div()
-            .id(SharedString::from(format!("tag-{id}")))
-            .child(tag)
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .into_any_element()
-    };
+/// What it is for, and what more it can do: its features, then whether it
+/// hears a dictation context or speaks in cloned voices.
+fn tags(row: &Row) -> Option<AnyElement> {
     let mut tags: Vec<AnyElement> = row
         .features
         .iter()
@@ -188,36 +313,6 @@ fn tags(row: &Row) -> AnyElement {
         })
         .collect();
     let caps = &row.capabilities;
-    if caps.compute.gpu {
-        tags.push(with_tip(
-            "gpu",
-            tag(Lucide::Microchip.into(), "GPU".into()),
-            t("accelerated-on-gpu"),
-        ));
-    }
-    if caps.compute.cpu {
-        tags.push(with_tip(
-            "cpu",
-            tag(IconName::Cpu.into(), "CPU".into()),
-            t("runs-on-the-cpu"),
-        ));
-    }
-    if let Some(egress) = &caps.cloud {
-        let mut tip = t("transmits-audio-to").to_string();
-        for host in &egress.hosts {
-            tip.push_str("\n• ");
-            tip.push_str(host);
-        }
-        if egress.user_url {
-            tip.push('\n');
-            tip.push_str(&t("another-url-you-set"));
-        }
-        tags.push(with_tip(
-            "cloud",
-            tag(Lucide::Cloud.into(), t("cloud")),
-            tip.into(),
-        ));
-    }
     if caps.contexts {
         tags.push(with_tip(
             "contexts",
@@ -232,32 +327,208 @@ fn tags(row: &Row) -> AnyElement {
             t("speaks-in-voices-you-clone"),
         ));
     }
-    h_flex()
-        .flex_wrap()
-        .gap_1p5()
-        .children(tags)
+    (!tags.is_empty()).then(|| {
+        h_flex()
+            .flex_wrap()
+            .gap_1p5()
+            .children(tags)
+            .into_any_element()
+    })
+}
+
+/// A small tag: an icon and its words.
+fn tag(icon: Icon, words: SharedString) -> Tag {
+    Tag::secondary().small().child(
+        h_flex()
+            .gap_1()
+            .items_center()
+            .child(icon.size_3())
+            .child(words),
+    )
+}
+
+/// `tag`, with a tooltip saying more.
+fn with_tip(id: &str, tag: Tag, tip: SharedString) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("tag-{id}")))
+        .child(tag)
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .into_any_element()
 }
 
+/// A model's state, in the Models page's words and colours.
+fn model_state(state: ModelState) -> (Dot, SharedString) {
+    match state {
+        ModelState::Loaded => (Dot::Green, t("ready")),
+        ModelState::Idle => (Dot::Green, t("idle")),
+        ModelState::NotLoaded => (Dot::Yellow, t("not-loaded")),
+    }
+}
+
+/// The stages that run it: each one's kind, its model and where the model
+/// stands, with Show in Models.
+fn in_use(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> Option<AnyElement> {
+    if row.uses.is_empty() {
+        return None;
+    }
+    let theme = cx.theme();
+    let line = |(i, used): (usize, &Use)| {
+        let (dot, words) = model_state(used.state);
+        h_flex()
+            .gap_2p5()
+            .px_3()
+            .py_2()
+            .items_center()
+            .when(i > 0, |line| line.border_t_1().border_color(theme.border))
+            .child(
+                kind_icon(used.kind)
+                    .size_3p5()
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().child(kind_words(used.kind)))
+                    .children(used.model.clone().map(|model| {
+                        div()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .truncate()
+                            .child(model)
+                    })),
+            )
+            .child(StatusPill::new(dot, words))
+    };
+    let feature = models_feature(row);
+    let show = this.clone();
+    let button = Button::new("show-in-models")
+        .ghost()
+        .xsmall()
+        .accessibility_label(t("library-show-in-models"))
+        .child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(t("library-show-in-models"))
+                .child(Icon::new(IconName::ChevronRight).size_3()),
+        )
+        .on_click(move |_, window, cx| {
+            _ = show.update(cx, |page, cx| page.show_in_models(feature, window, cx));
+        });
+    Some(section(
+        t("in-use"),
+        Some(button.into_any_element()),
+        v_flex()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .children(row.uses.iter().enumerate().map(line))
+            .into_any_element(),
+    ))
+}
+
+/// The icon for a kind of model.
+fn kind_icon(kind: super_voice_app_core::rules::backends::ModelKind) -> Icon {
+    use super_voice_app_core::rules::backends::ModelKind;
+    match kind {
+        ModelKind::Transcription => IconName::Mic.into(),
+        ModelKind::PostProcessing => Lucide::WandSparkles.into(),
+        ModelKind::Synthesis => Lucide::Volume2.into(),
+    }
+}
+
 /// A size in words: "38 MB", "1.6 GB".
-fn size_words(bytes: u64) -> SharedString {
+pub fn size_words(bytes: u64) -> SharedString {
     match size(bytes) {
         Size::Mb(n) => t_with("size-mb", &[("size", &n)]),
         Size::Gb(n) => t_with("size-gb", &[("size", &n)]),
     }
 }
 
-/// The frameworks it runs on, best first, each with the download its build
-/// takes when it isn't on this computer.
-fn frameworks_words(frameworks: &[Framework]) -> String {
-    frameworks
-        .iter()
-        .map(|f| match f.download {
-            Some(bytes) => format!("{} ({})", accel_name(&f.accel), size_words(bytes)),
-            None => accel_name(&f.accel),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+/// What it runs on: the cloud, with the addresses it sends audio to; or each
+/// framework this computer can run, its build installed (a check) or one to
+/// download (a button with its size, which asks first).
+fn runs_on(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> Option<AnyElement> {
+    let theme = cx.theme();
+    if let Some(egress) = &row.capabilities.cloud {
+        let mut tip = t("transmits-audio-to").to_string();
+        for host in &egress.hosts {
+            tip.push_str("\n• ");
+            tip.push_str(host);
+        }
+        if egress.user_url {
+            tip.push('\n');
+            tip.push_str(&t("another-url-you-set"));
+        }
+        let cloud = with_tip("cloud", tag(Lucide::Cloud.into(), t("cloud")), tip.into());
+        return Some(section(
+            t("runs-on"),
+            None,
+            h_flex().child(cloud).into_any_element(),
+        ));
+    }
+    if row.frameworks.is_empty() {
+        return None;
+    }
+    let mut downloads = false;
+    let chips =
+        row.frameworks.iter().map(|framework| {
+            let name = accel_name(&framework.accel);
+            if framework.installed {
+                return tag(IconName::Check.into(), name.into()).into_any_element();
+            }
+            let size = framework.download.map(size_words);
+            if !row.can_download(framework) {
+                // Not to be had from here: what its build would take.
+                return Tag::secondary()
+                    .small()
+                    .child(h_flex().gap_1().child(name).children(
+                        size.map(|size| div().text_color(theme.muted_foreground).child(size)),
+                    ))
+                    .into_any_element();
+            }
+            downloads = true;
+            Button::new(SharedString::from(format!("build-{}", framework.accel)))
+                .outline()
+                .xsmall()
+                .icon(Lucide::Download)
+                .child(h_flex().gap_1().child(name).children(
+                    size.map(|size| div().text_color(theme.muted_foreground).child(size)),
+                ))
+                .on_click(LibraryPage::press(
+                    this,
+                    Msg::Library(Input::AskBuild {
+                        source: row.source.clone(),
+                        framework: framework.accel.clone(),
+                    }),
+                ))
+                .into_any_element()
+        });
+    let chips: Vec<AnyElement> = chips.collect();
+    Some(section(
+        t("runs-on"),
+        None,
+        v_flex()
+            .gap_1p5()
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .items_center()
+                    .children(chips),
+            )
+            .when(downloads, |content| {
+                content.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(t("library-pick-framework")),
+                )
+            })
+            .into_any_element(),
+    ))
 }
 
 /// The facts a person agrees to by installing it.
@@ -286,7 +557,7 @@ fn facts(row: &Row, narrow: bool, cx: &App) -> AnyElement {
         .small()
         .bordered(true)
         .columns(1)
-        .label_width(px(if narrow { 88. } else { 96. }))
+        .label_width(px(if narrow { 112. } else { 120. }))
         .item(t("runs-as"), runs_as, 1);
     if !needs.is_empty() {
         list = list.item(t("needs"), needs.join(", "), 1);
@@ -305,9 +576,6 @@ fn facts(row: &Row, narrow: bool, cx: &App) -> AnyElement {
     } else {
         list.item(t("reaches"), mono(reaches.join(", ")), 1)
     };
-    if !row.frameworks.is_empty() {
-        list = list.item(t("runs-on"), frameworks_words(&row.frameworks), 1);
-    }
     if let Some(built_for) = built_for {
         list = list.item(t("built-for"), mono(built_for.clone()), 1);
     }
@@ -326,20 +594,26 @@ fn facts(row: &Row, narrow: bool, cx: &App) -> AnyElement {
     div().text_sm().child(list).into_any_element()
 }
 
-/// Its models, by kind: each kind's name, then its models.
+/// Its models, by kind: each kind's name and count, then its models, the one
+/// a stage runs marked with where it stands.
 fn models(row: &Row, cx: &App) -> Option<AnyElement> {
     if row.models.is_empty() {
         return None;
     }
     let theme = cx.theme();
     let groups = row.models.iter().map(|group| {
+        let used = row.uses.iter().find(|used| used.kind == group.kind);
         v_flex()
-            .gap_1()
+            .gap_1p5()
             .child(
                 div()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(kind_words(group.kind)),
+                    .child(format!(
+                        "{} · {}",
+                        kind_words(group.kind),
+                        group.names.len()
+                    )),
             )
             .child(
                 v_flex()
@@ -347,32 +621,43 @@ fn models(row: &Row, cx: &App) -> Option<AnyElement> {
                     .border_1()
                     .border_color(theme.border)
                     .children(group.names.iter().enumerate().map(|(i, name)| {
-                        div()
+                        let state = used
+                            .filter(|used| used.model.as_deref() == Some(name.as_str()))
+                            .map(|used| model_state(used.state).1);
+                        h_flex()
+                            .gap_2()
                             .px_2p5()
                             .py_1p5()
+                            .items_center()
                             .when(i > 0, |line| line.border_t_1().border_color(theme.border))
-                            .font_family(theme.mono_font_family.clone())
-                            .text_xs()
-                            .truncate()
-                            .child(name.clone())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_xs()
+                                    .truncate()
+                                    .child(name.clone()),
+                            )
+                            .children(state.map(|state| {
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(state)
+                            }))
                     })),
             )
     });
-    Some(
-        v_flex()
-            .gap_2()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(t("models")),
-            )
-            .children(groups)
-            .into_any_element(),
-    )
+    Some(section(
+        t("models"),
+        None,
+        v_flex().gap_2p5().children(groups).into_any_element(),
+    ))
 }
 
-/// An install or update under way: its step, and how far.
+/// An install or update under way, in place of the buttons: its step, and
+/// how far.
 fn progress(row: &Row, cx: &App) -> Option<AnyElement> {
     let Installing::Running { phase, fraction } = &row.installing else {
         return None;
@@ -391,6 +676,7 @@ fn progress(row: &Row, cx: &App) -> Option<AnyElement> {
     };
     Some(
         v_flex()
+            .w_full()
             .gap_2()
             .p_3()
             .rounded(theme.radius)
@@ -398,6 +684,7 @@ fn progress(row: &Row, cx: &App) -> Option<AnyElement> {
             .border_color(theme.border)
             .child(
                 h_flex()
+                    .gap_2()
                     .justify_between()
                     .text_sm()
                     .child(words)
@@ -420,83 +707,14 @@ fn progress(row: &Row, cx: &App) -> Option<AnyElement> {
     )
 }
 
-/// What can be done with it: Install, or Update, Configure… and
-/// Uninstall….
-pub fn actions(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> AnyElement {
-    let _ = cx;
-    let busy = matches!(row.installing, Installing::Running { .. });
-    let source = row.source.clone();
-    let bar = h_flex().w_full().flex_wrap().gap_2().items_center();
-    if !row.installed {
-        let label = if busy {
-            t("installing-progress")
-        } else {
-            t_with("install-backend", &[("value0", &row.name)])
-        };
-        return bar
-            .child(
-                Button::new("install")
-                    .primary()
-                    .icon(Lucide::Download)
-                    .label(label)
-                    .loading(busy)
-                    .disabled(!row.installable())
-                    .on_click(LibraryPage::press(
-                        this,
-                        Msg::Library(Input::Install(source)),
-                    )),
-            )
-            .into_any_element();
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_models_state_reads_as_the_models_page_says_it() {
+        assert_eq!(model_state(ModelState::Loaded).0, Dot::Green);
+        assert_eq!(model_state(ModelState::Idle).0, Dot::Green);
+        assert_eq!(model_state(ModelState::NotLoaded).0, Dot::Yellow);
     }
-    let configure = {
-        let this = this.clone();
-        let source = source.clone();
-        move |_: &gpui_kit::ClickEvent, window: &mut gpui_kit::Window, cx: &mut App| {
-            let source = source.clone();
-            _ = this.update(cx, |page, cx| page.configure(&source, window, cx));
-        }
-    };
-    // Configure… and Uninstall… share a row, Uninstall… at its far end;
-    // an update offered goes above them on a row of its own, the width of
-    // the panel, so three buttons never wrap one onto a line alone.
-    let others = h_flex()
-        .w_full()
-        .gap_2()
-        .items_center()
-        .child(
-            Button::new("configure")
-                .outline()
-                .label(t("library-configure"))
-                .disabled(busy)
-                .on_click(configure),
-        )
-        .child(div().flex_1())
-        .child(
-            Button::new("uninstall")
-                .ghost()
-                .label(t("library-uninstall"))
-                .disabled(busy)
-                .on_click(LibraryPage::press(
-                    this,
-                    Msg::Library(Input::AskUninstall(source.clone())),
-                )),
-        );
-    v_flex()
-        .w_full()
-        .gap_2()
-        .when_some(row.update_to.clone(), |actions, version| {
-            actions.child(
-                Button::new("update")
-                    .primary()
-                    .w_full()
-                    .icon(Lucide::Download)
-                    .label(t_with("update-to-version", &[("version", &version)]))
-                    .on_click(LibraryPage::press(
-                        this,
-                        Msg::Library(Input::Update(source.clone())),
-                    )),
-            )
-        })
-        .child(others)
-        .into_any_element()
 }
