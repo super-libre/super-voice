@@ -23,7 +23,7 @@
 
 use std::time::Duration;
 
-use log::{debug, info, warn};
+use log::{debug, info, trace, warn};
 use serde_json::Value;
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::PreviewSource;
@@ -249,7 +249,7 @@ impl SuperSTTDaemon {
             return true;
         }
 
-        debug!(
+        trace!(
             "Streaming {} samples to the realtime session",
             samples.len()
         );
