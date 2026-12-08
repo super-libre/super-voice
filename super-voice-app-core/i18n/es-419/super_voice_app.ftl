@@ -1141,6 +1141,12 @@ library-configure-backend = Configurar { $backend }…
 library-folder-path = Una carpeta con un backend.toml
 library-install-manually-body = Instala un módulo que no está en el catálogo, desde la última versión de un repositorio git o desde una carpeta de esta computadora.
 library-check-failed = No se pudo leer
+library-kind-and-runs = Tipo y dónde se ejecuta
+library-show-in-models = Mostrar en Modelos
+library-pick-framework = Elige uno para descargar su compilación.
+library-key-notice = Agrega su clave de API en Configurar para usar sus modelos.
+library-version-ready = versión { $version } lista
+library-build-size = La descarga pesa { $size }.
 
 # Clips: the player
 pause = Pausar

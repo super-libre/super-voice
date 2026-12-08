@@ -465,6 +465,12 @@ impl CorePage for LibraryPage {
                 Effect::ReadInUse(source) => Some(runner(async move {
                     Msg::Library(page::run_in_use(source).await)
                 })),
+                Effect::ReadStages => {
+                    Some(runner(async move { Msg::Library(page::run_stages().await) }))
+                }
+                Effect::InstallBuild { source, framework } => Some(runner(async move {
+                    Msg::Library(page::run_install_build(source, framework).await)
+                })),
                 Effect::Installed { source } => {
                     let name = self.name_of(&source);
                     toast::notice::<Self>(
@@ -1303,7 +1309,7 @@ fn state_cell(row: &Row, narrow: bool, cx: &App) -> AnyElement {
                 muted(t("installed"))
             }
         }
-        RowState::UpdateReady(_) => muted(t("library-update-ready")),
+        RowState::InUse => StatusPill::new(Dot::Green, t("in-use")).into_any_element(),
         RowState::NeedsKey => {
             StatusPill::new(Dot::Yellow, t("api-key-required")).into_any_element()
         }
