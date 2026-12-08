@@ -4,6 +4,7 @@ pub mod assistant_handlers;
 pub mod backend_config_handlers;
 pub mod context_handlers;
 pub mod core;
+pub mod corrections;
 pub mod device_management;
 pub mod download_handlers;
 pub mod events;

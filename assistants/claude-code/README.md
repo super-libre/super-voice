@@ -31,6 +31,10 @@ Whether you talk or type:
       Stopping it without saying anything ends Claude's turn.
 4. A 🔊 under each reply reads it again. While it reads, it is a 🔇: press it to stop. In a terminal
    it takes a mouse click, in fullscreen mode (`/tui fullscreen`).
+5. Saying only "repeat", "say that again" or "come again", with Talk or with
+   Super Voice's shortcut, reads the last reply again. Claude never sees it,
+   and the prompt box is cleared. The words are Super Voice's voice commands:
+   change them in the Super Voice app, under Settings.
 
 Super Voice's own shortcut (`voice record --write`) types into the focused
 terminal like any other window. Once it stops typing into Claude Code's prompt

@@ -17,6 +17,7 @@
 //! - [`code_line`]: a command to copy, in the monospace font.
 //! - [`waveform::Waveform`]: the daemon's microphone, live.
 //! - [`typing`]: how to let the daemon type into other apps on macOS.
+//! - [`word_list`]: a list edited one field per item, Enter for the next.
 
 // The blocks are for the pages, and a page built later is the first to use
 // some of them.
@@ -34,6 +35,7 @@ pub mod toast;
 pub mod typing;
 pub mod waveform;
 pub mod width;
+pub mod word_list;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, div};

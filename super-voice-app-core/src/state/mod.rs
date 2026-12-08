@@ -28,6 +28,8 @@ pub mod text_buffer;
 pub mod update;
 pub mod voice;
 pub mod voices;
+pub mod word_rows;
+pub mod word_rules;
 
 pub use language::LanguageResolution;
 pub use list_cursor::ListCursor;

@@ -309,6 +309,48 @@ fn set_stop_after_silence_refuses_what_is_not_a_u32() {
 }
 
 #[test]
+fn set_voice_command_parses_a_list_or_null() {
+    use crate::models::voice_commands::VoiceCommand;
+    let request = make_request(
+        "set_voice_command",
+        Some(json!({ "command": "keep_listening", "phrases": ["hang on", "one moment"] })),
+    );
+    match Command::try_from(request).expect("command should parse") {
+        Command::SetVoiceCommand { command, phrases } => {
+            assert_eq!(command, VoiceCommand::KeepListening);
+            assert_eq!(phrases.unwrap(), ["hang on", "one moment"]);
+        }
+        _ => panic!("expected Command::SetVoiceCommand"),
+    }
+    let request = make_request(
+        "set_voice_command",
+        Some(json!({ "command": "repeat", "phrases": null })),
+    );
+    match Command::try_from(request).expect("command should parse") {
+        Command::SetVoiceCommand { command, phrases } => {
+            assert_eq!(command, VoiceCommand::Repeat);
+            assert_eq!(phrases, None);
+        }
+        _ => panic!("expected Command::SetVoiceCommand"),
+    }
+}
+
+/// A body without `phrases` is refused rather than read as a reset.
+#[test]
+fn set_voice_command_refuses_what_it_cannot_read() {
+    for data in [
+        json!({}),
+        json!({ "command": "repeat" }),
+        json!({ "command": "hang_on", "phrases": [] }),
+        json!({ "command": "repeat", "phrases": "repeat" }),
+        json!({ "command": "repeat", "phrases": [1, 2] }),
+    ] {
+        let request = make_request("set_voice_command", Some(data.clone()));
+        assert!(Command::try_from(request).is_err(), "{data}");
+    }
+}
+
+#[test]
 fn set_read_method_parses() {
     use crate::models::read_method::ReadMethod;
     let request = make_request("set_read_method", Some(json!({ "method": "clipboard" })));
@@ -958,4 +1000,57 @@ fn an_unknown_stop_mode_lists_the_ones_there_are() {
         "`stop_mode` must be one of silence_only, silence_and_manual, manual_only, not `manual`."
     );
     assert!(!err.contains("RecordingStopMode"), "{err}");
+}
+
+#[test]
+fn set_corrections_and_pronunciations_parse() {
+    use crate::models::word_rules::{CorrectionRule, PronunciationRule};
+    let request = make_request(
+        "set_corrections",
+        Some(json!({ "corrections": [{ "heard": "super boys", "written": "Super Voice" }] })),
+    );
+    match Command::try_from(request).expect("command should parse") {
+        Command::SetCorrections { corrections } => assert_eq!(
+            corrections,
+            [CorrectionRule {
+                heard: "super boys".into(),
+                written: "Super Voice".into(),
+            }]
+        ),
+        _ => panic!("expected Command::SetCorrections"),
+    }
+    let request = make_request(
+        "set_pronunciations",
+        Some(json!({ "pronunciations": [{ "written": "nginx", "said_as": "engine x" }] })),
+    );
+    match Command::try_from(request).expect("command should parse") {
+        Command::SetPronunciations { pronunciations } => assert_eq!(
+            pronunciations,
+            [PronunciationRule {
+                written: "nginx".into(),
+                said_as: "engine x".into(),
+            }]
+        ),
+        _ => panic!("expected Command::SetPronunciations"),
+    }
+    // An empty list is a list: it clears the rules.
+    let request = make_request("set_corrections", Some(json!({ "corrections": [] })));
+    assert!(matches!(
+        Command::try_from(request),
+        Ok(Command::SetCorrections { corrections }) if corrections.is_empty()
+    ));
+}
+
+/// A list is required, and has to be a list of rules.
+#[test]
+fn set_corrections_refuses_what_is_not_a_list_of_rules() {
+    for data in [
+        json!({}),
+        json!({ "corrections": "super boys" }),
+        json!({ "corrections": [1, 2] }),
+        json!({ "pronunciations": [] }),
+    ] {
+        let request = make_request("set_corrections", Some(data.clone()));
+        assert!(Command::try_from(request).is_err(), "{data}");
+    }
 }

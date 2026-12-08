@@ -230,25 +230,46 @@ async function call(
   }
 }
 
+/** What Super Voice made of a prompt: whether it was spoken, and what it did
+ * instead of letting Claude answer, when the prompt asked Super Voice itself,
+ * as a spoken "say that again" asks for the last reply. */
+type ToldPrompt = { isSpoken: boolean; answered?: string }
+
 /** Tell Super Voice of the prompt the user sent, and whether it was spoken:
  * `said` when the plugin knows, true for Talk's own prompt and false for one
  * sent from another device. Otherwise as Super Voice says: spoken when it
  * still holds `heard`, the words Talk put in the box, though the user may
  * have touched them up, or what they dictated into the box with Super
- * Voice's own shortcut. Typed, when Super Voice can't say. */
-async function promptWasSpoken(
+ * Voice's own shortcut. Typed, when Super Voice can't say. A prompt Super
+ * Voice answered itself is not Claude's to see. */
+async function tellPrompt(
   $: EngineInterface,
   text: string,
   said: boolean | undefined,
   heard?: string,
-): Promise<boolean> {
+): Promise<ToldPrompt> {
   const answer = await call($, 'turn', {
     event: 'prompt',
     text,
     ...(said === undefined ? {} : { spoken: said }),
     ...(heard ? { heard } : {}),
   })
-  return said ?? fieldsOf(answer).spoken === true
+  const { spoken, answered } = fieldsOf(answer)
+  if (typeof answered === 'string') {
+    return { isSpoken: false, answered }
+  }
+  return { isSpoken: said ?? spoken === true }
+}
+
+/** `tellPrompt`, for a prompt that goes to Claude whatever Super Voice
+ * says: whether it was spoken. */
+async function promptWasSpoken(
+  $: EngineInterface,
+  text: string,
+  said: boolean | undefined,
+  heard?: string,
+): Promise<boolean> {
+  return (await tellPrompt($, text, said, heard)).isSpoken
 }
 
 type VoiceStatus = { isSpeaking: boolean; isListening: boolean; autosends: boolean }
@@ -570,7 +591,18 @@ async function checkDraft($: EngineInterface) {
     return
   }
   const answer = await call($, 'turn', { event: 'draft', text: box.text })
-  if (fieldsOf(answer).dictated !== true) {
+  const { dictated, answered } = fieldsOf(answer)
+  if (dictated !== true) {
+    return
+  }
+  if (typeof answered === 'string') {
+    // The dictation asked Super Voice itself, as "say that again" asks for
+    // the last reply, which it reads aloud: the words are not a prompt. Left
+    // alone if the user went on typing meanwhile.
+    const now = await $.prompt.read()
+    if (phase === 'idle' && now.text === box.text) {
+      await $.prompt.fill({ text: '' })
+    }
     return
   }
   // The match used the dictation up: Enter counts it as spoken from here on,
@@ -617,10 +649,15 @@ async function tick($: EngineInterface) {
   // itself, `prompt.submit` included, so the prompt is told here: Talk's, or
   // one dictated into the box.
   readTitleAgain()
-  await promptWasSpoken($, box.text, true)
+  const told = await tellPrompt($, box.text, true)
+  talked = undefined
+  if (told.answered !== undefined) {
+    // Super Voice answered it itself, as it reads the last reply again for
+    // "say that again": Claude never sees it.
+    return
+  }
   lastPrompt = box.text
   isTurnSpoken = true
-  talked = undefined
   await setArmed($, false)
   // Nor can the prompt carry the note a hook adds to a spoken one: Claude
   // gets it as a row of its own, which goes out with the prompt's turn.
@@ -882,10 +919,16 @@ export const register: Register = on => {
     // Voice's shortcut. The user may have renamed the session since the last
     // prompt.
     readTitleAgain()
-    const isSpoken = await promptWasSpoken($, e.text, undefined, talked)
+    const told = await tellPrompt($, e.text, undefined, talked)
+    talked = undefined
+    if (told.answered !== undefined) {
+      // Said aloud, it asked Super Voice itself, as "say that again" asks for
+      // the last reply, which it reads: Claude never sees it.
+      return { drop: told.answered }
+    }
+    const isSpoken = told.isSpoken
     lastPrompt = e.text
     isTurnSpoken = isSpoken
-    talked = undefined
     await setArmed($, false)
     return next(isSpoken ? { ...e, context: [...(e.context ?? []), SPOKEN_NOTE] } : e)
   })

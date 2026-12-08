@@ -30,6 +30,7 @@ use std::time::Duration;
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
+use super_voice_shared::models::voice_commands::{self, VoiceCommand};
 use super_voice_shared::tts::models::protocol::{
     DaemonResponse as SpeechResponse, ErrorCode as SpeechErrorCode,
 };
@@ -55,6 +56,10 @@ pub(crate) struct CallContext {
     pub(crate) shows_talk: bool,
     pub(crate) autosends: bool,
     pub(crate) hook: Option<Hook>,
+    /// Whether the caller drops a prompt the daemon answered itself, like
+    /// `/read`, rather than send it to the assistant. A spoken prompt that is
+    /// only a repeat phrase is answered so only for one that does.
+    pub(crate) drops_answered: bool,
 }
 
 /// Why `speak` and `listen` are refused in a turn the user typed.
@@ -167,17 +172,38 @@ pub(crate) async fn run(
                         .dictation
                         .matches(&text, std::time::Instant::now())
             });
-            sessions.set_spoken(who, spoken);
-            prompt_answer(call.hook, spoken, again.is_none())
+            if spoken && again.is_none() && call.drops_answered && is_repeat(daemon, &text).await {
+                // Said aloud, it asks for the last reply again, as `/read`
+                // does, and the turn ends before the assistant runs.
+                sessions.set_spoken(who, false);
+                let outcome = read_again(daemon, who, ReadRequest::Back(0)).await;
+                read_answer(call.hook, outcome)
+            } else {
+                sessions.set_spoken(who, spoken);
+                prompt_answer(call.hook, spoken, again.is_none())
+            }
         })),
         Tool::Turn(TurnEvent::Reply { text }) => read_reply(daemon, call, text, cancel).await,
-        Tool::Turn(TurnEvent::Draft { text }) => Some(Ok(serde_json::json!({
-            "dictated": daemon
+        Tool::Turn(TurnEvent::Draft { text }) => {
+            let dictated = daemon
                 .assistants
                 .dictation
-                .matches(&text, std::time::Instant::now()),
-        })
-        .to_string())),
+                .matches(&text, std::time::Instant::now());
+            Some(Ok(if dictated && is_repeat(daemon, &text).await {
+                // Dictated into the box, it asks for the last reply again:
+                // the plugin clears the box rather than send it.
+                let outcome = read_again(daemon, who, ReadRequest::Back(0)).await;
+                let failed = outcome.is_err();
+                serde_json::json!({
+                    "dictated": true,
+                    "answered": outcome.unwrap_or_else(|error| error),
+                    "failed": failed,
+                })
+            } else {
+                serde_json::json!({ "dictated": dictated })
+            }
+            .to_string()))
+        }
     }
 }
 
@@ -201,6 +227,13 @@ fn prompt_answer(hook: Option<Hook>, spoken: bool, new: bool) -> String {
         })
         .to_string(),
     }
+}
+
+/// Whether `text` is nothing but one of the repeat command's phrases, which
+/// ask for the last reply again.
+async fn is_repeat(daemon: &SuperSTTDaemon, text: &str) -> bool {
+    let phrases = daemon.voice_command_phrases(VoiceCommand::Repeat).await;
+    voice_commands::is_only(text, &phrases)
 }
 
 /// What a `/read` prompt asks for.
@@ -563,6 +596,49 @@ fn take_context(
     (!context.is_empty()).then_some(context)
 }
 
+/// How many times `listen` asks its question again when the user says a
+/// repeat phrase, before what they said goes to the model as their answer.
+const MAX_REPEATS: usize = 3;
+
+/// Ask `question`, if there is one, and record the answer; a take that is
+/// nothing but one of `repeats` ("say that again") asks the question again
+/// and records again, up to [`MAX_REPEATS`] times, so the model never sees
+/// it. `ask` and `record` answer `None` when the call was cancelled, which
+/// this answers too.
+async fn answer_to<A, Asking, R, Recording>(
+    question: Option<&str>,
+    repeats: &[String],
+    mut ask: A,
+    mut record: R,
+) -> Option<Result<String, String>>
+where
+    A: FnMut(String) -> Asking,
+    Asking: Future<Output = Option<Result<(), String>>>,
+    R: FnMut() -> Recording,
+    Recording: Future<Output = Option<Result<String, String>>>,
+{
+    let mut asked_again = 0;
+    loop {
+        if let Some(question) = question
+            && let Err(e) = ask(question.to_string()).await?
+        {
+            return Some(Err(e));
+        }
+        let heard = record().await?;
+        match &heard {
+            Ok(text)
+                if question.is_some()
+                    && asked_again < MAX_REPEATS
+                    && voice_commands::is_only(text, repeats) =>
+            {
+                asked_again += 1;
+                log::info!("The user asked to hear the question again");
+            }
+            _ => return Some(heard),
+        }
+    }
+}
+
 async fn listen(
     daemon: &Arc<SuperSTTDaemon>,
     who: &Who,
@@ -570,13 +646,30 @@ async fn listen(
     extra: Option<ExtraContext>,
     cancel: &CancellationToken,
 ) -> Option<Result<String, String>> {
-    if let Some(question) = question {
-        match ask(daemon, who, question, cancel).await {
-            Asked::Done => {}
-            Asked::Failed(e) => return Some(Err(e)),
-            Asked::Cancelled => return None,
-        }
-    }
+    let repeats = daemon.voice_command_phrases(VoiceCommand::Repeat).await;
+    answer_to(
+        question.as_deref(),
+        &repeats,
+        |question| async move {
+            match ask(daemon, who, question, cancel).await {
+                Asked::Done => Some(Ok(())),
+                Asked::Failed(e) => Some(Err(e)),
+                Asked::Cancelled => None,
+            }
+        },
+        || record_answer(daemon, who, extra.clone(), cancel),
+    )
+    .await
+}
+
+/// Record the user's answer: what they said, or what the model is told when
+/// nothing was recorded. `None` when the call was cancelled.
+async fn record_answer(
+    daemon: &Arc<SuperSTTDaemon>,
+    who: &Who,
+    extra: Option<ExtraContext>,
+    cancel: &CancellationToken,
+) -> Option<Result<String, String>> {
     if cancel.is_cancelled() {
         return None;
     }
@@ -723,6 +816,7 @@ mod tests {
             shows_talk: true,
             autosends: true,
             hook: None,
+            drops_answered: true,
         }
     }
 
@@ -1308,6 +1402,135 @@ mod tests {
         daemon.assistants.dictation.remember("Open the notes");
         assert_eq!(draft("Please open the notes.").await["dictated"], true);
         assert_eq!(draft("Please open the notes.").await["dictated"], false);
+        assert_eq!(daemon.assistants.sessions.spoken(&call().who), None);
+    }
+
+    /// A `listen` answer that is only a repeat phrase asks the question
+    /// again and listens again, up to three times; the model sees only the
+    /// answer.
+    #[tokio::test]
+    async fn listen_asks_again_when_the_user_says_repeat() {
+        let repeats = ["repeat", "say that again"].map(String::from);
+        let run = async |question: Option<&str>, heard: &[&str]| {
+            let mut asked = 0;
+            let mut takes = heard.iter();
+            let answer = answer_to(
+                question,
+                &repeats,
+                |_| {
+                    asked += 1;
+                    std::future::ready(Some(Ok(())))
+                },
+                || std::future::ready(takes.next().map(|text| Ok((*text).to_string()))),
+            )
+            .await;
+            (answer, asked)
+        };
+
+        let (answer, asked) = run(Some("Ship it?"), &["Say that again?", "Yes."]).await;
+        assert_eq!(answer, Some(Ok("Yes.".to_string())));
+        assert_eq!(asked, 2);
+
+        // A sentence that only holds the word is an answer.
+        let (answer, asked) = run(Some("Which test?"), &["Repeat the test."]).await;
+        assert_eq!(answer, Some(Ok("Repeat the test.".to_string())));
+        assert_eq!(asked, 1);
+
+        // Three times at most: the fourth goes to the model.
+        let (answer, asked) = run(Some("Ship it?"), &["repeat"; 5]).await;
+        assert_eq!(answer, Some(Ok("repeat".to_string())));
+        assert_eq!(asked, 4);
+
+        // With no question there is nothing to say again.
+        let (answer, asked) = run(None, &["repeat", "Yes."]).await;
+        assert_eq!(answer, Some(Ok("repeat".to_string())));
+        assert_eq!(asked, 0);
+
+        // Cancelled while it listens again: nothing.
+        let (answer, _) = run(Some("Ship it?"), &["repeat"]).await;
+        assert_eq!(answer, None);
+    }
+
+    /// A prompt said aloud that is only a repeat phrase reads the last reply
+    /// again, as `/read` does, and never reaches the assistant; typed, or
+    /// with more words, it is a prompt. A plugin that cannot drop the prompt
+    /// gets it as one.
+    #[tokio::test]
+    async fn a_spoken_repeat_reads_the_last_reply_again() {
+        let daemon = Arc::new(test_daemon().await);
+        daemon.config.write().await.primary_language = Some("en".into());
+        let cancel = CancellationToken::new();
+        let ask = async |text: &str, spoken: bool, call: &CallContext| {
+            let prompt = Tool::Turn(TurnEvent::Prompt {
+                text: text.to_string(),
+                spoken: Some(spoken),
+                heard: None,
+                again: false,
+            });
+            let answer = run(&daemon, prompt, call, &cancel).await.unwrap().unwrap();
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap()
+        };
+
+        assert_eq!(
+            ask("Say that again.", true, &call()).await,
+            serde_json::json!({
+                "spoken": false,
+                "answered": "There is no reply to read yet.",
+                "failed": true,
+            })
+        );
+        assert_eq!(daemon.assistants.sessions.spoken(&call().who), Some(false));
+        assert_eq!(
+            ask("Repeat", false, &call()).await,
+            serde_json::json!({ "spoken": false, "note": null })
+        );
+        assert_eq!(ask("Repeat the test.", true, &call()).await["spoken"], true);
+        let keeps_it = CallContext {
+            drops_answered: false,
+            ..call()
+        };
+        assert_eq!(ask("Come again?", true, &keeps_it).await["spoken"], true);
+
+        let codex = CallContext {
+            hook: Some(Hook::Codex),
+            ..call()
+        };
+        assert_eq!(ask("repeat", true, &codex).await["decision"], "block");
+    }
+
+    /// A dictation of only a repeat phrase in the prompt box reads the last
+    /// reply again, and says so, for the plugin to clear the box.
+    #[tokio::test]
+    async fn a_dictated_repeat_in_the_box_reads_the_last_reply_again() {
+        let daemon = Arc::new(test_daemon().await);
+        daemon.config.write().await.primary_language = Some("en".into());
+        let cancel = CancellationToken::new();
+        let draft = async |text: &str| -> serde_json::Value {
+            let tool = Tool::Turn(TurnEvent::Draft {
+                text: text.to_string(),
+            });
+            let answer = run(&daemon, tool, &call(), &cancel).await.unwrap().unwrap();
+            serde_json::from_str(&answer).unwrap()
+        };
+        daemon.assistants.dictation.remember("Repeat.");
+        assert_eq!(
+            draft("Repeat.").await,
+            serde_json::json!({
+                "dictated": true,
+                "answered": "There is no reply to read yet.",
+                "failed": true,
+            })
+        );
+        // Not dictated: the user typed it, and it waits for their Enter.
+        assert_eq!(
+            draft("Repeat.").await,
+            serde_json::json!({ "dictated": false })
+        );
+        daemon.assistants.dictation.remember("Repeat the test");
+        assert_eq!(
+            draft("Repeat the test").await,
+            serde_json::json!({ "dictated": true })
+        );
         assert_eq!(daemon.assistants.sessions.spoken(&call().who), None);
     }
 

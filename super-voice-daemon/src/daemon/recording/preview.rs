@@ -53,17 +53,20 @@ impl SuperSTTDaemon {
     /// all the state the subsequent phases need, and a receiver that resolves
     /// once the microphone is capturing (or errs when the recorder fails
     /// first).
+    ///
+    /// A take's [`Part::Next`](super::Part::Next), after the user asked it to
+    /// keep listening, captures again under the same claim and waits longer
+    /// for the user's first words.
     pub(super) async fn spawn_recorder(
         &self,
         claim: &super::Claim<'_>,
-        settings: super::TakeSettings,
+        settings: super::PartSettings,
+        part: super::Part,
     ) -> Result<(RecordingSession, tokio::sync::oneshot::Receiver<()>)> {
-        // The context is the take's callers', not the recorder's.
-        let super::TakeSettings {
+        let super::PartSettings {
             stop_mode,
             preview_typing,
             cue_theme,
-            context: _,
         } = settings;
         let stop_after_silence = self
             .config
@@ -75,7 +78,15 @@ impl SuperSTTDaemon {
 
         // Take the microphone. The stop channel comes with it, so a stop
         // reaches this recording while its recorder is still being built.
-        let (mut recorder, stop_rx) = self.setup_recording_session(claim, cue_theme).await?;
+        let (mut recorder, stop_rx) = match part {
+            super::Part::First => self.setup_recording_session(claim, cue_theme).await?,
+            super::Part::Next => {
+                let stop = claim.resume_capture().ok_or(super::RecordingCancelled)?;
+                let mut recorder = self.build_recorder(cue_theme).await?;
+                recorder.wait_for_speech(super::keep_listening::NEXT_PART_WAIT);
+                (recorder, stop)
+            }
+        };
 
         // The preview cadence, whether previews are forced at all, and
         // whether the model streams come from its definition, which the
@@ -391,6 +402,10 @@ impl SuperSTTDaemon {
         if text.trim().is_empty() {
             return;
         }
+        // Corrected before it goes anywhere: published, streamed and typed
+        // alike (see `crate::daemon::corrections`).
+        let corrected = self.apply_corrections(text.to_string()).await;
+        let text = corrected.as_str();
         let processed = crate::output::preview::preprocess_text(text, true);
 
         info!(
