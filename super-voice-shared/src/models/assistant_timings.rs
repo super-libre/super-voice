@@ -320,6 +320,10 @@ impl TimingSummary {
     }
 }
 
+/// How many of an assistant's last exchanges `GET /assistants/{id}/timings`
+/// lists.
+pub const RECENT_EXCHANGES: usize = 50;
+
 /// `GET /assistants/{id}/timings`: an assistant's recent exchanges, and the
 /// summary of every one the daemon keeps.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]

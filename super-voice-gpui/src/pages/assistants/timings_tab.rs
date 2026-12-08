@@ -4,7 +4,9 @@
 //! 1. Waits: a segmented control picks a wait, with its typical and slow
 //!    times beside it, over the kit's `BarChart` of that wait in each of the
 //!    last exchanges, the newest on the right, in the theme's `chart.1` (the
-//!    accent). Pointing at a bar says when, in which session, and how long.
+//!    accent). The chart has a slot for each exchange the daemon lists, so a
+//!    few bars sit at the right as narrow as a full chart's. Pointing at a bar
+//!    says when, in which session, and how long.
 //!    Under it, the kit's `Table` of every wait grouped by whose time it is,
 //!    with its typical time (the median), its slow one (the 90th percentile)
 //!    and how many times it was taken; the chart's wait is the selected row,
@@ -23,6 +25,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::chart::BarChart;
+use gpui_kit::component::plot::{IntoPlot, Plot, PlotAppear, PlotHover, TooltipState};
 use gpui_kit::component::select::Select;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
@@ -32,9 +35,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Corners, ElementId, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Bounds, ClickEvent, Context, Corners, ElementId, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, RenderOnce,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use super_voice_app_core::pages::assistants::timings::{
     self, ExchangeKind, ExchangeRow, Figure, Owner, Shown, Start,
@@ -61,15 +64,86 @@ const IDLE_OPACITY: f32 = 0.4;
 /// The widest an information tooltip grows before it wraps.
 const TOOLTIP_WIDTH: f32 = 320.;
 
+/// One slot of the chart: an exchange's bar, or none yet.
+struct ChartSlot {
+    /// Its band: where it is among the slots, which names none twice.
+    band: SharedString,
+    bar: Option<ChartBar>,
+}
+
 /// One bar of the chart, with the words its tooltip says.
 struct ChartBar {
-    /// Its band: where it is among the bars, which names none twice.
-    band: SharedString,
     /// When, and in which session: "09:12 · Super Voice macOS".
     title: SharedString,
     seconds: f64,
     /// Whether its model had to load first: a lighter bar.
     idle: bool,
+}
+
+/// The kit's bar chart over the chart's slots, which points at no empty
+/// slot: the kit hovers every band it lays out, and would show an empty
+/// slot's tooltip and hover column, and fade the bars around it.
+#[derive(IntoPlot)]
+struct SlotChart {
+    chart: BarChart<ChartSlot, SharedString, f64>,
+    /// How many slots on the left are empty.
+    empty: usize,
+}
+
+impl Plot for SlotChart {
+    fn prepaint(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        Plot::prepaint(&mut self.chart, bounds, window, cx)
+    }
+
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        Plot::paint(&mut self.chart, bounds, window, cx);
+    }
+
+    fn id(&self) -> Option<ElementId> {
+        Plot::id(&self.chart)
+    }
+
+    fn interactive(&self) -> bool {
+        Plot::interactive(&self.chart)
+    }
+
+    fn appear(&mut self, appear: PlotAppear, window: &mut Window, cx: &mut App) {
+        Plot::appear(&mut self.chart, appear, window, cx);
+    }
+
+    fn appear_generation(&self) -> Option<u64> {
+        Plot::appear_generation(&self.chart)
+    }
+
+    fn tooltip_state(
+        &self,
+        position: Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        cx: &App,
+    ) -> Option<TooltipState> {
+        Plot::tooltip_state(&self.chart, position, bounds, cx)
+            .filter(|state| state.index >= self.empty)
+    }
+
+    fn hover(&mut self, hover: Option<&PlotHover>, window: &mut Window, cx: &mut App) {
+        Plot::hover(&mut self.chart, hover, window, cx);
+    }
+
+    fn tooltip(
+        &self,
+        state: &TooltipState,
+        cursor: Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        Plot::tooltip(&self.chart, state, cursor, bounds, window, cx)
+    }
 }
 
 /// The words of a wait: its name, what it measures, and its tooltip.
@@ -394,7 +468,8 @@ impl AssistantsPage {
     }
 
     /// The chart's wait over the last exchanges, the newest on the right,
-    /// over what it shows.
+    /// over what it shows. Each exchange the daemon lists has a slot, so a
+    /// few sit as a short run at the right, after empty slots.
     fn chart(
         &self,
         timings: &AssistantTimings,
@@ -408,41 +483,42 @@ impl AssistantsPage {
         let sessions = self
             .open_assistant()
             .map_or_else(Vec::new, |assistant| assistant.sessions.clone());
-        let bars: Vec<ChartBar> = timings::bars(timings, wait)
+        let slots: Vec<ChartSlot> = timings::chart_slots(timings, wait)
             .into_iter()
             .enumerate()
-            .map(|(ix, bar)| {
-                let session =
-                    session_words(&timings::session_label(bar.session.as_deref(), &sessions));
-                #[allow(clippy::cast_precision_loss)]
-                let seconds = bar.ms as f64 / 1000.;
-                let idle = bar.start.had_to_load();
-                let mut title = format!("{} · {session}", when(&bar.at));
-                if idle {
-                    title.push_str(" · ");
-                    title.push_str(&t("timings-idle-at-start"));
-                }
-                ChartBar {
-                    band: ix.to_string().into(),
-                    title: title.into(),
-                    seconds,
-                    idle,
-                }
+            .map(|(ix, bar)| ChartSlot {
+                band: ix.to_string().into(),
+                bar: bar.map(|bar| {
+                    let session =
+                        session_words(&timings::session_label(bar.session.as_deref(), &sessions));
+                    #[allow(clippy::cast_precision_loss)]
+                    let seconds = bar.ms as f64 / 1000.;
+                    let idle = bar.start.had_to_load();
+                    let mut title = format!("{} · {session}", when(&bar.at));
+                    if idle {
+                        title.push_str(" · ");
+                        title.push_str(&t("timings-idle-at-start"));
+                    }
+                    ChartBar {
+                        title: title.into(),
+                        seconds,
+                        idle,
+                    }
+                }),
             })
             .collect();
+        let empty = slots.iter().take_while(|slot| slot.bar.is_none()).count();
         let color = theme.chart_1;
-        let chart = BarChart::new(bars)
+        let chart = BarChart::new(slots)
             .id("timings-chart")
             .appear(self.chart_appears)
             .appear_key(wait_key(wait))
-            .band(|bar: &ChartBar| bar.band.clone())
-            .value(|bar: &ChartBar| bar.seconds)
-            .fill(move |bar: &ChartBar, _, _, _| {
-                if bar.idle {
-                    color.opacity(IDLE_OPACITY)
-                } else {
-                    color
-                }
+            .band(|slot: &ChartSlot| slot.band.clone())
+            .value(|slot: &ChartSlot| slot.bar.as_ref().map_or(0., |bar| bar.seconds))
+            .fill(move |slot: &ChartSlot, _, _, _| match &slot.bar {
+                Some(bar) if bar.idle => color.opacity(IDLE_OPACITY),
+                Some(_) => color,
+                None => Hsla::transparent_black(),
             })
             .label_axis(false)
             .value_axis(true)
@@ -458,7 +534,11 @@ impl AssistantsPage {
             .padding_inner(0.25)
             .corner_radii(Corners::all(px(2.)))
             .name(wait_name.clone())
-            .tooltip_title(|bar: &ChartBar| bar.title.clone())
+            .tooltip_title(|slot: &ChartSlot| {
+                slot.bar
+                    .as_ref()
+                    .map_or_else(SharedString::default, |bar| bar.title.clone())
+            })
             .tooltip_value(|_, value| {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let ms = (value * 1000.).round().max(0.) as u64;
@@ -476,7 +556,7 @@ impl AssistantsPage {
                     .id("timings-chart-area")
                     .w_full()
                     .h(px(height))
-                    .child(chart)
+                    .child(SlotChart { chart, empty })
                     // For `just app-shot`'s pointer to find it.
                     .test_support(),
             )

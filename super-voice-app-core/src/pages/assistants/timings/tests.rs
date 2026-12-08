@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super_voice_shared::models::assistant_timings::{
-    AssistantTimings, Exchange, ModelState, TimingSplit, TimingStat, TimingSummary,
+    AssistantTimings, Exchange, ModelState, RECENT_EXCHANGES, TimingSplit, TimingStat,
+    TimingSummary,
 };
 use super_voice_shared::models::assistants::{
     Assistant, AssistantId, AssistantList, AssistantSession, AssistantState,
@@ -153,6 +154,47 @@ fn the_chart_has_the_newest_on_the_right() {
         ]
     );
     assert!(bars(&timings, Wait::Transcript).is_empty());
+}
+
+/// The chart has a slot for each of the last exchanges the daemon lists:
+/// a few bars sit at the right, after empty slots, and a full chart has no
+/// empty one.
+#[test]
+fn the_chart_keeps_a_slot_for_each_recent_exchange() {
+    let at = |minute: usize| format!("2026-12-07T09:{minute:02}:00Z");
+    let few = timings(
+        (0..8)
+            .rev()
+            .map(|minute| turn(&at(minute), None, Some(10_000), Some(800)))
+            .collect(),
+    );
+    let slots = chart_slots(&few, Wait::ReplyStarts);
+    assert_eq!(slots.len(), RECENT_EXCHANGES);
+    assert!(slots[..RECENT_EXCHANGES - 8].iter().all(Option::is_none));
+    assert_eq!(
+        slots[RECENT_EXCHANGES - 8..]
+            .iter()
+            .map(|slot| slot.as_ref().map(|bar| bar.at.clone()))
+            .collect::<Vec<_>>(),
+        (0..8).map(|minute| Some(at(minute))).collect::<Vec<_>>()
+    );
+
+    let full = timings(
+        (0..RECENT_EXCHANGES)
+            .rev()
+            .map(|minute| turn(&at(minute), None, Some(10_000), Some(800)))
+            .collect(),
+    );
+    let slots = chart_slots(&full, Wait::ReplyStarts);
+    assert_eq!(slots.len(), RECENT_EXCHANGES);
+    assert!(slots.iter().all(Option::is_some));
+    assert_eq!(
+        slots.last().cloned().flatten().map(|bar| bar.at),
+        Some(at(RECENT_EXCHANGES - 1))
+    );
+
+    let none = chart_slots(&few, Wait::Transcript);
+    assert!(none.iter().all(Option::is_none));
 }
 
 /// Each exchange is named by what it was.

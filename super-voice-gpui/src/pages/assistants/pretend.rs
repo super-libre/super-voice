@@ -4,8 +4,9 @@
 //! hand, and Claude Code's timings over its last 50 exchanges.
 //!
 //! Scenes: `claude-code` opens Claude Code's page, on `sessions`, `timings`
-//! or `behavior`; `no-timings` leaves it with none yet; `connect` and
-//! `key-made` open the dialogs over the list.
+//! or `behavior`; `no-timings` leaves it with none yet, and
+//! `few-exchanges` with only its newest 12 exchanges (8 reply starts);
+//! `connect` and `key-made` open the dialogs over the list.
 //!
 //! Claude Code's plugin: `plugin-update` has it out of date, `updating`
 //! while Update runs, `updated` just after, its two sessions still on the
@@ -39,10 +40,13 @@ pub(super) fn fill(
     assistants.state.list = Some(list());
     plugin_scene(assistants, scenes);
     if !scenes.contains(&"no-timings") {
-        assistants
-            .state
-            .timings
-            .insert(AssistantId::ClaudeCode, claude_code_timings());
+        assistants.state.timings.insert(AssistantId::ClaudeCode, {
+            let mut timings = claude_code_timings();
+            if scenes.contains(&"few-exchanges") {
+                timings.exchanges.truncate(FEW_EXCHANGES);
+            }
+            timings
+        });
         assistants
             .state
             .timings
@@ -281,6 +285,10 @@ fn codex_timings() -> AssistantTimings {
         },
     }
 }
+
+/// The exchanges the `few-exchanges` scene keeps, the newest: 8 of them
+/// reply starts.
+const FEW_EXCHANGES: usize = 12;
 
 /// A reply start this long found its model idle.
 const COLD: u64 = 2_500;

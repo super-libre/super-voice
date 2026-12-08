@@ -21,7 +21,9 @@ use crate::daemon::http::wire::{ErrorEnvelope, ReasonEnvelope};
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
-use super_voice_shared::models::assistant_timings::{AssistantTimings, Exchange, TimingSummary};
+use super_voice_shared::models::assistant_timings::{
+    AssistantTimings, Exchange, RECENT_EXCHANGES, TimingSummary,
+};
 use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use utoipa::ToSchema;
@@ -435,10 +437,6 @@ pub(crate) async fn assistant_key(
         None => refusal(ErrorCode::NotFound, "not_connected"),
     }
 }
-
-/// How many of an assistant's last exchanges `GET /assistants/{id}/timings`
-/// lists.
-pub(crate) const RECENT_EXCHANGES: usize = 50;
 
 #[utoipa::path(
     get,

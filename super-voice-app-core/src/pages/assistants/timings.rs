@@ -19,7 +19,8 @@
 //! ([`SessionsSummary`]).
 
 use super_voice_shared::models::assistant_timings::{
-    AssistantTimings, Exchange, ModelState, TimingSplit, TimingStat, TimingSummary,
+    AssistantTimings, Exchange, ModelState, RECENT_EXCHANGES, TimingSplit, TimingStat,
+    TimingSummary,
 };
 use super_voice_shared::models::assistants::{AssistantId, AssistantSession};
 
@@ -224,6 +225,20 @@ pub fn bars(timings: &AssistantTimings, wait: Wait) -> Vec<Bar> {
                 start: wait.start(exchange),
             })
         })
+        .collect()
+}
+
+/// The chart's slots, one for each of the last exchanges the daemon lists
+/// ([`RECENT_EXCHANGES`]): the bars at the right end, the newest last, and
+/// empty slots on the left for the exchanges still to come. Each bar keeps
+/// its width and place as the exchanges fill the chart.
+#[must_use]
+pub fn chart_slots(timings: &AssistantTimings, wait: Wait) -> Vec<Option<Bar>> {
+    let bars = bars(timings, wait);
+    let empty = RECENT_EXCHANGES.saturating_sub(bars.len());
+    let older = bars.len().saturating_sub(RECENT_EXCHANGES);
+    std::iter::repeat_n(None, empty)
+        .chain(bars.into_iter().skip(older).map(Some))
         .collect()
 }
 
