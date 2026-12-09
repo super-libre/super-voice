@@ -60,6 +60,12 @@ const PROGRESS_THROTTLE_BYTES: u64 = 256 * 1024;
 /// `UpdateRunEvent::Finished { exit_ok: false, .. }`.
 const STDERR_TAIL_LINES: usize = 30;
 
+/// How long [`spawn_when_not_busy`] first waits for a busy installer, and
+/// how many times it waits, each twice as long as the last: about 2.5 s in
+/// all, far longer than a forked child takes to exec.
+const BUSY_FIRST_DELAY: Duration = Duration::from_millis(10);
+const BUSY_RETRIES: u32 = 8;
+
 /// A sibling run directory older than this is swept before a new run
 /// starts — see `sweep_stale_run_dirs`.
 const STALE_RUN_AGE: Duration = Duration::from_hours(24);
@@ -133,8 +139,8 @@ async fn drive(asset: &InstallerAsset, target_tag: &str, tx: &mut Tx) -> Result<
         // take the child with it. Only offered before the escalate phase.
         .kill_on_drop(true);
 
-    let mut child = cmd
-        .spawn()
+    let mut child = spawn_when_not_busy(&mut cmd)
+        .await
         .map_err(|e| format!("spawn {}: {e}", bin.display()))?;
 
     let stdout = child
@@ -171,6 +177,34 @@ async fn drive(asset: &InstallerAsset, target_tag: &str, tx: &mut Tx) -> Result<
     // run), so a failure here is not propagated — leaking beats racing.
     let _ = tokio::fs::remove_dir_all(&run_dir).await;
     Ok(())
+}
+
+/// Spawn `cmd`, trying again for a while when the kernel answers "Text file
+/// busy" (`ETXTBSY`).
+///
+/// Linux refuses to run a file while any process has it open for writing.
+/// The installer was written by this process, and the app has other threads
+/// that start programs. A child forked while the installer was still open
+/// for writing holds a copy of that descriptor until it runs its own
+/// program, even though the descriptor is close-on-exec. Closing the file,
+/// or renaming it, does not reach that copy: it is the same file. So the
+/// spawn fails now and then, until that child execs, which takes moments.
+/// Where the first spawn goes through, as on macOS, nothing waits.
+async fn spawn_when_not_busy(
+    cmd: &mut tokio::process::Command,
+) -> std::io::Result<tokio::process::Child> {
+    let mut delay = BUSY_FIRST_DELAY;
+    for _ in 0..BUSY_RETRIES {
+        match cmd.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                log::debug!("installer busy, trying again in {delay:?}: {e}");
+                tokio::time::sleep(delay).await;
+                delay *= 2;
+            }
+            spawned => return spawned,
+        }
+    }
+    cmd.spawn()
 }
 
 /// The installer CLI's argument list for `target_tag`: always
@@ -415,6 +449,14 @@ async fn download_installer(url: &str, dest: &Path, tx: &mut Tx) -> Result<(), S
     file.flush()
         .await
         .map_err(|e| format!("flush {}: {e}", dest.display()))?;
+    // On disk and closed here, before it is run: Linux refuses to run a
+    // file that is open for writing. A child another thread forked
+    // meanwhile may still hold a copy of the descriptor, which
+    // `spawn_when_not_busy` waits out.
+    file.sync_all()
+        .await
+        .map_err(|e| format!("sync {}: {e}", dest.display()))?;
+    drop(file);
     Ok(())
 }
 
@@ -422,8 +464,8 @@ async fn download_installer(url: &str, dest: &Path, tx: &mut Tx) -> Result<(), S
 mod tests {
     use super::{
         InstallerEvent, UpdateRunEvent, collect_tail_lines, create_run_dir, download_installer,
-        installer_args, installer_run_paths, stream_installer_events, sweep_stale_run_dirs,
-        verify_installer_checksum,
+        installer_args, installer_run_paths, spawn_when_not_busy, stream_installer_events,
+        sweep_stale_run_dirs, verify_installer_checksum,
     };
     use std::path::Path;
     use std::time::{Duration, SystemTime};
@@ -712,6 +754,68 @@ mod tests {
             }
             other => panic!("expected FetchProgress, got {other:?}"),
         }
+    }
+
+    /// A program in `dir`, and the file still open for writing, as the
+    /// installer is to a child another thread forked while it was written.
+    fn program_held_open(dir: &Path) -> (std::path::PathBuf, std::fs::File) {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("program");
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(b"#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (path, file)
+    }
+
+    /// The race the updater hit now and then, made to happen every time:
+    /// the installer is still open for writing somewhere when it is run.
+    /// Linux refuses at first, and the spawn goes through once the
+    /// descriptor is closed. Elsewhere only the second half is checked.
+    #[tokio::test]
+    async fn spawn_when_not_busy_waits_for_the_writer_to_close() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (program, writer) = program_held_open(tmp.path());
+        let mut cmd = tokio::process::Command::new(&program);
+
+        #[cfg(target_os = "linux")]
+        {
+            let refused = cmd.spawn().unwrap_err();
+            assert_eq!(
+                refused.kind(),
+                std::io::ErrorKind::ExecutableFileBusy,
+                "{refused}"
+            );
+        }
+
+        let closer = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            drop(writer);
+        });
+        let status = spawn_when_not_busy(&mut cmd)
+            .await
+            .expect("the spawn goes through once the writer is closed")
+            .wait()
+            .await
+            .unwrap();
+        assert!(status.success());
+        closer.await.unwrap();
+    }
+
+    /// The wait is bounded: a writer that never closes is reported, not
+    /// waited on forever.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn spawn_when_not_busy_gives_up_on_a_writer_that_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (program, writer) = program_held_open(tmp.path());
+
+        let err = spawn_when_not_busy(&mut tokio::process::Command::new(&program))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.kind(), std::io::ErrorKind::ExecutableFileBusy, "{err}");
+        drop(writer);
     }
 
     #[test]
