@@ -61,7 +61,7 @@ fn text_width(text: &str, size: f32, weight: FontWeight, window: &Window) -> Pix
 /// in the header and the sidebar.
 #[must_use]
 pub fn preview_tag() -> Tag {
-    Tag::secondary().small().child(t("preview"))
+    Tag::secondary().small().child(t("preview-page"))
 }
 
 /// The breadcrumb and the page's name, with its preview tag.

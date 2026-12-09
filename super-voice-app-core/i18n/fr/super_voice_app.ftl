@@ -218,6 +218,7 @@ post-processing = Post-traitement
 preparing-progress = Préparation…
 press-record-and-read-the-script = Appuyez sur Enregistrer et lisez le texte ci-dessus à votre rythme habituel, dans un endroit calme. L’enregistrement s’arrête seul au bout de deux minutes.
 preview = Écouter
+preview-page = Aperçu
 preview-typing = Aperçu de la saisie
 primary-language = Langue principale
 prompt = Instructions
