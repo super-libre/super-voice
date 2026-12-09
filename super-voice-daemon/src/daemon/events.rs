@@ -80,6 +80,9 @@ pub struct TypingFailedEvent {
     /// Whether the words are on the clipboard.
     pub copied: bool,
     /// The words, as they would have been typed.
+    pub transcription: String,
+    /// Deprecated: the same words as `transcription`, under the name the
+    /// event had first. Kept for clients released before `transcription`.
     pub text: String,
 }
 
@@ -90,7 +93,13 @@ pub struct RecordingStateEvent {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SttEvent {
+    /// A partial's preview. On a final, deprecated: the same words as
+    /// `transcription`, kept for clients released before it.
     pub text: String,
+    /// A final's transcript, the name the rest of the protocol gives one.
+    /// Set on every final, absent on a partial, whose `text` is a preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcription: Option<String>,
     pub confidence: f32,
     /// What a `partial_stt` text spans — set on every partial, absent on a
     /// final, which is neither kind of preview.
@@ -200,6 +209,7 @@ impl EventBus {
     pub fn publish_partial_stt(&self, text: String, confidence: f32, source: PreviewSource) {
         let _ = self.partial_stt.send(SttEvent {
             text,
+            transcription: None,
             confidence,
             source: Some(source),
             no_speech: None,
@@ -209,6 +219,7 @@ impl EventBus {
     /// Publish a take's final text, and whether it heard no speech.
     pub fn publish_final_stt(&self, text: String, confidence: f32, no_speech: bool) {
         let _ = self.final_stt.send(SttEvent {
+            transcription: Some(text.clone()),
             text,
             confidence,
             source: None,
@@ -356,27 +367,39 @@ mod tests {
     /// or extends it, so a partial carries it on the wire — and a final does
     /// not, since a final is neither. A final says whether its take heard no
     /// speech; a partial does not.
-    #[test]
-    fn a_partial_carries_its_source_and_a_final_its_no_speech() {
-        let partial = serde_json::to_value(SttEvent {
-            text: "hi".into(),
-            confidence: 1.0,
-            source: Some(PreviewSource::Window),
-            no_speech: None,
-        })
-        .expect("serializes");
-        assert_eq!(partial["source"], "window");
+    #[tokio::test]
+    async fn a_partial_carries_its_source_and_a_final_its_no_speech() {
+        let bus = EventBus::new();
+        let mut partials = bus.subscribe(Topic::PartialStt);
+        let mut finals = bus.subscribe(Topic::FinalStt);
+        bus.publish_partial_stt("hi".into(), 1.0, PreviewSource::Window);
+        bus.publish_final_stt("hi".into(), 1.0, false);
+        let (_, partial) = partials.recv_json().await.expect("a partial");
+        let (_, final_) = finals.recv_json().await.expect("a final");
 
-        let final_ = serde_json::to_value(SttEvent {
-            text: "hi".into(),
-            confidence: 1.0,
-            source: None,
-            no_speech: Some(false),
-        })
-        .expect("serializes");
+        assert_eq!(partial["source"], "window");
         assert!(final_.get("source").is_none(), "got {final_}");
         assert_eq!(final_["no_speech"], false);
         assert!(partial.get("no_speech").is_none(), "got {partial}");
+    }
+
+    /// A final's transcript is `transcription`, as everywhere else in the
+    /// protocol, and still `text` for the clients released before it. A
+    /// partial's `text` is a preview, so it has no `transcription`.
+    #[tokio::test]
+    async fn a_final_says_its_transcription_under_both_names() {
+        let bus = EventBus::new();
+        let mut partials = bus.subscribe(Topic::PartialStt);
+        let mut finals = bus.subscribe(Topic::FinalStt);
+        bus.publish_partial_stt("call the".into(), 1.0, PreviewSource::Stream);
+        bus.publish_final_stt("Call the landlord.".into(), 1.0, false);
+        let (_, partial) = partials.recv_json().await.expect("a partial");
+        let (_, final_) = finals.recv_json().await.expect("a final");
+
+        assert_eq!(final_["transcription"], "Call the landlord.");
+        assert_eq!(final_["text"], "Call the landlord.");
+        assert_eq!(partial["text"], "call the");
+        assert!(partial.get("transcription").is_none(), "got {partial}");
     }
 
     /// A feature's status names the feature; the daemon's own news names

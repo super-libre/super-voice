@@ -369,8 +369,10 @@ pub fn parse(event: &WidgetEvent) -> Option<Event> {
         "typing_failed" => Some(Event::TypingFailed(TypingFailed {
             reason: TypingFailure::from_wire(p.get("reason").and_then(Value::as_str).unwrap_or("")),
             copied: flag(p, "copied"),
+            // `text` is the name a daemon older than `transcription` gives it.
             text: p
-                .get("text")
+                .get("transcription")
+                .or_else(|| p.get("text"))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned(),

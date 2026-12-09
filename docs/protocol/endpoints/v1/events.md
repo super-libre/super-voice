@@ -98,9 +98,9 @@ as "the cycle is over", and return to idle only on `transcribing_stopped`.
 - `transcribing_started` is emitted only when model decode actually begins
   (Phase 4). It is skipped entirely when the cycle fails during audio capture,
   and when the capture contained no speech — in the latter case the cycle still
-  completes successfully, with `final_stt` carrying empty text.
+  completes successfully, with `final_stt` carrying an empty transcription.
 - `final_stt` is emitted only on a successful transcription (including a
-  take that heard no speech, where `text` is empty and `no_speech` is `true`). A failed cycle reports its error
+  take that heard no speech, where `transcription` is empty and `no_speech` is `true`). A failed cycle reports its error
   via `transcribing_stopped.error`; no `final_stt` is emitted.
 - `transcribing_stopped` always closes the cycle — success or failure —
   and is the unconditional signal clients use to return to idle, regardless
@@ -111,12 +111,12 @@ as "the cycle is over", and return to idle only on `transcribing_stopped`.
 A take that succeeds and comes to no words heard no speech: the user stayed
 quiet, or stopped the recording before saying anything. The daemon says so
 with `no_speech: true` on `transcribing_stopped` and on `final_stt`, whose
-`text` is then empty. It is `false` on every other take, and on a failed one.
+`transcription` is then empty. It is `false` on every other take, and on a failed one.
 
 `no_speech` is a code, not words: a client that tells the user nothing was
 heard says it in its own words and language, and keys off this field, never
 off the daemon's English `message` strings. A daemon older than the field
-omits it; there, an empty `final_stt` `text` says the same.
+omits it; there, an empty `final_stt` `transcription` says the same.
 
 ### Audio fan-out
 
@@ -142,8 +142,8 @@ as a separate grant.
 | Topic         | Scope                   | Payload                                              |
 |---------------|-------------------------|------------------------------------------------------|
 | `partial_stt` | `global_transcriptions` | `{ "text", "confidence", "source" }` — live preview text. `source` is `"stream"` (a realtime model's running transcript: `text` is everything heard so far and extends the last event) or `"window"` (a sliding window the daemon re-transcribed: `text` is only the last few seconds and replaces the last event); see [previews](./transcribe.md#previews). Absent from a daemon older than the field. |
-| `final_stt`   | `global_transcriptions` | `{ "text", "confidence", "no_speech" }` — final transcription. `no_speech` is `true` when the take heard no speech, and `text` is then empty; see [no speech](#no-speech) |
-| `typing_failed` | `global_transcriptions` | `{ "client_id", "timestamp", "reason", "copied", "text" }` — a write-mode dictation was transcribed and could not be typed. `text` is the words as they would have been typed; when `copied` is `true` they are on the clipboard instead. `reason` is `"not_allowed"` (the daemon may not type: on macOS, Device Control, called Accessibility before macOS 27, is off for it; see `stt.can_type` on [`GET /status`](./status.md)), `"secure_input"` (another app held secure keyboard entry, such as a password field) or `"failed"` (anything else, including a keyboard that could not be built). Published after `final_stt` and before `transcribing_stopped`. A daemon older than the topic refused such a dictation before recording it. |
+| `final_stt`   | `global_transcriptions` | `{ "transcription", "text", "confidence", "no_speech" }` — final transcription. `transcription` is the take's words; `no_speech` is `true` when the take heard no speech, and `transcription` is then empty; see [no speech](#no-speech). `text` is **deprecated**: the same words as `transcription`, kept for clients older than it. Read `transcription`, and `text` only when it is absent, from a daemon older than the field. |
+| `typing_failed` | `global_transcriptions` | `{ "client_id", "timestamp", "reason", "copied", "transcription", "text" }` — a write-mode dictation was transcribed and could not be typed. `transcription` is the words as they would have been typed; `text` is **deprecated**, the same words, kept for clients older than `transcription`, which a daemon older than the field sends alone; when `copied` is `true` they are on the clipboard instead. `reason` is `"not_allowed"` (the daemon may not type: on macOS, Device Control, called Accessibility before macOS 27, is off for it; see `stt.can_type` on [`GET /status`](./status.md)), `"secure_input"` (another app held secure keyboard entry, such as a password field) or `"failed"` (anything else, including a keyboard that could not be built). Published after `final_stt` and before `transcribing_stopped`. A daemon older than the topic refused such a dictation before recording it. |
 
 These carry the transcription text of every app, not just the subscriber's own —
 hence the dedicated high-sensitivity scope. See
@@ -151,6 +151,13 @@ hence the dedicated high-sensitivity scope. See
 
 `confidence` is best-effort: backends that don't expose a confidence score
 report `1.0`.
+
+**`transcription` is a final transcript, `text` a preview.** The names mean
+the same on every route: `transcription` is what the `/stt/transcribe` `done`
+event and its one-shot reply carry, and what MCP `listen` returns, and `text`
+is a `partial_stt` or `preview`. `final_stt` and `typing_failed` named their
+words `text` first, and send them under both names now, so a client released
+before `transcription` keeps working; their `text` is deprecated.
 
 ### Playback state
 

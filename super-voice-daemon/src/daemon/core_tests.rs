@@ -4221,6 +4221,8 @@ async fn words_that_could_not_be_typed_go_to_the_clipboard() {
         .await
         .expect("a typing_failed event")
         .expect("the event stream is open");
+    assert_eq!(event["transcription"], words);
+    // Under the name it had first too, for the clients released before.
     assert_eq!(event["text"], words);
     assert_eq!(event["copied"], true);
     // Linux can't tell whether it may type, so the reason is the plain one.

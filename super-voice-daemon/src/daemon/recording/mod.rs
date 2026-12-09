@@ -239,6 +239,7 @@ impl SuperSTTDaemon {
                 timestamp: Utc::now().to_rfc3339(),
                 reason,
                 copied,
+                transcription: text.clone(),
                 text,
             });
         let failure = if copied {
