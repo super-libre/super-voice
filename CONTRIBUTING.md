@@ -349,4 +349,6 @@ By contributing to Super Voice, you agree that your contributions will be licens
 
 The app's words are Fluent resources in `super-voice-app-core/i18n/<language>/super_voice_app.ftl`, which the app reads by key through `super_voice_app_core::i18n::text`. Its explicit domain is `super_voice_app`; the older hyphenated English scaffold is not used. English is the fallback. Keep message IDs and variables aligned with English when adding a language, and route user-facing labels through `i18n::text` rather than changing enum wire values. Backend-provided names, descriptions and diagnostic details remain supplied by their backends.
 
-The app follows the desktop language; `LANGUAGE=fr super-voice-app` selects French when testing. Run `just test -p super-voice-app-core i18n::tests` to check regional French selection, English fallback, variable substitution and catalog parity.
+A language's folder is its locale tag, and the app finds it there: nothing else registers it. Spanish has one catalog, Latin American, in `es-419`; every Spanish locale (`es`, `es-MX`, `es-ES`, …) reads it.
+
+The app follows the desktop language; `LANGUAGE=fr super-voice-app` selects French when testing, `LANGUAGE=es super-voice-app` Spanish. Run `just test -p super-voice-app-core i18n::tests` to check regional French and Spanish selection, English fallback, variable substitution and catalog parity.

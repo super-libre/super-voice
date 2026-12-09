@@ -636,20 +636,25 @@ impl ShortcutsPage {
             ),
             ListenerFix::NotInBundle => (Dot::Grey, t("shortcut-listener-not-in-bundle"), None),
         };
+        // The words wrap beside the button, and the button goes under them
+        // when the row is too narrow for both.
         h_flex()
             .w_full()
+            .flex_wrap()
             .py_3()
             .gap_3()
             .items_center()
             .child(
                 h_flex()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(240.))
                     .gap_2()
                     .items_center()
                     .child(StatusDot::new(dot))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
                             .child(words),
