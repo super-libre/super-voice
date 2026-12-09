@@ -396,8 +396,9 @@ hooks can only run a command.
 ## `GET /assistants/{id}/timings`
 
 How long the assistant's exchanges with the user took, as the daemon timed
-them: its last 50 `exchanges`, the newest first, and the `summary` of the last
-500 it keeps. Every time is in milliseconds. The numbers behind latency work:
+them: its last 50 `exchanges`, the newest first, the `summary` of the last
+500 it keeps, and each wait's last 50 times in `waits`. Every time is in
+milliseconds. The numbers behind latency work:
 how soon a reply read aloud starts, how long the assistant takes to answer, how
 long the user spoke and how soon their words came back.
 
@@ -439,6 +440,21 @@ long the user spoke and how soon their words came back.
       "count": 1, "median_ms": 700, "p90_ms": 700, "idle_count": 0,
       "loaded": { "median_ms": 700, "p90_ms": 700 }
     }
+  },
+  "waits": {
+    "reply_first_audio": [
+      { "at": "2026-12-07T09:42:10.512Z", "session": "0f3c…", "ms": 820, "model": "loaded" }
+    ],
+    "question_first_audio": [],
+    "speak_first_audio": [
+      { "at": "2026-12-07T09:40:03.871Z", "session": "0f3c…", "ms": 700, "model": "loaded" }
+    ],
+    "transcript": [
+      { "at": "2026-12-07T09:41:52.004Z", "session": "0f3c…", "ms": 3900, "model": "idle" }
+    ],
+    "answer": [
+      { "at": "2026-12-07T09:42:10.512Z", "session": "0f3c…", "ms": 12400 }
+    ]
   }
 }
 ```
@@ -483,8 +499,8 @@ field was, or for a reply that was not read.
 `p90_ms`, both by nearest rank, so each is a time that was measured: `answer`,
 `reply_first_audio`, `reply_played`, `question_first_audio`, `recording`,
 `transcript` and `speak_first_audio`. A number no exchange had is absent. An
-assistant with no exchange yet answers empty `exchanges` and a `summary` of
-zeros.
+assistant with no exchange yet answers empty `exchanges`, a `summary` of
+zeros, and `waits` of empty lists.
 
 Each number is also split by where the model serving its wait stood as it
 began. `idle_count` is how many of its samples began with the model `idle` or
@@ -496,6 +512,18 @@ only in the whole. The number and its model: `reply_first_audio` and
 `transcript`, `transcript_model`; `speak_first_audio`, `speech_model`.
 `answer` and `recording` wait on no model of Super Voice's, so they are never
 split, and their `idle_count` is 0.
+
+`waits` gives each wait's last 50 times, the newest first, taken from every
+exchange kept, not only from the last 50 `exchanges`. So a wait that few
+exchanges have, like a `speak`'s first audio among many turns, still has its
+last 50 when the daemon keeps that many. Its lists are named as the summary's
+numbers are: `reply_first_audio`, `question_first_audio`, `speak_first_audio`,
+`transcript` and `answer`. Each time has the exchange's `at` and `session`, its
+`ms`, and `model`, where the model serving the wait stood as it began, as the
+exchange's `*_model` field says it: absent when it is unknown, and always for
+`answer`. A wait no exchange kept has is an empty list. A daemon older than
+`waits` leaves it out; an app reading such a daemon finds each wait's times
+among the last `exchanges`, as it did before.
 
 Only times, durations, yes or no and the models' states are kept: never what
 the user or the assistant said. The daemon keeps each assistant's as JSON Lines, one exchange

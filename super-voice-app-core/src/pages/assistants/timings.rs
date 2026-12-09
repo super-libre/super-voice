@@ -5,8 +5,9 @@
 //! The Timings tab answers one question: is Super Voice slow, or the
 //! assistant? So each wait is listed under whose time it is, with its
 //! typical time (the median) and its slow one (the 90th percentile). A chart
-//! shows one wait exchange by exchange, the newest on the right; the last
-//! exchanges follow, filtered by session, a value past the slow mark marked.
+//! shows one wait's last times, the newest on the right, from every exchange
+//! the daemon keeps; the last exchanges follow, filtered by session, a value
+//! past the slow mark marked.
 //!
 //! A wait that began with its model out of memory includes the model's
 //! load, so it is told apart: the daemon says where the model stood as each
@@ -35,92 +36,17 @@ pub enum Owner {
     Assistant,
 }
 
-impl Wait {
-    /// Every wait, in the order the page lists them.
-    pub const ALL: [Self; 5] = [
-        Self::ReplyStarts,
-        Self::QuestionStarts,
-        Self::StatusStarts,
-        Self::Transcript,
-        Self::Answer,
-    ];
+/// The waits a narrow window's chart offers: the three that come with most
+/// exchanges.
+pub const NARROW_WAITS: [Wait; 3] = [Wait::ReplyStarts, Wait::Transcript, Wait::Answer];
 
-    /// The waits a narrow window's chart offers: the three that come with
-    /// most exchanges.
-    pub const NARROW: [Self; 3] = [Self::ReplyStarts, Self::Transcript, Self::Answer];
-
-    /// Whose time it is.
+impl Owner {
+    /// Whose time `wait` is.
     #[must_use]
-    pub const fn owner(self) -> Owner {
-        match self {
-            Self::Answer => Owner::Assistant,
-            _ => Owner::SuperVoice,
-        }
-    }
-
-    /// Its typical and slow times over every exchange the daemon keeps.
-    #[must_use]
-    pub const fn stat(self, summary: &TimingSummary) -> Option<TimingStat> {
-        match self {
-            Self::ReplyStarts => summary.reply_first_audio,
-            Self::QuestionStarts => summary.question_first_audio,
-            Self::StatusStarts => summary.speak_first_audio,
-            Self::Transcript => summary.transcript,
-            Self::Answer => summary.answer,
-        }
-    }
-
-    /// Where the model serving it stood as it began in `exchange`, when the
-    /// daemon knows. The answer is the assistant's, with no model of ours.
-    #[must_use]
-    pub const fn model(self, exchange: &Exchange) -> Option<ModelState> {
-        match (self, exchange) {
-            (Self::ReplyStarts, Exchange::Turn { reply_model, .. }) => *reply_model,
-            (Self::QuestionStarts, Exchange::Listen { question_model, .. }) => *question_model,
-            (Self::StatusStarts, Exchange::Speak { speech_model, .. }) => *speech_model,
-            (
-                Self::Transcript,
-                Exchange::Listen {
-                    transcript_model, ..
-                },
-            ) => *transcript_model,
-            _ => None,
-        }
-    }
-
-    /// How it began in `exchange`.
-    #[must_use]
-    pub const fn start(self, exchange: &Exchange) -> Start {
-        match self.model(exchange) {
-            Some(ModelState::Idle) => Start::Idle,
-            Some(ModelState::NotLoaded) => Start::NotLoaded,
-            Some(ModelState::Loaded) => Start::Loaded,
-            None => Start::Unknown,
-        }
-    }
-
-    /// How long it took in `exchange`, when the exchange has it.
-    #[must_use]
-    pub const fn of(self, exchange: &Exchange) -> Option<u64> {
-        match (self, exchange) {
-            (
-                Self::ReplyStarts,
-                Exchange::Turn {
-                    reply_first_audio_ms,
-                    ..
-                },
-            ) => *reply_first_audio_ms,
-            (
-                Self::QuestionStarts,
-                Exchange::Listen {
-                    question_first_audio_ms,
-                    ..
-                },
-            ) => *question_first_audio_ms,
-            (Self::StatusStarts, Exchange::Speak { first_audio_ms, .. }) => *first_audio_ms,
-            (Self::Transcript, Exchange::Listen { transcript_ms, .. }) => *transcript_ms,
-            (Self::Answer, Exchange::Turn { answer_ms, .. }) => *answer_ms,
-            _ => None,
+    pub const fn of(wait: Wait) -> Self {
+        match wait {
+            Wait::Answer => Self::Assistant,
+            _ => Self::SuperVoice,
         }
     }
 }
@@ -139,6 +65,23 @@ pub enum Start {
 }
 
 impl Start {
+    /// How a wait began with its model at `model`, when that is known.
+    #[must_use]
+    pub const fn of(model: Option<ModelState>) -> Self {
+        match model {
+            Some(ModelState::Idle) => Self::Idle,
+            Some(ModelState::NotLoaded) => Self::NotLoaded,
+            Some(ModelState::Loaded) => Self::Loaded,
+            None => Self::Unknown,
+        }
+    }
+
+    /// How `wait` began in `exchange`.
+    #[must_use]
+    pub const fn in_exchange(wait: Wait, exchange: &Exchange) -> Self {
+        Self::of(wait.model(exchange))
+    }
+
     /// Whether the model had to load first, which the page marks.
     #[must_use]
     pub const fn had_to_load(self) -> bool {
@@ -193,7 +136,7 @@ pub fn chart_waits(narrow: bool, chosen: Wait) -> Vec<Wait> {
     }
     Wait::ALL
         .into_iter()
-        .filter(|wait| Wait::NARROW.contains(wait) || *wait == chosen)
+        .filter(|wait| NARROW_WAITS.contains(wait) || *wait == chosen)
         .collect()
 }
 
@@ -209,29 +152,43 @@ pub struct Bar {
     pub start: Start,
 }
 
-/// The chart of `wait` over the last exchanges: each that has it, the oldest
-/// first, so the newest is on the right.
+/// The chart of `wait` over its last times, the oldest first, so the newest
+/// is on the right: those the daemon gives for the wait, from every exchange
+/// it keeps. A daemon older than that gives none, so they are found among
+/// the last exchanges, the few that have the wait.
 #[must_use]
 pub fn bars(timings: &AssistantTimings, wait: Wait) -> Vec<Bar> {
-    timings
-        .exchanges
+    let Some(waits) = &timings.waits else {
+        return timings
+            .exchanges
+            .iter()
+            .rev()
+            .filter_map(|exchange| {
+                wait.of(exchange).map(|ms| Bar {
+                    at: at(exchange).to_string(),
+                    session: session(exchange).map(str::to_string),
+                    ms,
+                    start: Start::in_exchange(wait, exchange),
+                })
+            })
+            .collect();
+    };
+    wait.recent(waits)
         .iter()
         .rev()
-        .filter_map(|exchange| {
-            wait.of(exchange).map(|ms| Bar {
-                at: at(exchange).to_string(),
-                session: session(exchange).map(str::to_string),
-                ms,
-                start: wait.start(exchange),
-            })
+        .map(|time| Bar {
+            at: time.at.clone(),
+            session: time.session.clone(),
+            ms: time.ms,
+            start: Start::of(time.model),
         })
         .collect()
 }
 
-/// The chart's slots, one for each of the last exchanges the daemon lists
-/// ([`RECENT_EXCHANGES`]): the bars at the right end, the newest last, and
-/// empty slots on the left for the exchanges still to come. Each bar keeps
-/// its width and place as the exchanges fill the chart.
+/// The chart's slots, one for each of the wait's last times the daemon
+/// gives ([`RECENT_EXCHANGES`]): the bars at the right end, the newest last,
+/// and empty slots on the left for the times still to come. Each bar keeps
+/// its width and place as the times fill the chart.
 #[must_use]
 pub fn chart_slots(timings: &AssistantTimings, wait: Wait) -> Vec<Option<Bar>> {
     let bars = bars(timings, wait);
@@ -332,7 +289,7 @@ pub fn exchange_rows(
     sessions: &[AssistantSession],
 ) -> Vec<ExchangeRow> {
     let figure = |wait: Wait, exchange: &Exchange| {
-        let start = wait.start(exchange);
+        let start = Start::in_exchange(wait, exchange);
         wait.of(exchange).map(|ms| Figure {
             ms,
             slow: wait

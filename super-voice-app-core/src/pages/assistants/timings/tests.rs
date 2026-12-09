@@ -61,11 +61,18 @@ fn speak(at: &str, session: Option<&str>, first: u64) -> Exchange {
     }
 }
 
-/// The newest first, as the daemon answers.
+/// The newest first, as the daemon answers them when it keeps only these.
 fn timings(exchanges: Vec<Exchange>) -> AssistantTimings {
+    let kept: Vec<Exchange> = exchanges.into_iter().rev().collect();
+    AssistantTimings::of(&kept)
+}
+
+/// The newest first, as a daemon older than each wait's times answers.
+fn older_timings(exchanges: Vec<Exchange>) -> AssistantTimings {
     AssistantTimings {
         summary: TimingSummary::of(&exchanges),
         exchanges,
+        waits: None,
     }
 }
 
@@ -92,7 +99,7 @@ fn each_wait_is_read_from_its_exchanges() {
     assert_eq!(Wait::Answer.stat(&summary).map(|s| s.count), Some(1));
     assert_eq!(exchanges_counted(&summary), 3);
 
-    let owners: Vec<Owner> = Wait::ALL.into_iter().map(Wait::owner).collect();
+    let owners: Vec<Owner> = Wait::ALL.into_iter().map(Owner::of).collect();
     assert_eq!(
         owners,
         [
@@ -110,7 +117,7 @@ fn each_wait_is_read_from_its_exchanges() {
 #[test]
 fn a_narrow_chart_offers_three_waits_and_the_one_picked() {
     assert_eq!(chart_waits(false, Wait::Answer), Wait::ALL);
-    assert_eq!(chart_waits(true, Wait::ReplyStarts), Wait::NARROW);
+    assert_eq!(chart_waits(true, Wait::ReplyStarts), NARROW_WAITS);
     assert_eq!(
         chart_waits(true, Wait::QuestionStarts),
         [
@@ -123,10 +130,11 @@ fn a_narrow_chart_offers_three_waits_and_the_one_picked() {
 }
 
 /// The chart has one bar per exchange with the wait, the oldest first, with
-/// when it was and its session for the tooltip.
+/// when it was and its session for the tooltip: from the wait's own times,
+/// or from the last exchanges when an older daemon gives none.
 #[test]
 fn the_chart_has_the_newest_on_the_right() {
-    let timings = timings(vec![
+    let exchanges = vec![
         turn("2026-12-07T09:42:00Z", Some("s1"), Some(12_400), Some(820)),
         speak("2026-12-07T09:40:00Z", None, 700),
         turn(
@@ -135,25 +143,73 @@ fn the_chart_has_the_newest_on_the_right() {
             Some(21_600),
             Some(3_840),
         ),
-    ]);
+    ];
+    for timings in [timings(exchanges.clone()), older_timings(exchanges)] {
+        assert_eq!(
+            bars(&timings, Wait::ReplyStarts),
+            [
+                Bar {
+                    at: "2026-12-07T09:12:00Z".into(),
+                    session: Some("s2".into()),
+                    ms: 3_840,
+                    start: Start::Loaded,
+                },
+                Bar {
+                    at: "2026-12-07T09:42:00Z".into(),
+                    session: Some("s1".into()),
+                    ms: 820,
+                    start: Start::Loaded,
+                },
+            ]
+        );
+        assert!(bars(&timings, Wait::Transcript).is_empty());
+    }
+}
+
+/// A wait few of the last exchanges have fills its chart from the times
+/// the daemon gives for it, from every exchange it keeps; an older daemon's
+/// answer leaves it the few among the last exchanges.
+#[test]
+fn a_rare_wait_fills_its_chart_from_its_own_times() {
+    let at = |minute: usize| format!("2026-12-07T{:02}:{:02}:00Z", 8 + minute / 60, minute % 60);
+    // The oldest first: 60 `speak`s, the last one idle, then 45 turns with
+    // 5 more `speak`s among them.
+    let mut kept: Vec<Exchange> = (0..60)
+        .map(|minute| speak(&at(minute), Some("s1"), 700))
+        .collect();
+    if let Some(Exchange::Speak { speech_model, .. }) = kept.last_mut() {
+        *speech_model = Some(ModelState::Idle);
+    }
+    for minute in 60..110 {
+        kept.push(if minute % 12 == 0 {
+            speak(&at(minute), None, 650)
+        } else {
+            turn(&at(minute), None, Some(9_000), Some(800))
+        });
+    }
+    let timings = AssistantTimings::of(&kept);
+    let status = chart_slots(&timings, Wait::StatusStarts);
+    assert_eq!(status.len(), RECENT_EXCHANGES);
+    assert!(status.iter().all(Option::is_some), "a full chart");
+    let newest = status.last().cloned().flatten().expect("the newest");
+    assert_eq!((newest.at, newest.ms), (at(108), 650));
+    let idle = status
+        .iter()
+        .flatten()
+        .find(|bar| bar.at == at(59))
+        .expect("the idle one");
     assert_eq!(
-        bars(&timings, Wait::ReplyStarts),
-        [
-            Bar {
-                at: "2026-12-07T09:12:00Z".into(),
-                session: Some("s2".into()),
-                ms: 3_840,
-                start: Start::Loaded,
-            },
-            Bar {
-                at: "2026-12-07T09:42:00Z".into(),
-                session: Some("s1".into()),
-                ms: 820,
-                start: Start::Loaded,
-            },
-        ]
+        (idle.start, idle.session.as_deref()),
+        (Start::Idle, Some("s1"))
     );
-    assert!(bars(&timings, Wait::Transcript).is_empty());
+
+    // An older daemon's answer has the last 50 exchanges alone: 5 of them
+    // `speak`s.
+    let older = older_timings(timings.exchanges);
+    let status = chart_slots(&older, Wait::StatusStarts);
+    assert_eq!(status.len(), RECENT_EXCHANGES);
+    assert_eq!(status.iter().flatten().count(), 5);
+    assert!(status[..RECENT_EXCHANGES - 5].iter().all(Option::is_none));
 }
 
 /// The chart has a slot for each of the last exchanges the daemon lists:
@@ -376,15 +432,20 @@ fn the_list_sums_up_the_sessions() {
 #[test]
 fn each_wait_says_where_its_model_stood() {
     let heard = listen("2026-12-07T09:41:00Z", None, true, true);
-    assert_eq!(Wait::QuestionStarts.start(&heard), Start::Loaded);
-    assert_eq!(Wait::Transcript.start(&heard), Start::Idle);
-    assert!(Wait::Transcript.start(&heard).had_to_load());
+    let start = Start::in_exchange;
+    assert_eq!(start(Wait::QuestionStarts, &heard), Start::Loaded);
+    assert_eq!(start(Wait::Transcript, &heard), Start::Idle);
+    assert!(start(Wait::Transcript, &heard).had_to_load());
     let reply = turn("2026-12-07T09:42:00Z", None, Some(9_000), Some(800));
-    assert_eq!(Wait::Answer.start(&reply), Start::Unknown);
+    assert_eq!(start(Wait::Answer, &reply), Start::Unknown);
     assert_eq!(
-        Wait::StatusStarts.start(&speak("2026-12-07T09:40:00Z", None, 700)),
+        start(
+            Wait::StatusStarts,
+            &speak("2026-12-07T09:40:00Z", None, 700)
+        ),
         Start::Unknown
     );
+    assert_eq!(Start::of(Some(ModelState::NotLoaded)), Start::NotLoaded);
     assert!(!Start::Unknown.had_to_load());
     assert!(Start::NotLoaded.had_to_load());
 }

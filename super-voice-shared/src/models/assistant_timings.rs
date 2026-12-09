@@ -8,7 +8,8 @@
 //! the model serving each wait stood as it began ([`ModelState`]): never what
 //! the user or the assistant said. The daemon keeps each assistant's
 //! last few hundred, and `GET /v1/assistants/{id}/timings` answers the
-//! recent ones with a [`TimingSummary`] of all it keeps.
+//! recent ones with a [`TimingSummary`] of all it keeps, and each [`Wait`]'s
+//! recent times ([`RecentWaits`]) from all it keeps.
 
 use serde::{Deserialize, Serialize};
 
@@ -320,12 +321,210 @@ impl TimingSummary {
     }
 }
 
+/// One of the waits an exchange has, in the order the app lists them: Super
+/// Voice's first, then the assistant's. Each is a number of the
+/// [`TimingSummary`] and a list of the [`RecentWaits`], under the same name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Wait {
+    /// From a reply to the first of it heard: `reply_first_audio`.
+    #[default]
+    ReplyStarts,
+    /// From a `listen`'s question to the first of it heard:
+    /// `question_first_audio`.
+    QuestionStarts,
+    /// From a `speak`, a status update that is neither a reply nor a
+    /// question, to the first of it heard: `speak_first_audio`.
+    StatusStarts,
+    /// From the end of a recording to the user's words: `transcript`.
+    Transcript,
+    /// From a prompt to the assistant's reply: `answer`.
+    Answer,
+}
+
+impl Wait {
+    /// Every wait, in the order the app lists them.
+    pub const ALL: [Self; 5] = [
+        Self::ReplyStarts,
+        Self::QuestionStarts,
+        Self::StatusStarts,
+        Self::Transcript,
+        Self::Answer,
+    ];
+
+    /// How long it took in `exchange`, when the exchange has it.
+    #[must_use]
+    pub const fn of(self, exchange: &Exchange) -> Option<u64> {
+        match (self, exchange) {
+            (
+                Self::ReplyStarts,
+                Exchange::Turn {
+                    reply_first_audio_ms,
+                    ..
+                },
+            ) => *reply_first_audio_ms,
+            (
+                Self::QuestionStarts,
+                Exchange::Listen {
+                    question_first_audio_ms,
+                    ..
+                },
+            ) => *question_first_audio_ms,
+            (Self::StatusStarts, Exchange::Speak { first_audio_ms, .. }) => *first_audio_ms,
+            (Self::Transcript, Exchange::Listen { transcript_ms, .. }) => *transcript_ms,
+            (Self::Answer, Exchange::Turn { answer_ms, .. }) => *answer_ms,
+            _ => None,
+        }
+    }
+
+    /// Where the model serving it stood as it began in `exchange`, when that
+    /// is known. The answer is the assistant's, with no model of Super
+    /// Voice's.
+    #[must_use]
+    pub const fn model(self, exchange: &Exchange) -> Option<ModelState> {
+        match (self, exchange) {
+            (Self::ReplyStarts, Exchange::Turn { reply_model, .. }) => *reply_model,
+            (Self::QuestionStarts, Exchange::Listen { question_model, .. }) => *question_model,
+            (Self::StatusStarts, Exchange::Speak { speech_model, .. }) => *speech_model,
+            (
+                Self::Transcript,
+                Exchange::Listen {
+                    transcript_model, ..
+                },
+            ) => *transcript_model,
+            _ => None,
+        }
+    }
+
+    /// Its typical and slow times over every exchange the daemon keeps.
+    #[must_use]
+    pub const fn stat(self, summary: &TimingSummary) -> Option<TimingStat> {
+        match self {
+            Self::ReplyStarts => summary.reply_first_audio,
+            Self::QuestionStarts => summary.question_first_audio,
+            Self::StatusStarts => summary.speak_first_audio,
+            Self::Transcript => summary.transcript,
+            Self::Answer => summary.answer,
+        }
+    }
+
+    /// Its last times, the newest first.
+    #[must_use]
+    pub fn recent(self, waits: &RecentWaits) -> &[WaitTime] {
+        match self {
+            Self::ReplyStarts => &waits.reply_first_audio,
+            Self::QuestionStarts => &waits.question_first_audio,
+            Self::StatusStarts => &waits.speak_first_audio,
+            Self::Transcript => &waits.transcript,
+            Self::Answer => &waits.answer,
+        }
+    }
+
+    /// Its list in `waits`, for [`RecentWaits::of`] to fill.
+    const fn recent_mut(self, waits: &mut RecentWaits) -> &mut Vec<WaitTime> {
+        match self {
+            Self::ReplyStarts => &mut waits.reply_first_audio,
+            Self::QuestionStarts => &mut waits.question_first_audio,
+            Self::StatusStarts => &mut waits.speak_first_audio,
+            Self::Transcript => &mut waits.transcript,
+            Self::Answer => &mut waits.answer,
+        }
+    }
+}
+
+/// How long one wait took in one exchange.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct WaitTime {
+    /// When the exchange was, in RFC 3339: its `at`.
+    #[cfg_attr(feature = "openapi", schema(example = "2026-12-07T09:42:10Z"))]
+    pub at: String,
+    /// The exchange's session's id, as the assistant names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// How long it took.
+    #[cfg_attr(feature = "openapi", schema(example = 820))]
+    pub ms: u64,
+    /// Where the model serving the wait stood as it began. Absent when it is
+    /// unknown, and always for `answer`, which waits on no model of Super
+    /// Voice's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelState>,
+}
+
+/// Each wait's last [`RECENT_EXCHANGES`] times, the newest first, from every
+/// exchange the daemon keeps: so a wait few exchanges have still shows its
+/// last 50 when the daemon keeps that many. Each is named as the
+/// [`TimingSummary`]'s number is.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RecentWaits {
+    /// From a reply to the first of it heard.
+    #[serde(default)]
+    pub reply_first_audio: Vec<WaitTime>,
+    /// From a `listen`'s question to the first of it heard.
+    #[serde(default)]
+    pub question_first_audio: Vec<WaitTime>,
+    /// From a `speak` to the first of it heard.
+    #[serde(default)]
+    pub speak_first_audio: Vec<WaitTime>,
+    /// From the end of a recording to the user's words.
+    #[serde(default)]
+    pub transcript: Vec<WaitTime>,
+    /// How long the assistant took to answer a prompt.
+    #[serde(default)]
+    pub answer: Vec<WaitTime>,
+}
+
+impl RecentWaits {
+    /// Each wait's last [`RECENT_EXCHANGES`] times in `kept`, the oldest
+    /// first.
+    #[must_use]
+    pub fn of(kept: &[Exchange]) -> Self {
+        let mut waits = Self::default();
+        for wait in Wait::ALL {
+            let times = wait.recent_mut(&mut waits);
+            for exchange in kept.iter().rev() {
+                if times.len() == RECENT_EXCHANGES {
+                    break;
+                }
+                if let Some(ms) = wait.of(exchange) {
+                    times.push(WaitTime {
+                        at: at(exchange).to_string(),
+                        session: session(exchange).map(str::to_string),
+                        ms,
+                        model: wait.model(exchange),
+                    });
+                }
+            }
+        }
+        waits
+    }
+}
+
+/// When `exchange` was.
+const fn at(exchange: &Exchange) -> &str {
+    match exchange {
+        Exchange::Turn { at, .. } | Exchange::Listen { at, .. } | Exchange::Speak { at, .. } => {
+            at.as_str()
+        }
+    }
+}
+
+/// The id of `exchange`'s session, when it said one.
+fn session(exchange: &Exchange) -> Option<&str> {
+    match exchange {
+        Exchange::Turn { session, .. }
+        | Exchange::Listen { session, .. }
+        | Exchange::Speak { session, .. } => session.as_deref(),
+    }
+}
+
 /// How many of an assistant's last exchanges `GET /assistants/{id}/timings`
-/// lists.
+/// lists, and how many of each wait's last times.
 pub const RECENT_EXCHANGES: usize = 50;
 
-/// `GET /assistants/{id}/timings`: an assistant's recent exchanges, and the
-/// summary of every one the daemon keeps.
+/// `GET /assistants/{id}/timings`: an assistant's recent exchanges, the
+/// summary of every one the daemon keeps, and each wait's recent times.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AssistantTimings {
@@ -333,6 +532,24 @@ pub struct AssistantTimings {
     pub exchanges: Vec<Exchange>,
     /// What every exchange kept comes to.
     pub summary: TimingSummary,
+    /// Each wait's last times, the newest first, from every exchange kept.
+    /// Absent from a daemon older than it, whose app finds each wait's
+    /// times among the last `exchanges`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<RecentWaits>,
+}
+
+impl AssistantTimings {
+    /// What the daemon answers for the exchanges it keeps, `kept`, the
+    /// oldest first.
+    #[must_use]
+    pub fn of(kept: &[Exchange]) -> Self {
+        Self {
+            exchanges: kept.iter().rev().take(RECENT_EXCHANGES).cloned().collect(),
+            summary: TimingSummary::of(kept),
+            waits: Some(RecentWaits::of(kept)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -522,6 +739,131 @@ mod tests {
         );
         let back: Exchange = serde_json::from_value(json).expect("deserializes");
         assert_eq!(back, speak);
+    }
+
+    fn speak(first_audio_ms: u64) -> Exchange {
+        Exchange::Speak {
+            at: format!("2026-12-07T09:40:{:02}Z", first_audio_ms % 60),
+            session: Some("s2".into()),
+            first_audio_ms: Some(first_audio_ms),
+            played_ms: Some(1_000),
+            speech_model: Some(ModelState::Idle),
+        }
+    }
+
+    /// Each wait's last times come from every exchange kept, not only the
+    /// last ones listed: a wait few of the last exchanges have still gets
+    /// its last [`RECENT_EXCHANGES`], the newest first.
+    #[test]
+    fn each_wait_gets_its_last_times_from_all_kept() {
+        // The oldest first: 80 `speak`s, then 60 turns read aloud.
+        let mut kept: Vec<Exchange> = (1..=80).map(speak).collect();
+        kept.extend((1..=60).map(|ms| turn(true, Some(10_000 + ms), Some(ms))));
+        let timings = AssistantTimings::of(&kept);
+        assert_eq!(timings.exchanges.len(), RECENT_EXCHANGES);
+        assert!(
+            timings
+                .exchanges
+                .iter()
+                .all(|exchange| matches!(exchange, Exchange::Turn { .. })),
+            "the last 50 are all turns"
+        );
+        let waits = timings.waits.expect("each wait's times");
+        let status = Wait::StatusStarts.recent(&waits);
+        assert_eq!(status.len(), RECENT_EXCHANGES);
+        assert_eq!(
+            status[0],
+            WaitTime {
+                at: "2026-12-07T09:40:20Z".into(),
+                session: Some("s2".into()),
+                ms: 80,
+                model: Some(ModelState::Idle),
+            }
+        );
+        assert_eq!(status[RECENT_EXCHANGES - 1].ms, 31);
+        let replies = Wait::ReplyStarts.recent(&waits);
+        assert_eq!(replies.len(), RECENT_EXCHANGES);
+        assert_eq!(
+            (replies[0].ms, replies[0].model),
+            (60, Some(ModelState::Loaded))
+        );
+        let answers = Wait::Answer.recent(&waits);
+        assert_eq!((answers[0].ms, answers[0].model), (10_060, None));
+        assert!(Wait::QuestionStarts.recent(&waits).is_empty());
+        assert!(Wait::Transcript.recent(&waits).is_empty());
+        // A wait with fewer than 50 times has all of them.
+        let few = RecentWaits::of(&kept[70..]);
+        assert_eq!(few.speak_first_audio.len(), 10);
+        assert_eq!(few.reply_first_audio.len(), RECENT_EXCHANGES);
+        assert_eq!(
+            AssistantTimings::of(&[]).waits,
+            Some(RecentWaits::default())
+        );
+    }
+
+    /// Each wait reads its own time and model's state, from its own kind of
+    /// exchange, and is its own number of the summary.
+    #[test]
+    fn a_wait_reads_its_own_number() {
+        let reply = turn(true, Some(12_400), Some(820));
+        let listen = Exchange::Listen {
+            at: "2026-12-07T09:41:52Z".into(),
+            session: None,
+            asked: true,
+            question_first_audio_ms: Some(640),
+            recording_ms: Some(4_200),
+            transcript_ms: Some(410),
+            heard: true,
+            question_model: Some(ModelState::Loaded),
+            transcript_model: Some(ModelState::NotLoaded),
+        };
+        assert_eq!(Wait::ReplyStarts.of(&reply), Some(820));
+        assert_eq!(Wait::Answer.of(&reply), Some(12_400));
+        assert_eq!(Wait::Transcript.of(&reply), None);
+        assert_eq!(Wait::QuestionStarts.of(&listen), Some(640));
+        assert_eq!(Wait::Transcript.of(&listen), Some(410));
+        assert_eq!(Wait::StatusStarts.of(&speak(700)), Some(700));
+        assert_eq!(Wait::ReplyStarts.model(&reply), Some(ModelState::Loaded));
+        assert_eq!(Wait::Answer.model(&reply), None);
+        assert_eq!(Wait::Transcript.model(&listen), Some(ModelState::NotLoaded));
+        let summary = TimingSummary::of(&[reply, listen, speak(700)]);
+        for wait in Wait::ALL {
+            assert_eq!(
+                wait.stat(&summary).map(|stat| stat.count),
+                Some(1),
+                "{wait:?}"
+            );
+        }
+    }
+
+    /// Each wait's times cross the wire under the summary's names, a time
+    /// without the session or model it has not got.
+    #[test]
+    fn the_waits_cross_the_wire_by_the_summarys_names() {
+        let timings = AssistantTimings::of(&[turn(false, Some(4_000), None)]);
+        let json = serde_json::to_value(&timings).expect("serializes");
+        assert_eq!(
+            json["waits"],
+            serde_json::json!({
+                "reply_first_audio": [],
+                "question_first_audio": [],
+                "speak_first_audio": [],
+                "transcript": [],
+                "answer": [{ "at": "2026-12-07T09:42:10Z", "session": "s1", "ms": 4000 }],
+            })
+        );
+        let back: AssistantTimings = serde_json::from_value(json).expect("deserializes");
+        assert_eq!(back, timings);
+    }
+
+    /// An older daemon's answer, with no `waits`, reads with none.
+    #[test]
+    fn an_older_answer_reads_with_no_waits() {
+        let timings: AssistantTimings = serde_json::from_str(
+            r#"{"exchanges":[],"summary":{"turns":0,"spoken_turns":0,"listens":0,"listens_heard":0,"speaks":0}}"#,
+        )
+        .expect("reads");
+        assert_eq!(timings.waits, None);
     }
 
     /// A line kept before the models' states were, reads with them unknown.

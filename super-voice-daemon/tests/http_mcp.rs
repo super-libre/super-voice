@@ -676,6 +676,7 @@ async fn an_assistants_turns_are_timed_without_their_words() {
     assert_eq!(status, StatusCode::OK, "{empty}");
     assert_eq!(empty["exchanges"], json!([]));
     assert_eq!(empty["summary"]["turns"], 0);
+    assert_eq!(empty["waits"]["answer"], json!([]));
 
     let session = json!({ "id": "s1" });
     let prompt = "Rename the secret project files.";
@@ -724,6 +725,13 @@ async fn an_assistants_turns_are_timed_without_their_words() {
     );
     assert_eq!(timings["summary"]["turns"], 1);
     assert_eq!(timings["summary"]["answer"]["count"], 1);
+    // The answer's time is its wait's too, with the turn's time and session.
+    assert_eq!(
+        timings["waits"]["answer"],
+        json!([{ "at": turn["at"], "session": "s1", "ms": turn["answer_ms"] }]),
+        "{timings}"
+    );
+    assert_eq!(timings["waits"]["reply_first_audio"], json!([]));
     assert!(!timings.to_string().contains("secret"), "{timings}");
 
     let file = daemon

@@ -76,7 +76,7 @@ struct ChartBar {
     /// When, and in which session: "09:12 · Super Voice macOS".
     title: SharedString,
     seconds: f64,
-    /// Whether its model had to load first: a lighter bar.
+    /// Whether its model had to load first: a dimmer bar.
     idle: bool,
 }
 
@@ -467,9 +467,9 @@ impl AssistantsPage {
             .child(figures)
     }
 
-    /// The chart's wait over the last exchanges, the newest on the right,
-    /// over what it shows. Each exchange the daemon lists has a slot, so a
-    /// few sit as a short run at the right, after empty slots.
+    /// The chart's wait over its last times, the newest on the right, over
+    /// what it shows. Each of the wait's last times the daemon gives has a
+    /// slot, so a few sit as a short run at the right, after empty slots.
     fn chart(
         &self,
         timings: &AssistantTimings,
@@ -582,7 +582,7 @@ impl AssistantsPage {
         let of = |owner| {
             Wait::ALL
                 .into_iter()
-                .filter(|wait| wait.owner() == owner)
+                .filter(|wait| Owner::of(*wait) == owner)
                 .collect()
         };
         [
