@@ -16,10 +16,28 @@
 
 use std::path::PathBuf;
 
-use super_engine_client::http_client::HttpResult;
 use super_engine_client::http_client::transport;
+use super_engine_client::http_client::{HttpError, HttpResult};
 
-use crate::tts::models::protocol::DaemonResponse;
+use crate::tts::models::protocol::{DaemonResponse, ErrorCode};
+
+/// Whether `error` is the daemon refusing more text than one utterance may
+/// be: from `POST /tts/speak`, `POST /tts/speak/read` or `POST /tts/synthesize`.
+///
+/// The code is `text_too_long`. A daemon older than that code answered
+/// `invalid_value` and said `text_too_long` in its message, so under that code
+/// alone the message is read too.
+#[must_use]
+pub fn is_text_too_long(error: &HttpError) -> bool {
+    match crate::daemon::http_client::error_code(error) {
+        Some(ErrorCode::TextTooLong) => true,
+        Some(ErrorCode::InvalidValue) => matches!(
+            error,
+            HttpError::Daemon { message: Some(message), .. } if message == "text_too_long"
+        ),
+        _ => false,
+    }
+}
 
 /// `POST /tts/speak` — synthesize `text` with the active model and play it.
 ///
@@ -84,4 +102,46 @@ pub async fn speak_stop(socket_path: PathBuf, token: &str) -> HttpResult<DaemonR
         &serde_json::json!({}),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(status: u16, code: &str, message: &str) -> HttpError {
+        HttpError::Daemon {
+            status,
+            code: Some(code.to_string()),
+            message: Some(message.to_string()),
+        }
+    }
+
+    /// The code this daemon sends, and the shape an older one sent.
+    #[test]
+    fn too_much_text_is_read_by_its_code_or_an_older_daemons_message() {
+        assert!(is_text_too_long(&answer(
+            400,
+            "text_too_long",
+            "text_too_long"
+        )));
+        assert!(is_text_too_long(&answer(
+            400,
+            "invalid_value",
+            "text_too_long"
+        )));
+    }
+
+    /// The message counts only under `invalid_value`, the code it came with.
+    #[test]
+    fn words_alone_are_not_too_much_text() {
+        assert!(!is_text_too_long(&answer(
+            400,
+            "invalid_value",
+            "empty_text"
+        )));
+        assert!(!is_text_too_long(&answer(500, "internal", "text_too_long")));
+        assert!(!is_text_too_long(&HttpError::Other(
+            "invalid_value: text_too_long (HTTP 400)".to_string()
+        )));
+    }
 }

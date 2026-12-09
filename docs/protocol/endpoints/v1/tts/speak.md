@@ -108,8 +108,9 @@ that merely wraps a sentence is a space. Numbers, dates, and currency are passed
 through untouched: the model reads them, because a wrong number-to-words is
 worse than none.
 
-`text` is capped at **50 000 characters**. A model may declare a lower per-request
-cap in its manifest (`max_input_chars`), which the daemon applies on top.
+`text` is capped at **50 000 characters**, and more is refused with `400
+text_too_long`. A model may declare a lower per-request cap in its manifest
+(`max_input_chars`), which the daemon applies on top.
 
 ## Response (202)
 
@@ -135,7 +136,8 @@ one-at-a-time — adding an id later would break every client written against it
 
 | HTTP | `error_code`        | Meaning                                                                                     |
 |------|---------------------|---------------------------------------------------------------------------------------------|
-| 400  | `invalid_value`     | `text` missing, empty, or over the cap; a `voice` the model does not declare or whose shape it did not opt into (see [`voice_kinds`](../../../backend/config.md#voices)); or a malformed field. |
+| 400  | `text_too_long`     | `text` is over the cap. `message` is `text_too_long` too. A daemon older than the code answers `invalid_value`, with the same `message`: a client that handles both reads the code, and `message` only under `invalid_value`. |
+| 400  | `invalid_value`     | `text` missing or empty; a `voice` the model does not declare or whose shape it did not opt into (see [`voice_kinds`](../../../backend/config.md#voices)); or a malformed field. |
 | 401  | `invalid_session`   | Token unknown / expired / `exe_changed` — re-auth and retry.                                |
 | 403  | `scope_denied`      | Token lacks the `speak` scope.                                                              |
 | 409  | `model_not_loaded`  | No model is loaded. Load one via [`POST /tts/pipeline/1/model`](./pipeline/model.md#post-ttspipelinestagemodel) and retry.        |

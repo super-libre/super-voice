@@ -9,6 +9,7 @@
 
 use super_voice_shared::daemon::http_client::{HttpError, error_code};
 use super_voice_shared::models::read_method::ReadMethod;
+use super_voice_shared::tts::daemon::http_client::is_text_too_long;
 use super_voice_shared::tts::models::protocol::ErrorCode;
 
 use crate::daemon::client::v1::speak::speak_read_command;
@@ -38,8 +39,9 @@ pub enum TestError {
     /// No text where the read method looks: the daemon's `nothing_to_read`
     /// code.
     NothingToRead,
-    /// More text than the daemon reads at once. The daemon names it only in
-    /// its message, `text_too_long`, under the `invalid_value` code.
+    /// More text than the daemon reads at once: the daemon's `text_too_long`
+    /// code, or, from a daemon older than it, `text_too_long` as the message
+    /// under `invalid_value`.
     TooLong,
     /// Anything else, as the daemon or this client said it.
     Failed(String),
@@ -48,15 +50,9 @@ pub enum TestError {
 impl TestError {
     /// The error a refused test is: read by the daemon's code.
     fn of(error: &HttpError) -> Self {
-        match (error_code(error), error) {
-            (Some(ErrorCode::NothingToRead), _) => Self::NothingToRead,
-            (
-                Some(ErrorCode::InvalidValue),
-                HttpError::Daemon {
-                    message: Some(message),
-                    ..
-                },
-            ) if message == "text_too_long" => Self::TooLong,
+        match error_code(error) {
+            Some(ErrorCode::NothingToRead) => Self::NothingToRead,
+            _ if is_text_too_long(error) => Self::TooLong,
             _ => Self::Failed(error.to_string()),
         }
     }
@@ -203,6 +199,9 @@ mod tests {
             refusal(ReadMethod::Clipboard, nothing),
             Notice::NothingInClipboard
         );
+        let too_long = TestError::of(&answer(400, "text_too_long", "text_too_long"));
+        assert_eq!(refusal(ReadMethod::Clipboard, too_long), Notice::TooLong);
+        // A daemon older than the code said it only in the message.
         let too_long = TestError::of(&answer(400, "invalid_value", "text_too_long"));
         assert_eq!(refusal(ReadMethod::Clipboard, too_long), Notice::TooLong);
         assert_eq!(

@@ -1916,8 +1916,13 @@ pub(crate) fn speech_refusal(
 ) -> super_voice_shared::tts::models::protocol::DaemonResponse {
     use super_voice_shared::tts::models::protocol::{DaemonResponse, ErrorCode};
     match err {
-        e @ (SpeakError::EmptyText | SpeakError::TextTooLong | SpeakError::UnknownVoice(_)) => {
+        e @ (SpeakError::EmptyText | SpeakError::UnknownVoice(_)) => {
             DaemonResponse::error_with_code(ErrorCode::InvalidValue, &e.to_string())
+        }
+        // `text_too_long` is the message as well as the code: a client older
+        // than the code read it there, under `invalid_value`.
+        e @ SpeakError::TextTooLong => {
+            DaemonResponse::error_with_code(ErrorCode::TextTooLong, &e.to_string())
         }
         SpeakError::NotLoaded => {
             DaemonResponse::error_with_code(ErrorCode::ModelNotLoaded, "model_not_loaded")
@@ -1972,7 +1977,7 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
         // Text that cannot be spoken is refused first: with idle unload on, it
         // would otherwise load the model only to be refused after.
         if let Err(e) = check_text(&text) {
-            return DaemonResponse::error_with_code(ErrorCode::InvalidValue, &e.to_string());
+            return speech_refusal(e);
         }
         // Nothing is spoken while a recording captures: the microphone would
         // hear it. Before the load, which it would only waste.

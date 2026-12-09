@@ -612,7 +612,7 @@ async fn the_selection_is_copied_and_the_clipboard_put_back() {
     let (daemon, token) = start("read-portal-selection", &bus, "selection").await;
 
     let (status, body) = read_aloud(&daemon, &token).await;
-    assert_eq!(body["error_code"], "invalid_value", "{body}");
+    assert_eq!(body["error_code"], "text_too_long", "{body}");
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
     let (calls, keys, offered, registered) = {
@@ -700,7 +700,7 @@ async fn the_clipboard_is_read_as_it_is() {
     let (daemon, token) = start("read-portal-clipboard", &bus, "clipboard").await;
 
     let (_, body) = read_aloud(&daemon, &token).await;
-    assert_eq!(body["error_code"], "invalid_value", "{body}");
+    assert_eq!(body["error_code"], "text_too_long", "{body}");
 
     let desktop = desktop.lock().unwrap();
     assert!(desktop.keys.is_empty(), "{:?}", desktop.keys);

@@ -75,7 +75,9 @@ impl SuperTTSDaemon {
             return self
                 .refuse_read(
                     Failure::too_much_to_read(method),
-                    ErrorCode::InvalidValue,
+                    // The message says it too, for a client older than the
+                    // code, which read it there.
+                    ErrorCode::TextTooLong,
                     "text_too_long",
                 )
                 .await;
@@ -232,7 +234,9 @@ mod tests {
     }
 
     /// More than an utterance may be is refused with a notice, rather than
-    /// silently, the way `POST /tts/speak` refuses it.
+    /// silently, the way `POST /tts/speak` refuses it. It has a code of its
+    /// own, and says it in the message too, where a client older than the
+    /// code read it.
     #[tokio::test]
     async fn too_much_text_is_refused_and_noticed() {
         let (daemon, sent) = daemon_reading(ReadMethod::Selection).await;
@@ -240,7 +244,8 @@ mod tests {
         let resp = daemon
             .speak_what_was_read(ReadMethod::Selection, Ok(Some(text)))
             .await;
-        assert_eq!(resp.error_code, Some(ErrorCode::InvalidValue));
+        assert_eq!(resp.error_code, Some(ErrorCode::TextTooLong));
+        assert_eq!(resp.message.as_deref(), Some("text_too_long"));
         assert_eq!(sent.lock().unwrap()[0].0, "Too much text to read");
     }
 

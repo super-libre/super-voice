@@ -541,8 +541,9 @@ async fn cmd_speak(
 ) -> super_voice_shared::daemon::http_client::HttpResult<()> {
     // Not a toggle: a second `speak` deliberately preempts the first, which is
     // what "say this instead" means. Use `speak stop` to fall silent.
-    let resp =
-        super_voice_shared::tts::daemon::http_client::speak(socket_path, &token, &text).await?;
+    let resp = super_voice_shared::tts::daemon::http_client::speak(socket_path, &token, &text)
+        .await
+        .map_err(said_plainly)?;
     report_speaking(resp)
 }
 
@@ -585,18 +586,23 @@ async fn cmd_speak_read(
     report_speaking(resp)
 }
 
-/// The refusals of `POST /tts/speak/read` the user fixes themselves, said in
-/// the daemon's words alone: what to switch on, or what to select, without
-/// the error's code and status. The listener logs what this says too.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// The refusals of `POST /tts/speak` and `POST /tts/speak/read` the user
+/// fixes themselves, said plainly, without the error's code and status: what
+/// to switch on, or what to select, in the daemon's words, and too much text in
+/// this command's, since the daemon's message for it is its code. The
+/// listener logs what this says too.
 fn said_plainly(
     e: super_voice_shared::daemon::http_client::HttpError,
 ) -> super_voice_shared::daemon::http_client::HttpError {
     use super_voice_shared::daemon::http_client::{HttpError, error_code};
+    use super_voice_shared::tts::daemon::http_client::is_text_too_long;
     use super_voice_shared::tts::models::protocol::ErrorCode;
     match error_code(&e) {
         Some(ErrorCode::NotAllowed | ErrorCode::SecureInput | ErrorCode::NothingToRead) => {
             HttpError::Other(e.user_message(&super_voice_shared::SUPER_VOICE))
+        }
+        _ if is_text_too_long(&e) => {
+            HttpError::Other("Too much text to read. Try a shorter passage.".to_string())
         }
         _ => e,
     }
@@ -704,7 +710,6 @@ fn cmd_logout() -> Result<()> {
 mod tests {
     /// A refusal of `voice speak --read` the user fixes reads as the daemon's
     /// sentence; anything else keeps its code and status for the log.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_refusal_the_user_fixes_is_said_plainly() {
         use super::said_plainly;
@@ -738,6 +743,19 @@ mod tests {
         assert_eq!(
             said(409, "nothing_to_read", "Nothing is selected."),
             "Nothing is selected."
+        );
+        // Too much text, by its code, and from a daemon older than the code.
+        assert_eq!(
+            said(400, "text_too_long", "text_too_long"),
+            "Too much text to read. Try a shorter passage."
+        );
+        assert_eq!(
+            said(400, "invalid_value", "text_too_long"),
+            "Too much text to read. Try a shorter passage."
+        );
+        assert_eq!(
+            said(400, "invalid_value", "empty_text"),
+            "invalid_value: empty_text (HTTP 400)"
         );
         assert_eq!(
             said(500, "internal", "could_not_read"),

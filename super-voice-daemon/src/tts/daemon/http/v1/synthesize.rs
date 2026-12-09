@@ -52,7 +52,7 @@ unload does not put it to sleep partway.",
     responses(
         (status = 200, description = "The text, spoken: mono 16-bit PCM WAV at the model's rate.",
          content_type = "audio/wav"),
-        (status = 400, description = "`text` missing, empty, or over the cap; a request still carrying the removed `voice`/`language`/`speed`/`instructions` fields; or a malformed body.", body = ErrorEnvelope),
+        (status = 400, description = "`text` over the cap: `text_too_long`, in `error_code` and in `message`, which a daemon older than the code sent under `invalid_value`. `text` missing or empty; a request still carrying the removed `voice`/`language`/`speed`/`instructions` fields; or a malformed body: `invalid_value`.", body = ErrorEnvelope),
         (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
         (status = 403, description = "The token lacks the `synthesize` scope.", body = ErrorEnvelope),
         (status = 409, description = "No model is loaded (`model_not_loaded`), or the model speaks only in a voice the user chooses and none is chosen (`voice_required`).", body = ErrorEnvelope),
