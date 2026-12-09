@@ -22,7 +22,7 @@ use serde::de::DeserializeOwned;
 use super_voice_shared::daemon::http_client::{
     self, HttpError, HttpResult, TranscribeEvent, TranscribeOptions,
 };
-use super_voice_shared::models::protocol::DaemonResponse;
+use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 
 /// The log target the requests are said under.
 const TARGET: &str = "super_voice_app_core::daemon";
@@ -74,17 +74,8 @@ pub fn error_kind(error: &HttpError) -> String {
     let HttpError::Other(message) = error else {
         return error.to_string();
     };
-    if let Some(open) = message.rfind(" (HTTP ")
-        && message.ends_with(')')
-    {
-        let head = &message[..open];
-        let code = head.split_once(':').map_or(head, |(code, _)| code);
-        let is_code = !code.is_empty()
-            && code
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-        let code = if is_code { code } else { "error" };
-        return format!("{code}{}", &message[open..]);
+    if let Some((code, status)) = daemon_answer(message) {
+        return format!("{}{status}", code.unwrap_or("error"));
     }
     message
         .split_once(':')
@@ -92,6 +83,41 @@ pub fn error_kind(error: &HttpError) -> String {
         .chars()
         .take(60)
         .collect()
+}
+
+/// The daemon's `error_code` on an error answer, read as a code, never from
+/// its message. `None` when `error` is not the daemon's answer (the daemon
+/// unreachable, a client failure), or the answer named no code.
+///
+/// The shared client hands the answer on as `code: message (HTTP nnn)`, or
+/// `code (HTTP nnn)` when the message is the code itself; this reads the code
+/// back out of that one shape.
+#[must_use]
+pub fn error_code(error: &HttpError) -> Option<ErrorCode> {
+    let HttpError::Other(message) = error else {
+        return None;
+    };
+    let (code, _) = daemon_answer(message)?;
+    serde_json::from_value(serde_json::Value::String(code?.to_string())).ok()
+}
+
+/// A daemon's error answer as the shared client words it: its code, when the
+/// answer had one, and the ` (HTTP nnn)` that ends it. `None` for any other
+/// message.
+fn daemon_answer(message: &str) -> Option<(Option<&str>, &str)> {
+    let open = message.rfind(" (HTTP ")?;
+    let status = &message[open..];
+    let digits = status.strip_prefix(" (HTTP ")?.strip_suffix(')')?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let head = &message[..open];
+    let code = head.split_once(':').map_or(head, |(code, _)| code);
+    let is_code = !code.is_empty()
+        && code
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    Some((is_code.then_some(code), status))
 }
 
 pub async fn settings_get(
@@ -309,6 +335,33 @@ mod tests {
             "invalid_session (expired)"
         );
         assert_eq!(kind(HttpError::ScopeDenied), "scope_denied (HTTP 403)");
+    }
+
+    /// The code is read where the shared client puts it, and only there: a
+    /// message that names a code is not that code.
+    #[test]
+    fn an_errors_code_is_the_daemons_code_never_its_words() {
+        let code = |message: &str| error_code(&HttpError::Other(message.to_string()));
+        assert_eq!(
+            code("recording_in_progress (HTTP 409)"),
+            Some(ErrorCode::RecordingInProgress)
+        );
+        assert_eq!(
+            code("recording_in_progress: Recording already in progress (HTTP 409)"),
+            Some(ErrorCode::RecordingInProgress)
+        );
+        assert_eq!(
+            code("some_future_code (HTTP 409)"),
+            Some(ErrorCode::Unknown)
+        );
+        assert_eq!(code("Recording already in progress (HTTP 409)"), None);
+        assert_eq!(
+            code("internal: recording_in_progress (HTTP 500)"),
+            Some(ErrorCode::Internal)
+        );
+        assert_eq!(code("recording_in_progress"), None);
+        assert_eq!(code("daemon returned HTTP 409"), None);
+        assert_eq!(error_code(&HttpError::ScopeDenied), None);
     }
 
     #[tokio::test]

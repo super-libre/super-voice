@@ -6,9 +6,9 @@ use crate::daemon::client::internal::session::{
     SETTINGS_SCOPES, app_id, app_name, socket_path, with_settings_token,
 };
 use crate::daemon::client::internal::transport;
-use super_voice_shared::daemon::http_client::HttpResult;
+use super_voice_shared::daemon::http_client::{HttpError, HttpResult};
 use super_voice_shared::daemon::session;
-use super_voice_shared::models::protocol::PreviewSource;
+use super_voice_shared::models::protocol::{ErrorCode, PreviewSource};
 
 /// Result type for streaming record responses.
 pub enum RecordEvent {
@@ -20,7 +20,37 @@ pub enum RecordEvent {
         source: Option<PreviewSource>,
     },
     /// Final transcription result.
-    Final(Result<Transcript, String>),
+    Final(Result<Transcript, TakeError>),
+}
+
+/// Why a take came to no transcript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TakeError {
+    /// Another recording has the microphone: the daemon refused the take with
+    /// its `recording_in_progress` code. The app says so in its own words.
+    RecordingInProgress,
+    /// Anything else, as the daemon or this client said it.
+    Failed(String),
+}
+
+impl TakeError {
+    /// The error a failed request to open the take is: read by the daemon's
+    /// code, never by its words.
+    fn of(error: &HttpError) -> Self {
+        match transport::error_code(error) {
+            Some(ErrorCode::RecordingInProgress) => Self::RecordingInProgress,
+            _ => Self::Failed(error.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for TakeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RecordingInProgress => f.write_str("recording_in_progress"),
+            Self::Failed(e) => f.write_str(e),
+        }
+    }
 }
 
 /// What a take came to, as the daemon said.
@@ -66,9 +96,9 @@ pub fn record_command_stream() -> impl futures_util::Stream<Item = RecordEvent> 
 /// One take, from opening the stream to its final event, sent on `channel`.
 async fn run_take(channel: tokio::sync::mpsc::Sender<RecordEvent>) {
     use futures_util::StreamExt;
-    use super_voice_shared::daemon::http_client::{HttpError, TranscribeEvent, TranscribeOptions};
+    use super_voice_shared::daemon::http_client::{TranscribeEvent, TranscribeOptions};
 
-    let result: Result<(), String> = async {
+    let result: Result<(), TakeError> = async {
         let socket = socket_path();
         let opts = TranscribeOptions {
             wait: true,
@@ -85,7 +115,7 @@ async fn run_take(channel: tokio::sync::mpsc::Sender<RecordEvent>) {
         let mut stream = {
             let token = session::obtain(socket.clone(), app_id(), app_name(), SETTINGS_SCOPES)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| TakeError::of(&e))?;
             match transport::transcribe_stream(socket.clone(), &token, opts.clone()).await {
                 Ok(s) => Box::pin(s),
                 Err(HttpError::InvalidSession { .. }) => {
@@ -93,14 +123,14 @@ async fn run_take(channel: tokio::sync::mpsc::Sender<RecordEvent>) {
                     let token =
                         session::obtain(socket.clone(), app_id(), app_name(), SETTINGS_SCOPES)
                             .await
-                            .map_err(|e| e.to_string())?;
+                            .map_err(|e| TakeError::of(&e))?;
                     Box::pin(
                         transport::transcribe_stream(socket, &token, opts)
                             .await
-                            .map_err(|e| e.to_string())?,
+                            .map_err(|e| TakeError::of(&e))?,
                     )
                 }
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(TakeError::of(&e)),
             }
         };
 
@@ -122,15 +152,17 @@ async fn run_take(channel: tokio::sync::mpsc::Sender<RecordEvent>) {
                     return Ok(());
                 }
                 TranscribeEvent::Error(msg) => {
-                    let _ = channel.send(RecordEvent::Final(Err(msg))).await;
+                    let _ = channel
+                        .send(RecordEvent::Final(Err(TakeError::Failed(msg))))
+                        .await;
                     return Ok(());
                 }
             }
         }
         let _ = channel
-            .send(RecordEvent::Final(Err(
+            .send(RecordEvent::Final(Err(TakeError::Failed(
                 "transcribe stream ended unexpectedly".to_string(),
-            )))
+            ))))
             .await;
         Ok(())
     }

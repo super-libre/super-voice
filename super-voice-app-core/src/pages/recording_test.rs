@@ -10,7 +10,9 @@
 use futures_util::{Stream, StreamExt};
 use super_voice_shared::models::protocol::PreviewSource;
 
-use crate::daemon::client::{RecordEvent, Transcript, record_command_stream, stop_record_command};
+use crate::daemon::client::{
+    RecordEvent, TakeError, Transcript, record_command_stream, stop_record_command,
+};
 use crate::state::Microphone;
 use crate::state::recording_test::{Heard, RecordingTest};
 
@@ -27,7 +29,7 @@ pub enum Input {
         source: Option<PreviewSource>,
     },
     /// The take is over: its transcript, or why it failed.
-    Transcribed(Result<Transcript, String>),
+    Transcribed(Result<Transcript, TakeError>),
     /// The daemon is back after the app lost it: what the test showed
     /// belonged to a session that is gone.
     Reconnected,
@@ -67,7 +69,7 @@ pub fn update(test: &mut RecordingTest, microphone: &mut Microphone, input: Inpu
                 // Hearing no speech is not a failure.
                 Ok(Transcript::NoSpeech) => Heard::Nothing,
                 Ok(Transcript::Words(words)) => Heard::Words(words),
-                Err(e) => Heard::Failed(e),
+                Err(e) => Heard::Failed(e.to_string()),
             });
             // The live line gives way to the transcript.
             test.preview.clear();
@@ -135,7 +137,7 @@ pub async fn run_stop() {
 #[cfg(test)]
 mod tests {
     use super::{Effect, Input, update};
-    use crate::daemon::client::Transcript;
+    use crate::daemon::client::{TakeError, Transcript};
     use crate::state::Microphone;
     use crate::state::recording_test::{Heard, RecordingTest};
 
@@ -202,7 +204,7 @@ mod tests {
         update(
             &mut test,
             &mut microphone,
-            Input::Transcribed(Err("no model".into())),
+            Input::Transcribed(Err(TakeError::Failed("no model".into()))),
         );
         assert_eq!(test.heard, Some(Heard::Failed("no model".into())));
     }

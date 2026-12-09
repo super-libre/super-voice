@@ -7,7 +7,7 @@ use serde_json::json;
 use super_voice_shared::models::protocol::PreviewSource;
 
 use super::fake_daemon::{FakeDaemon, Reply};
-use crate::daemon::client::v1::transcribe::{self, RecordEvent, Transcript};
+use crate::daemon::client::v1::transcribe::{self, RecordEvent, TakeError, Transcript};
 
 /// An SSE body, as the daemon writes it: blocks of `event:`/`data:` lines
 /// separated by a blank line.
@@ -31,9 +31,9 @@ fn preview_of(event: &RecordEvent) -> (&str, Option<PreviewSource>) {
     }
 }
 
-fn final_of(event: &RecordEvent) -> Result<&Transcript, &str> {
+fn final_of(event: &RecordEvent) -> Result<&Transcript, &TakeError> {
     match event {
-        RecordEvent::Final(result) => result.as_ref().map_err(String::as_str),
+        RecordEvent::Final(result) => result.as_ref(),
         RecordEvent::Preview { .. } => panic!("expected the final event"),
     }
 }
@@ -146,7 +146,10 @@ async fn a_daemon_side_error_ends_the_stream_as_a_failure() {
 
     let events = drain().await;
 
-    assert_eq!(final_of(&events[0]), Err("no model loaded"));
+    assert_eq!(
+        final_of(&events[0]),
+        Err(&TakeError::Failed("no model loaded".into()))
+    );
 }
 
 /// A refusal before the stream opens is a JSON envelope, not SSE. Reading it
@@ -157,14 +160,68 @@ async fn a_refused_recording_reports_the_daemons_reason() {
     let daemon = FakeDaemon::start().await;
     daemon.reply(Reply::status(
         409,
-        &json!({ "status": "error", "error_code": "recording_in_progress" }),
+        &json!({ "status": "error", "error_code": "model_not_loaded" }),
     ));
 
     let events = drain().await;
 
     assert_eq!(
         final_of(&events[0]),
-        Err("recording_in_progress (HTTP 409)")
+        Err(&TakeError::Failed("model_not_loaded (HTTP 409)".into()))
+    );
+}
+
+/// Another recording holding the microphone is told by the daemon's
+/// `error_code`, whatever its message says: the Notes tab tells the user in
+/// its own words.
+#[tokio::test]
+async fn a_take_refused_for_another_recording_says_so_by_its_code() {
+    for message in [
+        "recording_in_progress",
+        "Recording already in progress. Please wait.",
+        "",
+    ] {
+        let daemon = FakeDaemon::start().await;
+        daemon.reply(Reply::status(
+            409,
+            &json!({
+                "status": "error",
+                "error_code": "recording_in_progress",
+                "message": message,
+            }),
+        ));
+
+        let events = drain().await;
+
+        assert_eq!(
+            final_of(&events[0]),
+            Err(&TakeError::RecordingInProgress),
+            "{message:?}"
+        );
+    }
+}
+
+/// The message is never read for the code: another error that only mentions
+/// `recording_in_progress` in its words is a failure like any other.
+#[tokio::test]
+async fn a_message_that_names_the_code_is_not_the_code() {
+    let daemon = FakeDaemon::start().await;
+    daemon.reply(Reply::status(
+        500,
+        &json!({
+            "status": "error",
+            "error_code": "internal",
+            "message": "recording_in_progress",
+        }),
+    ));
+
+    let events = drain().await;
+
+    assert_eq!(
+        final_of(&events[0]),
+        Err(&TakeError::Failed(
+            "internal: recording_in_progress (HTTP 500)".into()
+        ))
     );
 }
 
@@ -184,7 +241,9 @@ async fn a_stream_that_just_stops_is_reported_rather_than_hung_on() {
     assert_eq!(preview_of(&events[0]), ("hello", None));
     assert_eq!(
         final_of(&events[1]),
-        Err("transcribe stream ended unexpectedly")
+        Err(&TakeError::Failed(
+            "transcribe stream ended unexpectedly".into()
+        ))
     );
 }
 

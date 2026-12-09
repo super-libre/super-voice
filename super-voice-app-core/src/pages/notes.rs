@@ -12,7 +12,9 @@ use std::time::Duration;
 use futures_util::{Stream, StreamExt};
 use super_voice_shared::models::protocol::PreviewSource;
 
-use crate::daemon::client::{RecordEvent, Transcript, record_command_stream, stop_record_command};
+use crate::daemon::client::{
+    RecordEvent, TakeError, Transcript, record_command_stream, stop_record_command,
+};
 use crate::notes::{self, Note};
 use crate::state::TextBuffer;
 use crate::state::notes::{FileJob, NoteTake, NotesState, OpenNote, TakeTarget};
@@ -49,7 +51,7 @@ pub enum Input {
         source: Option<PreviewSource>,
     },
     /// The take's transcript, or why there is none.
-    Transcribed(Result<Transcript, String>),
+    Transcribed(Result<Transcript, TakeError>),
     /// A new note's file was made.
     Created(Result<Note, String>),
     /// Open a note in place of the list.
@@ -322,7 +324,7 @@ fn start_take<B>(state: &mut NotesState<B>, target: TakeTarget, out: &mut Outcom
 /// and the app closes.
 fn take_finished<B: TextBuffer>(
     state: &mut NotesState<B>,
-    result: Result<Transcript, String>,
+    result: Result<Transcript, TakeError>,
     out: &mut Outcome,
 ) {
     let Some(take) = state.take.take() else {
@@ -334,11 +336,11 @@ fn take_finished<B: TextBuffer>(
             None
         }
         Ok(Transcript::Words(text)) => Some(text.trim().to_string()),
-        Err(e) if e.contains("recording_in_progress") => {
+        Err(TakeError::RecordingInProgress) => {
             out.notice = Some(Notice::AnotherRecording);
             None
         }
-        Err(e) => {
+        Err(TakeError::Failed(e)) => {
             out.notice = Some(Notice::RecordingFailed(e));
             None
         }
@@ -830,11 +832,11 @@ mod tests {
         for (result, notice) in [
             (Ok(Transcript::NoSpeech), Notice::NoSpeech),
             (
-                Err("recording_in_progress".to_string()),
+                Err(TakeError::RecordingInProgress),
                 Notice::AnotherRecording,
             ),
             (
-                Err("no microphone".to_string()),
+                Err(TakeError::Failed("no microphone".to_string())),
                 Notice::RecordingFailed("no microphone".into()),
             ),
         ] {
