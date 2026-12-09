@@ -22,6 +22,7 @@
 //! new one, which asks again.
 
 use crate::portal::clipboard::{self, Clipboard};
+use crate::portal::keys::{Key, Keys, SendKey};
 use crate::portal::{
     PORTAL_BUS, PORTAL_PATH, RESPONSE_CANCELLED, RESPONSE_ENDED, next_handle_token, portal_call,
     portal_request, register,
@@ -46,6 +47,12 @@ const TIMEOUT_SECS: u64 = 10;
 /// How long `Start` may take: the desktop asks the user first, in a dialog.
 const START_TIMEOUT_SECS: u64 = 30;
 
+/// How long a key's press or release may take to be answered. The portal
+/// answers once it has passed the key on: about half a millisecond in a
+/// nested GNOME 51. A portal that hangs fails the typing rather than
+/// stalling it for good.
+const KEY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How long a new session waits for the first word of who owns the
 /// clipboard. In a nested GNOME it came within milliseconds of `Start`.
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
@@ -54,14 +61,6 @@ const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 const KEYSYM_CONTROL: i32 = 0xFFE3;
 /// `KEY_INSERT`, the Insert key's evdev keycode.
 const EVDEV_INSERT: i32 = 110;
-
-/// A key the session presses: by the keysym it types, or by its evdev
-/// keycode. See [`Session::press_copy`] for when each.
-#[derive(Debug, Clone, Copy)]
-enum Key {
-    Keysym(i32),
-    Keycode(i32),
-}
 
 /// Where the daemon keeps its session.
 pub(crate) struct RemoteDesktop {
@@ -168,6 +167,8 @@ pub(crate) struct Session {
     /// constant D-Bus match-rule churn on the interactive path.
     remote_desktop: zbus::Proxy<'static>,
     handle: OwnedObjectPath,
+    /// The session's keys: one call at a time, and none left down.
+    keys: Keys<PortalKeys>,
     /// Whether the session asked for the clipboard.
     clipboard_asked: bool,
     /// The clipboard, when the user allowed it.
@@ -179,8 +180,40 @@ pub(crate) struct Session {
 }
 
 impl Drop for Session {
+    /// A key still down is released first, on a task of its own: the task
+    /// keeps the connection, and so the session, open until it is.
     fn drop(&mut self) {
         self.watcher.abort();
+        if self.keys.held().is_empty() {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let keys = self.keys.clone();
+            runtime.spawn(async move { keys.release_held().await });
+        }
+    }
+}
+
+/// Sends the session's keys to the portal, each call after the last one's
+/// answer: see [`crate::portal::keys`].
+struct PortalKeys {
+    remote_desktop: zbus::Proxy<'static>,
+    handle: OwnedObjectPath,
+}
+
+impl SendKey for PortalKeys {
+    async fn send(&self, key: Key, pressed: bool) -> Result<()> {
+        let options: HashMap<&str, Value<'_>> = HashMap::new();
+        let (method, code) = match key {
+            Key::Keysym(keysym) => ("NotifyKeyboardKeysym", keysym),
+            Key::Keycode(keycode) => ("NotifyKeyboardKeycode", keycode),
+        };
+        let body = (self.handle.as_ref(), options, code, u32::from(pressed));
+        let call = self.remote_desktop.call::<_, _, ()>(method, &body);
+        match tokio::time::timeout(KEY_TIMEOUT, call).await {
+            Ok(answer) => answer.map_err(|e| anyhow::anyhow!("{method} failed: {e}")),
+            Err(_) => bail!("{method} got no answer in {} s", KEY_TIMEOUT.as_secs()),
+        }
     }
 }
 
@@ -278,6 +311,10 @@ impl Session {
         );
 
         Ok(Self {
+            keys: Keys::new(PortalKeys {
+                remote_desktop: remote_desktop.clone(),
+                handle: handle.clone(),
+            }),
             remote_desktop,
             handle,
             clipboard_asked,
@@ -297,20 +334,14 @@ impl Session {
         self.clipboard.as_ref()
     }
 
-    /// Press (`pressed`) or release a key, by the keysym it types.
+    /// Press the key that types `keysym`, and release it, each after the
+    /// portal answered the last call: see [`crate::portal::keys`].
     ///
     /// # Errors
     ///
-    /// When the call cannot be sent.
-    pub(crate) async fn notify_keysym(&self, keysym: i32, pressed: bool) -> Result<()> {
-        let options: HashMap<&str, Value<'_>> = HashMap::new();
-        self.remote_desktop
-            .call_noreply(
-                "NotifyKeyboardKeysym",
-                &(self.handle.as_ref(), options, keysym, u32::from(pressed)),
-            )
-            .await
-            .map_err(|e| anyhow::anyhow!("NotifyKeyboardKeysym failed: {e}"))
+    /// When a call fails. The key is released even then.
+    pub(crate) async fn tap_keysym(&self, keysym: i32) -> Result<()> {
+        self.keys.tap(Key::Keysym(keysym)).await
     }
 
     /// Press Ctrl+Insert, which copies in the focused app.
@@ -331,49 +362,25 @@ impl Session {
     ///    was in each keymap tried: us, de, fr and gb, their Mac variants, the
     ///    Mac models, and us plus ru.
     ///
-    /// Each key waits for the portal's reply before the next is sent. Sent
-    /// without waiting, the way typing sends them, two keys can swap on the
-    /// way to the compositor: in a nested GNOME a typed `Super Voice` came
-    /// out `Supe rVoice`. An Insert that overtook its Control would switch
-    /// the app to overwrite mode instead of copying.
+    /// Each key waits for the portal's answer before the next is sent: an
+    /// Insert that overtook its Control would switch the app to overwrite
+    /// mode instead of copying.
     ///
     /// # Errors
     ///
-    /// When a key cannot be sent. Control is released even then.
+    /// When a key cannot be sent. Both are released even then.
     pub(crate) async fn press_copy(&self) -> Result<()> {
-        self.press_in_order(Key::Keysym(KEYSYM_CONTROL), true)
-            .await?;
-        let copied = async {
-            self.press_in_order(Key::Keycode(EVDEV_INSERT), true)
-                .await?;
-            self.press_in_order(Key::Keycode(EVDEV_INSERT), false).await
-        }
-        .await;
-        let released = self
-            .press_in_order(Key::Keysym(KEYSYM_CONTROL), false)
-            .await;
-        copied.and(released)
-    }
-
-    /// Press or release `key`, waiting for the portal's reply.
-    async fn press_in_order(&self, key: Key, pressed: bool) -> Result<()> {
-        let options: HashMap<&str, Value<'_>> = HashMap::new();
-        let (method, code) = match key {
-            Key::Keysym(keysym) => ("NotifyKeyboardKeysym", keysym),
-            Key::Keycode(keycode) => ("NotifyKeyboardKeycode", keycode),
-        };
-        self.remote_desktop
-            .call::<_, _, ()>(
-                method,
-                &(self.handle.as_ref(), options, code, u32::from(pressed)),
-            )
+        self.keys
+            .chord(&[Key::Keysym(KEYSYM_CONTROL), Key::Keycode(EVDEV_INSERT)])
             .await
-            .map_err(|e| anyhow::anyhow!("{method} failed: {e}"))
     }
 
     /// Close the session. Its users open a new one when they next need it.
+    /// A key still down is released first: GNOME leaves it down when the
+    /// session ends.
     async fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
+        self.keys.release_held().await;
         let closed = async {
             let session = zbus::Proxy::new(
                 self.remote_desktop.connection(),
