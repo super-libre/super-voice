@@ -9,6 +9,9 @@
 //!        --features test-fixtures --test `subprocess_mock` -- --nocapture
 #![cfg(feature = "test-fixtures")]
 
+mod common;
+
+use std::path::Path;
 use super_voice_daemon::registry::host_detect;
 use super_voice_daemon::tts::tts_models::subprocess::SubprocessBackend;
 use super_voice_daemon::tts::tts_models::synthesize::Synthesize;
@@ -97,11 +100,10 @@ fn seed_backend_dir_with(label: &str, manifest: &str) -> (std::path::PathBuf, Cl
     std::fs::create_dir_all(&dir).unwrap();
     let cleanup = CleanupDir(dir.clone());
     std::fs::write(dir.join("backend.toml"), manifest).unwrap();
-    std::fs::copy(
-        env!("CARGO_BIN_EXE_mock_tts_backend"),
-        dir.join("mock-backend"),
-    )
-    .unwrap();
+    common::stage_program(
+        Path::new(env!("CARGO_BIN_EXE_mock_tts_backend")),
+        &dir.join("mock-backend"),
+    );
     (dir, cleanup)
 }
 

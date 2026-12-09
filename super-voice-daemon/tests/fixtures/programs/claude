@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# A fake `claude`, for http_assistants.rs: notes each command in
+# `$HOME/claude-calls`, keeps the marketplace named `super-voice` in
+# `$HOME/fake-claude/marketplace` and where the plugin was installed from in
+# `$HOME/fake-claude/installed`, lists both as Claude Code does (`--json`),
+# installs and uninstalls the plugin in the settings Claude Code keeps it in,
+# and keeps the options it is given on stdin in `$HOME/claude-options`.
+#
+# A plugin installed from a folder the daemon wrote is read in place, at the
+# version its manifest says; one from anywhere else is a copy at a commit, as
+# one from GitHub is. Adding a marketplace under a name already taken points
+# the name at it, and removing it uninstalls its plugin, as Claude Code does.
+#
+# It is checked in rather than written by the tests: running a program the
+# test process wrote fails now and then with "Text file busy", when another
+# test spawns while the file is still open for writing.
+echo "$*" >> "$HOME/claude-calls"
+state="$HOME/fake-claude"
+mkdir -p "$state" "$HOME/.claude"
+enable() { printf '{"enabledPlugins": {"super-voice@super-voice": true}}' > "$HOME/.claude/settings.json"; }
+disable() { printf '{"enabledPlugins": {}}' > "$HOME/.claude/settings.json"; }
+case "$*" in
+  "plugin marketplace list --json")
+    if [ ! -f "$state/marketplace" ]; then echo '[]'; exit 0; fi
+    src=$(cat "$state/marketplace")
+    case "$src" in
+      /*) printf '[{"name": "super-voice", "source": "directory", "path": "%s"}]\n' "$src" ;;
+      *) printf '[{"name": "super-voice", "source": "github", "repo": "%s"}]\n' "$src" ;;
+    esac ;;
+  "plugin list --json")
+    if [ ! -f "$state/installed" ]; then echo '[]'; exit 0; fi
+    src=$(cat "$state/installed")
+    manifest="$src/plugins/super-voice/.claude-plugin/plugin.json"
+    if [ -f "$manifest" ]; then
+      version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$manifest" | head -n 1)
+      printf '[{"id": "super-voice@super-voice", "version": "%s", "readFromFolder": "%s/plugins/super-voice", "folderVersion": "%s"}]\n' "$version" "$src" "$version"
+    else
+      printf '[{"id": "super-voice@super-voice", "version": "4a27a77f56bc"}]\n'
+    fi ;;
+  "plugin marketplace add "*" --scope user")
+    all="$*"; src=${all#plugin marketplace add }
+    printf '%s' "${src% --scope user}" > "$state/marketplace" ;;
+  "plugin marketplace remove super-voice")
+    rm -f "$state/marketplace" "$state/installed"; disable ;;
+  "plugin install super-voice@super-voice --scope user")
+    if [ -f "$state/installed" ]; then echo "Plugin super-voice@super-voice is already installed" >&2; exit 1; fi
+    cp "$state/marketplace" "$state/installed"; enable ;;
+  "plugin configure super-voice@super-voice --values-stdin")
+    cat > "$HOME/claude-options" ;;
+  "plugin uninstall super-voice@super-voice --scope user")
+    rm -f "$state/installed"; disable ;;
+esac
