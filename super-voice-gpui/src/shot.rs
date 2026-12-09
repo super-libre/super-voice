@@ -242,6 +242,13 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
             window.click(button, cx);
         })?;
     }
+    // The Library inspector's "…" menu, open.
+    if scenes.contains(&"library-menu") {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("library-more-actions", cx);
+        })?;
+    }
     // The pointer over an element, for its tooltip.
     if let Some(name) = scenes.iter().find_map(|scene| scene.strip_prefix("hover:")) {
         hover(&mut cx, handle, name)?;

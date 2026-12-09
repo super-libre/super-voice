@@ -190,7 +190,7 @@ fn preview(page: &LibraryPage, this: &WeakEntity<LibraryPage>, cx: &App) -> AnyE
             row.installing = page::installing(registry, &registry.add_key());
             frame
                 .child(inspector::heading(&row, true, cx))
-                .child(inspector::body(&row, true, this, cx))
+                .child(inspector::body(&row, this, cx))
                 .into_any_element()
         }
     }
