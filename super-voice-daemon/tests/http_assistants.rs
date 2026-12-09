@@ -24,57 +24,6 @@ use super_voice_shared::daemon::http_client;
 /// home.
 const ELSEWHERE: [&str; 2] = ["CODEX_HOME", "CLAUDE_CONFIG_DIR"];
 
-/// A fake `claude`: notes each command in `$HOME/claude-calls`, keeps the
-/// marketplace named `super-voice` in `$HOME/fake-claude/marketplace` and
-/// where the plugin was installed from in `$HOME/fake-claude/installed`,
-/// lists both as Claude Code does (`--json`), installs and uninstalls the
-/// plugin in the settings Claude Code keeps it in, and keeps the options it
-/// is given on stdin in `$HOME/claude-options`.
-///
-/// A plugin installed from a folder the daemon wrote is read in place, at
-/// the version its manifest says; one from anywhere else is a copy at a
-/// commit, as one from GitHub is. Adding a marketplace under a name already
-/// taken points the name at it, and removing it uninstalls its plugin, as
-/// Claude Code does.
-const FAKE_CLAUDE: &str = r#"#!/bin/sh
-echo "$*" >> "$HOME/claude-calls"
-state="$HOME/fake-claude"
-mkdir -p "$state" "$HOME/.claude"
-enable() { printf '{"enabledPlugins": {"super-voice@super-voice": true}}' > "$HOME/.claude/settings.json"; }
-disable() { printf '{"enabledPlugins": {}}' > "$HOME/.claude/settings.json"; }
-case "$*" in
-  "plugin marketplace list --json")
-    if [ ! -f "$state/marketplace" ]; then echo '[]'; exit 0; fi
-    src=$(cat "$state/marketplace")
-    case "$src" in
-      /*) printf '[{"name": "super-voice", "source": "directory", "path": "%s"}]\n' "$src" ;;
-      *) printf '[{"name": "super-voice", "source": "github", "repo": "%s"}]\n' "$src" ;;
-    esac ;;
-  "plugin list --json")
-    if [ ! -f "$state/installed" ]; then echo '[]'; exit 0; fi
-    src=$(cat "$state/installed")
-    manifest="$src/plugins/super-voice/.claude-plugin/plugin.json"
-    if [ -f "$manifest" ]; then
-      version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$manifest" | head -n 1)
-      printf '[{"id": "super-voice@super-voice", "version": "%s", "readFromFolder": "%s/plugins/super-voice", "folderVersion": "%s"}]\n' "$version" "$src" "$version"
-    else
-      printf '[{"id": "super-voice@super-voice", "version": "4a27a77f56bc"}]\n'
-    fi ;;
-  "plugin marketplace add "*" --scope user")
-    all="$*"; src=${all#plugin marketplace add }
-    printf '%s' "${src% --scope user}" > "$state/marketplace" ;;
-  "plugin marketplace remove super-voice")
-    rm -f "$state/marketplace" "$state/installed"; disable ;;
-  "plugin install super-voice@super-voice --scope user")
-    if [ -f "$state/installed" ]; then echo "Plugin super-voice@super-voice is already installed" >&2; exit 1; fi
-    cp "$state/marketplace" "$state/installed"; enable ;;
-  "plugin configure super-voice@super-voice --values-stdin")
-    cat > "$HOME/claude-options" ;;
-  "plugin uninstall super-voice@super-voice --scope user")
-    rm -f "$state/installed"; disable ;;
-esac
-"#;
-
 /// The variable that names where Claude Code's plugin comes from.
 const MARKETPLACE_VAR: &str = "SUPER_VOICE_CLAUDE_MARKETPLACE";
 
@@ -94,8 +43,9 @@ async fn start_with(
     let home = builder.home().root().join("home");
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).expect("mkdir bin");
-    write_program(&bin.join("claude"), FAKE_CLAUDE);
-    write_program(&bin.join("codex"), "#!/bin/sh\nexit 0\n");
+    // The fakes in `tests/fixtures/programs`: see each one for what it does.
+    common::fake_program("claude", &bin.join("claude"));
+    common::fake_program("codex", &bin.join("codex"));
     builder = builder
         .env("HOME", &home)
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
@@ -122,16 +72,6 @@ async fn start_with(
     .expect("auth_request")
     .session_token;
     (daemon, token, home)
-}
-
-fn write_program(path: &Path, script: &str) {
-    std::fs::write(path, script).expect("write program");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod program");
-    }
 }
 
 async fn call(
@@ -281,10 +221,8 @@ async fn codex_is_connected_and_disconnected() {
 #[tokio::test]
 async fn a_failed_connect_takes_its_entry_back_out() {
     let (daemon, token, home) = start("assistants-failed-connect", true).await;
-    write_program(
-        &home.join("bin/codex"),
-        "#!/bin/sh\necho 'no plugins here' >&2\nexit 1\n",
-    );
+    // The fake `codex` fails while this is there.
+    std::fs::write(home.join("codex-fails"), "").expect("make codex fail");
 
     let (status, body) = call(
         &daemon,
