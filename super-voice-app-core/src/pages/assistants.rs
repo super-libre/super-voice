@@ -957,7 +957,7 @@ pub async fn run_list() -> Input {
     Input::Loaded(
         crate::daemon::client::quietly(client::list_assistants())
             .await
-            .map_err(|e| e.to_string()),
+            .map_err(|e| crate::refusal::error_words(&e)),
     )
 }
 
@@ -969,7 +969,7 @@ pub async fn run_timings(id: AssistantId) -> Input {
         crate::daemon::client::quietly(client::assistant_timings(id))
             .await
             .map(Box::new)
-            .map_err(|e| e.to_string()),
+            .map_err(|e| crate::refusal::error_words(&e)),
     )
 }
 
@@ -978,7 +978,7 @@ pub async fn run_connect(id: AssistantId) -> Input {
         id,
         client::connect_assistant(id)
             .await
-            .map_err(|e| e.to_string()),
+            .map_err(|e| crate::refusal::error_words(&e)),
     )
 }
 
@@ -988,14 +988,16 @@ pub async fn run_reread() -> Input {
     Input::Reread(
         crate::daemon::client::quietly(client::list_assistants())
             .await
-            .map_err(|e| e.to_string()),
+            .map_err(|e| crate::refusal::error_words(&e)),
     )
 }
 
 pub async fn run_update_plugin(id: AssistantId) -> Input {
     Input::PluginUpdated(
         id,
-        client::update_plugin(id).await.map_err(|e| e.to_string()),
+        client::update_plugin(id)
+            .await
+            .map_err(|e| crate::refusal::error_words(&e)),
     )
 }
 
@@ -1004,7 +1006,7 @@ pub async fn run_disconnect(id: AssistantId) -> Input {
         id,
         client::disconnect_assistant(id)
             .await
-            .map_err(|e| e.to_string()),
+            .map_err(|e| crate::refusal::error_words(&e)),
     )
 }
 
@@ -1015,15 +1017,23 @@ pub async fn run_set_flag(id: AssistantId, flag: Flag, on: bool) -> Input {
         Flag::AnnounceWhenNeeded => client::set_announce_when_needed(id, on).await,
         Flag::ConversationContext => client::set_conversation_context(id, on).await,
     };
-    Input::FlagSaved(id, result.map_err(|e| e.to_string()))
+    Input::FlagSaved(id, result.map_err(|e| crate::refusal::error_words(&e)))
 }
 
 pub async fn run_create_key(name: String) -> Input {
-    Input::KeyCreated(client::create_key(name).await.map_err(|e| e.to_string()))
+    Input::KeyCreated(
+        client::create_key(name)
+            .await
+            .map_err(|e| crate::refusal::error_words(&e)),
+    )
 }
 
 pub async fn run_remove_key(id: String) -> Input {
-    Input::KeyRemoved(client::remove_key(id).await.map_err(|e| e.to_string()))
+    Input::KeyRemoved(
+        client::remove_key(id)
+            .await
+            .map_err(|e| crate::refusal::error_words(&e)),
+    )
 }
 
 #[cfg(test)]

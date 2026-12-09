@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 // the daemon sends against the ones it documents.
 #[cfg(test)]
 pub(crate) use super_engine_daemon::http::responses::{
-    invalid_session, rate_limited, reason, scope_denied,
+    auth_err, invalid_session, rate_limited, reason, scope_denied,
 };
 
 /// Pre-built `409 recording_in_progress` JSON response for the

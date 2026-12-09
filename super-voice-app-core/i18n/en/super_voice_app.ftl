@@ -1307,3 +1307,14 @@ sessions-old-copy-reload = A session leaves “Runs plugin { $version }” once 
 sessions-old-copy-restart = A session leaves “Runs plugin { $version }” once you restart it.
 sessions-old-copy-by-itself = A session leaves “Runs plugin { $version }” once it loads the new one.
 update-assistant-plugin = Update { $name }'s plugin
+
+# Why the daemon refused the app, said by its reason code
+refusal-rebuilt = Super Voice was rebuilt or replaced. Restart the app.
+refusal-user-denied = You said no when the app asked for access.
+refusal-dialog-closed = The access dialog was closed without an answer.
+refusal-dialog-failed = The access dialog couldn't open.
+refusal-session-ended = The app's session with the service ended. Try again.
+refusal-unverifiable = The service couldn't tell which app is asking. Restart the app.
+refusal-other-user = The app runs as a different user than the service.
+refusal-bad-request = The service didn't understand the app's request.
+refusal-other = The service refused the app.

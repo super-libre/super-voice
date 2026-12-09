@@ -1305,3 +1305,14 @@ sessions-old-copy-reload = Una sesión deja de decir “Usa el plugin { $version
 sessions-old-copy-restart = Una sesión deja de decir “Usa el plugin { $version }” cuando la reinicias.
 sessions-old-copy-by-itself = Una sesión deja de decir “Usa el plugin { $version }” cuando carga el nuevo.
 update-assistant-plugin = Actualizar el plugin de { $name }
+
+# Why the daemon refused the app, said by its reason code
+refusal-rebuilt = Super Voice se volvió a compilar o se reemplazó. Reinicia la app.
+refusal-user-denied = Dijiste que no cuando la app pidió acceso.
+refusal-dialog-closed = La ventana de acceso se cerró sin respuesta.
+refusal-dialog-failed = No se pudo abrir la ventana de acceso.
+refusal-session-ended = La sesión de la app con el servicio terminó. Vuelve a intentarlo.
+refusal-unverifiable = El servicio no pudo saber qué app lo pide. Reinicia la app.
+refusal-other-user = La app se ejecuta con un usuario distinto al del servicio.
+refusal-bad-request = El servicio no entendió la solicitud de la app.
+refusal-other = El servicio rechazó la app.

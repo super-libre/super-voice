@@ -20,13 +20,14 @@
 
 use super::internal::helpers::dispatch::json_response;
 use super::internal::helpers::responses::{
-    invalid_session, model_not_loaded_response, rate_limited, reason,
+    auth_err, invalid_session, model_not_loaded_response, rate_limited, reason,
     recording_in_progress_response, scope_denied,
 };
 use super::v1::registry::{registry_error, registry_error_msg};
 use super::v1::wire::{json_error, json_error_msg};
 use axum::http::StatusCode;
 use axum::response::Response;
+use super_voice_shared::daemon::http_client::RefusalReason;
 use super_voice_shared::daemon::http_client::transport::error_for_status;
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 
@@ -158,4 +159,42 @@ async fn invalid_session_stays_routable_to_reauth() {
         "401 must stay typed for the re-auth path, got: {err}"
     );
     assert_eq!(err.to_string(), "invalid_session (unknown)");
+}
+
+/// Every reason the daemon refuses a caller with reaches the client as one
+/// the client knows, so the app can say why in its own words. A reason the
+/// client doesn't know would reach the app as `other`, and the app could only
+/// say that it was refused.
+#[tokio::test]
+async fn every_refusal_reason_reaches_the_client_known() {
+    for code in [reason::UNKNOWN, reason::EXE_CHANGED, reason::WRONG_CALLER] {
+        let (status, body) = parts_of(invalid_session(code)).await;
+        let err = error_for_status(status, &body);
+        assert!(err.is_invalid_session(), "{code}: {err}");
+        assert_eq!(err.refusal(), Some(RefusalReason::from_code(code)));
+        assert_ne!(err.refusal(), Some(RefusalReason::Other), "{code}");
+    }
+    for code in [
+        reason::INVALID_BODY,
+        reason::INVALID_SCOPE,
+        reason::UID_MISMATCH,
+        reason::USER_DENIED_CACHED,
+        reason::USER_DENIED,
+        reason::USER_DISMISSED,
+        reason::POPUP_FAILED,
+        reason::PEER_UNVERIFIABLE,
+        reason::ORIGIN_NOT_ALLOWED,
+        reason::BROWSER_NOT_ALLOWED,
+        reason::HOST_NOT_ALLOWED,
+        reason::NOT_OFFICIAL_CLIENT,
+    ] {
+        let (status, body) = parts_of(auth_err(StatusCode::FORBIDDEN, "auth_denied", code)).await;
+        let err = error_for_status(status, &body);
+        assert_eq!(
+            err.refusal(),
+            Some(RefusalReason::from_code(code)),
+            "{code}"
+        );
+        assert_ne!(err.refusal(), Some(RefusalReason::Other), "{code}");
+    }
 }
