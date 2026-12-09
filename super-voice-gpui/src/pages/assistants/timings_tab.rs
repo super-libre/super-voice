@@ -76,7 +76,7 @@ struct ChartBar {
     /// When, and in which session: "09:12 · Super Voice macOS".
     title: SharedString,
     seconds: f64,
-    /// Whether its model had to load first: a lighter bar.
+    /// Whether its model had to load first: a dimmer bar.
     idle: bool,
 }
 
