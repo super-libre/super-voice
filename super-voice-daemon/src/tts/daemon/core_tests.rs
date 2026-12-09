@@ -2355,10 +2355,13 @@ async fn speak_refuses_text_before_loading_a_model() {
     // never tried one.
     let _load = daemon.model.begin_load().await.expect("a turn");
 
-    for text in [
-        "",
-        "   ",
-        &"a".repeat(crate::tts::daemon::speech::MAX_TEXT_CHARS + 1),
+    for (text, code) in [
+        ("", ErrorCode::InvalidValue),
+        ("   ", ErrorCode::InvalidValue),
+        (
+            &*"a".repeat(crate::tts::daemon::speech::MAX_TEXT_CHARS + 1),
+            ErrorCode::TextTooLong,
+        ),
     ] {
         let response = tokio::time::timeout(
             Duration::from_secs(1),
@@ -2366,7 +2369,7 @@ async fn speak_refuses_text_before_loading_a_model() {
         )
         .await
         .expect("refused without waiting for a load");
-        assert_eq!(response.error_code, Some(ErrorCode::InvalidValue));
+        assert_eq!(response.error_code, Some(code), "{text:.10}");
     }
 }
 

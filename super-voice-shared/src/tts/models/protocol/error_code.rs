@@ -77,6 +77,10 @@ pub enum ErrorCode {
     UnsupportedLanguage,
     /// A field failed validation (missing, wrong type, or out of range).
     InvalidValue,
+    /// `POST /tts/speak`, `POST /tts/speak/read`, `POST /tts/synthesize`: more
+    /// text than one utterance may be. `message` is `text_too_long` too, as it
+    /// was under [`Self::InvalidValue`] from a daemon older than this code.
+    TextTooLong,
 
     // --- Other classes. ---
     /// The addressed resource does not exist.
@@ -116,7 +120,8 @@ impl ErrorCode {
             | Self::InvalidDevice
             | Self::InvalidAudioTheme
             | Self::UnsupportedLanguage
-            | Self::InvalidValue => 400,
+            | Self::InvalidValue
+            | Self::TextTooLong => 400,
             Self::NotFound => 404,
             Self::ScopeDenied => 403,
             Self::RateLimited => 429,
@@ -185,6 +190,16 @@ mod tests {
             assert_eq!(code.http_status(), 409);
             assert_eq!(serde_json::to_string(&code).unwrap(), wire);
         }
+    }
+
+    /// Too much text is bad input, as it was under `invalid_value`.
+    #[test]
+    fn text_too_long_is_bad_input() {
+        assert_eq!(ErrorCode::TextTooLong.http_status(), 400);
+        assert_eq!(
+            serde_json::to_string(&ErrorCode::TextTooLong).unwrap(),
+            r#""text_too_long""#
+        );
     }
 
     #[test]

@@ -58,7 +58,8 @@ entry on (a password field), no ⌘C is sent, and the request is refused with
 Each refusal the user can fix has a code of its own, and a `message` that says
 how, fit to show as it is: `nothing_to_read`, `not_allowed` and `secure_input`.
 `voice speak --read` and the Mac's shortcut listener print or log just that
-`message`.
+`message`. Too much text is `400 text_too_long`, whose `message` is the code
+again, so a client says that one in its own words.
 
 Elsewhere every request fails with `500`.
 
@@ -97,7 +98,7 @@ and the utterance is queued and playing out.
 
 | HTTP | `error_code`       | Meaning                                                                      |
 |------|--------------------|------------------------------------------------------------------------------|
-| 400  | `invalid_value`    | More than one utterance may be (`text_too_long`, over 50 000 characters)     |
+| 400  | `text_too_long`    | More than one utterance may be: over 50 000 characters. `message` is `text_too_long` too; a daemon older than the code answers `invalid_value` with that `message` |
 | 401  | —                  | `invalid_session`: token unknown / expired / `exe_changed`                   |
 | 403  | —                  | `scope_denied`: token lacks the `speak` scope                                |
 | 409  | `nothing_to_read`  | Nothing selected, or nothing copied, or only something that is not text      |

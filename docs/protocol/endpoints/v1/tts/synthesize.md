@@ -72,7 +72,8 @@ Errors answer with the house JSON envelope.
 
 | HTTP | `error_code`        | Meaning                                                                                     |
 |------|---------------------|---------------------------------------------------------------------------------------------|
-| 400  | `invalid_value`     | `text` missing, empty, or over the cap; one of the removed fields; or a malformed body.     |
+| 400  | `text_too_long`     | `text` is over the cap. `message` is `text_too_long` too; a daemon older than the code answers `invalid_value` with that `message`. |
+| 400  | `invalid_value`     | `text` missing or empty; one of the removed fields; or a malformed body.                    |
 | 401  | `invalid_session`   | Token unknown / expired / `exe_changed` — re-auth and retry.                                |
 | 403  | `scope_denied`      | Token lacks the `synthesize` scope.                                                         |
 | 409  | `model_not_loaded`  | No model is selected, or it failed to load.                                                 |

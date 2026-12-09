@@ -188,19 +188,17 @@ fn a_dictation_that_was_not_typed_is_heard() {
             "timestamp": "2026-11-26T10:00:00Z",
             "reason": "not_allowed",
             "copied": true,
+            "transcription": "Call the landlord about the heater before Friday.",
             "text": "Call the landlord about the heater before Friday.",
         }),
     );
     assert_eq!(
-        parse(&e).map(|e| match e {
-            Event::TypingFailed(failed) => Some(failed),
-            _ => None,
-        }),
-        Some(Some(TypingFailed {
+        typing_failed(&e),
+        Some(TypingFailed {
             reason: TypingFailure::NotAllowed,
             copied: true,
             text: "Call the landlord about the heater before Friday.".to_string(),
-        }))
+        })
     );
     assert_eq!(
         TypingFailure::from_wire("secure_input"),
@@ -210,6 +208,40 @@ fn a_dictation_that_was_not_typed_is_heard() {
         TypingFailure::from_wire("a reason from later"),
         TypingFailure::Failed
     );
+}
+
+/// The words are read from `transcription`, and from `text` when a daemon
+/// older than `transcription` sends only that.
+#[test]
+fn a_dictation_not_typed_is_read_from_transcription_then_text() {
+    let words = |payload: serde_json::Value| {
+        typing_failed(&event("typing_failed", payload)).map(|failed| failed.text)
+    };
+    assert_eq!(
+        words(serde_json::json!({
+            "reason": "failed",
+            "copied": true,
+            "transcription": "The new name.",
+            "text": "The old name.",
+        })),
+        Some("The new name.".to_string())
+    );
+    assert_eq!(
+        words(serde_json::json!({
+            "reason": "failed",
+            "copied": true,
+            "text": "From an older daemon.",
+        })),
+        Some("From an older daemon.".to_string())
+    );
+}
+
+/// The [`TypingFailed`] `e` parses to, if it is one.
+fn typing_failed(e: &WidgetEvent) -> Option<TypingFailed> {
+    match parse(e)? {
+        Event::TypingFailed(failed) => Some(failed),
+        _ => None,
+    }
 }
 
 #[test]

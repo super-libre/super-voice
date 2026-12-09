@@ -297,6 +297,14 @@ method_not_allowed`, its `Allow` header listing the methods it does take; the
 > `scope_denied`, `rate_limited`) and `/stt/transcribe`'s `409
 > recording_in_progress` and `model_not_loaded`. New clients should switch on
 > `error_code`.
+>
+> A code added later for a refusal that had one before keeps the old answer's
+> `message`. `400 text_too_long`, on [`/tts/speak`](./endpoints/v1/tts/speak.md),
+> [`/tts/speak/read`](./endpoints/v1/tts/speak/read.md) and
+> [`/tts/synthesize`](./endpoints/v1/tts/synthesize.md), was `invalid_value`
+> with the `message` `text_too_long`, and its `message` is still
+> `text_too_long`. A client that also talks to an older daemon reads
+> `text_too_long` as the code, or as the `message` under `invalid_value`.
 
 ## The TCP listener
 
