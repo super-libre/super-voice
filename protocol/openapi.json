@@ -36,7 +36,7 @@
           "assistants"
         ],
         "summary": "List the AI assistants (scope: settings)",
-        "description": "The AI assistants Super Voice can connect to, `claude-code`, `codex`, `opencode` and `antigravity`, and where each stands on this computer: `not_found` when the daemon finds neither its program nor its config, `found` when it is here and Super Voice is not in its config, and `connected` when Super Voice is in its config with a key of its own. `announce_when_needed` says whether Super Voice says aloud when the assistant needs the user. Claude Code, Codex and OpenCode announce, through their plugins. `conversation_context` says whether its `listen` calls are heard with the context they bring from the conversation, on top of the user's own. `show_talk` says whether its plugin shows Talk above the prompt, for Claude Code and OpenCode, which have one. `autosend_dictated_prompts` says whether its plugin sends a prompt the user dictated into it by itself, after a countdown, for Claude Code. `sessions` are its open sessions on the MCP server, oldest first: one conversation each, with its folder when the assistant says, and whether speech it started is playing or it is recording.\n\nAlso the keys made by hand for other MCP clients, without the keys themselves, each with its sessions, and `address`, where an MCP client reaches Super Voice.\n\nRead from the assistants' configs on every request, so an entry changed by hand shows here at once.",
+        "description": "The AI assistants Super Voice can connect to, `claude-code`, `codex`, `opencode` and `antigravity`, and where each stands on this computer: `not_found` when the daemon finds neither its program nor its config, `found` when it is here and Super Voice is not in its config, and `connected` when Super Voice is in its config with a key of its own. `announce_when_needed` says whether Super Voice says aloud when the assistant needs the user. Claude Code, Codex and OpenCode announce, through their plugins. `conversation_context` says whether its `listen` calls are heard with the context they bring from the conversation, on top of the user's own. `show_talk` says whether its plugin shows Talk above the prompt, for Claude Code and OpenCode, which have one. `autosend_dictated_prompts` says whether its plugin sends a prompt the user dictated into it by itself, after a countdown, for Claude Code. `sessions` are its open sessions on the MCP server, oldest first: one conversation each, with its folder when the assistant says, whether speech it started is playing or it is recording, and `plugin_version`, the version of Super Voice's plugin it runs, once its plugin says.\n\n`plugin` is Super Voice's plugin in a connected assistant: `installed_version`, the one it has, `shipped_version`, this daemon's own, which every plugin it writes carries, `update_available` when they differ, and `from_folder` when the assistant reads the plugin from a folder of the user's own, like a checkout, which is never out of date. Absent booleans are false. Claude Code, Codex and the Antigravity CLI say which plugin they have only through their own programs, so what they said is kept, and asked again in the background when the files they keep their plugins in change: `plugin` is absent until the first answer, which a later request has.\n\nAlso the keys made by hand for other MCP clients, without the keys themselves, each with its sessions, and `address`, where an MCP client reaches Super Voice.\n\nRead from the assistants' configs on every request, so an entry changed by hand shows here at once.",
         "operationId": "list_assistants",
         "responses": {
           "200": {
@@ -609,6 +609,186 @@
           },
           "404": {
             "description": "No assistant has that id (`unknown_assistant`), or it is not connected (`not_connected`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/assistants/{id}/plugin": {
+      "post": {
+        "tags": [
+          "assistants"
+        ],
+        "summary": "Update an assistant's plugin (scope: settings)",
+        "description": "Writes and installs this daemon's own version of Super Voice's plugin in a connected assistant again, as connecting does, with the key it has: its key, its entry in its config and its switches stay. Claude Code's plugin comes from the daemon's own marketplace; one installed before from GitHub, as earlier releases did, moves to it. Answers the whole list, as `GET /assistants` does, with the plugin read again.\n\nA session open as the plugin is updated keeps the one it started with until it reloads it: `/reload-plugins` in Claude Code, a restart in Codex and the Antigravity CLI. OpenCode loads the new one by itself. Each command may run for up to two minutes.\n\nFor Super Voice's own clients alone, as connecting is: any other caller is `403` with reason `not_official_client`.",
+        "operationId": "update_plugin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "`claude-code`, `codex`, `opencode` or `antigravity`.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AssistantId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated. Every assistant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope (`scope_denied`), or the caller is not one of Super Voice's own clients (`auth_denied`, reason `not_official_client`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No assistant has that id (`unknown_assistant`), or it is not connected (`not_connected`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The daemon no longer finds Claude Code's program (`assistant_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The plugin could not be written or installed (`could_not_change_plugin`, with the reason).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/assistants/{id}/timings": {
+      "get": {
+        "tags": [
+          "assistants"
+        ],
+        "summary": "Show how long an assistant's exchanges take (scope: settings)",
+        "description": "How long the assistant's exchanges with the user took, as the daemon timed them: its last 50 `exchanges`, the newest first, and the `summary` of the last 500 it keeps, with the median and 90th percentile of each number. Every time is in milliseconds.\n\nAn exchange is one of three `kind`s. A `turn` is a prompt and the reply to it: whether the user spoke the prompt, how long the assistant took to answer (`answer_ms`, from the prompt to the reply), and for a reply read aloud, how soon the first of it was heard (`reply_first_audio_ms`, from the reply) and how long it played. A `listen` is one call that recorded the user: how soon its question was first heard, how long the microphone recorded, how long the words took from the end of the recording (`transcript_ms`), and whether speech was heard. A `speak` is one call: how soon it was first heard, and how long it played. A time that could not be taken, like the first audio of speech stopped before it played, is absent.\n\nEach wait also says where the model serving it stood as it began, as the app's model states say it: `loaded`, `idle` or `not_loaded`. That is `reply_model` for a turn's reply, `question_model` and `transcript_model` for a `listen`, and `speech_model` for a `speak`. Each is absent when it is unknown. The summary's numbers are split the same way: `idle_count` is how many began with the model `idle` or `not_loaded`, and `loaded` and `idle` hold the median and 90th percentile of each side, absent when it has none.\n\nOnly times, durations, yes or no and the models' states are kept: never what the user or the assistant said. The daemon keeps them in its state directory, `assistant-timings/<id>.jsonl`, one exchange a line. An assistant with none yet answers empty `exchanges` and a `summary` of zeros.",
+        "operationId": "assistant_timings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "`claude-code`, `codex`, `opencode` or `antigravity`.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AssistantId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The last exchanges, and the summary.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTimings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No assistant has that id (`unknown_assistant`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -8026,7 +8206,7 @@
           "transcribe"
         ],
         "summary": "Transcribe supplied audio, or start a microphone recording (scope: transcribe)",
-        "description": "One endpoint with four behaviours, selected by the body:\n\n| Body | Behaviour | Response |\n|---|---|---|\n| `audio_data` present | Transcribe the supplied buffer; the microphone is never opened | `200` JSON with `transcription` |\n| no `audio_data`, `wait: false` (default) | Start recording and detach; stop it with `POST /stt/transcribe/stop` | `202` with `message: \"Recording started\"` |\n| `wait: true` | Record, then stream the result | `200 text/event-stream`, one `done` frame |\n| `wait: true`, `stream_realtime: true` | As above, plus incremental previews | `200 text/event-stream`, `preview` frames then `done` |\n\nOn the streaming paths a daemon-side failure arrives as a single `error` frame, and closing the connection stops the recording. Frames are:\n\n| `event:` | `data:` |\n|---|---|\n| `preview` | `{ \"text\": \"hello wor…\", \"source\": \"window\" }` |\n| `done` | `{ \"transcription\": \"hello world\" }` |\n| `error` | `{ \"message\": \"…\" }` |\n\nA preview's `source` says what its text spans: `stream` is a realtime model's own running transcript, everything heard so far, and each frame extends the last; `window` is a few seconds of capture the daemon re-transcribed, and each frame replaces the last. Whether previews arrive at all is the model's call, not the request's — a batch model streams only `done` unless its manifest sets `force_preview_support`.\n\nStarting while a recording is already in flight is `409 recording_in_progress` — this endpoint only ever *starts* one. Read `busy` from `GET /status` and call `POST /stt/transcribe/stop` to end the running capture.",
+        "description": "One endpoint with four behaviours, selected by the body:\n\n| Body | Behaviour | Response |\n|---|---|---|\n| `audio_data` present | Transcribe the supplied buffer; the microphone is never opened | `200` JSON with `transcription` |\n| no `audio_data`, `wait: false` (default) | Start recording and detach; stop it with `POST /stt/transcribe/stop` | `202` with `message: \"Recording started\"` |\n| `wait: true` | Record, then stream the result | `200 text/event-stream`, one `done` frame |\n| `wait: true`, `stream_realtime: true` | As above, plus incremental previews | `200 text/event-stream`, `preview` frames then `done` |\n\nOn the streaming paths a daemon-side failure arrives as a single `error` frame, and closing the connection stops the recording. Frames are:\n\n| `event:` | `data:` |\n|---|---|\n| `preview` | `{ \"text\": \"hello wor…\", \"source\": \"window\" }` |\n| `done` | `{ \"transcription\": \"hello world\", \"no_speech\": false }` |\n| `error` | `{ \"message\": \"…\" }` |\n\n`no_speech` is `true` when the take heard no speech, and its `transcription` is then empty. It is a code, not words: a client says so in its own language. The pre-captured result carries it too.\n\nA preview's `source` says what its text spans: `stream` is a realtime model's own running transcript, everything heard so far, and each frame extends the last; `window` is a few seconds of capture the daemon re-transcribed, and each frame replaces the last. Whether previews arrive at all is the model's call, not the request's — a batch model streams only `done` unless its manifest sets `force_preview_support`.\n\nStarting while a recording is already in flight is `409 recording_in_progress` — this endpoint only ever *starts* one. Read `busy` from `GET /status` and call `POST /stt/transcribe/stop` to end the running capture.",
         "operationId": "stt_transcribe",
         "requestBody": {
           "description": "All fields optional; the combination selects the behaviour.",
@@ -11655,6 +11835,17 @@
           "id": {
             "$ref": "#/components/schemas/AssistantId"
           },
+          "plugin": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AssistantPlugin",
+                "description": "Super Voice's plugin in it, while it is connected and the daemon has\nread which one it has. Absent otherwise: until the daemon has read it,\nit is still reading."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sessions": {
             "type": "array",
             "items": {
@@ -11764,6 +11955,36 @@
           }
         }
       },
+      "AssistantPlugin": {
+        "type": "object",
+        "description": "Super Voice's plugin in a connected assistant: the version it has, the\nversion this daemon ships, and whether it is out of date. A plugin's\nversion is the version of the daemon that wrote it, so it is out of date\nwhenever it is not this daemon's own.",
+        "required": [
+          "shipped_version"
+        ],
+        "properties": {
+          "from_folder": {
+            "type": "boolean",
+            "description": "Whether the assistant reads the plugin from a folder of the user's\nown, like a checkout, rather than the daemon's copy: it is never out\nof date. Absent is false."
+          },
+          "installed_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version the assistant has, as it says. Absent when it has none\ninstalled, or says none.",
+            "example": "0.3.0"
+          },
+          "shipped_version": {
+            "type": "string",
+            "description": "The version this daemon installs: its own.",
+            "example": "0.3.1"
+          },
+          "update_available": {
+            "type": "boolean",
+            "description": "Whether the installed version is not the shipped one, and updating\ninstalls it. Absent is false."
+          }
+        }
+      },
       "AssistantSession": {
         "type": "object",
         "description": "An open session of an assistant: one conversation, like one Claude Code\nsession or one Codex thread. Listed from its first request, or from when\nits plugin says it started, until it ends or goes quiet.",
@@ -11814,6 +12035,14 @@
             "description": "Its name, as the assistant shows it, like the title of a Claude Code\nsession, when its plugin says. A list names the session by it, and by\nits folder's last part when it is absent.",
             "example": "Super Voice macOS"
           },
+          "plugin_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version of Super Voice's plugin the session runs, as its plugin\nlast said. Absent when it has not said, as an older plugin doesn't.",
+            "example": "0.3.0"
+          },
           "speaking": {
             "type": "boolean",
             "description": "Speech it started is playing."
@@ -11832,6 +12061,27 @@
           "found",
           "connected"
         ]
+      },
+      "AssistantTimings": {
+        "type": "object",
+        "description": "`GET /assistants/{id}/timings`: an assistant's recent exchanges, and the\nsummary of every one the daemon keeps.",
+        "required": [
+          "exchanges",
+          "summary"
+        ],
+        "properties": {
+          "exchanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Exchange"
+            },
+            "description": "The last exchanges, the newest first."
+          },
+          "summary": {
+            "$ref": "#/components/schemas/TimingSummary",
+            "description": "What every exchange kept comes to."
+          }
+        }
       },
       "AudioTheme": {
         "type": "string",
@@ -12698,6 +12948,239 @@
             "example": "error"
           }
         }
+      },
+      "Exchange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A turn of the conversation: the user's prompt, and the assistant's\nreply to it, read aloud when the prompt was spoken.",
+            "required": [
+              "at",
+              "spoken",
+              "read_aloud",
+              "kind"
+            ],
+            "properties": {
+              "answer_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "How long the assistant took to answer: from the prompt to the\nreply. Absent for a reply with no prompt before it, like one a\ntask working on its own ends with.",
+                "example": 12400,
+                "minimum": 0
+              },
+              "at": {
+                "type": "string",
+                "description": "When the reply came, in RFC 3339.",
+                "example": "2026-12-07T09:42:10Z"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "turn"
+                ]
+              },
+              "read_aloud": {
+                "type": "boolean",
+                "description": "Whether the reply was read aloud."
+              },
+              "reply_first_audio_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "From the reply to the first of it heard.",
+                "example": 820,
+                "minimum": 0
+              },
+              "reply_model": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ModelState",
+                    "description": "Where the text to speech model stood when the reply's speech was\nasked for. Absent when the reply was not read, or it is unknown."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reply_played_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "How long the reply played, to its end or until it was stopped.",
+                "example": 6300,
+                "minimum": 0
+              },
+              "session": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The session's id, as the assistant names it."
+              },
+              "spoken": {
+                "type": "boolean",
+                "description": "Whether the user said the prompt aloud."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A `listen`: the user recorded, after a question spoken first when the\nassistant asked one.",
+            "required": [
+              "at",
+              "asked",
+              "heard",
+              "kind"
+            ],
+            "properties": {
+              "asked": {
+                "type": "boolean",
+                "description": "Whether a question was spoken first."
+              },
+              "at": {
+                "type": "string",
+                "description": "When the user's words came back, in RFC 3339.",
+                "example": "2026-12-07T09:41:52Z"
+              },
+              "heard": {
+                "type": "boolean",
+                "description": "Whether speech was heard in the recording."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "listen"
+                ]
+              },
+              "question_first_audio_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "From the question being asked to the first of it heard.",
+                "example": 640,
+                "minimum": 0
+              },
+              "question_model": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ModelState",
+                    "description": "Where the text to speech model stood when the question was\nasked. Absent with no question, or when it is unknown."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "recording_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "How long the microphone recorded.",
+                "example": 4200,
+                "minimum": 0
+              },
+              "session": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The session's id, as the assistant names it."
+              },
+              "transcript_model": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ModelState",
+                    "description": "Where the speech to text model stood when the take began. Absent\nwhen it is unknown."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "transcript_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "From the end of the recording to the user's words.",
+                "example": 410,
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A `speak`.",
+            "required": [
+              "at",
+              "kind"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "description": "When the speech ended, in RFC 3339.",
+                "example": "2026-12-07T09:40:03Z"
+              },
+              "first_audio_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "From the call to the first of it heard.",
+                "example": 700,
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "speak"
+                ]
+              },
+              "played_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "How long it played, to its end or until it was stopped.",
+                "example": 3100,
+                "minimum": 0
+              },
+              "session": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The session's id, as the assistant names it."
+              },
+              "speech_model": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ModelState",
+                    "description": "Where the text to speech model stood when the call came. Absent\nwhen it is unknown."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One exchange of an assistant's with the user, as the daemon timed it.\nEvery time is in milliseconds. One that could not be taken, like the first\naudio of speech stopped before it played, is absent."
       },
       "ExtraContext": {
         "type": "object",
@@ -14977,6 +15460,203 @@
           }
         }
       },
+      "TimingSplit": {
+        "type": "object",
+        "description": "The median and 90th percentile of some of a [`TimingStat`]'s values.",
+        "required": [
+          "median_ms",
+          "p90_ms"
+        ],
+        "properties": {
+          "median_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Half took this long or less.",
+            "example": 3900,
+            "minimum": 0
+          },
+          "p90_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nine in ten took this long or less.",
+            "example": 5200,
+            "minimum": 0
+          }
+        }
+      },
+      "TimingStat": {
+        "type": "object",
+        "description": "One number over many exchanges: how many had it, its median, and its\n90th percentile, both by nearest rank (a value that was measured); and the\nsame split by where the model serving the wait stood as it began.",
+        "required": [
+          "count",
+          "median_ms",
+          "p90_ms"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "description": "How many exchanges had the number.",
+            "minimum": 0
+          },
+          "idle": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimingSplit",
+                "description": "Those that began with the model `idle` or `not_loaded`. Absent when\nnone did."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "idle_count": {
+            "type": "integer",
+            "description": "How many began with the model `idle` or `not_loaded`.",
+            "example": 2,
+            "minimum": 0
+          },
+          "loaded": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimingSplit",
+                "description": "Those that began with the model `loaded`. Absent when none did."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "median_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Half took this long or less.",
+            "example": 820,
+            "minimum": 0
+          },
+          "p90_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nine in ten took this long or less.",
+            "example": 1450,
+            "minimum": 0
+          }
+        }
+      },
+      "TimingSummary": {
+        "type": "object",
+        "description": "What an assistant's exchanges come to: how many of each, and the main\nnumbers' medians and 90th percentiles. A number no exchange had is\nabsent.",
+        "required": [
+          "turns",
+          "spoken_turns",
+          "listens",
+          "listens_heard",
+          "speaks"
+        ],
+        "properties": {
+          "answer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimingStat",
+                "description": "How long the assistant took to answer a prompt. No model of Super\nVoice's serves it, so it is never split."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "listens": {
+            "type": "integer",
+            "description": "How many `listen` calls recorded the user.",
+            "minimum": 0
+          },
+          "listens_heard": {
+            "type": "integer",
+            "description": "How many of them heard speech.",
+            "minimum": 0
+          },
+          "question_first_audio": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimingStat",
+                "description": "From a `listen`'s question to the first of it heard."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recording": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimingStat",
+                "description": "How long a `listen` recorded. Never split: the recording does not\nwait for the model."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reply_first_audio": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimingStat",
+                "description": "From a reply to the first of it heard."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reply_played": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimingStat",
+                "description": "How long a reply read aloud played."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "speak_first_audio": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimingStat",
+                "description": "From a `speak` to the first of it heard."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "speaks": {
+            "type": "integer",
+            "description": "How many `speak` calls were heard.",
+            "minimum": 0
+          },
+          "spoken_turns": {
+            "type": "integer",
+            "description": "How many of them the user spoke.",
+            "minimum": 0
+          },
+          "transcript": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimingStat",
+                "description": "From the end of a recording to the user's words."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "turns": {
+            "type": "integer",
+            "description": "How many turns.",
+            "minimum": 0
+          }
+        }
+      },
       "TranscribeBody": {
         "type": "object",
         "description": "Pre-captured one-shot: transcribe a supplied `audio_data` buffer without\ntouching the microphone and return a single JSON `{ transcription }` (or a\ncoded error). Rejects `stream_realtime` combined with `audio_data` per the\ncontract.\nThe body of `POST /stt/transcribe`. Every field is optional; which combination\nyou send selects one of the four behaviours the endpoint documents.\n\nDeclared, not deserialized. The handler reads the body as raw JSON so it can\n*move* a large `audio_data` buffer out of it rather than copying it into a\nsecond owned `Vec`; this type is what that body's shape is, published in the\n`OpenAPI` document and kept beside the handler that parses it.",
@@ -15049,9 +15729,15 @@
         "description": "A one-shot transcription result, for the pre-captured path.",
         "required": [
           "status",
-          "transcription"
+          "transcription",
+          "no_speech"
         ],
         "properties": {
+          "no_speech": {
+            "type": "boolean",
+            "description": "Whether the audio held no speech, so `transcription` is empty. A\nclient keys off this, and says so in its own words.",
+            "example": false
+          },
           "status": {
             "type": "string",
             "description": "Always `success`.",
