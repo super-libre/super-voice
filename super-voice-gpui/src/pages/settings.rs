@@ -449,7 +449,10 @@ impl SettingsPage {
         let note = match &self.state.voice_commands {
             Some(settings) if uses_defaults => Some(t_with(
                 "voice-commands-defaults-for",
-                &[("language", &languages::friendly_name(&settings.language))],
+                &[(
+                    "language",
+                    &languages::friendly_name_in_sentence(&settings.language),
+                )],
             )),
             Some(settings) if settings.get(command).phrases.is_empty() => {
                 Some(t("voice-command-off"))

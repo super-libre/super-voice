@@ -45,6 +45,17 @@ pub fn select_tags(requested: &[String]) {
     select(&languages);
 }
 
+/// Whether the selected catalog writes a language's name in lowercase
+/// inside a sentence, as French and Spanish do ("en inglés"). English and
+/// the languages Super Voice has no catalog for read "in English".
+#[must_use]
+pub fn lowercases_language_names() -> bool {
+    matches!(
+        LANGUAGE_LOADER.current_language().language.as_str(),
+        "fr" | "es"
+    )
+}
+
 /// The message `key` in the selected language, with `args` filled in.
 ///
 /// An argument that reads as a whole number is passed as one, so a message
