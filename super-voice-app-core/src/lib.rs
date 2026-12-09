@@ -17,6 +17,7 @@ pub mod i18n;
 pub mod languages;
 pub mod notes;
 pub mod pages;
+pub mod refusal;
 pub mod ron_file;
 pub mod rules;
 pub mod state;

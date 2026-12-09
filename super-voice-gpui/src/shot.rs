@@ -167,7 +167,9 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
     });
     let scenes: Vec<&str> = shot.scenes.iter().map(String::as_str).collect();
     let status = if scenes.contains(&"refused") {
-        DaemonStatus::Blocked("auth_denied (user_denied_cached)".into())
+        DaemonStatus::Blocked(super_voice_app_core::refusal::words(
+            super_voice_shared::daemon::http_client::RefusalReason::UserDeniedCached,
+        ))
     } else if scenes.contains(&"stopped") {
         DaemonStatus::Error("Daemon HTTP listener not running. Start the daemon first.".into())
     } else {
