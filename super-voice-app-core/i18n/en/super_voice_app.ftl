@@ -1141,6 +1141,12 @@ library-configure-backend = Configure { $backend }…
 library-folder-path = A folder that holds a backend.toml
 library-install-manually-body = Install a backend that isn't in the catalog, from a git repository's latest release or from a folder on this computer.
 library-check-failed = Couldn't read it
+library-kind-and-runs = Kind and where it runs
+library-show-in-models = Show in Models
+library-pick-framework = Pick one to download its build.
+library-key-notice = Add your { $backend } API key in Configure to use its models.
+library-version-ready = { $version } is ready
+library-build-size = The download is { $size }.
 
 # Clips: the player
 pause = Pause

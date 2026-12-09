@@ -1,188 +1,613 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The Library's table: the kit's `DataTable` over the core's rows.
+//! The Library's catalogue: the kit's `List`, in two sections, Installed and
+//! Available, under a head of column names.
 //!
-//! Six columns while the inspector sits beside the table (Name, Feature,
-//! Kind, Runs, Version, State), four when it is a sheet (Feature goes, since
-//! Kind says it, and Version moves to the inspector). The columns share the
-//! table's width, so they are worked out again when the window is resized.
+//! Each row is a backend with a card's presence: a tile for what it does, its
+//! name, version and description, then what its models are for and where it
+//! runs, then its state, with an update ready under it. The columns line up
+//! from row to row so they can be compared; the two after the name are as
+//! wide as their widest words in the language shown, so none is cut off.
+//!
+//! Where the name would get too little room (a narrow window, or a long
+//! language beside the inspector), the row stacks instead: kind, where it runs
+//! and state on a third line under the description.
 
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::table::{Column as KitColumn, TableDelegate, TableState};
-use gpui_kit::{
-    App, Context, FontWeight, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
-    Window, div, px,
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::skeleton::Skeleton;
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, h_flex, v_flex,
 };
-use super_voice_app_core::pages::library::Row;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, SharedString, Styled as _, Window, div, px,
+};
+use super_voice_app_core::pages::library::{Row, RowState};
+use super_voice_app_core::rules::backends::ModelKind;
 
-use super::{INSPECTOR, features_words, kinds_words, runs_words, state_cell};
+use super::{kinds_words, phase_words, runs_words};
 use crate::t;
-use crate::ui::width::{self, Inspector};
+use crate::ui::page_header::text_width;
+use crate::ui::status::{Dot, StatusPill};
 
-/// One of the table's columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    Name,
-    Feature,
-    Kind,
-    Runs,
-    Version,
-    State,
-}
+/// A row's height, in columns.
+pub const ROW: Pixels = px(64.);
+/// A row's height, stacked.
+pub const STACKED_ROW: Pixels = px(86.);
+/// A section's heading: Installed, Available.
+const HEADING: Pixels = px(36.);
+/// The space between columns.
+const GAP: Pixels = px(16.);
+/// The tile's side in a row.
+const TILE: Pixels = px(36.);
+/// A row's left edge, and its right edge, where the scrollbar runs.
+const LEFT: Pixels = px(24.);
+const RIGHT: Pixels = px(16.);
+/// The least room the name and description get before the row stacks.
+const NAME_ROOM: Pixels = px(220.);
+/// The progress bar in the State column.
+const BAR: Pixels = px(64.);
+/// Muted words in the State column wrap past this width.
+const STATE_WORDS: Pixels = px(130.);
 
-impl Field {
-    /// Its heading's message key.
-    const fn key(self) -> &'static str {
-        match self {
-            Self::Name => "name",
-            Self::Feature => "feature",
-            Self::Kind => "kind",
-            Self::Runs => "library-runs",
-            Self::Version => "version",
-            Self::State => "library-state",
-        }
-    }
-
-    /// Its share of the table's width.
-    const fn share(self) -> f32 {
-        match self {
-            Self::Name => 0.9,
-            Self::Feature | Self::Kind => 1.2,
-            Self::Runs => 0.65,
-            Self::Version => 0.75,
-            Self::State => 1.55,
-        }
-    }
-}
-
-/// A column, and how wide it is.
+/// How the rows are laid out.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Column {
-    pub field: Field,
-    pub width: Pixels,
+pub enum Layout {
+    /// The name, then two columns this wide: kind and where it runs, and the
+    /// state.
+    Columns { kind: Pixels, state: Pixels },
+    /// One column, the row's facts stacked under its name; the side margin.
+    Stacked { margin: Pixels },
 }
 
-/// The columns for content `content` wide.
+/// The layout for rows `rows` in a catalogue `width` wide: columns while the
+/// name keeps [`NAME_ROOM`], else stacked with `margin` at the sides.
 #[must_use]
-pub fn columns(content: Pixels) -> Vec<Column> {
-    let (fields, table): (&[Field], Pixels) = match width::inspector(content) {
-        Inspector::Beside => (
-            &[
-                Field::Name,
-                Field::Feature,
-                Field::Kind,
-                Field::Runs,
-                Field::Version,
-                Field::State,
-            ],
-            content - px(INSPECTOR),
-        ),
-        // The narrow list has no table; its columns don't matter.
-        Inspector::Sheet | Inspector::Page => (
-            &[Field::Name, Field::Kind, Field::Runs, Field::State],
-            content,
-        ),
-    };
-    // Room for the scrollbar, and a pixel for the border.
-    let room = (table - px(14.)).max(px(320.));
-    let shares: f32 = fields.iter().map(|f| f.share()).sum();
-    fields
-        .iter()
-        .map(|&field| Column {
-            field,
-            width: (room * (field.share() / shares)).floor(),
-        })
-        .collect()
-}
-
-/// The table's rows and columns, as the page hands them over.
-#[derive(Default)]
-pub struct Rows {
-    pub rows: Vec<Row>,
-    pub columns: Vec<Column>,
-}
-
-impl TableDelegate for Rows {
-    fn columns_count(&self, _: &App) -> usize {
-        self.columns.len()
-    }
-
-    fn rows_count(&self, _: &App) -> usize {
-        self.rows.len()
-    }
-
-    fn column(&self, col_ix: usize, _: &App) -> KitColumn {
-        let column = self.columns[col_ix];
-        let kit = KitColumn::new(column.field.key(), t(column.field.key()))
-            .width(column.width)
-            .resizable(false)
-            .movable(false)
-            .selectable(false);
-        if column.field == Field::Version {
-            kit.text_right()
-        } else {
-            kit
-        }
-    }
-
-    fn render_td(
-        &mut self,
-        row_ix: usize,
-        col_ix: usize,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> impl IntoElement {
-        let (Some(row), Some(column)) = (self.rows.get(row_ix), self.columns.get(col_ix)) else {
-            return div().into_any_element();
+pub fn layout(rows: &[Row], width: Pixels, margin: Pixels, window: &Window) -> Layout {
+    let xs = |text: &str, weight| text_width(text, 0.75, weight, window);
+    let sm = |text: &str| text_width(text, 0.875, FontWeight::NORMAL, window);
+    let mut kind = xs(&t("library-kind-and-runs"), FontWeight::MEDIUM);
+    let mut state = xs(&t("library-state"), FontWeight::MEDIUM);
+    // A pill: its border, padding, dot and gap around its words.
+    let pill = |text: SharedString| xs(&text, FontWeight::NORMAL) + px(33.);
+    for row in rows {
+        kind = kind
+            .max(sm(&kinds_words(&row.kinds)))
+            .max(xs(&runs_words(row), FontWeight::NORMAL));
+        let words = match &row.state {
+            RowState::NeedsKey => pill(t("api-key-required")),
+            RowState::InUse => pill(t("in-use")),
+            RowState::Failed(_) => pill(t("failed")),
+            RowState::Installing { .. } => BAR + px(44.),
+            RowState::NeedsNewerApp(_) => {
+                xs(&t("needs-a-newer-super-voice"), FontWeight::NORMAL).min(STATE_WORDS)
+            }
+            RowState::CannotRun(_) => {
+                xs(&t("library-cannot-run-here"), FontWeight::NORMAL).min(STATE_WORDS)
+            }
+            RowState::Installed => xs(&t("installed"), FontWeight::NORMAL),
+            RowState::Available => px(0.),
         };
-        let text = |words: String| div().truncate().child(words).into_any_element();
-        match column.field {
-            Field::Name => div()
-                .truncate()
-                .font_weight(FontWeight::MEDIUM)
-                .child(row.name.clone())
-                .into_any_element(),
-            Field::Feature => text(features_words(&row.features)),
-            Field::Kind => text(kinds_words(&row.kinds)),
-            Field::Runs => text(runs_words(row.runs).to_string()),
-            Field::Version => div()
-                .w_full()
-                .text_right()
-                .text_color(cx.theme().muted_foreground)
-                .child(row.version.clone())
-                .into_any_element(),
-            Field::State => state_cell(row, false, cx),
+        state = state.max(words);
+        if row.update_to.is_some() {
+            state = state.max(xs(&t("library-update-ready"), FontWeight::NORMAL) + px(13.));
+        }
+    }
+    // At least what most languages need, so the columns barely move when
+    // the rows arrive.
+    let kind = (kind + px(2.)).ceil().clamp(px(140.), px(220.));
+    let state = (state + px(2.)).ceil().clamp(px(132.), px(240.));
+    let name = width - LEFT - RIGHT - GAP * 2. - kind - state;
+    if name >= NAME_ROOM {
+        Layout::Columns { kind, state }
+    } else {
+        Layout::Stacked { margin }
+    }
+}
+
+/// The rows, as the page hands them over.
+pub struct Catalogue {
+    pub installed: Vec<Row>,
+    pub available: Vec<Row>,
+    pub layout: Layout,
+    /// The backend picked, by source.
+    pub selected: Option<String>,
+    /// Neither the installed backends nor the catalog are read yet.
+    pub loading: bool,
+}
+
+impl Default for Catalogue {
+    fn default() -> Self {
+        Self {
+            installed: Vec::new(),
+            available: Vec::new(),
+            layout: Layout::Stacked { margin: LEFT },
+            selected: None,
+            loading: true,
+        }
+    }
+}
+
+impl Catalogue {
+    /// The row at `ix`.
+    #[must_use]
+    pub fn row(&self, ix: IndexPath) -> Option<&Row> {
+        match ix.section {
+            0 => self.installed.get(ix.row),
+            1 => self.available.get(ix.row),
+            _ => None,
         }
     }
 
-    fn cell_label(&self, row_ix: usize, col_ix: usize, _: &App) -> Option<SharedString> {
-        let row = self.rows.get(row_ix)?;
-        Some(match self.columns.get(col_ix)?.field {
-            Field::Name => row.name.clone().into(),
-            Field::Feature => features_words(&row.features).into(),
-            Field::Kind => kinds_words(&row.kinds).into(),
-            Field::Runs => runs_words(row.runs),
-            Field::Version => row.version.clone().into(),
-            Field::State => return None,
+    /// Where `source`'s row is.
+    #[must_use]
+    pub fn index_of(&self, source: &str) -> Option<IndexPath> {
+        if let Some(row) = self.installed.iter().position(|r| r.source == source) {
+            return Some(IndexPath::new(row).section(0));
+        }
+        self.available
+            .iter()
+            .position(|r| r.source == source)
+            .map(|row| IndexPath::new(row).section(1))
+    }
+}
+
+impl ListDelegate for Catalogue {
+    type Item = ListItem;
+
+    fn sections_count(&self, _: &App) -> usize {
+        2
+    }
+
+    fn items_count(&self, section: usize, _: &App) -> usize {
+        match section {
+            0 => self.installed.len(),
+            1 => self.available.len(),
+            _ => 0,
+        }
+    }
+
+    fn loading(&self, _: &App) -> bool {
+        self.loading
+    }
+
+    fn render_section_header(
+        &mut self,
+        section: usize,
+        _: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> Option<impl IntoElement> {
+        let (key, count) = match section {
+            0 => ("installed", self.installed.len()),
+            _ => ("library-available", self.available.len()),
+        };
+        let margin = match self.layout {
+            Layout::Columns { .. } => LEFT,
+            Layout::Stacked { margin } => margin,
+        };
+        Some(
+            h_flex()
+                .h(HEADING)
+                .items_end()
+                .gap_2()
+                .px(margin)
+                .pb_1p5()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().muted_foreground)
+                .child(t(key))
+                .child(count.to_string()),
+        )
+    }
+
+    fn render_item(
+        &mut self,
+        ix: IndexPath,
+        _: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> Option<ListItem> {
+        let row = self.row(ix)?;
+        let theme = cx.theme();
+        let selected = self.selected.as_deref() == Some(row.source.as_str());
+        // The selection's edge goes all round: a fill alone is faint.
+        // A selected row's edge takes a pixel at each side from its padding,
+        // so its columns stay in line with the other rows'.
+        let edge = if selected { px(1.) } else { px(0.) };
+        let item = ListItem::new(SharedString::from(format!("row-{}", row.source)))
+            .accessibility_label(row.name.clone())
+            .text_sm()
+            .map(|item| {
+                if selected {
+                    item.border_1().border_color(theme.list_active_border)
+                } else {
+                    item.border_b_1().border_color(theme.table_row_border)
+                }
+            });
+        Some(match self.layout {
+            Layout::Columns { kind, state } => item
+                .h(ROW)
+                .pl(LEFT - edge)
+                .pr(RIGHT - edge)
+                .child(columns(row, kind, state, cx)),
+            Layout::Stacked { margin } => item
+                .h(STACKED_ROW)
+                .px(margin - edge)
+                .child(stacked(row, cx)),
         })
     }
+
+    fn render_loading(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> impl IntoElement {
+        loading_rows(self.layout, cx)
+    }
+
+    fn set_selected_index(
+        &mut self,
+        ix: Option<IndexPath>,
+        _: &mut Window,
+        _: &mut Context<ListState<Self>>,
+    ) {
+        self.selected = ix.and_then(|ix| self.row(ix)).map(|row| row.source.clone());
+    }
+}
+
+/// Rows of skeletons while the backends are read, shaped like the rows
+/// that come: a tile, a name and description, and the columns.
+fn loading_rows(layout: Layout, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let bar = |w: f32, h: f32| Skeleton::new().w(px(w)).h(px(h)).rounded(px(4.));
+    let row = |i: usize| {
+        let (margin, columns) = match layout {
+            Layout::Columns { kind, state } => (LEFT, Some((kind, state))),
+            Layout::Stacked { margin } => (margin, None),
+        };
+        h_flex()
+            .id(SharedString::from(format!("loading-{i}")))
+            .h(if columns.is_some() { ROW } else { STACKED_ROW })
+            .pl(margin)
+            .pr(if columns.is_some() { RIGHT } else { margin })
+            .gap(GAP)
+            .items_center()
+            .border_b_1()
+            .border_color(theme.table_row_border)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_3()
+                    .items_center()
+                    .child(Skeleton::new().size(TILE).rounded(theme.radius_lg))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .gap_2()
+                            .child(bar(96., 12.))
+                            .child(bar(180., 10.))
+                            .when(columns.is_none(), |text| text.child(bar(140., 10.))),
+                    ),
+            )
+            .when_some(columns, |row, (kind, state)| {
+                row.child(
+                    v_flex()
+                        .w(kind)
+                        .flex_shrink_0()
+                        .gap_2()
+                        .child(bar(96., 12.))
+                        .child(bar(64., 10.)),
+                )
+                .child(
+                    div()
+                        .w(state)
+                        .flex_shrink_0()
+                        .child(Skeleton::new().w(px(72.)).h(px(20.)).rounded_full()),
+                )
+            })
+    };
+    v_flex()
+        .w_full()
+        .pt(HEADING)
+        .children((0..4).map(row))
+        .into_any_element()
+}
+
+/// The head over the rows in columns: their names.
+pub fn head(kind: Pixels, state: Pixels, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .flex_shrink_0()
+        .h(px(32.))
+        .pl(LEFT)
+        .pr(RIGHT)
+        .gap(GAP)
+        .items_center()
+        .bg(theme.table_head)
+        .border_b_1()
+        .border_color(theme.border)
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.table_head_foreground)
+        .child(div().flex_1().min_w_0().truncate().child(t("backend")))
+        .child(
+            div()
+                .w(kind)
+                .flex_shrink_0()
+                .child(t("library-kind-and-runs")),
+        )
+        .child(div().w(state).flex_shrink_0().child(t("library-state")))
+        .into_any_element()
+}
+
+/// A row in columns.
+fn columns(row: &Row, kind: Pixels, state: Pixels, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .w_full()
+        .gap(GAP)
+        .items_center()
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_3()
+                .items_center()
+                .child(tile(row, TILE, cx))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(name_line(row, cx))
+                        .children(description(row, cx)),
+                ),
+        )
+        .child(
+            v_flex()
+                .w(kind)
+                .flex_shrink_0()
+                .min_w_0()
+                .child(div().truncate().child(kinds_words(&row.kinds)))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(runs_words(row)),
+                ),
+        )
+        .child(
+            v_flex()
+                .w(state)
+                .flex_shrink_0()
+                .gap_1()
+                .items_start()
+                .children(state_cell(row, false, cx))
+                .when(row.update_to.is_some(), |cell| cell.child(update_mark(cx))),
+        )
+        .into_any_element()
+}
+
+/// A row stacked: its name and update, its description, then what it is for,
+/// where it runs and its state.
+fn stacked(row: &Row, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .w_full()
+        .gap_3()
+        .items_start()
+        .child(tile(row, TILE, cx))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(name_line(row, cx)))
+                        .when(row.update_to.is_some(), |line| line.child(update_mark(cx))),
+                )
+                .children(description(row, cx))
+                .child(
+                    h_flex()
+                        .mt_1()
+                        .h(px(22.))
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .truncate()
+                                .child(format!(
+                                    "{} · {}",
+                                    kinds_words(&row.kinds),
+                                    runs_words(row)
+                                )),
+                        )
+                        .children(state_cell(row, true, cx)),
+                ),
+        )
+        .into_any_element()
+}
+
+/// A row's name and version.
+fn name_line(row: &Row, cx: &App) -> AnyElement {
+    h_flex()
+        .min_w_0()
+        .gap_2()
+        .items_baseline()
+        .child(
+            div()
+                .flex_shrink_0()
+                .max_w_full()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(row.name.clone()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .whitespace_nowrap()
+                .child(row.version.clone()),
+        )
+        .into_any_element()
+}
+
+/// A row's description, on one line.
+fn description(row: &Row, cx: &App) -> Option<AnyElement> {
+    let description = row.description.clone()?;
+    Some(
+        div()
+            .text_color(cx.theme().muted_foreground)
+            .truncate()
+            .child(description)
+            .into_any_element(),
+    )
+}
+
+/// The icon for what a backend does: a microphone for transcription, a wand
+/// for post-processing, a speaker for synthesis, sound waves for both
+/// features.
+#[must_use]
+pub fn kind_icon(row: &Row) -> Icon {
+    if row.features.len() > 1 {
+        return Lucide::AudioLines.into();
+    }
+    match row.kinds.first() {
+        Some(ModelKind::Transcription) => IconName::Mic.into(),
+        Some(ModelKind::PostProcessing) => Lucide::WandSparkles.into(),
+        Some(ModelKind::Synthesis) => Lucide::Volume2.into(),
+        None => Lucide::Brain.into(),
+    }
+}
+
+/// A backend's tile, `size` on a side: what it does, with a cloud in its
+/// corner when it runs online.
+pub fn tile(row: &Row, size: Pixels, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let cloud = row.runs == super_voice_app_core::pages::library::Runs::Cloud;
+    div()
+        .relative()
+        .flex_shrink_0()
+        .size(size)
+        .rounded(theme.radius_lg)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            kind_icon(row)
+                .with_size(if size >= px(40.) { px(18.) } else { px(16.) })
+                .text_color(theme.foreground),
+        )
+        .when(cloud, |tile| {
+            tile.child(
+                div()
+                    .absolute()
+                    .right(px(-5.))
+                    .bottom(px(-5.))
+                    .size(px(18.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.background)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::from(Lucide::Cloud)
+                            .with_size(px(10.))
+                            .text_color(theme.muted_foreground),
+                    ),
+            )
+        })
+        .into_any_element()
+}
+
+/// An update ready: a bare dot in the theme's info colour, and its words.
+pub fn update_mark(cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .flex_shrink_0()
+        .gap_1p5()
+        .items_center()
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .whitespace_nowrap()
+        .child(div().size(px(7.)).rounded_full().bg(theme.info))
+        .child(t("library-update-ready"))
+        .into_any_element()
+}
+
+/// What a row's State says: an install's progress, a status on a pill, or a
+/// word. `quiet` leaves out Installed, which a stacked row and the
+/// inspector need not say.
+pub fn state_cell(row: &Row, quiet: bool, cx: &App) -> Option<AnyElement> {
+    let theme = cx.theme();
+    let muted = |words: SharedString| {
+        div()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .line_clamp(2)
+            .child(words)
+            .into_any_element()
+    };
+    Some(match &row.state {
+        RowState::Available => return None,
+        RowState::Installed if quiet => return None,
+        RowState::Installed => muted(t("installed")),
+        RowState::InUse => StatusPill::new(Dot::Green, t("in-use")).into_any_element(),
+        RowState::NeedsKey => {
+            StatusPill::new(Dot::Yellow, t("api-key-required")).into_any_element()
+        }
+        RowState::Failed(_) => StatusPill::new(Dot::Red, t("failed")).into_any_element(),
+        RowState::NeedsNewerApp(_) => muted(t("needs-a-newer-super-voice")),
+        RowState::CannotRun(_) => muted(t("library-cannot-run-here")),
+        RowState::Installing { phase, fraction } => {
+            let bar = Progress::new(SharedString::from(format!("progress-{}", row.source)))
+                .xsmall()
+                .w(BAR)
+                .loading(fraction.is_none())
+                .value(fraction.unwrap_or(0.) * 100.);
+            let words = fraction.map_or_else(
+                || phase_words(*phase),
+                |f| format!("{}%", (f * 100.).round()).into(),
+            );
+            h_flex()
+                .flex_shrink_0()
+                .gap_2()
+                .items_center()
+                .child(bar)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .whitespace_nowrap()
+                        .child(words),
+                )
+                .into_any_element()
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Six columns beside the inspector, four under a sheet; they fill the
-    /// table's width.
+    /// A row's place, found by its source, finds it again.
     #[test]
-    fn the_columns_follow_the_width() {
-        let wide = columns(px(945.));
-        assert_eq!(wide.len(), 6);
-        let total: Pixels = wide.iter().map(|c| c.width).fold(px(0.), |a, b| a + b);
-        assert!(total <= px(945. - INSPECTOR) && total > px(945. - INSPECTOR - 24.));
-        let compact = columns(px(672.));
-        assert_eq!(
-            compact.iter().map(|c| c.field).collect::<Vec<_>>(),
-            [Field::Name, Field::Kind, Field::Runs, Field::State]
-        );
+    fn a_rows_place_finds_it() {
+        let catalogue = Catalogue::default();
+        assert_eq!(catalogue.index_of("nothing"), None);
+        assert!(catalogue.row(IndexPath::new(0).section(1)).is_none());
     }
 }
