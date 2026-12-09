@@ -35,6 +35,37 @@ pub async fn request(
     super_engine_test_daemon::request(&SUPER_VOICE, socket, method, path, token, body).await
 }
 
+// ---------- fake programs -----------------------------------------------------
+
+/// Put the fake program `name` from `tests/fixtures/programs` at `dest`, as
+/// a link to it.
+///
+/// The fakes are checked in, not written by the tests: running a program
+/// the test process wrote fails now and then with "Text file busy". When
+/// another test spawns while the file is still open for writing, its child
+/// holds a copy of that descriptor until it execs, and no one can run the
+/// file until then. A fake keeps what it changes in files of its own.
+#[cfg(unix)]
+pub fn fake_program(name: &str, dest: &Path) {
+    let program = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/programs")
+        .join(name);
+    assert!(program.is_file(), "no fake program {}", program.display());
+    std::os::unix::fs::symlink(&program, dest)
+        .unwrap_or_else(|e| panic!("link {} to {}: {e}", dest.display(), program.display()));
+}
+
+/// Put the program `built` at `dest`, as a hard link to it: a copy would be
+/// open for writing in this process, with the same "Text file busy" risk as
+/// a program the test wrote (see [`fake_program`]). Where `dest` is on
+/// another file system than the build, it is a copy after all.
+pub fn stage_program(built: &Path, dest: &Path) {
+    if std::fs::hard_link(built, dest).is_err() {
+        std::fs::copy(built, dest)
+            .unwrap_or_else(|e| panic!("stage {} at {}: {e}", built.display(), dest.display()));
+    }
+}
+
 // ---------- backend fixtures -------------------------------------------------
 
 /// Where the daemon discovers installed backends, under an isolated

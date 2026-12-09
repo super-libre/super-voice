@@ -113,9 +113,9 @@ impl Bus {
 /// A fake `gsettings` in `dir/bin`, which keeps each of GNOME's settings in
 /// a file of its own under `dir/gsettings`, by key, starting from GNOME's
 /// defaults for its input-source bindings. A key it has no file for reads as
-/// an empty record of an app's shortcuts.
+/// an empty record of an app's shortcuts. The program is
+/// `tests/fixtures/programs/gsettings`.
 fn fake_gsettings(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     let values = dir.join("gsettings");
     std::fs::create_dir_all(&values).expect("gsettings dir");
     for (key, value) in [
@@ -126,26 +126,7 @@ fn fake_gsettings(dir: &Path) {
     }
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).expect("bin dir");
-    let script = bin.join("gsettings");
-    std::fs::write(
-        &script,
-        format!(
-            r#"#!/bin/sh
-# A fake gsettings: each key's value is a file of its own.
-dir='{}'
-case "$1" in
-get) if [ -f "$dir/$3" ]; then cat "$dir/$3"; else echo '@a(sa{{sv}}) []'; fi ;;
-set) printf '%s\n' "$4" > "$dir/$3" ;;
-reset) rm -f "$dir/$3" ;;
-*) echo "fake gsettings: $*" >&2; exit 1 ;;
-esac
-"#,
-            values.display()
-        ),
-    )
-    .expect("write the fake gsettings");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-        .expect("make the fake gsettings runnable");
+    common::fake_program("gsettings", &bin.join("gsettings"));
 }
 
 impl Drop for Bus {

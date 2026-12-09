@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# A fake `gsettings`, for shortcuts_portal.rs. Each test links to it from a
+# `bin` folder of its own, and it keeps each key's value in a file of its own
+# in the `gsettings` folder beside that `bin`. A key with no file reads as an
+# empty record of an app's shortcuts.
+#
+# It is checked in rather than written by the tests: running a program the
+# test process wrote fails now and then with "Text file busy", when another
+# test spawns while the file is still open for writing.
+dir="$(dirname "$0")/../gsettings"
+case "$1" in
+get) if [ -f "$dir/$3" ]; then cat "$dir/$3"; else echo '@a(sa{sv}) []'; fi ;;
+set) printf '%s\n' "$4" > "$dir/$3" ;;
+reset) rm -f "$dir/$3" ;;
+*) echo "fake gsettings: $*" >&2; exit 1 ;;
+esac
