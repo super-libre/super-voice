@@ -21,8 +21,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, Styled as _, Window, div, px,
 };
 use super_voice_app_core::pages::library::{Row, RowState};
 use super_voice_app_core::rules::backends::ModelKind;
@@ -225,16 +225,22 @@ impl ListDelegate for Catalogue {
                     item.border_b_1().border_color(theme.table_row_border)
                 }
             });
+        // The row's own colour: the page, or the selection's tint over it.
+        let under = if selected {
+            theme.background.blend(theme.list_active)
+        } else {
+            theme.background
+        };
         Some(match self.layout {
             Layout::Columns { kind, state } => item
                 .h(ROW)
                 .pl(LEFT - edge)
                 .pr(RIGHT - edge)
-                .child(columns(row, kind, state, cx)),
+                .child(columns(row, under, kind, state, cx)),
             Layout::Stacked { margin } => item
                 .h(STACKED_ROW)
                 .px(margin - edge)
-                .child(stacked(row, cx)),
+                .child(stacked(row, under, cx)),
         })
     }
 
@@ -342,8 +348,8 @@ pub fn head(kind: Pixels, state: Pixels, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A row in columns.
-fn columns(row: &Row, kind: Pixels, state: Pixels, cx: &App) -> AnyElement {
+/// A row in columns, on `under`, the row's colour.
+fn columns(row: &Row, under: Hsla, kind: Pixels, state: Pixels, cx: &App) -> AnyElement {
     let theme = cx.theme();
     h_flex()
         .w_full()
@@ -355,7 +361,7 @@ fn columns(row: &Row, kind: Pixels, state: Pixels, cx: &App) -> AnyElement {
                 .min_w_0()
                 .gap_3()
                 .items_center()
-                .child(tile(row, TILE, cx))
+                .child(tile(row, TILE, under, cx))
                 .child(
                     v_flex()
                         .flex_1()
@@ -390,15 +396,15 @@ fn columns(row: &Row, kind: Pixels, state: Pixels, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A row stacked: its name and update, its description, then what it is for,
-/// where it runs and its state.
-fn stacked(row: &Row, cx: &App) -> AnyElement {
+/// A row stacked, on `under`, the row's colour: its name and update, its
+/// description, then what it is for, where it runs and its state.
+fn stacked(row: &Row, under: Hsla, cx: &App) -> AnyElement {
     let theme = cx.theme();
     h_flex()
         .w_full()
         .gap_3()
         .items_start()
-        .child(tile(row, TILE, cx))
+        .child(tile(row, TILE, under, cx))
         .child(
             v_flex()
                 .flex_1()
@@ -489,47 +495,64 @@ pub fn kind_icon(row: &Row) -> Icon {
 }
 
 /// A backend's tile, `size` on a side: what it does, with a cloud in its
-/// corner when it runs online.
-pub fn tile(row: &Row, size: Pixels, cx: &App) -> AnyElement {
+/// corner when it runs online. `under` is the colour under the tile.
+pub fn tile(row: &Row, size: Pixels, under: Hsla, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let cloud = row.runs == super_voice_app_core::pages::library::Runs::Cloud;
     div()
         .relative()
         .flex_shrink_0()
         .size(size)
-        .rounded(theme.radius_lg)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.muted)
-        .flex()
-        .items_center()
-        .justify_center()
         .child(
-            kind_icon(row)
-                .with_size(if size >= px(40.) { px(18.) } else { px(16.) })
-                .text_color(theme.foreground),
+            div()
+                .size_full()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.muted)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    kind_icon(row)
+                        .with_size(if size >= px(40.) { px(18.) } else { px(16.) })
+                        .text_color(theme.foreground),
+                ),
         )
-        .when(cloud, |tile| {
-            tile.child(
-                div()
-                    .absolute()
-                    .right(px(-5.))
-                    .bottom(px(-5.))
-                    .size(px(18.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.background)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        Icon::from(Lucide::Cloud)
-                            .with_size(px(10.))
-                            .text_color(theme.muted_foreground),
-                    ),
-            )
-        })
+        // The cloud is the tile's sibling, not its child: a tile's border is
+        // painted over its children, and ran through the cloud's glyph.
+        .when(cloud, |tile| tile.child(cloud_chip(under, cx)))
+        .into_any_element()
+}
+
+/// The cloud on an online backend's tile: a chip on the tile's corner,
+/// filled with `under`, the colour under the tile, and outlined.
+fn cloud_chip(under: Hsla, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    // The outline is a disc under the fill rather than a border, which
+    // would leave a fringe of the fill round its outer edge.
+    div()
+        .absolute()
+        .right(px(-5.))
+        .bottom(px(-5.))
+        .size(px(18.))
+        .rounded_full()
+        .bg(theme.input)
+        .p(px(1.))
+        .child(
+            div()
+                .size_full()
+                .rounded_full()
+                .bg(under)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::from(Lucide::Cloud)
+                        .with_size(px(12.))
+                        .text_color(theme.muted_foreground),
+                ),
+        )
         .into_any_element()
 }
 

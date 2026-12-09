@@ -62,7 +62,12 @@ pub fn heading(row: &Row, large: bool, cx: &App) -> AnyElement {
         .min_w_0()
         .gap_3()
         .items_center()
-        .child(tile(row, px(if large { 40. } else { 32. }), cx))
+        .child(tile(
+            row,
+            px(if large { 40. } else { 32. }),
+            cx.theme().background,
+            cx,
+        ))
         .child(
             v_flex()
                 .flex_1()
