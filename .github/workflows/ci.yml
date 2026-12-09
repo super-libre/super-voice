@@ -270,6 +270,28 @@ jobs:
       - name: Check formatting
         run: just fmt-check
 
+  # The Claude Code plugin's tests run under Claude Code itself, which gives
+  # them their kit ('claude-code/testing'); `bun test` cannot. They are
+  # TypeScript only, the same on every platform and toolchain, so this runs
+  # once, like Rustfmt. No account or API key: the tests call no model.
+  claude-code-plugin:
+    name: Claude Code plugin
+    # ONLY_CLIPPY: not on pull requests into gpui-app.
+    if: github.base_ref != 'gpui-app'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2.90.5
+        with:
+          tool: just
+      # Pinned to Claude Code's stable release: the kit is the engine's, so a
+      # new Claude Code can change what the tests see. Move it on when the
+      # plugin needs a newer one.
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code@2.1.332
+      - name: Run the plugin's tests
+        run: just test-claude-code-plugin
+
   # The schemas and the TOML files they check are the same on every platform
   # and toolchain, so this runs once, like Rustfmt, rather than in each test
   # job. The crate links no system libraries, so there is nothing to install.

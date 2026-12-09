@@ -110,3 +110,8 @@ The plugin then loads from the checkout, so edits reach Claude Code at its next
 start or `/reload-plugins`. The Assistants page says it is installed from a
 folder, and offers no update. Connecting again without the variable goes back to
 Super Voice's own copy.
+
+The hooks module's tests (`hooks/*.test.ts`) run under Claude Code, which gives
+them their kit, `claude-code/testing`: run `just test-claude-code-plugin` from
+the repository's root, or `claude plugin test assistants/claude-code`. `bun test`
+cannot find that kit.
