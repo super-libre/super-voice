@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# A stand-in for the installed CLI, for channel.rs's tests. Each test links
+# to it from a folder of its own and keeps its state in files there: `version`
+# is what `--version` answers, `setting` is what `updates betas` keeps, and
+# `fails` is how many more times `updates betas` fails first. With an `old`
+# file it has no `updates` command. Each run is logged to `calls`.
+#
+# It is checked in rather than written by the tests: a test that writes an
+# executable and runs it fails now and then with "Text file busy", when
+# another test's spawn forks while the file is still open for writing.
+here=$(dirname "$0")
+echo "$*" >> "$here/calls"
+case "$1" in
+--version) echo "voice $(cat "$here/version")" ;;
+updates)
+    if [ -e "$here/old" ]; then
+        echo "error: unrecognized subcommand 'updates'" >&2
+        exit 2
+    fi
+    n=$(cat "$here/fails")
+    if [ "$n" -gt 0 ]; then
+        echo $((n - 1)) > "$here/fails"
+        echo "Error: daemon not up" >&2
+        exit 1
+    fi
+    if [ -n "$3" ]; then echo "$3" > "$here/setting"; fi
+    cat "$here/setting"
+    ;;
+*) exit 2 ;;
+esac
