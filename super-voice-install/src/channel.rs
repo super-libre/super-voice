@@ -400,10 +400,16 @@ mod tests {
         );
     }
 
-    /// A stand-in for the installed CLI: a script that answers `--version`
-    /// with `version` and keeps `updates betas` in a file beside it. It
-    /// fails `fails` times first, as the CLI does while the daemon starts.
-    /// Each run is logged to `calls`.
+    /// A stand-in for the installed CLI: a link to `tests/fixtures/fake-cli`,
+    /// a script that answers `--version` with `version` and keeps `updates
+    /// betas` in a file beside the link. It fails `fails` times first, as
+    /// the CLI does while the daemon starts, and `old` takes its `updates`
+    /// away. Each run is logged to `calls`.
+    ///
+    /// The script is checked in, not written here: running an executable
+    /// this process wrote fails now and then with "Text file busy", when
+    /// another test spawns while the file is open for writing, and its
+    /// child holds a copy of that descriptor until it execs.
     #[cfg(unix)]
     struct FakeCli {
         dir: std::path::PathBuf,
@@ -412,34 +418,20 @@ mod tests {
     #[cfg(unix)]
     impl FakeCli {
         fn new(name: &str, version: &str, saved: &str, fails: u32, old: bool) -> Self {
-            use std::os::unix::fs::PermissionsExt;
             let dir = std::env::temp_dir().join(format!(
                 "super-voice-install-channel-{name}-{}",
                 std::process::id()
             ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("version"), format!("{version}\n")).unwrap();
             std::fs::write(dir.join("setting"), format!("{saved}\n")).unwrap();
             std::fs::write(dir.join("fails"), fails.to_string()).unwrap();
-            let betas = if old {
-                "echo \"error: unrecognized subcommand 'updates'\" >&2; exit 2"
-            } else {
-                r#"n=$(cat "$here/fails")
-    if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$here/fails"; echo "Error: daemon not up" >&2; exit 1; fi
-    if [ -n "$3" ]; then echo "$3" > "$here/setting"; fi
-    cat "$here/setting""#
-            };
-            let script = format!(
-                "#!/bin/sh\nhere=$(dirname \"$0\")\necho \"$*\" >> \"$here/calls\"\n\
-                 case \"$1\" in\n\
-                 --version) echo \"voice {version}\" ;;\n\
-                 updates) {betas} ;;\n\
-                 *) exit 2 ;;\n\
-                 esac\n"
-            );
-            let cli = dir.join("super-voice-cli");
-            std::fs::write(&cli, script).unwrap();
-            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+            if old {
+                std::fs::write(dir.join("old"), "").unwrap();
+            }
+            let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-cli");
+            std::os::unix::fs::symlink(script, dir.join("super-voice-cli")).unwrap();
             Self { dir }
         }
 
