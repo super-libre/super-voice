@@ -153,7 +153,7 @@ where
 /// `rate_limited` answer, `429`.
 #[must_use]
 pub fn is_rate_limited(error: &HttpError) -> bool {
-    matches!(error, HttpError::Other(message) if message.ends_with("(HTTP 429)"))
+    error.status() == Some(429)
 }
 
 /// How long to wait before asking again after a `rate_limited` answer.

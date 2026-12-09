@@ -592,14 +592,10 @@ async fn cmd_speak_read(
 fn said_plainly(
     e: super_voice_shared::daemon::http_client::HttpError,
 ) -> super_voice_shared::daemon::http_client::HttpError {
-    use super_voice_shared::daemon::http_client::HttpError;
-    const THE_USERS_TO_FIX: [&str; 3] = ["not_allowed", "secure_input", "nothing_to_read"];
-    match &e {
-        HttpError::Other(text)
-            if THE_USERS_TO_FIX
-                .iter()
-                .any(|code| text.starts_with(&format!("{code}: "))) =>
-        {
+    use super_voice_shared::daemon::http_client::{HttpError, error_code};
+    use super_voice_shared::tts::models::protocol::ErrorCode;
+    match error_code(&e) {
+        Some(ErrorCode::NotAllowed | ErrorCode::SecureInput | ErrorCode::NothingToRead) => {
             HttpError::Other(e.user_message(&super_voice_shared::SUPER_VOICE))
         }
         _ => e,
@@ -713,26 +709,51 @@ mod tests {
     fn a_refusal_the_user_fixes_is_said_plainly() {
         use super::said_plainly;
         use super_voice_shared::daemon::http_client::HttpError;
-        let said = |text: &str| said_plainly(HttpError::Other(text.to_string())).to_string();
+        let said = |status: u16, code: &str, message: &str| {
+            said_plainly(HttpError::Daemon {
+                status,
+                code: Some(code.to_string()),
+                message: Some(message.to_string()),
+            })
+            .to_string()
+        };
         assert_eq!(
             said(
-                "not_allowed: Super Voice is not allowed to read the selected text. \
-                 Switch on Super Voice under Device Control. (HTTP 409)"
+                409,
+                "not_allowed",
+                "Super Voice is not allowed to read the selected text. \
+                 Switch on Super Voice under Device Control."
             ),
             "Super Voice is not allowed to read the selected text. \
              Switch on Super Voice under Device Control."
         );
         assert_eq!(
-            said("secure_input: Another app has secure keyboard entry on. (HTTP 409)"),
+            said(
+                409,
+                "secure_input",
+                "Another app has secure keyboard entry on."
+            ),
             "Another app has secure keyboard entry on."
         );
         assert_eq!(
-            said("nothing_to_read: Nothing is selected. (HTTP 409)"),
+            said(409, "nothing_to_read", "Nothing is selected."),
             "Nothing is selected."
         );
         assert_eq!(
-            said("internal: could_not_read (HTTP 500)"),
+            said(500, "internal", "could_not_read"),
             "internal: could_not_read (HTTP 500)"
+        );
+        // Words that name a code are not the code.
+        assert_eq!(
+            said(500, "internal", "nothing_to_read"),
+            "internal: nothing_to_read (HTTP 500)"
+        );
+        assert_eq!(
+            said_plainly(HttpError::Other(
+                "nothing_to_read: Nothing is selected. (HTTP 409)".to_string()
+            ))
+            .to_string(),
+            "nothing_to_read: Nothing is selected. (HTTP 409)"
         );
     }
 

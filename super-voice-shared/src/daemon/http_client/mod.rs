@@ -22,6 +22,20 @@ pub use transcribe::{
 
 use crate::models::status::VoiceStatus;
 
+/// The daemon's error code on `error`, as `C`: speech to text's
+/// [`ErrorCode`](crate::models::protocol::ErrorCode) or text to speech's
+/// [`ErrorCode`](crate::tts::models::protocol::ErrorCode). A code `C` doesn't
+/// know is its `Unknown`.
+///
+/// `None` when `error` is not the daemon's answer (the daemon unreachable, a
+/// client failure) or the answer named no code. The code is the answer's
+/// `error_code`, which the shared client keeps apart; the error's words are
+/// never read for one.
+#[must_use]
+pub fn error_code<C: serde::de::DeserializeOwned>(error: &HttpError) -> Option<C> {
+    serde_json::from_value(serde_json::Value::String(error.code()?.to_owned())).ok()
+}
+
 /// `GET /status` — each feature's model, device and whether it is at work.
 ///
 /// # Errors
@@ -208,5 +222,67 @@ pub mod transport {
         } else {
             Err(error_for_status(status, &bytes))
         }
+    }
+}
+
+#[cfg(test)]
+mod error_code_tests {
+    use super::{HttpError, error_code};
+    use crate::models::protocol::ErrorCode;
+    use crate::tts::models::protocol::ErrorCode as SpeechErrorCode;
+
+    fn answer(status: u16, code: Option<&str>, message: Option<&str>) -> HttpError {
+        HttpError::Daemon {
+            status,
+            code: code.map(str::to_string),
+            message: message.map(str::to_string),
+        }
+    }
+
+    /// The code is the answer's own, whatever its message says.
+    #[test]
+    fn an_errors_code_is_the_daemons_code_never_its_words() {
+        let code = |e: HttpError| error_code::<ErrorCode>(&e);
+        assert_eq!(
+            code(answer(409, Some("recording_in_progress"), None)),
+            Some(ErrorCode::RecordingInProgress)
+        );
+        assert_eq!(
+            code(answer(
+                409,
+                Some("recording_in_progress"),
+                Some("Recording already in progress")
+            )),
+            Some(ErrorCode::RecordingInProgress)
+        );
+        assert_eq!(
+            code(answer(409, Some("some_future_code"), None)),
+            Some(ErrorCode::Unknown)
+        );
+        assert_eq!(code(answer(409, None, Some("recording_in_progress"))), None);
+        assert_eq!(
+            code(answer(500, Some("internal"), Some("recording_in_progress"))),
+            Some(ErrorCode::Internal)
+        );
+        assert_eq!(code(answer(409, None, None)), None);
+        // Text that reads like an answer is still not one.
+        assert_eq!(
+            code(HttpError::Other(
+                "recording_in_progress (HTTP 409)".to_string()
+            )),
+            None
+        );
+        assert_eq!(code(HttpError::ScopeDenied), None);
+    }
+
+    /// Each feature reads the code as its own.
+    #[test]
+    fn a_code_reads_as_either_features_code() {
+        let e = answer(409, Some("nothing_to_read"), Some("Nothing is selected."));
+        assert_eq!(
+            error_code::<SpeechErrorCode>(&e),
+            Some(SpeechErrorCode::NothingToRead)
+        );
+        assert_eq!(error_code::<ErrorCode>(&e), Some(ErrorCode::Unknown));
     }
 }

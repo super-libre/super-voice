@@ -7,7 +7,9 @@
 //! the daemon's speaking events, as everything spoken does, so only a refusal
 //! comes back here.
 
+use super_voice_shared::daemon::http_client::{HttpError, error_code};
 use super_voice_shared::models::read_method::ReadMethod;
+use super_voice_shared::tts::models::protocol::ErrorCode;
 
 use crate::daemon::client::v1::speak::speak_read_command;
 use crate::daemon::client::{get_read_method, set_read_method};
@@ -26,8 +28,38 @@ pub enum Input {
     Saved(Result<ReadMethod, String>),
     /// Read the text aloud now.
     Test,
-    /// The daemon refused the test: its words.
-    TestFailed(String),
+    /// The daemon refused the test.
+    TestFailed(TestError),
+}
+
+/// Why the daemon read nothing aloud.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestError {
+    /// No text where the read method looks: the daemon's `nothing_to_read`
+    /// code.
+    NothingToRead,
+    /// More text than the daemon reads at once. The daemon names it only in
+    /// its message, `text_too_long`, under the `invalid_value` code.
+    TooLong,
+    /// Anything else, as the daemon or this client said it.
+    Failed(String),
+}
+
+impl TestError {
+    /// The error a refused test is: read by the daemon's code.
+    fn of(error: &HttpError) -> Self {
+        match (error_code(error), error) {
+            (Some(ErrorCode::NothingToRead), _) => Self::NothingToRead,
+            (
+                Some(ErrorCode::InvalidValue),
+                HttpError::Daemon {
+                    message: Some(message),
+                    ..
+                },
+            ) if message == "text_too_long" => Self::TooLong,
+            _ => Self::Failed(error.to_string()),
+        }
+    }
 }
 
 /// What the app should do.
@@ -100,7 +132,7 @@ pub fn update(method: &mut ReadMethod, input: Input) -> Outcome {
         }
         Input::Test => Outcome::effect(Effect::Test, true),
         Input::TestFailed(error) => Outcome {
-            notice: Some(refusal(*method, &error)),
+            notice: Some(refusal(*method, error)),
             ..Outcome::default()
         },
     }
@@ -109,16 +141,14 @@ pub fn update(method: &mut ReadMethod, input: Input) -> Outcome {
 /// What a refused test says. The two refusals a user can fix in a moment say
 /// how; anything else is the daemon's own words.
 #[must_use]
-pub fn refusal(method: ReadMethod, error: &str) -> Notice {
-    if error.contains("nothing_to_read") {
-        match method {
+pub fn refusal(method: ReadMethod, error: TestError) -> Notice {
+    match error {
+        TestError::NothingToRead => match method {
             ReadMethod::Selection => Notice::NothingSelected,
             ReadMethod::Clipboard => Notice::NothingInClipboard,
-        }
-    } else if error.contains("text_too_long") {
-        Notice::TooLong
-    } else {
-        Notice::CouldNotRead(error.to_string())
+        },
+        TestError::TooLong => Notice::TooLong,
+        TestError::Failed(error) => Notice::CouldNotRead(error),
     }
 }
 
@@ -149,7 +179,7 @@ pub async fn run_test() -> Option<Input> {
     speak_read_command()
         .await
         .err()
-        .map(|e| Input::TestFailed(e.to_string()))
+        .map(|e| Input::TestFailed(TestError::of(&e)))
 }
 
 #[cfg(test)]
@@ -158,22 +188,49 @@ mod tests {
 
     #[test]
     fn a_refusal_says_how_to_fix_it_when_it_can() {
+        let answer = |status: u16, code: &str, message: &str| HttpError::Daemon {
+            status,
+            code: Some(code.to_string()),
+            message: Some(message.to_string()),
+        };
+        let nothing = TestError::of(&answer(409, "nothing_to_read", "Nothing is selected."));
+        assert_eq!(nothing, TestError::NothingToRead);
         assert_eq!(
-            refusal(ReadMethod::Selection, "nothing_to_read (HTTP 409)"),
+            refusal(ReadMethod::Selection, nothing.clone()),
             Notice::NothingSelected
         );
         assert_eq!(
-            refusal(ReadMethod::Clipboard, "nothing_to_read"),
+            refusal(ReadMethod::Clipboard, nothing),
             Notice::NothingInClipboard
         );
+        let too_long = TestError::of(&answer(400, "invalid_value", "text_too_long"));
+        assert_eq!(refusal(ReadMethod::Clipboard, too_long), Notice::TooLong);
         assert_eq!(
-            refusal(ReadMethod::Clipboard, "text_too_long"),
-            Notice::TooLong
-        );
-        assert_eq!(
-            refusal(ReadMethod::Selection, "no bus"),
+            refusal(ReadMethod::Selection, TestError::Failed("no bus".into())),
             Notice::CouldNotRead("no bus".into())
         );
+    }
+
+    /// Words that name a code are not the code.
+    #[test]
+    fn a_refusal_is_read_by_its_code() {
+        let e = HttpError::Daemon {
+            status: 409,
+            code: Some("not_allowed".to_string()),
+            message: Some("nothing_to_read".to_string()),
+        };
+        assert_eq!(
+            TestError::of(&e),
+            TestError::Failed("not_allowed: nothing_to_read (HTTP 409)".into())
+        );
+        let e = HttpError::Daemon {
+            status: 400,
+            code: Some("invalid_value".to_string()),
+            message: Some("text is empty".to_string()),
+        };
+        assert!(matches!(TestError::of(&e), TestError::Failed(_)));
+        let e = HttpError::Other("nothing_to_read (HTTP 409)".to_string());
+        assert!(matches!(TestError::of(&e), TestError::Failed(_)));
     }
 
     /// The choice shows only once the daemon stored it.

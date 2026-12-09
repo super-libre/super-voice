@@ -42,20 +42,12 @@ pub async fn check_update_now() -> HttpResult<Option<SelfUpdateStatus>> {
 }
 
 /// True for a "route not found" 404 — the signal that the connected daemon
-/// predates `/v1/update` entirely. `HttpError` has no typed status (only
-/// `InvalidSession`/`AuthDenied` are distinguished at the transport layer;
-/// see `transport.rs:128-151`, `daemon_error`), so this falls back to a
-/// string match on the status `daemon_error` folds into the message.
-///
-/// An old daemon has no `/update` route at all, so axum's default fallback
-/// (no JSON body) answers — `daemon_error` then has no `error_code`/`message`
-/// to extract and produces the undetailed form, `"daemon returned HTTP
-/// 404"` (no parentheses). A *known* route rejecting the request with a
-/// classified 404 (unlikely for this endpoint, but `daemon_error` is shared
-/// machinery) would instead produce `"{detail} (HTTP 404)"`. Matching on
-/// `"HTTP 404"` without the parentheses covers both shapes.
+/// predates `/v1/update` entirely. An old daemon has no `/update` route at all,
+/// so axum's default fallback answers with no JSON body; a known route
+/// refusing with a classified 404 would carry a code. Both are the daemon's
+/// answer with status 404, which is what this reads.
 fn is_not_found(e: &HttpError) -> bool {
-    matches!(e, HttpError::Other(msg) if msg.contains("HTTP 404"))
+    e.status() == Some(404)
 }
 
 #[cfg(test)]
@@ -63,33 +55,38 @@ mod tests {
     use super::is_not_found;
     use super_voice_shared::daemon::http_client::HttpError;
 
+    fn answer(status: u16, code: Option<&str>) -> HttpError {
+        HttpError::Daemon {
+            status,
+            code: code.map(str::to_string),
+            message: None,
+        }
+    }
+
     /// The shape an *old* daemon (no `/update` route registered) actually
-    /// produces: axum's default fallback has no body, so `daemon_error` has
-    /// no `error_code`/`message` to report and falls back to the undetailed
-    /// form.
+    /// produces: axum's default fallback has no body, so the answer has a
+    /// status and nothing else.
     #[test]
     fn detects_undetailed_404() {
-        assert!(is_not_found(&HttpError::Other(
-            "daemon returned HTTP 404".to_string()
-        )));
+        assert!(is_not_found(&answer(404, None)));
     }
 
     /// The shape a *known* route's classified 404 would produce, if this
     /// endpoint ever grew one.
     #[test]
     fn detects_detailed_404() {
-        assert!(is_not_found(&HttpError::Other(
-            "not_found (HTTP 404)".to_string()
-        )));
+        assert!(is_not_found(&answer(404, Some("not_found"))));
     }
 
     #[test]
     fn does_not_match_other_statuses_or_variants() {
-        assert!(!is_not_found(&HttpError::Other(
-            "daemon returned HTTP 500".to_string()
-        )));
+        assert!(!is_not_found(&answer(500, None)));
         assert!(!is_not_found(&HttpError::InvalidSession {
             reason: "expired".to_string()
         }));
+        // Text that names the status is not the daemon's answer.
+        assert!(!is_not_found(&HttpError::Other(
+            "daemon returned HTTP 404".to_string()
+        )));
     }
 }
