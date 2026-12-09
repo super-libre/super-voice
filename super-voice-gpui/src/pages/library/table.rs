@@ -17,20 +17,21 @@ use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, Theme, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, Styled as _, Window, div, px,
+    ParentElement as _, PathBuilder, Pixels, SharedString, Styled as _, Transformation, Window,
+    canvas, div, point, px, radians,
 };
 use super_voice_app_core::pages::library::{Row, RowState};
 use super_voice_app_core::rules::backends::ModelKind;
 
 use super::{kinds_words, phase_words, runs_words};
-use crate::t;
 use crate::ui::page_header::text_width;
 use crate::ui::status::{Dot, StatusPill};
+use crate::{t, t_with};
 
 /// A row's height, in columns.
 pub const ROW: Pixels = px(64.);
@@ -105,6 +106,17 @@ pub fn layout(rows: &[Row], width: Pixels, margin: Pixels, window: &Window) -> L
     } else {
         Layout::Stacked { margin }
     }
+}
+
+/// The room the tiles take in rows `rows`: as wide as the most tiles a row
+/// has.
+fn lead<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Pixels {
+    let most = rows
+        .into_iter()
+        .map(|row| row.kinds.len().clamp(1, MAX_CARDS))
+        .max()
+        .unwrap_or(1);
+    tiles_width(most, TILE)
 }
 
 /// The rows, as the page hands them over.
@@ -225,6 +237,9 @@ impl ListDelegate for Catalogue {
                     item.border_b_1().border_color(theme.table_row_border)
                 }
             });
+        // Every row's tiles take the room of the most any row has, so the
+        // names line up.
+        let lead = lead(self.installed.iter().chain(&self.available));
         // The row's own colour: the page, or the selection's tint over it.
         let under = if selected {
             theme.background.blend(theme.list_active)
@@ -236,11 +251,11 @@ impl ListDelegate for Catalogue {
                 .h(ROW)
                 .pl(LEFT - edge)
                 .pr(RIGHT - edge)
-                .child(columns(row, under, kind, state, cx)),
+                .child(columns(row, lead, under, kind, state, cx)),
             Layout::Stacked { margin } => item
                 .h(STACKED_ROW)
                 .px(margin - edge)
-                .child(stacked(row, under, cx)),
+                .child(stacked(row, lead, under, cx)),
         })
     }
 
@@ -348,8 +363,16 @@ pub fn head(kind: Pixels, state: Pixels, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A row in columns, on `under`, the row's colour.
-fn columns(row: &Row, under: Hsla, kind: Pixels, state: Pixels, cx: &App) -> AnyElement {
+/// A row in columns, on `under`, the row's colour, its tiles in a lead
+/// `lead` wide.
+fn columns(
+    row: &Row,
+    lead: Pixels,
+    under: Hsla,
+    kind: Pixels,
+    state: Pixels,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     h_flex()
         .w_full()
@@ -361,7 +384,12 @@ fn columns(row: &Row, under: Hsla, kind: Pixels, state: Pixels, cx: &App) -> Any
                 .min_w_0()
                 .gap_3()
                 .items_center()
-                .child(tile(row, TILE, under, cx))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .w(lead)
+                        .child(tiles(row, TILE, under, cx)),
+                )
                 .child(
                     v_flex()
                         .flex_1()
@@ -396,15 +424,21 @@ fn columns(row: &Row, under: Hsla, kind: Pixels, state: Pixels, cx: &App) -> Any
         .into_any_element()
 }
 
-/// A row stacked, on `under`, the row's colour: its name and update, its
-/// description, then what it is for, where it runs and its state.
-fn stacked(row: &Row, under: Hsla, cx: &App) -> AnyElement {
+/// A row stacked, on `under`, the row's colour, its tiles in a lead `lead`
+/// wide: its name and update, its description, then what it is for, where
+/// it runs and its state.
+fn stacked(row: &Row, lead: Pixels, under: Hsla, cx: &App) -> AnyElement {
     let theme = cx.theme();
     h_flex()
         .w_full()
         .gap_3()
         .items_start()
-        .child(tile(row, TILE, under, cx))
+        .child(
+            div()
+                .flex_shrink_0()
+                .w(lead)
+                .child(tiles(row, TILE, under, cx)),
+        )
         .child(
             v_flex()
                 .flex_1()
@@ -478,30 +512,308 @@ fn description(row: &Row, cx: &App) -> Option<AnyElement> {
     )
 }
 
-/// The icon for what a backend does: a microphone for transcription, a wand
-/// for post-processing, a speaker for synthesis, sound waves for both
-/// features.
+/// The icon for a kind of model: a microphone for transcription, a wand for
+/// post-processing, a speaker for synthesis.
 #[must_use]
-pub fn kind_icon(row: &Row) -> Icon {
-    if row.features.len() > 1 {
-        return Lucide::AudioLines.into();
-    }
-    match row.kinds.first() {
-        Some(ModelKind::Transcription) => IconName::Mic.into(),
-        Some(ModelKind::PostProcessing) => Lucide::WandSparkles.into(),
-        Some(ModelKind::Synthesis) => Lucide::Volume2.into(),
-        None => Lucide::Brain.into(),
+pub fn kind_icon(kind: ModelKind) -> Icon {
+    match kind {
+        ModelKind::Transcription => IconName::Mic.into(),
+        ModelKind::PostProcessing => Lucide::WandSparkles.into(),
+        ModelKind::Synthesis => Lucide::Volume2.into(),
     }
 }
 
-/// A backend's tile, `size` on a side: what it does, with a cloud in its
-/// corner when it runs online. `under` is the colour under the tile.
-pub fn tile(row: &Row, size: Pixels, under: Hsla, cx: &App) -> AnyElement {
+/// How much further each card behind the front one turns, in degrees.
+const FAN_TILT: f32 = 12.;
+/// How much further left each card behind the front one sits, as a part of
+/// a card's side: enough to show its icon past the front card's edge.
+const FAN_SPREAD: f32 = 0.62;
+/// The most cards a fan shows. Past it, the backmost card counts the
+/// kinds left over instead of showing an icon.
+const MAX_CARDS: usize = 3;
+
+/// A card in a backend's fan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Card {
+    /// A kind of model, with its icon.
+    Kind(ModelKind),
+    /// The kinds past the most cards a fan shows, counted: "+n".
+    More(usize),
+}
+
+/// The cards for `kinds`, front to back, at most `max` (two or more): the
+/// kinds in the order the row's words name them, the first upright in
+/// front and each next one behind it, so they read right to left. Past
+/// `max`, the backmost card counts the kinds left over.
+fn fan_cards(kinds: &[ModelKind], max: usize) -> Vec<Card> {
+    if kinds.len() <= max {
+        return kinds.iter().copied().map(Card::Kind).collect();
+    }
+    let shown = max - 1;
+    kinds[..shown]
+        .iter()
+        .copied()
+        .map(Card::Kind)
+        .chain([Card::More(kinds.len() - shown)])
+        .collect()
+}
+
+/// The ring in the colour under the cards round every card in front of
+/// another, which keeps its edge apart from the card behind it.
+const RING: Pixels = px(2.);
+
+/// The icon's side in a tile `size` on a side.
+fn icon_size(size: Pixels) -> Pixels {
+    if size >= px(40.) { px(18.) } else { px(16.) }
+}
+
+/// How a backend's cards fan out, each `side` on a side, pivoting on the
+/// middle of its bottom edge.
+struct Fan {
+    side: f32,
+    /// The front card's pivot, from the fan's left edge.
+    front: f32,
+    /// From the fan's left edge to the front card's right edge.
+    width: f32,
+}
+
+impl Fan {
+    fn new(count: usize, side: Pixels) -> Self {
+        let side = f32::from(side);
+        let mut fan = Self {
+            side,
+            front: 0.,
+            width: 0.,
+        };
+        // How far left of the front card's pivot the fan reaches: the
+        // corners of every card, turned.
+        let reach = (0..count)
+            .flat_map(|back| {
+                let (x, _) = fan.pivot(back);
+                [(-side / 2., -side), (-side / 2., 0.)].map(|corner| x + Fan::turn(back, corner).0)
+            })
+            .fold(-side / 2., f32::min);
+        fan.front = -reach;
+        fan.width = fan.front + side / 2.;
+        fan
+    }
+
+    /// The card `back` places behind the front one: its turn, in radians,
+    /// anticlockwise.
+    fn angle(back: usize) -> f32 {
+        -(f32::from(u8::try_from(back).unwrap_or(u8::MAX)) * FAN_TILT).to_radians()
+    }
+
+    /// The pivot of the card `back` places behind the front one, from the
+    /// front card's pivot.
+    fn pivot(&self, back: usize) -> (f32, f32) {
+        (
+            -f32::from(u8::try_from(back).unwrap_or(u8::MAX)) * FAN_SPREAD * self.side,
+            0.,
+        )
+    }
+
+    /// Where a card behind the front one shows its icon or count, across
+    /// from its middle: halfway to the middle of the strip the card in
+    /// front of it leaves showing, so a wide icon clears that card.
+    fn face_x(&self) -> f32 {
+        -(self.side * (1. - FAN_SPREAD) + f32::from(RING)) / 4.
+    }
+
+    /// A point, from a card's pivot, turned with the card `back` places
+    /// behind the front one.
+    fn turn(back: usize, (x, y): (f32, f32)) -> (f32, f32) {
+        let (sin, cos) = Self::angle(back).sin_cos();
+        (x * cos - y * sin, x * sin + y * cos)
+    }
+}
+
+/// How wide `count` cards `size` on a side are, fanned.
+#[must_use]
+pub fn tiles_width(count: usize, size: Pixels) -> Pixels {
+    px(Fan::new(count, size).width).ceil()
+}
+
+/// A backend's tiles, `size` on a side: one card for each kind of model it
+/// has, fanned like a hand of cards, the first kind upright in front and
+/// each next one behind it, and a cloud in the front card's corner when it
+/// runs online. Past [`MAX_CARDS`], the backmost card counts the kinds left
+/// over. `under` is the colour under them, which keeps the front card's
+/// edge apart from the cards behind it.
+pub fn tiles(row: &Row, size: Pixels, under: Hsla, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let cloud = row.runs == super_voice_app_core::pages::library::Runs::Cloud;
-    div()
+    let cards = fan_cards(&row.kinds, MAX_CARDS);
+    let count = cards.len().max(1);
+    let fan = Fan::new(count, size);
+    let mut group = div()
         .relative()
         .flex_shrink_0()
+        .w(tiles_width(count, size))
+        .h(size);
+    // The backmost first, so each card is painted over the one behind it.
+    for back in (1..count).rev() {
+        let ringed = back + 1 < count;
+        group = group.child(card_behind(&fan, back, ringed, under, theme));
+        group = group.child(match cards[back] {
+            Card::Kind(kind) => icon_behind(&fan, back, kind_icon(kind), size, theme),
+            Card::More(more) => more_behind(&fan, back, more, size, theme),
+        });
+    }
+    let face = match cards.first() {
+        Some(Card::Kind(kind)) => kind_icon(*kind)
+            .with_size(icon_size(size))
+            .text_color(theme.foreground)
+            .into_any_element(),
+        Some(Card::More(more)) => more_words(*more, theme),
+        // A backend with no models yet.
+        None => Icon::from(Lucide::Brain)
+            .with_size(icon_size(size))
+            .text_color(theme.foreground)
+            .into_any_element(),
+    };
+    let front = one_tile(face, size, cloud, under, cx);
+    let left = px(fan.front) - size / 2.;
+    group
+        .child(if count > 1 {
+            div()
+                .absolute()
+                .left(left - RING)
+                .top(-RING)
+                .p(RING)
+                .rounded(theme.radius_lg + RING)
+                .bg(under)
+                .child(front)
+                .into_any_element()
+        } else {
+            div()
+                .absolute()
+                .left(left)
+                .top_0()
+                .child(front)
+                .into_any_element()
+        })
+        .into_any_element()
+}
+
+/// "+n": the kinds past the most cards a fan shows.
+fn more_words(more: usize, theme: &Theme) -> AnyElement {
+    div()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.foreground)
+        .child(t_with(
+            "library-more-kinds",
+            &[("count", &more.to_string())],
+        ))
+        .into_any_element()
+}
+
+/// The card `back` places behind the front one, turned: its fill and its
+/// edge, as the front card has them, and when `ringed`, a ring in `under`
+/// round it, which keeps its edge apart from the card behind it. GPUI
+/// turns paths and SVGs but not elements, so the card is painted.
+fn card_behind(fan: &Fan, back: usize, ringed: bool, under: Hsla, theme: &Theme) -> AnyElement {
+    let (fill, edge, radius) = (theme.muted, theme.border, f32::from(theme.radius_lg));
+    let ring = f32::from(RING);
+    let (side, front) = (fan.side, fan.front);
+    let (pivot_x, _) = fan.pivot(back);
+    let angle = Fan::angle(back).to_degrees();
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let pivot = bounds.origin + point(px(front + pivot_x), px(side));
+            // A rounded square round the pivot, `inset` in from its edge.
+            let card = |mut path: PathBuilder, inset: f32| {
+                let (left, right) = (-side / 2. + inset, side / 2. - inset);
+                let (top, bottom) = (-side + inset, -inset);
+                let corner = radius - inset;
+                let at = |x: f32, y: f32| point(px(x), px(y));
+                let arc = |path: &mut PathBuilder, x: f32, y: f32| {
+                    path.arc_to(at(corner, corner), px(0.), false, true, at(x, y));
+                };
+                path.move_to(at(left + corner, top));
+                path.line_to(at(right - corner, top));
+                arc(&mut path, right, top + corner);
+                path.line_to(at(right, bottom - corner));
+                arc(&mut path, right - corner, bottom);
+                path.line_to(at(left + corner, bottom));
+                arc(&mut path, left, bottom - corner);
+                path.line_to(at(left, top + corner));
+                arc(&mut path, left + corner, top);
+                path.close();
+                path.rotate(angle);
+                path.translate(pivot);
+                path.build()
+            };
+            if ringed && let Ok(path) = card(PathBuilder::fill(), -ring) {
+                window.paint_path(path, under);
+            }
+            if let Ok(path) = card(PathBuilder::fill(), 0.) {
+                window.paint_path(path, fill);
+            }
+            if let Ok(path) = card(PathBuilder::stroke(px(1.)), 0.5) {
+                window.paint_path(path, edge);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
+
+/// The icon on the card `back` places behind the front one, turned with it.
+fn icon_behind(fan: &Fan, back: usize, icon: Icon, size: Pixels, theme: &Theme) -> AnyElement {
+    let icon_side = icon_size(size);
+    let (pivot_x, _) = fan.pivot(back);
+    let centre_x = fan.front + pivot_x;
+    let half = fan.side / 2.;
+    // The icon turns round its own centre: move it to where its place on
+    // the card goes when the card turns round its pivot.
+    let (x, y) = Fan::turn(back, (fan.face_x(), -half));
+    let shift = point(px(x), px(fan.side + y - half));
+    div()
+        .absolute()
+        .left(px(centre_x) - icon_side / 2.)
+        .top(size / 2. - icon_side / 2.)
+        .size(icon_side)
+        .child(
+            icon.with_size(icon_side)
+                .text_color(theme.foreground)
+                .transform(
+                    Transformation::rotate(radians(Fan::angle(back))).with_translation(shift),
+                ),
+        )
+        .into_any_element()
+}
+
+/// "+n" on the card `back` places behind the front one, where its icon
+/// would be once turned. GPUI turns SVGs and paths but not text, so the
+/// words stay upright.
+fn more_behind(fan: &Fan, back: usize, more: usize, size: Pixels, theme: &Theme) -> AnyElement {
+    let (pivot_x, _) = fan.pivot(back);
+    let (x, y) = Fan::turn(back, (fan.face_x(), -fan.side / 2.));
+    let centre = point(px(fan.front + pivot_x + x), px(fan.side + y));
+    div()
+        .absolute()
+        .left(centre.x - size / 2.)
+        .top(centre.y - size / 2.)
+        .size(size)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(more_words(more, theme))
+        .into_any_element()
+}
+
+/// One upright tile, `size` on a side, showing `face`, and a cloud in its
+/// corner when `cloud`, on `under`.
+fn one_tile(face: AnyElement, size: Pixels, cloud: bool, under: Hsla, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .relative()
         .size(size)
         .child(
             div()
@@ -513,11 +825,7 @@ pub fn tile(row: &Row, size: Pixels, under: Hsla, cx: &App) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    kind_icon(row)
-                        .with_size(if size >= px(40.) { px(18.) } else { px(16.) })
-                        .text_color(theme.foreground),
-                ),
+                .child(face),
         )
         // The cloud is the tile's sibling, not its child: a tile's border is
         // painted over its children, and ran through the cloud's glyph.
@@ -625,6 +933,42 @@ pub fn state_cell(row: &Row, quiet: bool, cx: &App) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cards, front to back, name the kinds in the order the row's
+    /// words do: the first kind upright in front, the next ones behind it.
+    #[test]
+    fn a_fans_cards_follow_the_kinds_words() {
+        use ModelKind::{PostProcessing, Synthesis, Transcription};
+        for kinds in [
+            vec![Transcription],
+            vec![Transcription, Synthesis],
+            vec![Transcription, PostProcessing, Synthesis],
+        ] {
+            let words: Vec<String> = fan_cards(&kinds, MAX_CARDS)
+                .into_iter()
+                .map(|card| match card {
+                    Card::Kind(kind) => super::super::kind_words(kind).to_string(),
+                    Card::More(more) => format!("+{more}"),
+                })
+                .collect();
+            assert_eq!(words.join(", "), kinds_words(&kinds));
+        }
+    }
+
+    /// Up to the most cards, every kind gets a card with its icon; past it,
+    /// the backmost card counts those left over.
+    #[test]
+    fn a_fan_counts_the_kinds_past_its_cards() {
+        use Card::{Kind, More};
+        use ModelKind::{PostProcessing as P, Synthesis as S, Transcription as T};
+        assert_eq!(fan_cards(&[], 3), []);
+        assert_eq!(fan_cards(&[T], 3), [Kind(T)]);
+        assert_eq!(fan_cards(&[T, P, S], 3), [Kind(T), Kind(P), Kind(S)]);
+        // Only three kinds exist; a fan counts whatever it is given.
+        assert_eq!(fan_cards(&[T, P, S, T], 3), [Kind(T), Kind(P), More(2)]);
+        assert_eq!(fan_cards(&[T, P, S, T, P], 3), [Kind(T), Kind(P), More(3)]);
+        assert_eq!(fan_cards(&[T, P, S], 2), [Kind(T), More(2)]);
+    }
 
     /// A row's place, found by its source, finds it again.
     #[test]

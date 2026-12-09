@@ -8,8 +8,11 @@
 //!
 //! Scenes: `library-installing` picks Voxtral, `library-update` Whisper,
 //! `library-s1` S1-mini (a build to download), `library-key` `OpenAI`,
-//! `library-build` asks about S1-mini's Vulkan build, `library-add` opens
-//! "Install manually" with a repository checked, `library-empty` searches for
+//! `library-mistral` Mistral (two kinds, online), `library-three-kinds`
+//! adds and picks Sample, a made-up online backend with all three kinds
+//! (with `library-key`, `OpenAI` is picked instead), `library-build` asks
+//! about S1-mini's Vulkan build, `library-add` opens "Install manually"
+//! with a repository checked, `library-empty` searches for
 //! what isn't there, `library-uninstall` asks before uninstalling Whisper,
 //! `library-menu` opens Whisper's "…" menu, `library-states` puts a backend
 //! in each state there is (failed, can't run here, needs a newer Super
@@ -41,6 +44,8 @@ const QWEN_TTS: &str = "github.com/super-libre/super-tts-qwen";
 const MISTRAL: &str = "github.com/super-libre/super-voice-mistral";
 const DEEPGRAM: &str = "github.com/super-libre/super-stt-deepgram";
 const TIDY: &str = "github.com/super-libre/super-stt-tidy";
+/// A made-up backend with all three kinds of model, for `library-three-kinds`.
+const SAMPLE: &str = "example.com/super-voice-sample";
 
 const MB: u64 = 1_048_576;
 
@@ -50,6 +55,7 @@ fn online(source: &str) -> Option<&'static str> {
         OPENAI => Some("api.openai.com"),
         MISTRAL => Some("api.mistral.ai"),
         DEEPGRAM => Some("api.deepgram.com"),
+        SAMPLE => Some("api.example.com"),
         _ => None,
     }
 }
@@ -370,6 +376,30 @@ impl LibraryPage {
             return;
         }
         self.registry.backends = catalog();
+        if scenes.contains(&"library-three-kinds") {
+            // First of those not installed, so a short window shows it.
+            let at = self
+                .registry
+                .backends
+                .iter()
+                .position(|entry| entry.source == VOXTRAL)
+                .unwrap_or(0);
+            self.registry.backends.insert(
+                at,
+                entry(
+                    SAMPLE,
+                    "Sample",
+                    "0.1.0",
+                    "A made-up online backend that transcribes, cleans up and speaks.",
+                    &[],
+                    &[
+                        ("sample-transcribe", "transcription"),
+                        ("sample-tidy", "post_processor"),
+                        ("sample-speak", "synthesis"),
+                    ],
+                ),
+            );
+        }
         if scenes.contains(&"library-states") {
             for entry in &mut self.registry.backends {
                 match entry.source.as_str() {
@@ -425,6 +455,10 @@ impl LibraryPage {
             Some(S1_MINI)
         } else if scenes.contains(&"library-key") {
             Some(OPENAI)
+        } else if scenes.contains(&"library-mistral") {
+            Some(MISTRAL)
+        } else if scenes.contains(&"library-three-kinds") {
+            Some(SAMPLE)
         } else if scenes.contains(&"library-update")
             || scenes.contains(&"library-uninstall")
             || scenes.contains(&"library-menu")

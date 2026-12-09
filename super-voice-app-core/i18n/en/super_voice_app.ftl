@@ -1142,6 +1142,7 @@ library-folder-path = A folder that holds a backend.toml
 library-install-manually-body = Install a backend that isn't in the catalog, from a git repository's latest release or from a folder on this computer.
 library-check-failed = Couldn't read it
 library-what-and-where = What it does and where it runs
+library-more-kinds = +{ $count }
 library-show-in-models = Show in Models
 library-pick-framework = Pick one to download its build.
 library-key-notice = Add your { $backend } API key in Configure to use its models.

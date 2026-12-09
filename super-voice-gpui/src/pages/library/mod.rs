@@ -1482,6 +1482,7 @@ mod tests {
             "library-all-features",
             "library-all-kinds",
             "library-what-and-where",
+            "library-more-kinds",
             "library-show-in-models",
             "library-pick-framework",
             "library-key-notice",

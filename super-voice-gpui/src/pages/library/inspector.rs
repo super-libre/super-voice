@@ -35,7 +35,7 @@ use super_voice_app_core::pages::readiness::Feature;
 use super_voice_app_core::rules::gpu::accel_name;
 use super_voice_app_core::rules::load::{Size, size};
 
-use super::table::{state_cell, tile};
+use super::table::{kind_icon, state_cell, tiles};
 use super::{LibraryPage, Msg, kind_words, phase_words};
 use crate::ui::status::{Dot, StatusPill};
 use crate::{t, t_with};
@@ -62,7 +62,7 @@ pub fn heading(row: &Row, large: bool, cx: &App) -> AnyElement {
         .min_w_0()
         .gap_3()
         .items_center()
-        .child(tile(
+        .child(tiles(
             row,
             px(if large { 40. } else { 32. }),
             cx.theme().background,
@@ -444,16 +444,6 @@ fn in_use(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> Option<AnyElem
             .children(row.uses.iter().enumerate().map(line))
             .into_any_element(),
     ))
-}
-
-/// The icon for a kind of model.
-fn kind_icon(kind: super_voice_app_core::rules::backends::ModelKind) -> Icon {
-    use super_voice_app_core::rules::backends::ModelKind;
-    match kind {
-        ModelKind::Transcription => IconName::Mic.into(),
-        ModelKind::PostProcessing => Lucide::WandSparkles.into(),
-        ModelKind::Synthesis => Lucide::Volume2.into(),
-    }
 }
 
 /// A size in words: "38 MB", "1.6 GB".

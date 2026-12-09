@@ -1145,6 +1145,7 @@ library-folder-path = Un dossier qui contient un backend.toml
 library-install-manually-body = Installez un module absent du catalogue, depuis la dernière version d'un dépôt git ou depuis un dossier de cet ordinateur.
 library-check-failed = Impossible de le lire
 library-what-and-where = Ce qu’il fait et où il fonctionne
+library-more-kinds = +{ $count }
 library-show-in-models = Afficher dans Modèles
 library-pick-framework = Choisissez-en un pour télécharger sa compilation.
 library-key-notice = Ajoutez votre clé API { $backend } dans Configurer pour utiliser ses modèles.
