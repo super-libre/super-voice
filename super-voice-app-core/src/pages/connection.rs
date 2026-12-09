@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use super_voice_shared::daemon::http_client::HttpError;
+use super_voice_shared::daemon::http_client::{HttpError, RefusalReason};
 use super_voice_shared::daemon::widget_subscription::is_user_denied;
 
 use crate::state::connection::{AgentStatus, ConnectionState, DaemonStatus};
@@ -29,7 +29,8 @@ pub enum Input {
     /// The status was asked for again (the Settings page's refresh), and this
     /// is the answer. It only says what the status is: nothing is tried again.
     Checked(Result<(), HttpError>),
-    /// The event stream was refused by the user, for good.
+    /// The event stream was refused by the user, for good. The reason is
+    /// only logged: the page says the refusal in the app's own words.
     Refused(String),
     /// Retry authorization was pressed.
     RetryAuthorization,
@@ -153,7 +154,7 @@ fn decide(state: &mut ConnectionState, input: Input) -> Outcome {
             }
         }
         Input::Failed(error) => {
-            state.status = classify(error);
+            state.status = classify(&error);
             state.failure = Some(state.status.clone());
             if matches!(state.status, DaemonStatus::Blocked(_)) {
                 log::warn!(
@@ -180,13 +181,14 @@ fn decide(state: &mut ConnectionState, input: Input) -> Outcome {
             Outcome::default()
         }
         Input::Checked(Err(error)) => {
-            state.status = classify(error);
+            state.status = classify(&error);
             state.failure = Some(state.status.clone());
             Outcome::default()
         }
         Input::Refused(reason) => {
             log::warn!("Event stream blocked ({reason}); halting auto-retry");
-            state.status = DaemonStatus::Blocked(reason);
+            // The stream ends only when the user refused the app.
+            state.status = DaemonStatus::Blocked(crate::refusal::words(RefusalReason::UserDenied));
             state.failure = Some(state.status.clone());
             Outcome::default()
         }
@@ -215,13 +217,18 @@ fn decide(state: &mut ConnectionState, input: Input) -> Outcome {
 /// remember the refusal longer. Every other failure is passing (the daemon
 /// restarting, its socket missing, a token expired) and is
 /// [`DaemonStatus::Error`], which the app tries again after. The decision is on
-/// the error's kind; its words are kept only to show.
+/// the error's kind; its words are kept only to show. A refusal is kept in the
+/// app's own words for its reason ([`crate::refusal`]), never the daemon's.
 #[must_use]
-pub fn classify(error: HttpError) -> DaemonStatus {
-    if is_user_denied(&error) {
-        DaemonStatus::Blocked(error.into())
+pub fn classify(error: &HttpError) -> DaemonStatus {
+    if let Some(reason) = error.refusal() {
+        log::debug!("The daemon refused the app: {reason}");
+    }
+    let words = crate::refusal::error_words(error);
+    if is_user_denied(error) {
+        DaemonStatus::Blocked(words)
     } else {
-        DaemonStatus::Error(error.into())
+        DaemonStatus::Error(words)
     }
 }
 
@@ -929,11 +936,11 @@ mod tests {
 
     #[test]
     fn user_denied_cached_routes_to_blocked() {
-        let next = classify(auth_denied("user_denied_cached"));
+        let next = classify(&auth_denied("user_denied_cached"));
         match next {
             DaemonStatus::Blocked(reason) => {
-                // Blocked keeps the human string for display.
-                assert_eq!(reason, "auth_denied (user_denied_cached)");
+                // Blocked keeps the app's words for display.
+                assert_eq!(reason, crate::refusal::words(RefusalReason::UserDenied));
             }
             other => panic!("user_denied_cached must route to Blocked, got {other:?}"),
         }
@@ -941,21 +948,39 @@ mod tests {
 
     #[test]
     fn fresh_user_denied_routes_to_blocked() {
-        assert!(matches!(classify(refused()), DaemonStatus::Blocked(_)));
+        assert!(matches!(classify(&refused()), DaemonStatus::Blocked(_)));
     }
 
     #[test]
     fn dismissed_popup_routes_to_error_so_retry_can_recover() {
         // user_dismissed is recoverable (the next attempt brings the dialog
         // up again), so the app must keep trying.
-        let next = classify(auth_denied("user_dismissed"));
+        let next = classify(&auth_denied("user_dismissed"));
         assert!(matches!(next, DaemonStatus::Error(_)));
+    }
+
+    /// An app rebuilt while it runs is told so, in its own words. The
+    /// daemon's reason code is not shown.
+    #[test]
+    fn a_rebuilt_app_is_told_why_it_was_refused() {
+        for error in [
+            auth_denied("not_official_client"),
+            HttpError::InvalidSession {
+                reason: "exe_changed".to_string(),
+            },
+        ] {
+            let DaemonStatus::Error(words) = classify(&error) else {
+                panic!("a rebuilt app tries again");
+            };
+            assert_eq!(words, crate::refusal::words(RefusalReason::ExeChanged));
+            assert!(!words.contains("exe_changed") && !words.contains("not_official"));
+        }
     }
 
     #[test]
     fn invalid_session_routes_to_error() {
         // Token expiry and exe_changed pass: the next attempt asks again.
-        let next = classify(HttpError::InvalidSession {
+        let next = classify(&HttpError::InvalidSession {
             reason: "expired".to_string(),
         });
         assert!(matches!(next, DaemonStatus::Error(_)));
@@ -964,7 +989,7 @@ mod tests {
     #[test]
     fn socket_unreachable_routes_to_error() {
         // The daemon restarting, or its socket missing.
-        let next = classify(HttpError::Other(
+        let next = classify(&HttpError::Other(
             "Daemon HTTP listener not running. Start the daemon first.".to_string(),
         ));
         assert!(matches!(next, DaemonStatus::Error(_)));
@@ -1059,8 +1084,14 @@ mod tests {
     #[test]
     fn retrying_authorization_asks_again_from_scratch() {
         let mut state = ConnectionState::default();
-        update(&mut state, Input::Refused("user_denied".into()));
-        assert_eq!(state.status, DaemonStatus::Blocked("user_denied".into()));
+        update(
+            &mut state,
+            Input::Refused("auth_denied (user_denied)".into()),
+        );
+        assert_eq!(
+            state.status,
+            DaemonStatus::Blocked(crate::refusal::words(RefusalReason::UserDenied))
+        );
         let retry = update(&mut state, Input::RetryAuthorization);
         assert_eq!(state.status, DaemonStatus::Connecting);
         assert_eq!(

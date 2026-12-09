@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! General › Library: the backends installed and the registry's catalog, in
-//! one table so they can be compared, with an inspector for the one picked.
+//! one catalogue so they can be compared, with an inspector for the one
+//! picked.
 //!
-//! Someone comparing backends before installing one reads the table; the
-//! inspector says what a backend runs as, what it reaches and needs, what it
-//! runs on, and its models by kind, before it is installed. From it an
-//! installed backend is updated, configured or uninstalled, and one from the
-//! catalog installed, with its progress in its row. "Install manually…"
-//! installs one from a git repository or a folder (`add_sheet.rs`).
+//! Someone comparing backends, or keeping the installed ones up to date,
+//! reads the catalogue: a row per backend in two sections, Installed and
+//! Available, each with a tile for what it does, its description, what it is
+//! for and where it runs, and its state (`table.rs`). The inspector is a page
+//! about the backend picked: what it runs as, reaches and needs, the stages
+//! that run it, the frameworks it runs on, and its models by kind. From it an
+//! installed backend is updated, configured or uninstalled, or another of its
+//! builds downloaded, and one from the catalog installed, with its progress
+//! in its row. "Install manually…" installs one from a git repository or a
+//! folder (`add_sheet.rs`).
 //!
-//! The inspector sits beside the table while the content is 760 px wide, is
-//! a sheet over it from 600, and below that the table becomes a list in two
-//! sections, Installed and Available, with the inspector as a page of its
-//! own behind a back button.
+//! The inspector sits beside the catalogue while the content is 760 px
+//! wide, is a sheet over it from 600, and below that is a page of its own
+//! behind a back button. The rows stack where their name would get too
+//! little room.
 //!
 //! The logic is the core's: `pages::library` (the table's rows, the filters,
 //! installs, the uninstall question) and `pages::add_backend` (the sheet).
@@ -24,28 +29,27 @@ mod table;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::input::{Input as TextField, InputEvent, InputState};
+use gpui_kit::component::list::{List, ListEvent, ListState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::progress::Progress;
 use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::table::{DataTable, TableEvent, TableState};
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, IndexPath, Placement, Selectable as _, Sizable as _, WindowExt,
-    h_flex, v_flex,
+    ActiveTheme as _, Icon, IconName, IndexPath, Placement, Selectable as _, Sizable as _,
+    WindowExt, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    IntoElement, ParentElement, PathPromptOptions, Pixels, Render, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use super_voice_app_core::events::Event;
 use super_voice_app_core::pages::add_backend::{self as add};
-use super_voice_app_core::pages::library::{
-    self as page, Effect, Input, LibraryState, Row, RowState, Runs,
-};
+use super_voice_app_core::pages::library::{self as page, Effect, Input, LibraryState, Row, Runs};
 use super_voice_app_core::pages::readiness::Feature;
 use super_voice_app_core::rules::backends::ModelKind;
+use super_voice_app_core::rules::gpu::accel_name;
 use super_voice_app_core::state::registry::{
     FeatureFilter, RefreshOutcome, RegistryState, RoleFilter,
 };
@@ -57,12 +61,11 @@ use crate::shared::Shared;
 use crate::ui::empty_state::EmptyState;
 use crate::ui::list_detail::ListDetail;
 use crate::ui::page_header::PageHeader;
-use crate::ui::status::{Dot, StatusPill};
 use crate::ui::toast::{self, Toast};
 use crate::ui::width::{self, Inspector};
 use crate::{t, t_with};
 
-use self::table::Rows;
+use self::table::{Catalogue, Layout};
 
 /// The inspector's width beside the table, and as a sheet.
 const INSPECTOR: f32 = 340.;
@@ -91,6 +94,16 @@ enum Sheet {
     Add,
 }
 
+/// The page's questions that are up, each asked once while its answer
+/// waits.
+#[derive(Debug, Clone, Copy, Default)]
+struct Asking {
+    /// Uninstall this backend?
+    uninstall: bool,
+    /// Download this framework's build?
+    build: bool,
+}
+
 /// One choice in a filter's Select.
 #[derive(Debug, Clone, PartialEq)]
 struct Choice<T> {
@@ -112,11 +125,40 @@ impl<T: Clone + PartialEq + 'static> SelectItem for Choice<T> {
 
 type ChoiceState<T> = Entity<SelectState<Vec<Choice<T>>>>;
 
+/// The search field's width beside the filters: its placeholder, its icon
+/// and its padding.
+fn search_width(window: &Window) -> Pixels {
+    let words = crate::ui::page_header::text_width(
+        &t("search-backends-or-models-progress"),
+        0.875,
+        gpui_kit::FontWeight::NORMAL,
+        window,
+    );
+    (words + px(64.)).ceil().clamp(px(200.), px(340.))
+}
+
+/// A filter's Select, as wide as its longest choice in the language shown,
+/// with room for its padding and chevron.
+fn select_width<T>(choices: &[Choice<T>], window: &Window) -> Pixels {
+    let words = choices
+        .iter()
+        .map(|choice| {
+            crate::ui::page_header::text_width(
+                &choice.title,
+                0.875,
+                gpui_kit::FontWeight::NORMAL,
+                window,
+            )
+        })
+        .fold(px(0.), Pixels::max);
+    (words + px(52.)).ceil().clamp(px(120.), px(240.))
+}
+
 pub struct LibraryPage {
     registry: RegistryState,
     library: LibraryState,
     shared: Shared,
-    table: Entity<TableState<Rows>>,
+    table: Entity<ListState<Catalogue>>,
     search: Entity<InputState>,
     feature: ChoiceState<FeatureFilter>,
     kind: ChoiceState<RoleFilter>,
@@ -124,16 +166,12 @@ pub struct LibraryPage {
     url: Entity<InputState>,
     folder: Entity<InputState>,
     sheet: Option<Sheet>,
-    /// The uninstall question is up.
-    asking: bool,
+    /// Which of the page's questions are up.
+    asking: Asking,
+    /// The inspector's "…" menu is open.
+    more_open: bool,
     /// The daemon has answered: what the page shows came from it.
     reached: bool,
-    /// The selections the page itself made in the table to match the core,
-    /// oldest first (`None` for a selection cleared), whose events are not
-    /// the user's. One for each: two in one update send two events, and the
-    /// first, taken for a click, would select its row again, and so on for
-    /// ever; a clear taken for Escape would drop the core's pick.
-    quiet_select: std::collections::VecDeque<Option<usize>>,
     /// The backend another page opened the Library on (Show in Library):
     /// its row is made to show and scrolled to once the backends are read.
     revealing: Option<String>,
@@ -193,14 +231,7 @@ fn runs_choices() -> Vec<Choice<Option<bool>>> {
 
 impl PageView for LibraryPage {
     fn new(_: Page, shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let table = cx.new(|cx| {
-            TableState::new(Rows::default(), window, cx)
-                .row_selectable(true)
-                .col_selectable(false)
-                .sortable(false)
-                .col_movable(false)
-                .col_resizable(false)
-        });
+        let table = cx.new(|cx| ListState::new(Catalogue::default(), window, cx));
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t("search-backends-or-models-progress"))
         });
@@ -272,9 +303,9 @@ impl PageView for LibraryPage {
             url,
             folder,
             sheet: None,
-            asking: false,
+            asking: Asking::default(),
+            more_open: false,
             reached: false,
-            quiet_select: std::collections::VecDeque::new(),
             revealing: None,
             _subscriptions: subscriptions,
         }
@@ -465,6 +496,14 @@ impl CorePage for LibraryPage {
                 Effect::ReadInUse(source) => Some(runner(async move {
                     Msg::Library(page::run_in_use(source).await)
                 })),
+                Effect::ReadStages => {
+                    Some(runner(
+                        async move { Msg::Library(page::run_stages().await) },
+                    ))
+                }
+                Effect::InstallBuild { source, framework } => Some(runner(async move {
+                    Msg::Library(page::run_install_build(source, framework).await)
+                })),
                 Effect::Installed { source } => {
                     let name = self.name_of(&source);
                     toast::notice::<Self>(
@@ -567,10 +606,10 @@ impl LibraryPage {
         self.pick(source, window, cx);
     }
 
-    /// The backend [`Self::show`] opened the page on: its row shown, and
-    /// where it is in `rows`. Tried once the backends are read, then
-    /// forgotten, so the filters are the user's again.
-    fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
+    /// The backend [`Self::show`] opened the page on, its row made to show.
+    /// Tried once the backends are read, then forgotten, so the filters are
+    /// the user's again.
+    fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
         if self.library.backends.is_empty() {
             return None;
         }
@@ -580,40 +619,34 @@ impl LibraryPage {
                 .update(cx, |state, cx| state.set_value("", window, cx));
             self.sync_selects(window, cx);
         }
-        page::rows(&self.registry, &self.library)
-            .iter()
-            .position(|row| row.source == source)
+        Some(source)
     }
 
-    /// The table's rows, and its selection, as the core has them now.
+    /// The catalogue's rows, their layout and the one picked, as the core
+    /// has them now.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let scroll_to = self.reveal(window, cx);
         let rows = page::rows(&self.registry, &self.library);
-        let selected = self
-            .library
-            .selected
-            .as_ref()
-            .and_then(|source| rows.iter().position(|row| &row.source == source));
-        let columns = table::columns(width::content(window));
-        let quiet = &mut self.quiet_select;
-        self.table.update(cx, |table, cx| {
-            let delegate = table.delegate_mut();
-            let relayout = delegate.columns != columns;
-            delegate.rows = rows;
-            delegate.columns = columns;
-            if relayout {
-                table.refresh(cx);
+        let layout = Self::layout(&rows, window);
+        let loading = self.registry.last_refresh.is_none() && self.library.backends.is_empty();
+        let (installed, available): (Vec<Row>, Vec<Row>) =
+            rows.into_iter().partition(|row| row.installed);
+        let selected = self.library.selected.clone();
+        self.table.update(cx, |list, cx| {
+            let catalogue = list.delegate_mut();
+            catalogue.installed = installed;
+            catalogue.available = available;
+            catalogue.layout = layout;
+            catalogue.loading = loading;
+            catalogue.selected.clone_from(&selected);
+            let ix = selected.as_deref().and_then(|s| catalogue.index_of(s));
+            if list.selected_index() != ix {
+                list.set_selected_index(ix, window, cx);
             }
-            if table.selected_row() != selected {
-                quiet.push_back(selected);
-                if let Some(ix) = selected {
-                    table.set_selected_row(ix, cx);
-                } else {
-                    table.clear_selection(cx);
-                }
-            }
-            if let Some(ix) = scroll_to {
-                table.scroll_to_row(ix, cx);
+            if let Some(source) = scroll_to.as_deref()
+                && let Some(ix) = list.delegate().index_of(source)
+            {
+                list.scroll_to_item(ix, ScrollStrategy::Center, window, cx);
             }
             cx.notify();
         });
@@ -626,10 +659,25 @@ impl LibraryPage {
             self.sheet = None;
             window.defer(cx, WindowExt::close_sheet);
         }
-        if self.library.pending_uninstall.is_some() && !self.asking {
+        if self.library.pending_uninstall.is_some() && !self.asking.uninstall {
             self.ask_uninstall(window, cx);
         }
+        if self.library.pending_build.is_some() && !self.asking.build {
+            self.ask_build(window, cx);
+        }
         self.sync_fields(window, cx);
+    }
+
+    /// How the rows are laid out at the window's width: in columns while the
+    /// name has room, else stacked.
+    fn layout(rows: &[Row], window: &Window) -> Layout {
+        let content = width::content(window);
+        let padding = width::page_padding(window);
+        match width::inspector(content) {
+            Inspector::Beside => table::layout(rows, content - px(INSPECTOR), padding, window),
+            Inspector::Sheet => table::layout(rows, content, padding, window),
+            Inspector::Page => Layout::Stacked { margin: padding },
+        }
     }
 
     /// The sheet's fields, where the core changed them: emptied once what
@@ -649,58 +697,34 @@ impl LibraryPage {
 
     fn on_table(
         &mut self,
-        table: &Entity<TableState<Rows>>,
-        event: &TableEvent,
+        list: &Entity<ListState<Catalogue>>,
+        event: &ListEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
-            TableEvent::SelectRow(ix) | TableEvent::DoubleClickedRow(ix) => {
-                // The page selected it to match the core: not a pick.
-                if matches!(event, TableEvent::SelectRow(_))
-                    && self.quiet_select.front() == Some(&Some(*ix))
-                {
-                    self.quiet_select.pop_front();
-                    return;
-                }
-                let Some(source) = table
-                    .read(cx)
-                    .delegate()
-                    .rows
-                    .get(*ix)
-                    .map(|r| r.source.clone())
+            // A row picked: by the keyboard (Select), or a click or Enter
+            // (Confirm).
+            ListEvent::Select(ix) | ListEvent::Confirm(ix) => {
+                let Some(source) = list.read(cx).delegate().row(*ix).map(|r| r.source.clone())
                 else {
                     return;
                 };
                 if self.library.selected.as_deref() != Some(source.as_str()) {
                     self.send(Msg::Library(Input::Select(Some(source))), window, cx);
                 }
-                // A row picked, by a click or the keyboard, opens its
-                // inspector where it doesn't fit beside the table.
+                // A row picked opens its inspector where it doesn't fit
+                // beside the table.
                 if width::inspector(width::content(window)) == Inspector::Sheet {
                     self.open_inspector(window, cx);
                 }
             }
-            // Escape in the table: nothing picked. A selection cleared
-            // because its row was filtered out keeps its inspector.
-            TableEvent::ClearSelection => {
-                if self.quiet_select.front() == Some(&None) {
-                    self.quiet_select.pop_front();
-                    return;
-                }
-                let shown = self.library.selected.as_ref().is_some_and(|source| {
-                    table
-                        .read(cx)
-                        .delegate()
-                        .rows
-                        .iter()
-                        .any(|row| &row.source == source)
-                });
-                if shown {
+            // Escape in the catalogue: nothing picked.
+            ListEvent::Cancel => {
+                if self.library.selected.is_some() {
                     self.send(Msg::Library(Input::Select(None)), window, cx);
                 }
             }
-            _ => {}
         }
     }
 
@@ -728,22 +752,20 @@ impl LibraryPage {
             let Some(row) = page::selected(&page.registry, &page.library) else {
                 return sheet;
             };
-            sheet
-                .title(inspector::heading(&row, false, cx))
-                .child(
-                    v_flex()
-                        .pb_4()
-                        .gap_3()
-                        .child(inspector::body(&row, true, &this, cx)),
-                )
-                .footer(inspector::actions(&row, &this, cx))
+            sheet.title(inspector::heading(&row, false, cx)).child(
+                v_flex()
+                    .pb_4()
+                    .gap_4()
+                    .child(inspector::actions(&row, page.more_open, &this, cx))
+                    .child(inspector::body(&row, &this, cx)),
+            )
         });
         cx.notify();
     }
 
     /// Ask before uninstalling, naming the backend.
     fn ask_uninstall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.asking = true;
+        self.asking.uninstall = true;
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let Some(page) = this.upgrade() else {
@@ -789,13 +811,93 @@ impl LibraryPage {
                 })
                 .on_close(move |_, window, cx| {
                     _ = closed.update(cx, |page, cx| {
-                        page.asking = false;
+                        page.asking.uninstall = false;
                         if page.library.pending_uninstall.is_some() {
                             page.send(Msg::Library(Input::CancelUninstall), window, cx);
                         }
                     });
                 })
         });
+    }
+
+    /// Ask before downloading a framework's build, naming it and its size.
+    fn ask_build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((source, framework)) = self.library.pending_build.clone() else {
+            return;
+        };
+        self.asking.build = true;
+        let row = page::row(&self.registry, &self.library, &source);
+        let backend = self.name_of(&source);
+        let size = row
+            .as_ref()
+            .and_then(|row| row.frameworks.iter().find(|f| f.accel == framework))
+            .and_then(|f| f.download);
+        let name = accel_name(&framework);
+        let title = t_with("download-the-build-question", &[("framework", &name)]);
+        let mut body = t_with(
+            "backend-needs-its-build",
+            &[("backend", &backend), ("framework", &name)],
+        )
+        .to_string();
+        if let Some(bytes) = size {
+            body.push(' ');
+            body.push_str(&t_with(
+                "library-build-size",
+                &[("size", &inspector::size_words(bytes))],
+            ));
+        }
+        let ok = cx.weak_entity();
+        let cancel = cx.weak_entity();
+        let closed = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (ok, cancel, closed) = (ok.clone(), cancel.clone(), closed.clone());
+            let (source, framework) = (source.clone(), framework.clone());
+            alert
+                .icon(Icon::new(Lucide::Download).text_color(cx.theme().muted_foreground))
+                .title(title.clone())
+                .description(body.clone())
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text(t("download"))
+                        .cancel_text(t("cancel"))
+                        .show_cancel(true),
+                )
+                .on_ok(move |_, window, cx| {
+                    let input = Input::InstallBuild {
+                        source: source.clone(),
+                        framework: framework.clone(),
+                    };
+                    _ = ok.update(cx, |page, cx| page.send(Msg::Library(input), window, cx));
+                    true
+                })
+                .on_cancel(move |_, window, cx| {
+                    _ = cancel.update(cx, |page, cx| {
+                        page.send(Msg::Library(Input::CancelBuild), window, cx);
+                    });
+                    true
+                })
+                .on_close(move |_, window, cx| {
+                    _ = closed.update(cx, |page, cx| {
+                        page.asking.build = false;
+                        if page.library.pending_build.is_some() {
+                            page.send(Msg::Library(Input::CancelBuild), window, cx);
+                        }
+                    });
+                })
+        });
+    }
+
+    /// Show the Models page of `feature`, where a stage runs the backend.
+    fn show_in_models(&mut self, feature: Feature, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet.is_some() {
+            self.sheet = None;
+            window.close_sheet(cx);
+        }
+        let models = match feature {
+            Feature::SpeechToText => Page::SttModels,
+            Feature::TextToSpeech => Page::TtsModels,
+        };
+        self.shared.nav.go(models, window, cx);
     }
 
     /// Open "Install manually".
@@ -893,24 +995,32 @@ impl LibraryPage {
             Inspector::Beside => {
                 let filters = &self.registry.filters;
                 bar.flex_nowrap()
-                    .child(div().flex_1().min_w(px(160.)).max_w(px(260.)).child(search))
+                    // As wide as its placeholder, so it reads whole while
+                    // there is room.
                     .child(
                         div()
-                            .w(px(140.))
+                            .w(search_width(window))
+                            .flex_shrink(1.)
+                            .min_w(px(160.))
+                            .child(search),
+                    )
+                    .child(
+                        div()
+                            .w(select_width(&feature_choices(), window))
                             .flex_shrink_0()
                             .child(Select::new(&self.feature).accessibility_label(t("feature"))),
                     )
                     .when(filters.feature.has_kinds(), |bar| {
                         bar.child(
                             div()
-                                .w(px(140.))
+                                .w(select_width(&kind_choices(), window))
                                 .flex_shrink_0()
                                 .child(Select::new(&self.kind).accessibility_label(t("kind"))),
                         )
                     })
                     .child(
                         div()
-                            .w(px(140.))
+                            .w(select_width(&runs_choices(), window))
                             .flex_shrink_0()
                             .child(Select::new(&self.runs).accessibility_label(t("runs-on"))),
                     )
@@ -1161,7 +1271,9 @@ impl LibraryPage {
             })
     }
 
-    /// The table, or what stands in for it while it is empty.
+    /// The catalogue, or what stands in for it while it is empty: its head
+    /// when in columns, the rows, and under them how many and when the
+    /// catalog was made.
     fn table(&self, rows: usize, cx: &mut Context<Self>) -> AnyElement {
         let loaded = self.registry.last_refresh.is_some() || !self.library.backends.is_empty();
         if rows == 0 && loaded {
@@ -1175,163 +1287,30 @@ impl LibraryPage {
                 .child(self.nothing(cx))
                 .into_any_element();
         }
+        let layout = self.table.read(cx).delegate().layout;
+        let summary_margin = match layout {
+            Layout::Columns { .. } => px(24.),
+            Layout::Stacked { margin } => margin,
+        };
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(
-                div().flex_1().min_h_0().child(
-                    DataTable::new(&self.table)
-                        .bordered(false)
-                        .accessibility_label(t("library")),
-                ),
+            .when_some(
+                match layout {
+                    Layout::Columns { kind, state } => Some(table::head(kind, state, cx)),
+                    Layout::Stacked { .. } => None,
+                },
+                ParentElement::child,
             )
-            .child(self.summary(rows, cx))
-            .into_any_element()
-    }
-
-    /// The list a narrow window has in place of the table: Installed, then
-    /// Available.
-    fn list(&self, rows: &[Row], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let this = cx.weak_entity();
-        let padding = width::page_padding(window);
-        let theme = cx.theme();
-        let heading = |key: &str| {
-            div()
-                .px_2()
-                .pt_3()
-                .pb_1()
-                .text_xs()
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(theme.muted_foreground)
-                .child(t(key))
-        };
-        let item = |row: &Row| {
-            let source = row.source.clone();
-            let kinds = kinds_words(&row.kinds);
-            let runs = runs_words(row.runs);
-            h_flex()
-                .id(SharedString::from(format!("row-{}", row.source)))
-                .w_full()
-                .gap_2()
-                .px_2()
-                .py_1p5()
-                .rounded(theme.radius)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.list_hover))
-                .when(
-                    self.library.selected.as_deref() == Some(row.source.as_str()),
-                    |item| item.bg(theme.list_active),
-                )
-                .on_click(Self::press(
-                    &this,
-                    Msg::Library(Input::Select(Some(source))),
-                ))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                        .truncate()
-                                        .child(row.name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(row.version.clone()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .truncate()
-                                .child(format!("{kinds} · {runs}")),
-                        ),
-                )
-                .child(state_cell(row, true, cx))
-        };
-        let installed: Vec<_> = rows.iter().filter(|r| r.installed).map(item).collect();
-        let available: Vec<_> = rows.iter().filter(|r| !r.installed).map(item).collect();
-        v_flex()
-            .id("library-list")
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                v_flex()
-                    .px(padding - px(8.))
-                    .pb_2()
-                    .when(!installed.is_empty(), |list| {
-                        list.child(heading("installed")).children(installed)
-                    })
-                    .when(!available.is_empty(), |list| {
-                        list.child(heading("library-available")).children(available)
-                    }),
-            )
+            .child(div().flex_1().min_h_0().child(List::new(&self.table)))
             .child(
                 div()
-                    .px(padding - px(12.))
-                    .child(self.summary(rows.len(), cx)),
+                    .px(summary_margin - px(12.))
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(self.summary(rows, cx)),
             )
             .into_any_element()
-    }
-}
-
-/// The State cell of `row`: an install's progress, a status, or a word.
-fn state_cell(row: &Row, narrow: bool, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let muted = |words: SharedString| {
-        div()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .truncate()
-            .child(words)
-            .into_any_element()
-    };
-    match &row.state {
-        RowState::Available => div().into_any_element(),
-        RowState::Installed => {
-            if narrow {
-                div().into_any_element()
-            } else {
-                muted(t("installed"))
-            }
-        }
-        RowState::UpdateReady(_) => muted(t("library-update-ready")),
-        RowState::NeedsKey => {
-            StatusPill::new(Dot::Yellow, t("api-key-required")).into_any_element()
-        }
-        RowState::Failed(_) => StatusPill::new(Dot::Red, t("failed")).into_any_element(),
-        RowState::NeedsNewerApp(_) => muted(t("needs-a-newer-super-voice")),
-        RowState::CannotRun(_) => muted(t("library-cannot-run-here")),
-        RowState::Installing { phase, fraction } => {
-            let bar = Progress::new(SharedString::from(format!("progress-{}", row.source)))
-                .xsmall()
-                .w(px(if narrow { 48. } else { 72. }))
-                .loading(fraction.is_none())
-                .value(fraction.unwrap_or(0.) * 100.);
-            let words = fraction.map_or_else(
-                || phase_words(*phase),
-                |f| format!("{}%", (f * 100.).round()).into(),
-            );
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(bar)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(words),
-                )
-                .into_any_element()
-        }
     }
 }
 
@@ -1364,49 +1343,45 @@ fn kind_words(kind: ModelKind) -> SharedString {
     })
 }
 
-/// The features a backend serves, in words.
-fn features_words(features: &[Feature]) -> String {
-    features
-        .iter()
-        .map(|feature| t(feature.key()).to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn runs_words(runs: Runs) -> SharedString {
-    match runs {
-        Runs::Local => t("local"),
-        Runs::Cloud => t("cloud"),
+/// Where a backend runs, in words: the cloud, or the frameworks this
+/// computer can run it on.
+fn runs_words(row: &Row) -> String {
+    match row.runs {
+        Runs::Cloud => t("cloud").to_string(),
+        Runs::Local if row.frameworks.is_empty() => t("local").to_string(),
+        Runs::Local => row
+            .frameworks
+            .iter()
+            .map(|f| accel_name(&f.accel))
+            .collect::<Vec<_>>()
+            .join(", "),
     }
 }
 
 impl LibraryPage {
-    /// The table with the inspector beside it.
-    fn beside(&self, rows: usize, selected: Option<&Row>, cx: &mut Context<Self>) -> AnyElement {
+    /// The inspector's page about `row`: its heading, its actions and what
+    /// it is, scrolled together.
+    fn inspector_page(&self, row: &Row, padding: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.weak_entity();
+        v_flex()
+            .id("inspector")
+            .size_full()
+            .overflow_y_scroll()
+            .px(padding)
+            .py_4()
+            .gap_4()
+            .child(inspector::heading(row, true, cx))
+            .child(inspector::actions(row, self.more_open, &this, cx))
+            .child(inspector::body(row, &this, cx))
+            .into_any_element()
+    }
+
+    /// The catalogue with the inspector beside it.
+    fn beside(&self, rows: usize, selected: Option<&Row>, cx: &mut Context<Self>) -> AnyElement {
         let inspector = match selected {
-            Some(row) => v_flex()
-                .size_full()
-                .child(
-                    v_flex()
-                        .id("inspector")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .p_4()
-                        .gap_3()
-                        .child(inspector::heading(row, true, cx))
-                        .child(inspector::body(row, false, &this, cx)),
-                )
-                .child(
-                    div()
-                        .px_4()
-                        .py_3()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .child(inspector::actions(row, &this, cx)),
-                )
-                .into_any_element(),
+            Some(row) => self.inspector_page(row, px(16.), cx),
+            // Nothing in the table to pick: nothing to say here either.
+            None if rows == 0 => div().into_any_element(),
             None => div()
                 .size_full()
                 .flex()
@@ -1435,11 +1410,11 @@ impl LibraryPage {
             .into_any_element()
     }
 
-    /// A narrow window's page: the list, or the inspector alone with a back
-    /// button.
+    /// A narrow window's page: the catalogue, or the inspector alone with a
+    /// back button.
     fn narrow(
         &self,
-        rows: &[Row],
+        rows: usize,
         selected: Option<&Row>,
         toolbar: AnyElement,
         window: &mut Window,
@@ -1447,44 +1422,8 @@ impl LibraryPage {
     ) -> AnyElement {
         let this = cx.weak_entity();
         let padding = width::page_padding(window);
-        let detail = selected.map(|row| {
-            v_flex()
-                .size_full()
-                .child(
-                    v_flex()
-                        .id("inspector-page")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px(padding)
-                        .py_3()
-                        .gap_3()
-                        .child(inspector::heading(row, true, cx))
-                        .child(inspector::body(row, true, &this, cx)),
-                )
-                .child(
-                    div()
-                        .px(padding)
-                        .py_3()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .child(inspector::actions(row, &this, cx)),
-                )
-        });
-        let list = if rows.is_empty()
-            && (self.registry.last_refresh.is_some() || !self.library.backends.is_empty())
-        {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_4()
-                .child(self.nothing(cx))
-                .into_any_element()
-        } else {
-            self.list(rows, window, cx)
-        };
+        let detail = selected.map(|row| self.inspector_page(row, padding, cx));
+        let list = v_flex().size_full().child(self.table(rows, cx));
         v_flex()
             .size_full()
             .child(PageHeader::new(Page::Library))
@@ -1502,13 +1441,12 @@ impl LibraryPage {
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = width::inspector(width::content(window));
-        // The columns follow the width; a resize changes them.
-        let columns = table::columns(width::content(window));
-        if self.table.read(cx).delegate().columns != columns {
+        let rows = page::rows(&self.registry, &self.library);
+        // The rows' layout follows the width; a resize changes it.
+        if self.table.read(cx).delegate().layout != Self::layout(&rows, window) {
             self.sync(window, cx);
         }
         self.sync_selects(window, cx);
-        let rows = page::rows(&self.registry, &self.library);
         let selected = page::selected(&self.registry, &self.library);
         let toolbar = self.toolbar(layout, window, cx);
         let body = match layout {
@@ -1519,7 +1457,7 @@ impl Render for LibraryPage {
                 .child(self.table(rows.len(), cx))
                 .into_any_element(),
             Inspector::Page => {
-                return self.narrow(&rows, selected.as_ref(), toolbar, window, cx);
+                return self.narrow(rows.len(), selected.as_ref(), toolbar, window, cx);
             }
         };
         v_flex()
@@ -1543,6 +1481,22 @@ mod tests {
         for key in [
             "library-all-features",
             "library-all-kinds",
+            "library-kind-and-runs",
+            "library-show-in-models",
+            "library-pick-framework",
+            "library-key-notice",
+            "library-version-ready",
+            "library-build-size",
+            "backend",
+            "in-use",
+            "about",
+            "ready",
+            "idle",
+            "not-loaded",
+            "more-actions",
+            "download",
+            "download-the-build-question",
+            "backend-needs-its-build",
             "api-key-required",
             "backend-version-source",
             "built-for",

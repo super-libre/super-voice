@@ -3,6 +3,10 @@
 //! install more from. Installing, updating and uninstalling one, the install's
 //! progress as the daemon reports it, and the catalog's filters.
 //!
+//! The Library also reads which stage runs each installed backend, so a row
+//! says a backend is in use and its inspector names the stage, its model and
+//! whether the model is loaded.
+//!
 //! An install that finishes or fails is told to the app as well
 //! ([`Effect::Installed`], [`Effect::InstallFailed`]): a framework build the
 //! Models page asked for installs like a backend, and its end is that page's
@@ -12,11 +16,12 @@ use super_voice_shared::daemon::http_client::HttpError;
 use super_voice_shared::registry::RegistryListResponse;
 use super_voice_shared::registry::events::{InstallPhase, RegistryEvent};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super_voice_shared::registry::RegistryBackend;
 
 use crate::daemon::backends::BackendInfo;
+use crate::daemon::client::{ModelState, StageState};
 use crate::daemon::registry as client;
 use crate::pages::add_backend::{Facts, RunsAs, facts};
 use crate::pages::readiness::Feature;
@@ -24,6 +29,7 @@ use crate::rules::backends::{
     Capabilities, ModelGroup, ModelKind, backend_capabilities, backend_is_online,
     entry_capabilities, entry_needs_key, model_groups, repository_url, update_offer,
 };
+use crate::state::Stage;
 use crate::state::registry::{
     FeatureFilter, InstallStatus, InstalledFilters, RefreshOutcome, RegistryState, RoleFilter,
 };
@@ -48,6 +54,11 @@ pub struct LibraryState {
     /// The backend the inspector shows, by source: installed or from the
     /// catalog.
     pub selected: Option<String>,
+    /// What each stage runs, as the daemon last said.
+    pub stages: HashMap<Stage, StageState>,
+    /// The framework build whose download waits for the user to confirm:
+    /// the backend's source, and the framework.
+    pub pending_build: Option<(String, String)>,
 }
 
 /// What happened.
@@ -75,6 +86,20 @@ pub enum Input {
     InUse {
         source: String,
         in_use: bool,
+    },
+    /// What the stages run, those that could be read.
+    StagesRead(Vec<(Stage, StageState)>),
+    /// A framework whose build isn't installed was picked in Runs on: ask
+    /// before downloading it.
+    AskBuild {
+        source: String,
+        framework: String,
+    },
+    CancelBuild,
+    /// The user confirmed: install `source`'s build for `framework`.
+    InstallBuild {
+        source: String,
+        framework: String,
     },
     /// The catalog, and why a refresh before it failed, when it did; or why
     /// the catalog couldn't be read.
@@ -136,6 +161,13 @@ pub enum Effect {
     },
     /// Read whether a stage runs `source`: [`run_in_use`].
     ReadInUse(String),
+    /// Read what each stage runs: [`run_stages`].
+    ReadStages,
+    /// Install `source`'s build for `framework`: [`run_install_build`].
+    InstallBuild {
+        source: String,
+        framework: String,
+    },
     /// Read the installed backends and the catalog again: they carry the two
     /// halves of what an install changed.
     ReloadCatalogs,
@@ -159,6 +191,7 @@ pub fn update(
     match input {
         Input::Reload => vec![
             Effect::ReloadBackends,
+            Effect::ReadStages,
             Effect::FetchCatalog {
                 refresh_index: false,
             },
@@ -170,8 +203,12 @@ pub fn update(
         | Input::KeysRead { .. }
         | Input::Select(_)
         | Input::InUse { .. }
+        | Input::StagesRead(_)
         | Input::AskUninstall(_)
         | Input::CancelUninstall => installed(library, input),
+        Input::AskBuild { .. } | Input::CancelBuild | Input::InstallBuild { .. } => {
+            build(registry, library, input)
+        }
         Input::CatalogLoaded(result) => {
             match result {
                 Ok((list, refresh_error)) => {
@@ -245,7 +282,10 @@ pub fn update(
             registry.uninstall_errors.remove(&source);
             vec![Effect::Uninstall(source)]
         }
-        Input::Uninstalled { result: Ok(()), .. } => vec![Effect::ReloadBackends],
+        // Uninstalling a backend in use stopped its stage.
+        Input::Uninstalled { result: Ok(()), .. } => {
+            vec![Effect::ReloadBackends, Effect::ReadStages]
+        }
         Input::Uninstalled {
             source,
             result: Err(e),
@@ -309,6 +349,10 @@ fn installed(library: &mut LibraryState, input: Input) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Input::StagesRead(stages) => {
+            library.stages = stages.into_iter().collect();
+            Vec::new()
+        }
         // Whether a stage runs it is read after the question is up: not until
         // the answer comes does the question say so.
         Input::AskUninstall(source) => {
@@ -320,6 +364,26 @@ fn installed(library: &mut LibraryState, input: Input) -> Vec<Effect> {
             library.pending_uninstall = None;
             library.pending_in_use = false;
             Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A framework's build picked in Runs on: the question, and the answer.
+fn build(registry: &mut RegistryState, library: &mut LibraryState, input: Input) -> Vec<Effect> {
+    match input {
+        Input::AskBuild { source, framework } => {
+            library.pending_build = Some((source, framework));
+            Vec::new()
+        }
+        Input::CancelBuild => {
+            library.pending_build = None;
+            Vec::new()
+        }
+        Input::InstallBuild { source, framework } => {
+            library.pending_build = None;
+            registry.install_errors.remove(&source);
+            vec![Effect::InstallBuild { source, framework }]
         }
         _ => Vec::new(),
     }
@@ -626,6 +690,33 @@ pub async fn run_keys(source: String, required: Vec<String>) -> Input {
     Input::KeysRead { source, missing }
 }
 
+/// Install `source`'s build for `framework`, picked in its Runs on.
+pub async fn run_install_build(source: String, framework: String) -> Input {
+    match client::install_by_source(&source, Some(&framework)).await {
+        Ok(accepted) => Input::InstallAccepted {
+            source,
+            install_id: accepted.install_id,
+        },
+        Err(e) => Input::InstallFailedToStart {
+            source,
+            error: e.to_string(),
+        },
+    }
+}
+
+/// Read what each stage runs. A stage that can't be read is left out: its
+/// backend reads as not in use, rather than as a guess.
+pub async fn run_stages() -> Input {
+    let mut stages = Vec::new();
+    for stage in Stage::ALL {
+        match crate::daemon::client::get_stage_view(stage).await {
+            Ok(view) => stages.push((stage, view)),
+            Err(e) => log::debug!("Couldn't read {stage}: {e}"),
+        }
+    }
+    Input::StagesRead(stages)
+}
+
 /// Read whether a stage runs `source`, for the uninstall question.
 pub async fn run_in_use(source: String) -> Input {
     let in_use = in_use(&source).await;
@@ -662,8 +753,8 @@ pub enum RowState {
     Available,
     /// Installed, nothing to say.
     Installed,
-    /// Installed, and this version is ready to update to.
-    UpdateReady(String),
+    /// Installed, and a stage runs it.
+    InUse,
     /// Installed, and a key it needs isn't stored.
     NeedsKey,
     /// Installing or updating.
@@ -686,8 +777,22 @@ pub enum RowState {
 pub struct Framework {
     /// The daemon's id: `cuda`, `vulkan`, `cpu`.
     pub accel: String,
+    /// Its build is installed: the backend runs on it now.
+    pub installed: bool,
     /// What downloading its build takes, when it isn't on this computer.
     pub download: Option<u64>,
+}
+
+/// A stage that runs a backend: which, its model, and where that model
+/// stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Use {
+    pub stage: Stage,
+    /// What the stage's models are for.
+    pub kind: ModelKind,
+    /// The model the stage is pointed at, when one is picked.
+    pub model: Option<String>,
+    pub state: ModelState,
 }
 
 /// A row of the Library's table and what its inspector shows: an installed
@@ -712,9 +817,12 @@ pub struct Row {
     /// its license. The license and the build are the catalog's, so an
     /// installed backend the catalog doesn't list has neither.
     pub facts: Facts,
-    /// The frameworks it runs on here (installed), or that this computer can
-    /// run a build of (catalog), best first.
+    /// The frameworks this computer can run a build of, best first: for an
+    /// installed backend, those it runs on now and those whose build it can
+    /// download.
     pub frameworks: Vec<Framework>,
+    /// The stages that run it.
+    pub uses: Vec<Use>,
     /// Its repository's web page.
     pub repository: String,
     pub state: RowState,
@@ -729,6 +837,16 @@ pub struct Row {
 }
 
 impl Row {
+    /// Whether a framework's build can be downloaded from its Runs on: its
+    /// build isn't installed, the catalog has it, and no install of the
+    /// backend is under way.
+    #[must_use]
+    pub fn can_download(&self, framework: &Framework) -> bool {
+        !framework.installed
+            && !matches!(self.installing, Installing::Running { .. })
+            && (self.installed || self.installable())
+    }
+
     /// Whether Install can be pressed: from the catalog, this computer can
     /// run it, and no install of it is under way.
     #[must_use]
@@ -893,17 +1011,16 @@ fn installed_row(
 ) -> Row {
     let installing = installing(registry, &backend.source);
     let update_to = update_offer(entry, registry.installs.contains_key(&backend.source));
-    let state = match (&installing, &update_to) {
-        (Installing::Running { phase, fraction }, _) => RowState::Installing {
+    let uses = uses(library, &backend.source);
+    let state = match &installing {
+        Installing::Running { phase, fraction } => RowState::Installing {
             phase: *phase,
             fraction: *fraction,
         },
-        (Installing::Failed(message), _) => RowState::Failed(message.clone()),
-        (Installing::Idle, Some(version)) => RowState::UpdateReady(version.clone()),
-        (Installing::Idle, None) if library.missing_keys.contains(&backend.source) => {
-            RowState::NeedsKey
-        }
-        (Installing::Idle, None) => RowState::Installed,
+        Installing::Failed(message) => RowState::Failed(message.clone()),
+        Installing::Idle if library.missing_keys.contains(&backend.source) => RowState::NeedsKey,
+        Installing::Idle if !uses.is_empty() => RowState::InUse,
+        Installing::Idle => RowState::Installed,
     };
     let models = model_groups(
         backend
@@ -945,14 +1062,8 @@ fn installed_row(
             built_for: None,
             license: entry.map_or_default(|e| e.license.clone()),
         },
-        frameworks: backend
-            .installed_accel
-            .iter()
-            .map(|accel| Framework {
-                accel: accel.clone(),
-                download: None,
-            })
-            .collect(),
+        frameworks: installed_frameworks(backend, entry),
+        uses,
         repository: repository_url(&backend.source),
         state,
         installing,
@@ -1013,9 +1124,11 @@ fn catalog_row(registry: &RegistryState, entry: &RegistryBackend) -> Row {
             .iter()
             .map(|build| Framework {
                 accel: build.accel.clone(),
+                installed: false,
                 download: (!build.on_disk).then_some(build.size),
             })
             .collect(),
+        uses: Vec::new(),
         repository: repository_url(&entry.source),
         state,
         installing,
@@ -1023,6 +1136,52 @@ fn catalog_row(registry: &RegistryState, entry: &RegistryBackend) -> Row {
         uninstall_error: None,
         needs_key: entry_needs_key(entry),
     }
+}
+
+/// The frameworks an installed backend runs on, and those the catalog has a
+/// build of for this computer, in the catalog's order (best first); one it
+/// runs on that the catalog doesn't list comes last.
+fn installed_frameworks(backend: &BackendInfo, entry: Option<&RegistryBackend>) -> Vec<Framework> {
+    let runs_on = |accel: &str| backend.installed_accel.iter().any(|a| a == accel);
+    let builds = entry.map_or(&[][..], |e| e.builds.as_slice());
+    let mut frameworks: Vec<Framework> = builds
+        .iter()
+        .map(|build| Framework {
+            accel: build.accel.clone(),
+            installed: runs_on(&build.accel),
+            download: (!runs_on(&build.accel) && !build.on_disk).then_some(build.size),
+        })
+        .collect();
+    for accel in &backend.installed_accel {
+        if !builds.iter().any(|b| &b.accel == accel) {
+            frameworks.push(Framework {
+                accel: accel.clone(),
+                installed: true,
+                download: None,
+            });
+        }
+    }
+    frameworks
+}
+
+/// The stages that run `source`, in pipeline order.
+fn uses(library: &LibraryState, source: &str) -> Vec<Use> {
+    Stage::ALL
+        .into_iter()
+        .filter_map(|stage| {
+            let view = library.stages.get(&stage)?;
+            (view.source.as_deref() == Some(source)).then(|| Use {
+                stage,
+                kind: match stage {
+                    Stage::Transcription => ModelKind::Transcription,
+                    Stage::PostProcessing => ModelKind::PostProcessing,
+                    Stage::Synthesis => ModelKind::Synthesis,
+                },
+                model: view.model.clone(),
+                state: view.state,
+            })
+        })
+        .collect()
 }
 
 /// The features models of these kinds serve.
@@ -1317,7 +1476,8 @@ mod tests {
         let (registry, library) = library();
         let rows = rows(&registry, &library);
         assert_eq!(names(&rows), ["Whisper", "OpenAI", "Voxtral", "Kokoro"]);
-        assert_eq!(rows[0].state, RowState::UpdateReady("0.2.2".into()));
+        assert_eq!(rows[0].state, RowState::Installed);
+        assert_eq!(rows[0].update_to.as_deref(), Some("0.2.2"));
         assert_eq!(rows[0].facts.license, "MIT", "the catalog's");
         assert_eq!(rows[1].runs, Runs::Cloud);
         assert_eq!(rows[1].facts.needs, ["API key"]);
@@ -1327,10 +1487,12 @@ mod tests {
             [
                 Framework {
                     accel: "cuda".into(),
+                    installed: false,
                     download: None
                 },
                 Framework {
                     accel: "cpu".into(),
+                    installed: false,
                     download: Some(20)
                 }
             ],
@@ -1437,6 +1599,113 @@ mod tests {
             }
         );
         assert!(!picked.installable());
+    }
+
+    /// A backend a stage runs reads as in use, with the stage, its model and
+    /// where it stands; a missing key says more.
+    #[test]
+    fn a_backend_a_stage_runs_is_in_use() {
+        let (mut registry, mut library) = library();
+        let effects = update(&mut registry, &mut library, Input::Reload);
+        assert!(effects.contains(&Effect::ReadStages));
+        let view = |source: &str, model: &str, state| StageState {
+            source: Some(source.into()),
+            name: None,
+            enabled: true,
+            model: Some(model.into()),
+            loaded: state == ModelState::Loaded,
+            state,
+            device: None,
+        };
+        update(
+            &mut registry,
+            &mut library,
+            Input::StagesRead(vec![
+                (
+                    Stage::Transcription,
+                    view("github.com/x/whisper", "Whisper-model", ModelState::Loaded),
+                ),
+                (
+                    Stage::PostProcessing,
+                    view("github.com/x/openai", "OpenAI-model", ModelState::Idle),
+                ),
+            ]),
+        );
+        let whisper = row(&registry, &library, "github.com/x/whisper").expect("installed");
+        assert_eq!(whisper.state, RowState::InUse);
+        assert_eq!(
+            whisper.uses,
+            [Use {
+                stage: Stage::Transcription,
+                kind: ModelKind::Transcription,
+                model: Some("Whisper-model".into()),
+                state: ModelState::Loaded,
+            }]
+        );
+        assert_eq!(
+            whisper.update_to.as_deref(),
+            Some("0.2.2"),
+            "said beside it"
+        );
+        library.missing_keys.insert("github.com/x/openai".into());
+        let openai = row(&registry, &library, "github.com/x/openai").expect("installed");
+        assert_eq!(openai.state, RowState::NeedsKey);
+        assert_eq!(openai.uses.len(), 1);
+        let voxtral = row(&registry, &library, "github.com/x/voxtral").expect("catalog");
+        assert!(voxtral.uses.is_empty());
+    }
+
+    /// An installed backend's Runs on lists the builds it runs on and those
+    /// it can download; picking one asks first, then installs that build.
+    #[test]
+    fn another_build_downloads_after_asking() {
+        let (mut registry, mut library) = library();
+        library.backends[0].installed_accel = vec!["cpu".into()];
+        registry.backends[0].builds[0].on_disk = false;
+        let whisper = row(&registry, &library, "github.com/x/whisper").expect("installed");
+        assert_eq!(
+            whisper.frameworks,
+            [
+                Framework {
+                    accel: "cuda".into(),
+                    installed: false,
+                    download: Some(57)
+                },
+                Framework {
+                    accel: "cpu".into(),
+                    installed: true,
+                    download: None
+                }
+            ]
+        );
+        assert!(whisper.can_download(&whisper.frameworks[0]));
+        assert!(!whisper.can_download(&whisper.frameworks[1]));
+        let (source, framework) = ("github.com/x/whisper".to_string(), "cuda".to_string());
+        update(
+            &mut registry,
+            &mut library,
+            Input::AskBuild {
+                source: source.clone(),
+                framework: framework.clone(),
+            },
+        );
+        assert_eq!(
+            library.pending_build,
+            Some((source.clone(), framework.clone()))
+        );
+        update(&mut registry, &mut library, Input::CancelBuild);
+        assert_eq!(library.pending_build, None);
+        assert_eq!(
+            update(
+                &mut registry,
+                &mut library,
+                Input::InstallBuild {
+                    source: source.clone(),
+                    framework: framework.clone()
+                }
+            ),
+            [Effect::InstallBuild { source, framework }]
+        );
     }
 
     #[test]

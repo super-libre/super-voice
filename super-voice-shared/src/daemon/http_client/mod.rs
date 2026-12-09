@@ -13,8 +13,8 @@ mod transcribe;
 use std::path::PathBuf;
 
 pub use super_engine_client::http_client::{
-    AuthOk, AuthStatusInfo, HttpError, HttpResult, WidgetEvent, auth_request, auth_status,
-    events_stream, ping,
+    AuthOk, AuthStatusInfo, HttpError, HttpResult, RefusalReason, WidgetEvent, auth_request,
+    auth_status, events_stream, ping,
 };
 pub use transcribe::{
     TranscribeEvent, TranscribeOptions, transcribe, transcribe_stop, transcribe_stream,

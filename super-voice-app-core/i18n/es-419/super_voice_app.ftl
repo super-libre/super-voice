@@ -1141,6 +1141,12 @@ library-configure-backend = Configurar { $backend }…
 library-folder-path = Una carpeta con un backend.toml
 library-install-manually-body = Instala un módulo que no está en el catálogo, desde la última versión de un repositorio git o desde una carpeta de esta computadora.
 library-check-failed = No se pudo leer
+library-kind-and-runs = Tipo y dónde se ejecuta
+library-show-in-models = Mostrar en Modelos
+library-pick-framework = Elige uno para descargar su compilación.
+library-key-notice = Agrega tu clave de API de { $backend } en Configurar para usar sus modelos.
+library-version-ready = versión { $version } lista
+library-build-size = La descarga pesa { $size }.
 
 # Clips: the player
 pause = Pausar
@@ -1299,3 +1305,14 @@ sessions-old-copy-reload = Una sesión deja de decir “Usa el plugin { $version
 sessions-old-copy-restart = Una sesión deja de decir “Usa el plugin { $version }” cuando la reinicias.
 sessions-old-copy-by-itself = Una sesión deja de decir “Usa el plugin { $version }” cuando carga el nuevo.
 update-assistant-plugin = Actualizar el plugin de { $name }
+
+# Why the daemon refused the app, said by its reason code
+refusal-rebuilt = Super Voice se volvió a compilar o se reemplazó. Reinicia la app.
+refusal-user-denied = Dijiste que no cuando la app pidió acceso.
+refusal-dialog-closed = La ventana de acceso se cerró sin respuesta.
+refusal-dialog-failed = No se pudo abrir la ventana de acceso.
+refusal-session-ended = La sesión de la app con el servicio terminó. Vuelve a intentarlo.
+refusal-unverifiable = El servicio no pudo saber qué app lo pide. Reinicia la app.
+refusal-other-user = La app se ejecuta con un usuario distinto al del servicio.
+refusal-bad-request = El servicio no entendió la solicitud de la app.
+refusal-other = El servicio rechazó la app.

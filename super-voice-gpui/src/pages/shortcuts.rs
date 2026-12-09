@@ -610,7 +610,7 @@ impl ShortcutsPage {
         row.control(control)
     }
 
-    /// Whether the listener's background service is set to run, and the one
+    /// Whether the listener's background process is set to run, and the one
     /// button that fixes it when it isn't.
     fn listener_row(fix: ListenerFix, cx: &mut Context<Self>) -> impl IntoElement {
         let (dot, words, button) = match fix {
