@@ -743,7 +743,7 @@
           "assistants"
         ],
         "summary": "Show how long an assistant's exchanges take (scope: settings)",
-        "description": "How long the assistant's exchanges with the user took, as the daemon timed them: its last 50 `exchanges`, the newest first, and the `summary` of the last 500 it keeps, with the median and 90th percentile of each number. Every time is in milliseconds.\n\nAn exchange is one of three `kind`s. A `turn` is a prompt and the reply to it: whether the user spoke the prompt, how long the assistant took to answer (`answer_ms`, from the prompt to the reply), and for a reply read aloud, how soon the first of it was heard (`reply_first_audio_ms`, from the reply) and how long it played. A `listen` is one call that recorded the user: how soon its question was first heard, how long the microphone recorded, how long the words took from the end of the recording (`transcript_ms`), and whether speech was heard. A `speak` is one call: how soon it was first heard, and how long it played. A time that could not be taken, like the first audio of speech stopped before it played, is absent.\n\nEach wait also says where the model serving it stood as it began, as the app's model states say it: `loaded`, `idle` or `not_loaded`. That is `reply_model` for a turn's reply, `question_model` and `transcript_model` for a `listen`, and `speech_model` for a `speak`. Each is absent when it is unknown. The summary's numbers are split the same way: `idle_count` is how many began with the model `idle` or `not_loaded`, and `loaded` and `idle` hold the median and 90th percentile of each side, absent when it has none.\n\nOnly times, durations, yes or no and the models' states are kept: never what the user or the assistant said. The daemon keeps them in its state directory, `assistant-timings/<id>.jsonl`, one exchange a line. An assistant with none yet answers empty `exchanges` and a `summary` of zeros.",
+        "description": "How long the assistant's exchanges with the user took, as the daemon timed them: its last 50 `exchanges`, the newest first, the `summary` of the last 500 it keeps, with the median and 90th percentile of each number, and each wait's last 50 times in `waits`. Every time is in milliseconds.\n\nAn exchange is one of three `kind`s. A `turn` is a prompt and the reply to it: whether the user spoke the prompt, how long the assistant took to answer (`answer_ms`, from the prompt to the reply), and for a reply read aloud, how soon the first of it was heard (`reply_first_audio_ms`, from the reply) and how long it played. A `listen` is one call that recorded the user: how soon its question was first heard, how long the microphone recorded, how long the words took from the end of the recording (`transcript_ms`), and whether speech was heard. A `speak` is one call: how soon it was first heard, and how long it played. A time that could not be taken, like the first audio of speech stopped before it played, is absent.\n\nEach wait also says where the model serving it stood as it began, as the app's model states say it: `loaded`, `idle` or `not_loaded`. That is `reply_model` for a turn's reply, `question_model` and `transcript_model` for a `listen`, and `speech_model` for a `speak`. Each is absent when it is unknown. The summary's numbers are split the same way: `idle_count` is how many began with the model `idle` or `not_loaded`, and `loaded` and `idle` hold the median and 90th percentile of each side, absent when it has none.\n\n`waits` gives each wait's last 50 times, the newest first, taken from every exchange kept, not only the last 50 listed: so a wait few exchanges have, like a `speak`'s first audio, still has its last 50 when the daemon keeps that many. Its lists are named as the summary's numbers are: `reply_first_audio`, `question_first_audio`, `speak_first_audio`, `transcript` and `answer`. Each time has the exchange's `at` and `session`, its `ms`, and the `model`'s state as the wait began, absent when it is unknown and always for `answer`.\n\nOnly times, durations, yes or no and the models' states are kept: never what the user or the assistant said. The daemon keeps them in its state directory, `assistant-timings/<id>.jsonl`, one exchange a line. An assistant with none yet answers empty `exchanges`, a `summary` of zeros, and empty `waits`.",
         "operationId": "assistant_timings",
         "parameters": [
           {
@@ -758,7 +758,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The last exchanges, and the summary.",
+            "description": "The last exchanges, the summary, and each wait's last times.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12064,7 +12064,7 @@
       },
       "AssistantTimings": {
         "type": "object",
-        "description": "`GET /assistants/{id}/timings`: an assistant's recent exchanges, and the\nsummary of every one the daemon keeps.",
+        "description": "`GET /assistants/{id}/timings`: an assistant's recent exchanges, the\nsummary of every one the daemon keeps, and each wait's recent times.",
         "required": [
           "exchanges",
           "summary"
@@ -12080,6 +12080,17 @@
           "summary": {
             "$ref": "#/components/schemas/TimingSummary",
             "description": "What every exchange kept comes to."
+          },
+          "waits": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecentWaits",
+                "description": "Each wait's last times, the newest first, from every exchange kept.\nAbsent from a daemon older than it, whose app finds each wait's\ntimes among the last `exchanges`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -14293,6 +14304,47 @@
             "type": "string",
             "description": "Always `error`.",
             "example": "error"
+          }
+        }
+      },
+      "RecentWaits": {
+        "type": "object",
+        "description": "Each wait's last [`RECENT_EXCHANGES`] times, the newest first, from every\nexchange the daemon keeps: so a wait few exchanges have still shows its\nlast 50 when the daemon keeps that many. Each is named as the\n[`TimingSummary`]'s number is.",
+        "properties": {
+          "answer": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitTime"
+            },
+            "description": "How long the assistant took to answer a prompt."
+          },
+          "question_first_audio": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitTime"
+            },
+            "description": "From a `listen`'s question to the first of it heard."
+          },
+          "reply_first_audio": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitTime"
+            },
+            "description": "From a reply to the first of it heard."
+          },
+          "speak_first_audio": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitTime"
+            },
+            "description": "From a `speak` to the first of it heard."
+          },
+          "transcript": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitTime"
+            },
+            "description": "From the end of a recording to the user's words."
           }
         }
       },
@@ -16554,6 +16606,46 @@
         "properties": {
           "api_version": {
             "type": "string"
+          }
+        }
+      },
+      "WaitTime": {
+        "type": "object",
+        "description": "How long one wait took in one exchange.",
+        "required": [
+          "at",
+          "ms"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "When the exchange was, in RFC 3339: its `at`.",
+            "example": "2026-12-07T09:42:10Z"
+          },
+          "model": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelState",
+                "description": "Where the model serving the wait stood as it began. Absent when it is\nunknown, and always for `answer`, which waits on no model of Super\nVoice's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long it took.",
+            "example": 820,
+            "minimum": 0
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The exchange's session's id, as the assistant names it."
           }
         }
       },
