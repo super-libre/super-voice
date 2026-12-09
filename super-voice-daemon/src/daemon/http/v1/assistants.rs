@@ -21,9 +21,7 @@ use crate::daemon::http::wire::{ErrorEnvelope, ReasonEnvelope};
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
-use super_voice_shared::models::assistant_timings::{
-    AssistantTimings, Exchange, RECENT_EXCHANGES, TimingSummary,
-};
+use super_voice_shared::models::assistant_timings::AssistantTimings;
 use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use utoipa::ToSchema;
@@ -445,8 +443,9 @@ pub(crate) async fn assistant_key(
     summary = "Show how long an assistant's exchanges take",
     description = "\
 How long the assistant's exchanges with the user took, as the daemon timed them: its last \
-50 `exchanges`, the newest first, and the `summary` of the last 500 it keeps, with the \
-median and 90th percentile of each number. Every time is in milliseconds.
+50 `exchanges`, the newest first, the `summary` of the last 500 it keeps, with the \
+median and 90th percentile of each number, and each wait's last 50 times in `waits`. \
+Every time is in milliseconds.
 
 An exchange is one of three `kind`s. A `turn` is a prompt and the reply to it: whether \
 the user spoke the prompt, how long the assistant took to answer (`answer_ms`, from the \
@@ -465,15 +464,22 @@ Each is absent when it is unknown. The summary's numbers are split the same way:
 `idle_count` is how many began with the model `idle` or `not_loaded`, and `loaded` and \
 `idle` hold the median and 90th percentile of each side, absent when it has none.
 
+`waits` gives each wait's last 50 times, the newest first, taken from every exchange kept, \
+not only the last 50 listed: so a wait few exchanges have, like a `speak`'s first audio, \
+still has its last 50 when the daemon keeps that many. Its lists are named as the \
+summary's numbers are: `reply_first_audio`, `question_first_audio`, `speak_first_audio`, \
+`transcript` and `answer`. Each time has the exchange's `at` and `session`, its `ms`, and \
+the `model`'s state as the wait began, absent when it is unknown and always for `answer`.
+
 Only times, durations, yes or no and the models' states are kept: never what the user or \
 the assistant said. \
 The daemon keeps them in its state directory, `assistant-timings/<id>.jsonl`, one \
-exchange a line. An assistant with none yet answers empty `exchanges` and a `summary` \
-of zeros.",
+exchange a line. An assistant with none yet answers empty `exchanges`, a `summary` \
+of zeros, and empty `waits`.",
     params(("id" = AssistantId, Path, description = "`claude-code`, `codex`, `opencode` or `antigravity`.")),
     security(("session_token" = ["settings"])),
     responses(
-        (status = 200, description = "The last exchanges, and the summary.", body = AssistantTimings),
+        (status = 200, description = "The last exchanges, the summary, and each wait's last times.", body = AssistantTimings),
         (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
         (status = 403, description = "The token lacks the `settings` scope.", body = ErrorEnvelope),
         (status = 404, description = "No assistant has that id (`unknown_assistant`).", body = ErrorEnvelope),
@@ -488,17 +494,7 @@ pub(crate) async fn assistant_timings(
         return unknown_assistant();
     };
     let kept = state.daemon.assistants.timings.kept(id).await;
-    axum::Json(timings_of(kept)).into_response()
-}
-
-/// What `GET /assistants/{id}/timings` answers for the exchanges `kept`,
-/// the oldest first.
-fn timings_of(kept: Vec<Exchange>) -> AssistantTimings {
-    let summary = TimingSummary::of(&kept);
-    AssistantTimings {
-        exchanges: kept.into_iter().rev().take(RECENT_EXCHANGES).collect(),
-        summary,
-    }
+    axum::Json(AssistantTimings::of(&kept)).into_response()
 }
 
 /// The routes any `settings` token reaches.
@@ -523,6 +519,8 @@ pub(crate) fn official_routes() -> OpenApiRouter<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assistants::timings::{KEPT, Timings};
+    use super_voice_shared::models::assistant_timings::{Exchange, RECENT_EXCHANGES, Wait};
 
     fn speak(first_audio_ms: u64) -> Exchange {
         Exchange::Speak {
@@ -534,18 +532,69 @@ mod tests {
         }
     }
 
+    /// A typed prompt's turn, not read aloud.
+    fn typed(answer_ms: u64) -> Exchange {
+        Exchange::Turn {
+            at: "2026-12-07T09:42:10Z".into(),
+            session: None,
+            spoken: false,
+            answer_ms: Some(answer_ms),
+            read_aloud: false,
+            reply_first_audio_ms: None,
+            reply_played_ms: None,
+            reply_model: None,
+        }
+    }
+
     /// The answer lists the last exchanges, the newest first, and sums up
     /// every one kept.
     #[test]
     fn timings_list_the_last_and_sum_up_all() {
         let kept: Vec<Exchange> = (1..=60).map(speak).collect();
-        let timings = timings_of(kept);
+        let timings = AssistantTimings::of(&kept);
         assert_eq!(timings.exchanges.len(), RECENT_EXCHANGES);
         assert_eq!(timings.exchanges[0], speak(60));
         assert_eq!(timings.exchanges[RECENT_EXCHANGES - 1], speak(11));
         assert_eq!(timings.summary.speaks, 60);
         let stat = timings.summary.speak_first_audio.expect("a stat");
         assert_eq!((stat.median_ms, stat.p90_ms), (30, 54));
-        assert_eq!(timings_of(Vec::new()), AssistantTimings::default());
+        let empty = AssistantTimings::of(&[]);
+        assert!(empty.exchanges.is_empty() && empty.summary.is_empty());
+        assert_eq!(empty.waits, Some(Default::default()));
+    }
+
+    /// Each wait's last times are taken from every exchange the daemon
+    /// keeps: `speak`s older than the last 50 exchanges still fill their
+    /// wait's 50, and those older than what is kept are gone.
+    #[tokio::test]
+    async fn each_waits_times_come_from_all_kept() {
+        let timings = Timings::in_memory();
+        for ms in 1..=120 {
+            timings.record(AssistantId::Codex, speak(ms));
+        }
+        for ms in 1..=(KEPT as u64 - 100) {
+            timings.record(AssistantId::Codex, typed(ms));
+        }
+        let kept = timings.kept(AssistantId::Codex).await;
+        assert_eq!(kept.len(), KEPT);
+        let answer = AssistantTimings::of(&kept);
+        assert!(
+            answer
+                .exchanges
+                .iter()
+                .all(|exchange| matches!(exchange, Exchange::Turn { .. })),
+            "the last 50 exchanges have no speak"
+        );
+        let waits = answer.waits.expect("each wait's times");
+        let speaks: Vec<u64> = Wait::StatusStarts
+            .recent(&waits)
+            .iter()
+            .map(|time| time.ms)
+            .collect();
+        assert_eq!(speaks, (71..=120).rev().collect::<Vec<_>>());
+        assert_eq!(Wait::Answer.recent(&waits).len(), RECENT_EXCHANGES);
+        assert!(Wait::ReplyStarts.recent(&waits).is_empty());
+        // Only the 100 speaks still kept are summed up.
+        assert_eq!(answer.summary.speaks, 100);
     }
 }

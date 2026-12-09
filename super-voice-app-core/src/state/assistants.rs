@@ -5,6 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super_voice_shared::models::assistant_timings::AssistantTimings;
+/// One of the waits an exchange has: the daemon gives each one's last times.
+pub use super_voice_shared::models::assistant_timings::Wait;
 use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
 
 /// What the Assistants page shows.
@@ -84,24 +86,6 @@ pub enum AssistantTab {
 impl AssistantTab {
     /// The tabs, in the order the page shows them.
     pub const ALL: [Self; 3] = [Self::Sessions, Self::Timings, Self::Behavior];
-}
-
-/// One of the waits an exchange has, in the order the page lists them:
-/// Super Voice's first, then the assistant's.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum Wait {
-    /// From a reply to the first of it heard.
-    #[default]
-    ReplyStarts,
-    /// From a `listen`'s question to the first of it heard.
-    QuestionStarts,
-    /// From a status update said aloud with `speak`, which is neither a
-    /// reply nor a question, to the first of it heard.
-    StatusStarts,
-    /// From the end of a recording to the user's words.
-    Transcript,
-    /// From a prompt to the assistant's reply.
-    Answer,
 }
 
 /// Whose exchanges the last exchanges show.

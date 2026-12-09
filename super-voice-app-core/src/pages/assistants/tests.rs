@@ -546,6 +546,7 @@ fn timings_are_read_when_the_assistant_is_used() {
     let timings = AssistantTimings {
         exchanges: Vec::new(),
         summary,
+        waits: None,
     };
     let outcome = update(
         &mut state,
@@ -756,6 +757,7 @@ fn the_session_filter_stays_in_reach() {
     let timings = |exchanges: Vec<Exchange>| AssistantTimings {
         summary: TimingSummary::of(&exchanges),
         exchanges,
+        waits: None,
     };
     update(
         &mut state,

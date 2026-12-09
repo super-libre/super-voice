@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Assistants page's made-up state, for `just app-shot`: Claude Code and
 //! Codex connected, `OpenCode` found, Antigravity not found, a key made by
-//! hand, and Claude Code's timings over its last 50 exchanges.
+//! hand, and Claude Code's timings over the 236 exchanges the daemon keeps.
 //!
 //! Scenes: `claude-code` opens Claude Code's page, on `sessions`, `timings`
 //! or `behavior`; `no-timings` leaves it with none yet, and
 //! `few-exchanges` with only its newest 12 exchanges (8 reply starts);
-//! `connect` and `key-made` open the dialogs over the list.
+//! `connect` and `key-made` open the dialogs over the list. The chart shows
+//! reply starts, or `wait-question`, `wait-status`, `wait-transcript` or
+//! `wait-answer`; `older-daemon` answers as a daemon older than each wait's
+//! times, whose chart has only the last 50 exchanges'.
 //!
 //! Claude Code's plugin: `plugin-update` has it out of date, `updating`
 //! while Update runs, `updated` just after, its two sessions still on the
@@ -17,9 +20,9 @@
 use chrono::{Duration, Local, NaiveTime, TimeZone as _, Utc};
 use gpui_kit::{Context, Window};
 use super_voice_app_core::pages::assistants::{self as page, Input};
-use super_voice_app_core::state::assistants::{AssistantTab, KeyDialog, PluginUpdate};
+use super_voice_app_core::state::assistants::{AssistantTab, KeyDialog, PluginUpdate, Wait};
 use super_voice_shared::models::assistant_timings::{
-    AssistantTimings, Exchange, ModelState, TimingSplit, TimingStat, TimingSummary,
+    AssistantTimings, Exchange, ModelState, RecentWaits, TimingSplit, TimingStat, TimingSummary,
 };
 use super_voice_shared::models::assistants::{
     Assistant, AssistantId, AssistantList, AssistantPlugin, AssistantSession, AssistantState,
@@ -44,6 +47,11 @@ pub(super) fn fill(
             let mut timings = claude_code_timings();
             if scenes.contains(&"few-exchanges") {
                 timings.exchanges.truncate(FEW_EXCHANGES);
+                let kept: Vec<Exchange> = timings.exchanges.iter().rev().cloned().collect();
+                timings.waits = Some(RecentWaits::of(&kept));
+            }
+            if scenes.contains(&"older-daemon") {
+                timings.waits = None;
             }
             timings
         });
@@ -72,6 +80,16 @@ pub(super) fn fill(
         };
         // Not through the page: the shot reads no timings.
         assistants.state.tab = tab;
+        for (scene, wait) in [
+            ("wait-question", Wait::QuestionStarts),
+            ("wait-status", Wait::StatusStarts),
+            ("wait-transcript", Wait::Transcript),
+            ("wait-answer", Wait::Answer),
+        ] {
+            if scenes.contains(&scene) {
+                assistants.state.wait = wait;
+            }
+        }
         if scenes.contains(&"updated") {
             assistants.state.plugin_updates.insert(
                 AssistantId::ClaudeCode,
@@ -283,6 +301,7 @@ fn codex_timings() -> AssistantTimings {
             reply_first_audio: stat(910, 1_700),
             ..TimingSummary::default()
         },
+        waits: None,
     }
 }
 
@@ -301,7 +320,8 @@ const REPLY_STARTS: [u64; 50] = [
 ];
 
 /// Claude Code's last 50 exchanges, the newest first, as the daemon answers
-/// them, and the summary of the 236 it keeps.
+/// them, the summary of the 236 it keeps, and each wait's last times among
+/// them.
 fn claude_code_timings() -> AssistantTimings {
     // Today at 9:42 in the viewer's time zone, the newest.
     let newest = Local
@@ -389,10 +409,73 @@ fn claude_code_timings() -> AssistantTimings {
             }
         });
     }
+    // The oldest first, as the daemon keeps them.
+    let mut kept = older_exchanges(&at);
+    kept.extend(exchanges.iter().rev().cloned());
     AssistantTimings {
         exchanges,
         summary: claude_code_summary(),
+        waits: Some(RecentWaits::of(&kept)),
     }
+}
+
+/// The 186 exchanges kept before the last 50, the oldest first, in ended
+/// sessions: 97 turns, 59 listens and 30 `speak`s, which with the last 50
+/// come to the summary's counts. Two of the `speak`s found their model idle.
+fn older_exchanges(at: &dyn Fn(i64) -> String) -> Vec<Exchange> {
+    let loaded = Some(ModelState::Loaded);
+    let mut turns = 0_u64;
+    let mut exchanges = Vec::new();
+    for ix in 0..186_i64 {
+        let at = at(160 + (185 - ix) * 5);
+        // A spread that repeats only every 11.
+        let spread = u64::try_from((ix * 37) % 11).unwrap_or(0);
+        exchanges.push(if ix % 3 == 0 && ix < 177 {
+            // 59 listens, 23 of them after a question.
+            let asked = (ix / 3) % 5 < 2 && ix > 0;
+            Exchange::Listen {
+                at,
+                session: None,
+                asked,
+                question_first_audio_ms: asked.then_some(600 + spread * 30),
+                recording_ms: Some(3_000 + spread * 400),
+                transcript_ms: Some(380 + spread * 25),
+                heard: true,
+                question_model: asked.then_some(ModelState::Loaded),
+                transcript_model: loaded,
+            }
+        } else if ix % 6 == 1 && ix < 180 {
+            let idle = ix == 37 || ix == 133;
+            Exchange::Speak {
+                at,
+                session: None,
+                first_audio_ms: Some(if idle { 3_900 } else { 680 + spread * 20 }),
+                played_ms: Some(3_100),
+                speech_model: Some(if idle {
+                    ModelState::Idle
+                } else {
+                    ModelState::Loaded
+                }),
+            }
+        } else {
+            // 97 turns: 47 read aloud, and 4 replies with no prompt.
+            let turn = turns;
+            turns += 1;
+            let read_aloud = turn.is_multiple_of(2) && turn < 94;
+            let first = read_aloud.then_some(780 + spread * 15);
+            Exchange::Turn {
+                at,
+                session: None,
+                spoken: read_aloud,
+                answer_ms: (turn % 24 != 23).then_some(5_000 + spread * 2_100),
+                read_aloud,
+                reply_first_audio_ms: first,
+                reply_played_ms: first.map(|_| 6_300),
+                reply_model: first.and(loaded),
+            }
+        });
+    }
+    exchanges
 }
 
 /// The summary of the 236 exchanges the daemon keeps of Claude Code's.
