@@ -33,7 +33,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 use super_voice_app_core::events::{self, Event};
-use super_voice_app_core::languages::friendly_name;
+use super_voice_app_core::languages::{friendly_name, friendly_name_in_sentence};
 use super_voice_app_core::pages::readiness::Feature;
 use super_voice_app_core::pages::settings;
 use super_voice_app_core::pages::voices::{self as page, Notice};
@@ -589,8 +589,11 @@ impl VoicesPage {
                 "voices-script-language",
                 &[
                     ("blurb", script.blurb),
-                    ("script_language", &friendly_name(script.language)),
-                    ("speak_language", &friendly_name(tag)),
+                    (
+                        "script_language",
+                        &friendly_name_in_sentence(script.language),
+                    ),
+                    ("speak_language", &friendly_name_in_sentence(tag)),
                 ],
             ),
             None => script.blurb.into(),

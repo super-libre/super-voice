@@ -218,6 +218,7 @@ post-processing = Post-processing
 preparing-progress = Preparing…
 press-record-and-read-the-script = Press Record and read the script above at your normal speaking pace, somewhere quiet. Recording stops on its own after two minutes.
 preview = Preview
+preview-page = Preview
 preview-typing = Preview typing
 primary-language = Primary language
 prompt = Prompt
