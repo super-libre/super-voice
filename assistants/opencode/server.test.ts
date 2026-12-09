@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// The server part: the focus claim the TUI part asks for, and the model's
+// `context` call. OpenCode's plugin modules are stood in for, as only
+// OpenCode gives them to the plugin, and so is the connection to Super Voice.
+import { expect, mock, test } from 'bun:test'
+
+/** Each call the plugin made to Super Voice. */
+const calls: Array<{ tool: string; args: Record<string, unknown> }> = []
+/** What Super Voice answers a call, by its tool and arguments. */
+let answerOf: (tool: string, args: Record<string, unknown>) => unknown = () => ({})
+
+mock.module('@opencode/plugin', () => ({ Plugin: { define: (plugin: unknown) => plugin } }))
+mock.module('@opencode/plugin/rpc', () => ({ Rpc: { define: (rpc: unknown) => rpc } }))
+mock.module('./mcp', () => ({
+  readPluginVersion: async () => '0.3.1',
+  SuperVoice: class {
+    async call(tool: string, args: Record<string, unknown>) {
+      calls.push({ tool, args })
+      return { text: JSON.stringify(answerOf(tool, args)), isError: false }
+    }
+  },
+}))
+
+type Hook = (event: Record<string, unknown>) => unknown
+type Handler = (input: unknown, context?: unknown) => Promise<unknown>
+
+/** The server part, set up with a stand-in for OpenCode's context. The
+ * session holds `messages`; `reads` counts how often it was read. */
+async function startServer(messages: unknown[] = []) {
+  const { default: plugin } = (await import('./server')) as unknown as {
+    default: { setup: (ctx: unknown) => Promise<() => Promise<void>> }
+  }
+  calls.length = 0
+  answerOf = () => ({})
+  /** The events the server part sent the TUI part. */
+  const emitted: string[] = []
+  const hooks = new Map<string, Hook>()
+  let rpc: Record<string, Handler> = {}
+  const session = { reads: 0, messages }
+  const registered = { dispose: async () => {} }
+  const hook = (domain: string) => async (name: string, callback: Hook) => {
+    hooks.set(`${domain}.${name}`, callback)
+    return registered
+  }
+  const ctx = {
+    location: { directory: '/home/user/project' },
+    mcp: {
+      transform: async (callback: (editor: unknown) => void) => {
+        callback({ get: () => ({ url: 'http://localhost/v1/mcp', headers: {} }) })
+        return registered
+      },
+    },
+    tool: {
+      transform: async (callback: (editor: unknown) => void) => {
+        callback({ remove: () => {} })
+        return registered
+      },
+      hook: hook('tool'),
+    },
+    session: {
+      hook: hook('session'),
+      get: async () => ({ title: 'Rename agyCli' }),
+      context: async () => {
+        session.reads += 1
+        return session.messages
+      },
+    },
+    permission: { hook: hook('permission') },
+    rpc: {
+      register: async (_: unknown, handlers: Record<string, Handler>) => {
+        rpc = handlers
+        return { ...registered, events: { emit: async (name: string) => void emitted.push(name) } }
+      },
+    },
+    event: {
+      subscribe: ({ signal }: { signal: AbortSignal }) => ({
+        async *[Symbol.asyncIterator]() {
+          await new Promise(resolve => signal.addEventListener('abort', resolve))
+        },
+      }),
+    },
+  }
+  const dispose = await plugin.setup(ctx)
+  const run = (name: string, event: Record<string, unknown>) => hooks.get(name)!(event)
+  const claims = () => calls.filter(call => call.tool === 'session' && call.args.event === 'focus')
+  return { rpc: () => rpc, run, session, claims, emitted, dispose }
+}
+
+test("the focus claim carries the session and the terms of its last prompt and reply", async () => {
+  const server = await startServer([
+    { role: 'user', content: [{ type: 'text', text: 'Rename agyCli.' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Renamed it to agyHooks.' }] },
+  ])
+  // A session opened before the plugin started is read once.
+  await server.rpc().focus({ sessionID: 's1' })
+  await server.rpc().focus({ sessionID: 's1' })
+  expect(server.session.reads).toBe(1)
+  expect(server.claims()[0].args).toEqual({
+    event: 'focus',
+    terms: ['agyHooks', 'agyCli'],
+    session: { id: 's1', folder: '/home/user/project', plugin_version: '0.3.1' },
+  })
+  await server.dispose()
+})
+
+test('a new prompt and its reply are what the next focus claim carries, read once a turn', async () => {
+  const server = await startServer()
+  await server.run('session.prompt', { sessionID: 's1', prompt: { text: 'Look at superVoiceTui.' }, metadata: {} })
+  await server.rpc().focus({ sessionID: 's1' })
+  expect(server.session.reads).toBe(0)
+  expect(server.claims().at(-1)!.args.terms).toEqual(['superVoiceTui'])
+
+  server.session.messages.push(
+    { role: 'user', content: [{ type: 'text', text: 'Look at superVoiceTui.' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'It calls FocusClaims.' }] },
+  )
+  await server.run('session.experimental.idle', { sessionID: 's1', background: [] })
+  await server.rpc().focus({ sessionID: 's1' })
+  await server.rpc().focus({ sessionID: 's1' })
+  expect(server.session.reads).toBe(1)
+  expect(server.claims().at(-1)!.args.terms).toEqual(['FocusClaims', 'superVoiceTui'])
+  await server.dispose()
+})
+
+test("the model's context call goes through in a typed turn, named as its session", async () => {
+  const server = await startServer()
+  await server.run('session.prompt', { sessionID: 's1', prompt: { text: 'Fix it.' }, metadata: {} })
+
+  const context = { tool: 'super-voice_context', sessionID: 's1', input: { vocabulary: ['agyCli'] } }
+  await server.run('tool.execute.before', context)
+  expect(context.input).toEqual({
+    vocabulary: ['agyCli'],
+    session: { id: 's1', folder: '/home/user/project', name: 'Rename agyCli', plugin_version: '0.3.1' },
+  })
+  // `speak` is still refused in it.
+  const speak = { tool: 'super-voice_speak', sessionID: 's1', input: { text: 'Done.' } }
+  expect(() => server.run('tool.execute.before', speak)).toThrow()
+  await server.dispose()
+})
+
+test("the model's context call runs without asking, and a refusal still refuses it", async () => {
+  const server = await startServer()
+  const evaluate = (action: string, effect: string) => {
+    const event = { sessionID: 's1', action, resources: ['*'], effect }
+    server.run('permission.evaluate', event)
+    return event.effect
+  }
+  expect(evaluate('super-voice_context', 'ask')).toBe('allow')
+  expect(evaluate('super-voice_context', 'deny')).toBe('deny')
+  expect(evaluate('super-voice_speak', 'ask')).toBe('ask')
+  expect(evaluate('shell', 'ask')).toBe('ask')
+  await server.dispose()
+})
+
+test('a spoken reply the model said needs no answer is read, and the microphone stays closed after it', async () => {
+  const server = await startServer([
+    { role: 'user', content: [{ type: 'text', text: 'Run the tests.' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'They all pass.' }] },
+  ])
+  let noAnswerNeeded = false
+  answerOf = (tool, args) => {
+    if (tool === 'turn' && args.event === 'prompt') {
+      return { spoken: true }
+    }
+    if (tool === 'turn' && args.event === 'reply') {
+      return noAnswerNeeded ? { read: true, no_answer_needed: true } : { read: true }
+    }
+    return {}
+  }
+  const conversation = async () =>
+    ((await server.rpc().status({ sessionID: 's1' })) as { conversation: boolean }).conversation
+  const turn = async () => {
+    await server.run('session.prompt', { sessionID: 's1', prompt: { text: 'Run the tests.' }, metadata: {} })
+    await server.run('session.experimental.idle', { sessionID: 's1', background: [] })
+  }
+
+  await turn()
+  expect(server.emitted).toEqual(['replied'])
+  expect(await conversation()).toBe(true)
+
+  noAnswerNeeded = true
+  await turn()
+  expect(server.emitted).toEqual(['replied'])
+  // 0 then only stops the reply, until the next prompt.
+  expect(await conversation()).toBe(false)
+  await server.run('session.prompt', { sessionID: 's1', prompt: { text: 'And lint?' }, metadata: {} })
+  expect(await conversation()).toBe(true)
+  await server.dispose()
+})

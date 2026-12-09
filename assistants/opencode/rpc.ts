@@ -60,6 +60,10 @@ export const Voice = Rpc.define({
     },
     /** Stop the session's own speech, and end its recording. */
     stop: { input: session, output: { type: 'object', additionalProperties: false } },
+    /** Tell Super Voice the user is in the session, with the names and terms
+     * of its last prompt and reply: a dictation they start with Super
+     * Voice's shortcut now is heard with them, and is this session's. */
+    focus: { input: session, output: { type: 'object', additionalProperties: false } },
     /** Whether the session's speech plays, whether its turn under way was
      * spoken, and whether the user shows Talk. */
     status: {

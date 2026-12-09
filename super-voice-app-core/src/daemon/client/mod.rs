@@ -60,6 +60,9 @@ pub use v1::settings::pronunciations::{get_pronunciations, set_pronunciations};
 pub use v1::settings::read_method::{get_read_method, set_read_method};
 pub use v1::settings::recording_stop_mode::{get_recording_stop_mode, set_recording_stop_mode};
 pub use v1::settings::stop_after_silence::{get_stop_after_silence, set_stop_after_silence};
+pub use v1::settings::type_space_to_find_session::{
+    get_type_space_to_find_session, set_type_space_to_find_session,
+};
 pub use v1::settings::update_beta_optin::set_update_beta_optin;
 pub use v1::settings::update_check_enabled::{get_update_check_enabled, set_update_check_enabled};
 pub use v1::settings::voice_commands::{get_voice_commands, set_voice_command};

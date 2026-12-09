@@ -221,6 +221,12 @@ pub enum Command {
         enabled: bool,
     },
     GetUpdateCheckEnabled,
+    /// Whether a dictation started with Super Voice's shortcut types a space
+    /// to find the assistant session the user is in, erased once one answers.
+    SetTypeSpaceToFindSession {
+        enabled: bool,
+    },
+    GetTypeSpaceToFindSession,
     /// The raw wire string, unparsed; `handle_set_update_beta_optin` parses it
     /// (mirrors `SetNotificationMethod`).
     SetUpdateBetaOptin {

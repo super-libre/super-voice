@@ -20,7 +20,7 @@
 //! daemon answers one.
 
 use super::identity::{identity, kept};
-use super::protocol::{self, Access, Handled, Plugin, Tool, TurnEvent};
+use super::protocol::{self, Access, Handled, Plugin, SessionEvent, Tool, TurnEvent};
 use super::tools;
 use crate::assistants::calls::Caller;
 use crate::assistants::sessions::{Sessions, Who};
@@ -213,27 +213,7 @@ pub(crate) async fn post(
         }
         Handled::Call { id, tool } => {
             let call = call_context(&state, &caller, assistant, &message["params"], &headers).await;
-            // The plugin's checks come every second or so, and a draft's at
-            // each pause in typing: not worth a line each. A `listen` has a
-            // line of its own, with the context it sent.
-            match tool {
-                Tool::Listen { .. } => info!(
-                    "{}",
-                    listen_log(
-                        &assistant_of(&state, &caller, assistant),
-                        &session_of(&state, &call),
-                        &message["params"]["arguments"],
-                        call.uses_context,
-                    )
-                ),
-                Tool::Status | Tool::Turn(TurnEvent::Draft { .. }) => {}
-                _ => info!(
-                    "MCP {} from {}, {}",
-                    tool.name(),
-                    assistant_of(&state, &caller, assistant),
-                    session_of(&state, &call),
-                ),
-            }
+            log_call(&state, &caller, assistant, &call, &tool, &message["params"]);
             let progress = progress_token(&message["params"]);
             let form = listen_answer_of(&state.daemon.assistants.sessions, assistant, &call.who);
             stream_call(
@@ -246,6 +226,44 @@ pub(crate) async fn post(
                 form,
             )
         }
+    }
+}
+
+/// Say in the log that `call` arrived with `tool`, from `caller`, with
+/// `params`.
+///
+/// The plugin's checks come every second or so, and a draft's at each pause
+/// in typing: not worth a line each. A focus claim has a line of its own
+/// where it is handled, with how long after a dictation's space it came. A
+/// `listen` has a line of its own, with its question. The
+/// context its take is heard with is logged once, as the take starts, with
+/// the rest of it.
+fn log_call(
+    state: &AppState,
+    caller: &Caller,
+    assistant: Option<AssistantId>,
+    call: &tools::CallContext,
+    tool: &Tool,
+    params: &Value,
+) {
+    match tool {
+        Tool::Listen { .. } => info!(
+            "{}",
+            listen_log(
+                &assistant_of(state, caller, assistant),
+                &session_of(state, call),
+                &params["arguments"],
+            )
+        ),
+        Tool::Status
+        | Tool::Turn(TurnEvent::Draft { .. })
+        | Tool::Session(SessionEvent::Focus { .. }) => {}
+        _ => info!(
+            "MCP {} from {}, {}",
+            tool.name(),
+            assistant_of(state, caller, assistant),
+            session_of(state, call),
+        ),
     }
 }
 
@@ -300,53 +318,32 @@ fn assistant_of(state: &AppState, caller: &Caller, assistant: Option<AssistantId
 /// Assistants page shows it, its id, and the agent within it that made the
 /// call.
 fn session_of(state: &AppState, call: &tools::CallContext) -> String {
-    let named = &call.who.named;
-    let session = match (
-        state.daemon.assistants.sessions.label(&call.who),
-        named.id.as_deref(),
-    ) {
-        (Some(label), Some(id)) => format!("session {label:?} ({id})"),
-        (Some(label), None) => format!("session {label:?}"),
-        (None, Some(id)) => format!("session {id}"),
-        (None, None) => "its one session".to_string(),
-    };
-    match &named.agent {
+    let session =
+        crate::daemon::take_context::session_label(&state.daemon.assistants.sessions, &call.who);
+    match &call.who.named.agent {
         Some(agent) => format!("{session}, agent {agent}"),
         None => session,
     }
 }
 
 /// What the log says of a `listen` call as it arrives, before anything
-/// records: who it is from, `session`, and the context its client sent in
-/// `args`, whole, as it came, before the daemon cuts it to fit. The user
-/// reads it to see what an assistant sends. One field a line, each as JSON,
-/// so a line break in one stays on its line.
-fn listen_log(from: &str, session: &str, args: &Value, uses_context: bool) -> String {
-    let field = |value: &Value| {
-        if value.is_null() {
-            "none".to_string()
-        } else {
-            value.to_string()
-        }
-    };
+/// records: who it is from, `session`, who asked for it, and its question in
+/// `args`, as JSON, so a line break in it stays on its line. Not the context
+/// it sent: the take logs all it is heard with as it starts
+/// ([`crate::daemon::take_context`]).
+fn listen_log(from: &str, session: &str, args: &Value) -> String {
     let by = if args["asked"].as_bool() == Some(true) {
         "the user"
     } else {
         "the model"
     };
-    let unused = if uses_context {
-        ""
+    let question = &args["question"];
+    let question = if question.is_null() {
+        "none".to_string()
     } else {
-        ", heard without its context: the user turned the conversation's context off"
+        question.to_string()
     };
-    let context = &args["context"];
-    format!(
-        "MCP listen from {from}, {session}, asked by {by}{unused}\n  \
-         question: {}\n  prompt: {}\n  vocabulary: {}",
-        field(&args["question"]),
-        field(&context["prompt"]),
-        field(&context["vocabulary"]),
-    )
+    format!("MCP listen from {from}, {session}, asked by {by}\n  question: {question}")
 }
 
 fn json(status: StatusCode, message: &Value) -> Response {
@@ -538,31 +535,27 @@ mod tests {
         assert_eq!(listen_answer_of(&sessions, None, &who), ListenAnswer::Json);
     }
 
-    /// A `listen`'s log line has what its client sent, each field on a line
-    /// of its own, whole.
+    /// A `listen`'s log line says who called and its question, and not the
+    /// context it sent: the take logs that, with all else it is heard with.
     #[test]
-    fn a_listens_log_says_what_its_client_sent() {
+    fn a_listens_log_says_who_called_and_the_question() {
         let args = json!({
-            "question": "Which one?",
+            "question": "Which one?\nThe first?",
             "context": {
-                "prompt": "Topic: the release.\nFiles: CHANGELOG.md",
+                "prompt": "Topic: the release.",
                 "vocabulary": ["Super Voice", "GPUI"],
             },
         });
         assert_eq!(
-            listen_log("Claude Code", "session \"super-voice\" (s1)", &args, true),
+            listen_log("Claude Code", "session \"super-voice\" (s1)", &args),
             "MCP listen from Claude Code, session \"super-voice\" (s1), asked by the model\n  \
-             question: \"Which one?\"\n  \
-             prompt: \"Topic: the release.\\nFiles: CHANGELOG.md\"\n  \
-             vocabulary: [\"Super Voice\",\"GPUI\"]"
+             question: \"Which one?\\nThe first?\""
         );
 
         let talk = json!({ "asked": true });
         assert_eq!(
-            listen_log("Codex", "its one session", &talk, false),
-            "MCP listen from Codex, its one session, asked by the user, heard without its \
-             context: the user turned the conversation's context off\n  \
-             question: none\n  prompt: none\n  vocabulary: none"
+            listen_log("Codex", "its one session", &talk),
+            "MCP listen from Codex, its one session, asked by the user\n  question: none"
         );
     }
 

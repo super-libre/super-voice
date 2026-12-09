@@ -101,7 +101,7 @@ graph TD
     R_Settings -.-> E38["GET/POST /write_method<br/>POST /write_method/test<br/>GET/POST /read_method"]
     R_Settings -.-> E39["GET/POST /notification_method<br/>GET/POST /idle_unload"]
     R_Settings -.-> E40["GET/POST /preview_typing<br/>GET/POST /recording_stop_mode<br/>GET/POST /stop_after_silence<br/>GET/POST /corrections<br/>GET/POST /pronunciations<br/>GET/POST/DELETE /hotkey<br/>GET/POST/DELETE /read_aloud_hotkey"]
-    R_Settings -.-> E41["GET/POST /update_check_enabled<br/>GET/POST /update_beta_optin<br/>GET/POST /voice_commands"]
+    R_Settings -.-> E41["GET/POST /update_check_enabled<br/>GET/POST /update_beta_optin<br/>GET/POST /voice_commands<br/>GET/POST /type_space_to_find_session"]
 
     %% Top-level Endpoints
     R_Top -.-> E42["GET /ping"]

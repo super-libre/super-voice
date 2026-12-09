@@ -44,7 +44,12 @@ impl SuperSTTDaemon {
         // fails is logged; this answer's code says only that no model is
         // loaded, which the inference below reports.
         let _ = self.ensure_pipeline_loaded().await;
-        crate::daemon::recording::log_extra_context(extra.as_ref());
+        self.log_take_context(
+            crate::daemon::take_context::Take::Upload,
+            extra.as_ref(),
+            &crate::daemon::take_context::TakeFor::Nobody,
+        )
+        .await;
 
         // Process audio
         let processed_audio = match self.audio_processor.process_audio(&audio_data, sample_rate) {

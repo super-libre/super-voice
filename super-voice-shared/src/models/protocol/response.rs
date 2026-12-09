@@ -199,6 +199,11 @@ pub struct DaemonResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_beta_optin: Option<String>,
 
+    // Whether a shortcut dictation types a space to find the assistant
+    // session the user is in
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub type_space_to_find_session: Option<bool>,
+
     // Seconds a model may sit unused before it is unloaded; 0 keeps it loaded
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idle_unload_after_secs: Option<u64>,
@@ -645,6 +650,12 @@ impl DaemonResponse {
     #[must_use]
     pub fn with_update_check_enabled(mut self, enabled: bool) -> Self {
         self.update_check_enabled = Some(enabled);
+        self
+    }
+
+    #[must_use]
+    pub fn with_type_space_to_find_session(mut self, enabled: bool) -> Self {
+        self.type_space_to_find_session = Some(enabled);
         self
     }
 

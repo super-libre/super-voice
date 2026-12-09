@@ -589,6 +589,42 @@ async fn settings_scope_endpoints() {
     )
     .await;
 
+    // --- GET /type_space_to_find_session: on by default ---
+    let (s, body) = raw_get_json(
+        &http_socket,
+        "/settings/type_space_to_find_session",
+        &settings_token,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "GET /type_space_to_find_session: {body}");
+    assert_eq!(body["status"], "success");
+    assert_eq!(body["type_space_to_find_session"], true);
+
+    // --- POST /type_space_to_find_session: round-trip off ---
+    let (s, _) = raw_post_json(
+        &http_socket,
+        "/settings/type_space_to_find_session",
+        &settings_token,
+        serde_json::json!({ "enabled": false }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "POST /type_space_to_find_session");
+    let (_, body) = raw_get_json(
+        &http_socket,
+        "/settings/type_space_to_find_session",
+        &settings_token,
+    )
+    .await;
+    assert_eq!(body["type_space_to_find_session"], false);
+    // Restore.
+    let _ = raw_post_json(
+        &http_socket,
+        "/settings/type_space_to_find_session",
+        &settings_token,
+        serde_json::json!({ "enabled": true }),
+    )
+    .await;
+
     // --- GET /update_beta_optin ---
     let (s, body) =
         raw_get_json(&http_socket, "/settings/update_beta_optin", &settings_token).await;

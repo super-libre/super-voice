@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The tools: `speak` and `listen`, and the plugin's `stop`, `status`,
-//! `announce`, `session` and `turn`, run on the daemon itself.
+//! The tools: `speak`, `listen` and `context`, and the plugin's `stop`,
+//! `status`, `announce`, `session` and `turn`, run on the daemon itself.
 //!
 //! What a session speaks and records is its own
 //! ([`crate::assistants::sessions::Sessions`]): `stop` and `status` see only
@@ -20,11 +20,14 @@
 
 use super::protocol::{Hook, SessionEvent, Tool, TurnEvent};
 use super::timing::{self, CaptureWatch, SpeechTimes, model_state_now};
+use crate::assistants::context::{joined, keeps_context, session_context};
 use crate::assistants::dictation::holds_what_was_said;
+use crate::assistants::focus::Claim;
 use crate::assistants::sessions::Who;
 use crate::daemon::device_management::PipelineStage;
 use crate::daemon::events::Topic;
-use crate::daemon::recording::{Stopped, TakeSettings};
+use crate::daemon::recording::{FindFocus, Stopped, TakeFocus, TakeSettings};
+use crate::daemon::take_context::{How, TakeFor, session_name};
 use crate::daemon::types::SuperSTTDaemon;
 use crate::output::typer::Typer;
 use std::sync::Arc;
@@ -136,9 +139,26 @@ pub(crate) async fn run(
             if !asked && !own_speech_ended(daemon, who, cancel).await {
                 return None;
             }
+            // Talk's take in an assistant that keeps the conversation's
+            // context is heard with all the session brings, its own terms
+            // among them.
+            let context = if asked && call.assistant.is_some_and(keeps_context) {
+                talk_context(daemon, call, context)
+            } else {
+                context
+            };
             let extra = take_context(question.as_deref(), context, call.uses_context);
-            listen(daemon, call, question, extra, cancel).await
+            let heard_for = TakeFor::Session {
+                how: if asked { How::Talk } else { How::Listen },
+                session: session_name(sessions, who, call.assistant),
+                uses_context: call.uses_context,
+            };
+            listen(daemon, call, question, extra, heard_for, cancel).await
         }
+        Tool::Context {
+            context,
+            no_answer_needed,
+        } => Some(Ok(keep_context(daemon, call, context, no_answer_needed))),
         Tool::Stop => Some(Ok(stop(daemon, who).await)),
         Tool::Status => Some(Ok(status(daemon, who, call))),
         Tool::Announce { text } if call.announces => speak(daemon, who, text, cancel, None)
@@ -150,21 +170,7 @@ pub(crate) async fn run(
         ))),
         Tool::Session(event) => Some(Ok(for_caller(
             call,
-            match event {
-                SessionEvent::Start => {
-                    sessions.open(who);
-                    "Started."
-                }
-                SessionEvent::End => {
-                    sessions.close(who);
-                    "Ended."
-                }
-                SessionEvent::Seen => {
-                    sessions.touch(who);
-                    "Seen."
-                }
-            }
-            .to_string(),
+            session_event(daemon, call, event).to_string(),
         ))),
         Tool::Turn(TurnEvent::Prompt {
             text,
@@ -181,11 +187,13 @@ pub(crate) async fn run(
             // used up by now.
             let again = sessions.prompted(who, &text, again);
             let spoken = spoken.or(again).unwrap_or_else(|| {
+                // Whichever session the dictation was meant for: it is the
+                // one's that sends it.
                 heard.is_some_and(|heard| holds_what_was_said(&text, &heard))
                     || daemon
                         .assistants
                         .dictation
-                        .matches(&text, std::time::Instant::now())
+                        .sent_in(&text, std::time::Instant::now())
             });
             if spoken && again.is_none() && call.drops_answered && is_repeat(daemon, &text).await {
                 // Said aloud, it asks for the last reply again, as `/read`
@@ -200,10 +208,13 @@ pub(crate) async fn run(
         })),
         Tool::Turn(TurnEvent::Reply { text }) => read_reply(daemon, call, text, cancel).await,
         Tool::Turn(TurnEvent::Draft { text }) => {
-            let dictated = daemon
-                .assistants
-                .dictation
-                .matches(&text, std::time::Instant::now());
+            // Only the session the dictation was meant for sends it by
+            // itself.
+            let dictated =
+                daemon
+                    .assistants
+                    .dictation
+                    .drafted_in(&text, who, std::time::Instant::now());
             Some(Ok(if dictated && is_repeat(daemon, &text).await {
                 // Dictated into the box, it asks for the last reply again:
                 // the plugin clears the box rather than send it.
@@ -219,6 +230,73 @@ pub(crate) async fn run(
             }
             .to_string()))
         }
+    }
+}
+
+/// What a plugin says of `call`'s session, done: what to answer.
+fn session_event(daemon: &SuperSTTDaemon, call: &CallContext, event: SessionEvent) -> &'static str {
+    let who = &call.who;
+    let assistants = &daemon.assistants;
+    match event {
+        SessionEvent::Start => {
+            assistants.sessions.open(who);
+            "Started."
+        }
+        SessionEvent::End => {
+            assistants.sessions.close(who);
+            assistants.focus.forget(who);
+            "Ended."
+        }
+        SessionEvent::Seen => {
+            assistants.sessions.touch(who);
+            "Seen."
+        }
+        SessionEvent::Focus { terms } => {
+            let claimed = assistants.focus.claim(Claim {
+                who: who.clone(),
+                assistant: call.assistant,
+                terms,
+            });
+            // Each claim, at most once a second while the user types and on
+            // each space, so the log shows when one came, and how long after
+            // the space a dictation typed to find the session.
+            let session = session_name(&assistants.sessions, who, call.assistant);
+            let moved = if claimed.moved {
+                ", which moved it there"
+            } else {
+                ""
+            };
+            match claimed.after_space {
+                Some(after) => log::info!(
+                    "Focus claimed by {session} {} ms after the space{moved}",
+                    after.as_millis()
+                ),
+                None => log::info!("Focus claimed by {session}{moved}"),
+            }
+            "Focused."
+        }
+    }
+}
+
+/// Keep `context` as the conversation's, for `call`'s session's next take:
+/// what to answer. Not kept when the user turned the conversation's context
+/// off for the assistant, and the one kept before is let go. Whether the
+/// turn's reply needs no answer is kept either way: it is about the
+/// microphone, not the context.
+fn keep_context(
+    daemon: &SuperSTTDaemon,
+    call: &CallContext,
+    context: Option<ExtraContext>,
+    no_answer_needed: bool,
+) -> String {
+    let sessions = &daemon.assistants.sessions;
+    sessions.set_no_answer_needed(&call.who, no_answer_needed);
+    if call.uses_context {
+        sessions.keep_context(&call.who, context);
+        "Kept.".to_string()
+    } else {
+        sessions.keep_context(&call.who, None);
+        "Not kept: the user turned the conversation's context off for this assistant.".to_string()
     }
 }
 
@@ -468,7 +546,9 @@ impl Turn {
 /// spoken. Read once the session's own speech has ended, like the model's
 /// `speak`: a turn can end while the reply to the one before is still read,
 /// as when a background task's end starts one. Stopped meanwhile, it is not
-/// read.
+/// read. The answer says whether it is read, and `no_answer_needed` when the
+/// model said, in this turn, that the reply needs no answer: a plugin that
+/// opens the microphone after a reply it reads then leaves it closed.
 async fn read_reply(
     daemon: &Arc<SuperSTTDaemon>,
     call: &CallContext,
@@ -519,10 +599,13 @@ async fn read_reply(
     } else if answered.is_some() {
         record(daemon, call, turn.exchange(None));
     }
-    Some(Ok(for_caller(
-        call,
-        serde_json::json!({ "read": read }).to_string(),
-    )))
+    let mut answer = serde_json::json!({ "read": read });
+    // Absent when the reply may need an answer, as from a Super Voice
+    // before the field.
+    if sessions.no_answer_needed(who) {
+        answer["no_answer_needed"] = true.into();
+    }
+    Some(Ok(for_caller(call, answer.to_string())))
 }
 
 /// Wait for `who`'s turn to speak: its own speech has ended. `false` when
@@ -705,6 +788,28 @@ enum Asked {
     Cancelled,
 }
 
+/// What Talk's take is heard with, from `talk`, the context Talk sent: all
+/// that `call`'s session brings, with Talk's terms as its plugin's, and
+/// Talk's prompt, if it sent one, after the session's.
+fn talk_context(
+    daemon: &SuperSTTDaemon,
+    call: &CallContext,
+    talk: Option<ExtraContext>,
+) -> Option<ExtraContext> {
+    let talk = talk.unwrap_or_default();
+    let session = session_context(
+        &daemon.assistants.sessions,
+        &call.who,
+        call.assistant,
+        &talk.vocabulary,
+    );
+    let prompt = (!talk.prompt.trim().is_empty()).then(|| ExtraContext {
+        prompt: talk.prompt,
+        vocabulary: Vec::new(),
+    });
+    joined(session, prompt)
+}
+
 /// What a `listen` take is heard with besides the user's own context: the
 /// conversation's, with the question it answers at the front of its prompt.
 /// Nothing when the user turned the conversation's context off for the
@@ -778,6 +883,7 @@ async fn listen(
     call: &CallContext,
     question: Option<String>,
     extra: Option<ExtraContext>,
+    heard_for: TakeFor,
     cancel: &CancellationToken,
 ) -> Option<Result<String, String>> {
     let who = &call.who;
@@ -815,7 +921,15 @@ async fn listen(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
-            record_answer(daemon, call, asked, question, extra.clone(), cancel)
+            record_answer(
+                daemon,
+                call,
+                asked,
+                question,
+                extra.clone(),
+                heard_for.clone(),
+                cancel,
+            )
         },
     )
     .await
@@ -838,6 +952,7 @@ async fn record_answer(
     asked: bool,
     question: Option<QuestionWatch>,
     extra: Option<ExtraContext>,
+    heard_for: TakeFor,
     cancel: &CancellationToken,
 ) -> Option<Result<String, String>> {
     let who = &call.who;
@@ -870,7 +985,12 @@ async fn record_answer(
             stop_mode: RecordingStopMode::SilenceAndManual,
             preview_typing: false,
             cue_theme: daemon.get_audio_theme(),
-            context: extra,
+            focus: FindFocus::Known(Box::new(TakeFocus {
+                context: extra,
+                // Its words go to the model, not into a prompt box.
+                session: None,
+                heard_for,
+            })),
         },
         None,
     );
@@ -1652,7 +1772,7 @@ mod tests {
         .await;
         assert_eq!(refused, Some(Err(NOT_SPOKEN_TO.to_string())));
 
-        daemon.assistants.dictation.remember("Open the notes");
+        daemon.assistants.dictation.remember("Open the notes", None);
         let spoken = run(&daemon, prompt("open the notes.", None), &call(), &cancel)
             .await
             .unwrap()
@@ -1729,7 +1849,7 @@ mod tests {
             draft("Please open the notes.").await,
             serde_json::json!({ "dictated": false })
         );
-        daemon.assistants.dictation.remember("Open the notes");
+        daemon.assistants.dictation.remember("Open the notes", None);
         assert_eq!(draft("Please open the notes.").await["dictated"], true);
         assert_eq!(draft("Please open the notes.").await["dictated"], false);
         assert_eq!(daemon.assistants.sessions.spoken(&call().who), None);
@@ -1842,7 +1962,7 @@ mod tests {
             let answer = run(&daemon, tool, &call(), &cancel).await.unwrap().unwrap();
             serde_json::from_str(&answer).unwrap()
         };
-        daemon.assistants.dictation.remember("Repeat.");
+        daemon.assistants.dictation.remember("Repeat.", None);
         assert_eq!(
             draft("Repeat.").await,
             serde_json::json!({
@@ -1856,12 +1976,291 @@ mod tests {
             draft("Repeat.").await,
             serde_json::json!({ "dictated": false })
         );
-        daemon.assistants.dictation.remember("Repeat the test");
+        daemon
+            .assistants
+            .dictation
+            .remember("Repeat the test", None);
         assert_eq!(
             draft("Repeat the test").await,
             serde_json::json!({ "dictated": true })
         );
         assert_eq!(daemon.assistants.sessions.spoken(&call().who), None);
+    }
+
+    /// A dictation started while the user was in a session is meant for it:
+    /// another session's draft holding its words is not told it was
+    /// dictated, so it does not send them by itself.
+    #[tokio::test]
+    async fn a_draft_in_another_session_is_not_the_dictations() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let other = CallContext {
+            who: Who {
+                named: Named {
+                    id: Some("other".into()),
+                    ..Named::default()
+                },
+                ..call().who
+            },
+            ..call()
+        };
+        let draft = async |call: &CallContext| -> serde_json::Value {
+            let tool = Tool::Turn(TurnEvent::Draft {
+                text: "Please open the notes.".to_string(),
+            });
+            let answer = run(&daemon, tool, call, &cancel).await.unwrap().unwrap();
+            serde_json::from_str(&answer).unwrap()
+        };
+        daemon
+            .assistants
+            .dictation
+            .remember("Open the notes", Some(call().who));
+        assert_eq!(draft(&other).await["dictated"], false);
+        assert_eq!(draft(&call()).await["dictated"], true);
+    }
+
+    /// A dictation is the session's that sends it. The user typed in a
+    /// Claude Code session, then went on to Codex and dictated there: the
+    /// take was meant for Claude Code's session, and Codex's prompt holding
+    /// it is spoken all the same. The Claude Code session's own draft still
+    /// sends a dictation meant for it by itself.
+    #[tokio::test]
+    async fn a_dictation_is_the_sessions_that_sends_it() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let claude = CallContext {
+            who: Who {
+                caller: Caller::Key("cc".to_string()),
+                named: Named {
+                    id: Some("cc-1".into()),
+                    ..Named::default()
+                },
+                connection: None,
+            },
+            assistant: Some(AssistantId::ClaudeCode),
+            ..call()
+        };
+        let codex = CallContext {
+            who: Who {
+                caller: Caller::Key("codex".to_string()),
+                named: Named {
+                    id: Some("codex-1".into()),
+                    ..Named::default()
+                },
+                connection: None,
+            },
+            assistant: Some(AssistantId::Codex),
+            hook: Some(Hook::Codex),
+            ..call()
+        };
+        let focus = Tool::Session(SessionEvent::Focus { terms: Vec::new() });
+        run(&daemon, focus, &claude, &cancel).await;
+        // As a take started now is meant for the session that holds the
+        // focus.
+        let meant_for = daemon
+            .assistants
+            .focus
+            .current(std::time::Instant::now())
+            .map(|claim| claim.who);
+        assert!(
+            meant_for
+                .as_ref()
+                .is_some_and(|who| who.is_same_session(&claude.who))
+        );
+        let dictate = || {
+            daemon
+                .assistants
+                .dictation
+                .remember("Open the release notes", meant_for.clone());
+        };
+
+        dictate();
+        let sent = Tool::Turn(TurnEvent::Prompt {
+            text: "Open the release notes.".to_string(),
+            spoken: None,
+            heard: None,
+            again: false,
+        });
+        let answer = run(&daemon, sent, &codex, &cancel).await.unwrap().unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(
+            answer["hookSpecificOutput"]["additionalContext"], SPOKEN_NOTE,
+            "{answer}"
+        );
+        assert_eq!(daemon.assistants.sessions.spoken(&codex.who), Some(true));
+
+        // Dictated into Claude Code's box, its draft sends it by itself.
+        dictate();
+        let draft = Tool::Turn(TurnEvent::Draft {
+            text: "Open the release notes.".to_string(),
+        });
+        let answer = run(&daemon, draft, &claude, &cancel)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap(),
+            serde_json::json!({ "dictated": true })
+        );
+    }
+
+    /// The model's `context` is kept for its session, and Talk's take there
+    /// is heard with it, the session's name and the assistant's, and Talk's
+    /// own terms. With the conversation's context off, nothing is kept.
+    #[tokio::test]
+    async fn talk_is_heard_with_all_the_session_brings() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let claude = CallContext {
+            who: Who {
+                named: Named {
+                    id: Some("s1".into()),
+                    name: Some("Fix the GPUI sidebar".into()),
+                    ..Named::default()
+                },
+                ..call().who
+            },
+            assistant: Some(AssistantId::ClaudeCode),
+            ..call()
+        };
+        let kept = Tool::Context {
+            context: Some(ExtraContext {
+                prompt: "The sidebar's headings.".to_string(),
+                vocabulary: vec!["gpui-kit".to_string()],
+            }),
+            no_answer_needed: false,
+        };
+        assert_eq!(
+            run(&daemon, kept, &claude, &cancel).await,
+            Some(Ok("Kept.".to_string()))
+        );
+        let talk = Some(ExtraContext {
+            prompt: String::new(),
+            vocabulary: vec!["Sidebar".to_string(), "gpui".to_string()],
+        });
+        let heard = talk_context(&daemon, &claude, talk).expect("a context");
+        assert_eq!(heard.prompt, "The sidebar's headings.");
+        assert_eq!(
+            heard.vocabulary,
+            ["gpui-kit", "GPUI", "Claude Code", "Sidebar"]
+        );
+
+        let off = CallContext {
+            uses_context: false,
+            who: claude.who.clone(),
+            ..claude
+        };
+        let kept = Tool::Context {
+            context: Some(ExtraContext {
+                prompt: "Anything.".to_string(),
+                vocabulary: Vec::new(),
+            }),
+            no_answer_needed: false,
+        };
+        let answer = run(&daemon, kept, &off, &cancel).await;
+        assert!(
+            matches!(&answer, Some(Ok(text)) if text.starts_with("Not kept")),
+            "{answer:?}"
+        );
+        assert_eq!(daemon.assistants.sessions.context(&off.who), None);
+
+        // OpenCode's Talk is heard with all its session brings too.
+        let opencode = CallContext {
+            assistant: Some(AssistantId::OpenCode),
+            who: Who {
+                caller: Caller::Key("oc".to_string()),
+                ..off.who.clone()
+            },
+            ..call()
+        };
+        let kept = Tool::Context {
+            context: Some(ExtraContext {
+                prompt: String::new(),
+                vocabulary: vec!["gpui-kit".to_string()],
+            }),
+            no_answer_needed: false,
+        };
+        run(&daemon, kept, &opencode, &cancel).await;
+        let heard = talk_context(&daemon, &opencode, None).expect("a context");
+        assert_eq!(heard.vocabulary, ["gpui-kit", "GPUI", "OpenCode"]);
+    }
+
+    /// The model says, with `context`, that its reply needs no answer: the
+    /// reply's answer says so, for the plugin to leave the microphone
+    /// closed after it. That turn only: the next prompt clears it.
+    #[tokio::test]
+    async fn a_reply_that_needs_no_answer_says_so_for_its_turn() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let claude = CallContext {
+            assistant: Some(AssistantId::ClaudeCode),
+            ..call()
+        };
+        let prompt = |text: &str| {
+            Tool::Turn(TurnEvent::Prompt {
+                text: text.to_string(),
+                spoken: Some(false),
+                heard: None,
+                again: false,
+            })
+        };
+        let reply = async || -> serde_json::Value {
+            let tool = Tool::Turn(TurnEvent::Reply {
+                text: "Done.".to_string(),
+            });
+            let answer = run(&daemon, tool, &claude, &cancel).await.unwrap().unwrap();
+            serde_json::from_str(&answer).unwrap()
+        };
+        let context = |no_answer_needed| Tool::Context {
+            context: None,
+            no_answer_needed,
+        };
+
+        run(&daemon, prompt("Fix the build."), &claude, &cancel).await;
+        assert_eq!(reply().await, serde_json::json!({ "read": false }));
+        run(&daemon, prompt("Fix the docs."), &claude, &cancel).await;
+        run(&daemon, context(true), &claude, &cancel).await;
+        assert_eq!(
+            reply().await,
+            serde_json::json!({ "read": false, "no_answer_needed": true })
+        );
+        // The next turn's reply may need an answer again.
+        run(&daemon, prompt("And the tests?"), &claude, &cancel).await;
+        assert_eq!(reply().await, serde_json::json!({ "read": false }));
+        // With the conversation's context off, it still counts.
+        let off = CallContext {
+            uses_context: false,
+            ..claude
+        };
+        run(&daemon, context(true), &off, &cancel).await;
+        assert!(daemon.assistants.sessions.no_answer_needed(&off.who));
+    }
+
+    /// A focus claim makes the session the one the user is in, until its
+    /// session ends.
+    #[tokio::test]
+    async fn a_focus_claim_names_the_session_the_user_is_in() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let focus = Tool::Session(SessionEvent::Focus {
+            terms: vec!["agyCli".to_string()],
+        });
+        assert_eq!(
+            run(&daemon, focus, &call(), &cancel).await,
+            Some(Ok("Focused.".to_string()))
+        );
+        let claim = daemon
+            .assistants
+            .focus
+            .current(std::time::Instant::now())
+            .expect("a claim");
+        assert!(claim.who.is_same_session(&call().who));
+        assert_eq!(claim.terms, ["agyCli"]);
+        run(&daemon, Tool::Session(SessionEvent::End), &call(), &cancel).await;
+        assert_eq!(
+            daemon.assistants.focus.current(std::time::Instant::now()),
+            None
+        );
     }
 
     /// A Codex hook reads the answer as its own output: the context beside a

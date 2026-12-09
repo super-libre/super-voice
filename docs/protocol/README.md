@@ -244,6 +244,7 @@ path needs the `settings` scope:
 | `/v1/settings/read_method` | `GET`, `POST` | `settings` | [settings/read_method.md](./endpoints/v1/settings/read_method.md) |
 | `/v1/settings/recording_stop_mode` | `GET`, `POST` | `settings` | [settings/recording_stop_mode.md](./endpoints/v1/settings/recording_stop_mode.md) |
 | `/v1/settings/stop_after_silence` | `GET`, `POST` | `settings` | [settings/stop_after_silence.md](./endpoints/v1/settings/stop_after_silence.md) |
+| `/v1/settings/type_space_to_find_session` | `GET`, `POST` | `settings` | [settings/type_space_to_find_session.md](./endpoints/v1/settings/type_space_to_find_session.md) |
 | `/v1/settings/update_beta_optin` | `GET`, `POST` | `settings` | [settings/update_beta_optin.md](./endpoints/v1/settings/update_beta_optin.md) |
 | `/v1/settings/update_check_enabled` | `GET`, `POST` | `settings` | [settings/update_check_enabled.md](./endpoints/v1/settings/update_check_enabled.md) |
 | `/v1/settings/voice_commands` | `GET`, `POST` | `settings` | [settings/voice_commands.md](./endpoints/v1/settings/voice_commands.md) |

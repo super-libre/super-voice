@@ -29,6 +29,7 @@ pub(crate) mod read_aloud_hotkey;
 pub(crate) mod read_method;
 pub(crate) mod recording_stop_mode;
 pub(crate) mod stop_after_silence;
+pub(crate) mod type_space_to_find_session;
 pub(crate) mod update_beta_optin;
 pub(crate) mod update_check_enabled;
 pub(crate) mod voice_commands;
@@ -104,6 +105,10 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(
             update_check_enabled::get_update_check_enabled,
             update_check_enabled::set_update_check_enabled
+        ))
+        .routes(routes!(
+            type_space_to_find_session::get_type_space_to_find_session,
+            type_space_to_find_session::set_type_space_to_find_session
         ))
         .routes(routes!(
             idle_unload::get_idle_unload,

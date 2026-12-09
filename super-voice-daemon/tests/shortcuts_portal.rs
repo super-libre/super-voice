@@ -20,7 +20,8 @@ use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use super_voice_daemon::shortcuts::held::{Held, Release};
 use super_voice_daemon::shortcuts::portal::Session;
 use super_voice_shared::daemon::http_client;
 use super_voice_shared::models::shortcuts::ShortcutId;
@@ -1442,63 +1443,88 @@ async fn off_gnome_its_keys_are_left_alone() {
     assert_eq!(bus.gsettings("switch-input-source"), SWITCH_DEFAULT);
 }
 
-/// A press reaches the session's caller as the shortcut's id, and only a
-/// press on its own session does.
+/// A press and a release reach the session's caller as the shortcut's id,
+/// and only those on its own session do.
 #[tokio::test]
-async fn a_press_on_the_session_is_handed_on() {
+async fn a_press_and_release_on_the_session_are_handed_on() {
     let home = tempfile::tempdir().expect("tempdir");
     let bus = Bus::start(home.path());
     let (portal, calls) = fake_portal(&bus).await;
 
-    let (pressed, mut presses) = tokio::sync::mpsc::unbounded_channel();
-    let session = Session::open(bus.connect().await, move |id| {
-        let _ = pressed.send(id);
-    })
+    let (event, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let up = event.clone();
+    let session = Session::open(
+        bus.connect().await,
+        move |id| {
+            let _ = event.send(("pressed", id));
+        },
+        move |id| {
+            let _ = up.send(("released", id));
+        },
+    )
     .await
     .expect("open");
     let bound = session.bind(&[ShortcutId::ReadAloud]).await.expect("bind");
     assert_eq!(bound.len(), 1);
     let ours = calls.lock().unwrap().sessions[0].clone();
+    let ours = || ObjectPath::try_from(ours.as_str()).unwrap();
 
     let emitter = SignalEmitter::new(&portal, PORTAL_PATH).expect("emitter");
     let other = ObjectPath::try_from("/org/freedesktop/portal/desktop/session/1_1/other").unwrap();
-    GlobalShortcuts::activated(&emitter, other, "dictate", 0, HashMap::new())
+    GlobalShortcuts::activated(&emitter, other.clone(), "dictate", 0, HashMap::new())
         .await
         .expect("emit");
-    GlobalShortcuts::activated(
-        &emitter,
-        ObjectPath::try_from(ours.as_str()).unwrap(),
-        "read_aloud",
-        0,
-        HashMap::new(),
-    )
-    .await
-    .expect("emit");
-
-    let id = tokio::time::timeout(Duration::from_secs(5), presses.recv())
+    GlobalShortcuts::deactivated(&emitter, other, "dictate", 0, HashMap::new())
         .await
-        .expect("a press arrives")
-        .expect("the channel is open");
+        .expect("emit");
+    GlobalShortcuts::activated(&emitter, ours(), "read_aloud", 0, HashMap::new())
+        .await
+        .expect("emit");
+    GlobalShortcuts::deactivated(&emitter, ours(), "read_aloud", 0, HashMap::new())
+        .await
+        .expect("emit");
+
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("an event arrives")
+            .expect("the channel is open")
+    };
     assert_eq!(
-        id,
-        ShortcutId::ReadAloud,
+        next().await,
+        ("pressed", ShortcutId::ReadAloud),
         "the other session's press is not ours"
     );
+    assert_eq!(next().await, ("released", ShortcutId::ReadAloud));
 }
 
 /// A shortcut held is one press, though GNOME says `Activated` again for
 /// each key repeat until the keys come up. A press after it came up is a
-/// press again.
+/// press again. A take the press started, waiting for its keys to come up,
+/// hears the release, not the repeats as presses again.
 #[tokio::test]
 async fn a_held_shortcut_is_one_press() {
     let home = tempfile::tempdir().expect("tempdir");
     let bus = Bus::start(home.path());
     let (portal, calls) = fake_portal(&bus).await;
 
-    let (pressed, mut presses) = tokio::sync::mpsc::unbounded_channel();
-    let session = Session::open(bus.connect().await, move |id| {
-        let _ = pressed.send(id);
-    })
+    let held = Arc::new(Held::default());
+    // A desktop that has told a release before, so a take waits for one.
+    held.released(ShortcutId::ReadAloud);
+    let (event, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let up = event.clone();
+    let (down_held, up_held) = (Arc::clone(&held), Arc::clone(&held));
+    let session = Session::open(
+        bus.connect().await,
+        move |id| {
+            down_held.pressed(id);
+            let _ = event.send(("pressed", id));
+        },
+        move |id| {
+            up_held.released(id);
+            let _ = up.send(("released", id));
+        },
+    )
     .await
     .expect("open");
     session.bind(&[ShortcutId::Dictate]).await.expect("bind");
@@ -1515,35 +1541,55 @@ async fn a_held_shortcut_is_one_press() {
             .await
             .expect("emit");
     };
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("an event arrives")
+            .expect("the channel is open")
+    };
 
     // Held: the press, GNOME's repeat delay, then a repeat every 30 ms.
     activated(0).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    for at in (500..1000).step_by(30) {
-        activated(at).await;
-        tokio::time::sleep(Duration::from_millis(30)).await;
-    }
-    deactivated(1000).await;
+    assert_eq!(next().await, ("pressed", ShortcutId::Dictate), "the press");
+    let press = held
+        .take(ShortcutId::Dictate, Instant::now())
+        .expect("the take starts from the press");
+    let (release, ()) = tokio::join!(
+        held.released_by(press, press.down() + Duration::from_secs(10)),
+        async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            for at in (500..1000).step_by(30) {
+                activated(at).await;
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+            deactivated(1000).await;
+        }
+    );
+    assert!(
+        matches!(release, Release::Up(_)),
+        "the take hears the release, not a press again: {release:?}"
+    );
     // Then a tap.
     activated(1500).await;
     deactivated(1600).await;
 
-    let mut got = Vec::new();
-    for _ in 0..2 {
-        let id = tokio::time::timeout(Duration::from_secs(5), presses.recv())
-            .await
-            .expect("a press arrives")
-            .expect("the channel is open");
-        got.push(id);
+    let mut got = vec![("pressed", ShortcutId::Dictate)];
+    for _ in 0..3 {
+        got.push(next().await);
     }
-    // The tap's press came after every repeat, so none is still on its way.
+    // The tap's release came after every repeat, so none is still on its way.
     tokio::time::sleep(Duration::from_millis(100)).await;
-    while let Ok(id) = presses.try_recv() {
-        got.push(id);
+    while let Ok(event) = events.try_recv() {
+        got.push(event);
     }
     assert_eq!(
         got,
-        [ShortcutId::Dictate, ShortcutId::Dictate],
+        [
+            ("pressed", ShortcutId::Dictate),
+            ("released", ShortcutId::Dictate),
+            ("pressed", ShortcutId::Dictate),
+            ("released", ShortcutId::Dictate),
+        ],
         "the hold, then the tap"
     );
 }

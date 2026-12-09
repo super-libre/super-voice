@@ -12,10 +12,16 @@
 //
 // OpenCode has no place under a reply for a button, so /read reads a reply
 // aloud again instead, Talk shown or not.
+//
+// A key in a session's prompt, and OpenCode's terminal coming back into
+// focus on a session, tell Super Voice the user is in that session, so a
+// dictation they start with Super Voice's shortcut is heard with its context,
+// and only that session sends it as spoken.
 
 import { Plugin } from '@opencode/plugin/tui'
 import { Show, createSignal } from 'solid-js'
 
+import { FocusClaims, type Key, isSpace } from './focus'
 import { type Heard, type Outcome, type Status, Voice } from './rpc'
 
 /** How often the row asks Super Voice what this session's speech is doing
@@ -28,6 +34,10 @@ const POLL_MS = 1000
 const QUIET_POLL_MS = 5000
 /** How long to wait for a reply's reading to start before giving up on it. */
 const START_WAIT_MS = 10_000
+/** The keymap modes in which a key goes to the prompt: OpenCode's own, and
+ * its completion list's, which shows while the user types `/` or `@`. A
+ * dialog, a menu or a form has a mode of its own. */
+const PROMPT_MODES: ReadonlySet<string> = new Set(['base', 'autocomplete'])
 /** What `/read` takes. */
 const READ_USAGE = '/read reads the last reply aloud; /read 1 the one before it, up to 9. /read again stops it.'
 
@@ -50,6 +60,33 @@ export default Plugin.define({
       return route.type === 'session' ? route.sessionID : undefined
     }
     const promptIsEmpty = () => !(context.renderer.currentFocusedEditor?.plainText ?? '').trim()
+
+    // Telling Super Voice the user is in the session they type in.
+    const claims = new FocusClaims()
+    const claimFocus = (atOnce: boolean) => {
+      const sessionID = currentSession()
+      if (sessionID && claims.due(sessionID, Date.now(), atOnce)) {
+        void voice.focus({ sessionID }).catch(() => {})
+      }
+    }
+    const isInPrompt = () =>
+      context.renderer.currentFocusedEditor != null && PROMPT_MODES.has(context.keymap.mode.current())
+    const onKey = (key: Key) => {
+      if (isInPrompt()) {
+        claimFocus(isSpace(key))
+      }
+    }
+    const onPaste = () => {
+      if (isInPrompt()) {
+        claimFocus(false)
+      }
+    }
+    // The user came back to this terminal: what they dictate next is likely
+    // for the session it shows.
+    const onTerminalFocus = () => claimFocus(true)
+    context.renderer.keyInput.on('keypress', onKey)
+    context.renderer.keyInput.on('paste', onPaste)
+    context.renderer.on('focus', onTerminalFocus)
 
     const talk = async (sessionID: string) => {
       if (phase() !== 'idle') {
@@ -229,6 +266,9 @@ export default Plugin.define({
     return () => {
       isClosed = true
       clearTimeout(pollTimer)
+      context.renderer.keyInput.off('keypress', onKey)
+      context.renderer.keyInput.off('paste', onPaste)
+      context.renderer.off('focus', onTerminalFocus)
       stopReplied()
       row()
     }

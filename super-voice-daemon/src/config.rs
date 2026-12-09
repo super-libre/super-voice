@@ -250,7 +250,7 @@ impl ShortcutsConfig {
 /// The AI assistants Super Voice connects to. Their keys are in the secrets
 /// file and their entries in their own configs, so only what the user chose
 /// for each is here.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssistantsConfig {
     /// Whether Super Voice says aloud when each assistant needs the user, by
     /// its wire id, such as `claude-code`. One that is not here does: only a
@@ -289,6 +289,34 @@ pub struct AssistantsConfig {
         deserialize_with = "super_voice_shared::utils::serde_helpers::deserialize_or_default"
     )]
     pub autosend_dictated_prompts: BTreeMap<String, bool>,
+    /// Whether a dictation started with Super Voice's shortcut types a space
+    /// into the focused window as it starts, to find the assistant session
+    /// the user is in, and a backspace that erases it. A
+    /// terminal learns it has the focus only from a key, so without one a
+    /// session the user clicked into says nothing, and one they typed in a
+    /// few seconds before still claims the dictation. With it on, only a
+    /// session that claims the focus after the space does, or one that
+    /// claimed it within a second before ([`crate::assistants::focus`]). The
+    /// space is erased once a session answers it, or after a second with no
+    /// answer. On when absent, and written as it is, so an off one is kept.
+    #[serde(default = "default_type_space_to_find_session")]
+    pub type_space_to_find_session: bool,
+}
+
+const fn default_type_space_to_find_session() -> bool {
+    true
+}
+
+impl Default for AssistantsConfig {
+    fn default() -> Self {
+        Self {
+            announce_when_needed: BTreeMap::new(),
+            conversation_context: BTreeMap::new(),
+            show_talk: BTreeMap::new(),
+            autosend_dictated_prompts: BTreeMap::new(),
+            type_space_to_find_session: default_type_space_to_find_session(),
+        }
+    }
 }
 
 impl AssistantsConfig {

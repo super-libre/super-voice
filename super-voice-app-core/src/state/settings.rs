@@ -8,12 +8,16 @@ use super_voice_shared::models::voice_commands::{VoiceCommand, VoiceCommandsSett
 use crate::state::word_rows::Rows;
 
 /// What the Settings page shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsState {
     /// How recording and speech failures reach the user.
     pub notification_method: NotificationMethod,
     /// Seconds an unused model stays in memory; `0` keeps it there.
     pub idle_unload_secs: u64,
+    /// Whether a dictation started with Super Voice's shortcut types a space
+    /// to find the assistant session the user is in, erased once one
+    /// answers. On, the daemon's default, until it says otherwise.
+    pub type_space_to_find_session: bool,
     /// Where the macOS menu bar item stands. `None` where there is none to
     /// show or hide: off macOS, and outside the app bundle.
     pub menu_bar_item: Option<MenuBarItem>,
@@ -24,6 +28,20 @@ pub struct SettingsState {
     pub repeat_rows: Rows,
     /// The keep listening command's phrases as the user edits them.
     pub keep_listening_rows: Rows,
+}
+
+impl Default for SettingsState {
+    fn default() -> Self {
+        Self {
+            notification_method: NotificationMethod::default(),
+            idle_unload_secs: 0,
+            type_space_to_find_session: true,
+            menu_bar_item: None,
+            voice_commands: None,
+            repeat_rows: Rows::default(),
+            keep_listening_rows: Rows::default(),
+        }
+    }
 }
 
 impl SettingsState {

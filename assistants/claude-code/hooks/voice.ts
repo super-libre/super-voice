@@ -14,7 +14,9 @@ export const SPOKEN_NOTE =
   'The user said this aloud, through Super Voice. Do the work as you normally would. ' +
   'Only your final reply is read aloud to them, and the microphone opens after it so ' +
   'they can answer by voice: keep that reply short and plain to listen to, end it with ' +
-  'any question you have, and do not call `listen` to hear their answer.'
+  'any question you have, and do not call `listen` to hear their answer. When the reply ' +
+  'needs no answer, as when it only reports finished work, set `no_answer_needed` in ' +
+  "that turn's `context` call, and the microphone stays closed."
 
 /** Why the model's call to a Super Voice tool is refused in a turn the user
  * typed. */

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Settings page: what both features share. The primary language, the
-//! voice commands' phrases, how recording and speech failures are reported,
-//! and whether an unused model leaves memory, and after how long.
+//! voice commands' phrases, whether a dictation types a space to find the
+//! assistant session the user is in, how recording and speech failures are
+//! reported, and whether an unused model leaves memory, and after how long.
 //!
-//! The logic is the core's (`pages::settings`): the failure notices and
-//! Sleep When Idle move once the daemon has stored them, the primary
-//! language at once. Each control is a kit `Select` or `Switch` in a settings
-//! row, so a narrow window puts it under its words. Each voice command's
-//! phrases are a list under its row, one field each, as a context's words
-//! are ([`word_list`]).
+//! The logic is the core's (`pages::settings`): the failure notices, Sleep
+//! When Idle and finding the session move once the daemon has stored them,
+//! the primary language at once. Each control is a kit `Select` or `Switch`
+//! in a settings row, so a narrow window puts it under its words. Each voice
+//! command's phrases are a list under its row, one field each, as a
+//! context's words are ([`word_list`]).
 
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::Button;
@@ -228,6 +229,7 @@ impl PageView for SettingsPage {
         self.state.notification_method = NotificationMethod::Auto;
         self.state.idle_unload_secs = if scenes.contains(&"awake") { 0 } else { 600 };
         pretend_voice_commands(&mut self.state, scenes);
+        self.state.type_space_to_find_session = !scenes.contains(&"find-session-off");
         // The voice commands at the top of the window, the Language card
         // above it scrolled away.
         if scenes.contains(&"voice-commands") {
@@ -266,6 +268,9 @@ impl CorePage for SettingsPage {
                         ("notification-method-could-not-save", e)
                     }
                     Notice::CouldNotSaveIdleUnload(e) => ("idle-unload-could-not-save", e),
+                    Notice::CouldNotSaveTypeSpaceToFindSession(e) => {
+                        ("type-space-to-find-session-could-not-save", e)
+                    }
                     Notice::CouldNotSaveLanguage(e) => ("language-could-not-save", e),
                     Notice::CouldNotSaveVoiceCommand(e) => ("voice-command-could-not-save", e),
                     Notice::CouldNotLoadVoiceCommands(e) => ("voice-commands-could-not-load", e),
@@ -286,12 +291,18 @@ impl CorePage for SettingsPage {
         Some(match effect {
             Effect::ReadNotificationMethod => runner(page::run_load_notification_method()),
             Effect::ReadIdleUnload => runner(page::run_load_idle_unload()),
+            Effect::ReadTypeSpaceToFindSession => {
+                runner(page::run_load_type_space_to_find_session())
+            }
             Effect::ReadPrimaryLanguage => runner(page::run_load_primary_language()),
             Effect::ReadLanguages => runner(page::run_load_languages()),
             Effect::SaveNotificationMethod(method) => {
                 runner(page::run_save_notification_method(method))
             }
             Effect::SaveIdleUnload(after_secs) => runner(page::run_save_idle_unload(after_secs)),
+            Effect::SaveTypeSpaceToFindSession(on) => {
+                runner(page::run_save_type_space_to_find_session(on))
+            }
             Effect::SavePrimaryLanguage(tag) => runner(page::run_save_primary_language(tag)),
             // What follows the language (a model's) hears the daemon say it
             // changed, and reads it again itself.
@@ -479,6 +490,24 @@ impl SettingsPage {
         )
     }
 
+    /// Whether a dictation types a space to find the assistant session the
+    /// user is in.
+    fn assistants(&self, cx: &mut Context<Self>) -> Card {
+        Card::new().title(t("assistants")).child(
+            SettingsRow::new(t("type-space-to-find-session"))
+                .description(t("type-space-to-find-session-description"))
+                .inline()
+                .control(
+                    Switch::new("type-space-to-find-session")
+                        .checked(self.state.type_space_to_find_session)
+                        .accessibility_label(t("type-space-to-find-session"))
+                        .on_change(cx.listener(|this, on: &bool, window, cx| {
+                            this.send(Input::TypeSpaceToFindSessionToggled(*on), window, cx);
+                        })),
+                ),
+        )
+    }
+
     fn language(&self, stacked: bool) -> Card {
         Card::new().title(t("language")).child(
             SettingsRow::new(t("primary-language"))
@@ -642,6 +671,7 @@ impl Render for SettingsPage {
                             .gap_4()
                             .child(self.language(stacked))
                             .child(self.voice_commands(cx))
+                            .child(self.assistants(cx))
                             .child(self.notifications(stacked, cx))
                             .children(self.menu_bar(cx))
                             .child(self.memory(cx)),
@@ -817,6 +847,10 @@ mod tests {
             "voice-command-off",
             "voice-command-could-not-save",
             "voice-commands-could-not-load",
+            "assistants",
+            "type-space-to-find-session",
+            "type-space-to-find-session-description",
+            "type-space-to-find-session-could-not-save",
         ] {
             assert!(
                 super_voice_app_core::i18n::LANGUAGE_LOADER.has(key),

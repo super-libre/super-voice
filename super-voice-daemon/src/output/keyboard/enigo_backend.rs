@@ -100,6 +100,21 @@ impl EnigoBackend {
         Ok(())
     }
 
+    /// Press the Space key once, as the key itself.
+    ///
+    /// Not `Key::Unicode(' ')`: on Linux that makes enigo swap the virtual
+    /// keyboard's keymap before the key, and a compositor can drop the key
+    /// sent right after a keymap swap. Space is on every keymap, so the key
+    /// needs no swap.
+    ///
+    /// # Errors
+    /// When the backend refuses the key.
+    pub fn tap_space(&mut self) -> Result<()> {
+        self.enigo
+            .key(Key::Space, Direction::Click)
+            .map_err(|e| anyhow::anyhow!("Failed to press Space: {e}"))
+    }
+
     /// Press Backspace `n` times.
     ///
     /// # Errors

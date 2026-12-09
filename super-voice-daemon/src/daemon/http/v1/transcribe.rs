@@ -731,7 +731,8 @@ Ends a recording started by `POST /stt/transcribe`. Idempotent: stopping when no
 is recording succeeds with `No recording in progress`.
 
 `message` says what happened — `Recording stop signal sent`, `Manual stop not \
-enabled in current mode`, or `Transcription in progress, please wait`. The \
+enabled in current mode`, `Transcription in progress, please wait`, or `Stop \
+ignored: it came with the space typed to find the assistant session`. The \
 transcript itself does not come back here; it arrives on the `final_stt` event \
 topic, or on the stream if the recording was started with `wait: true`.",
     security(("session_token" = ["transcribe"])),
@@ -752,6 +753,8 @@ pub(crate) async fn transcribe_stop(State(s): State<AppState>) -> Response {
     //   - "Manual stop not enabled in current mode"
     //   - "Transcription in progress, please wait"
     //   - "No recording in progress"
+    //   - "Stop ignored: it came with the space typed to find the assistant
+    //     session"
     // (See `docs/protocol/endpoints/v1/transcribe/stop.md`.)
     let manual_stop = s
         .daemon

@@ -544,6 +544,39 @@ impl SuperSTTDaemon {
         DaemonResponse::success().with_update_check_enabled(enabled)
     }
 
+    /// Handle set type-space-to-find-session command: whether a dictation
+    /// started with Super Voice's shortcut types a space, then erases it, so
+    /// the assistant session the user is in claims it
+    /// ([`crate::assistants::focus`]). The next dictation reads it.
+    pub async fn handle_set_type_space_to_find_session(&self, enabled: bool) -> DaemonResponse {
+        let persist = self
+            .set_config_field(|c| c.assistants.type_space_to_find_session = enabled)
+            .await;
+        // The app shows it with the settings both features share.
+        self.publish_shared_setting_changed("type_space_to_find_session");
+        let message = format!(
+            "Typing a space to find the session {}",
+            if enabled { "enabled" } else { "disabled" }
+        );
+        info!("{message}");
+        Self::settings_saved(
+            DaemonResponse::success().with_type_space_to_find_session(enabled),
+            message,
+            persist,
+        )
+    }
+
+    /// Handle get type-space-to-find-session command
+    pub async fn handle_get_type_space_to_find_session(&self) -> DaemonResponse {
+        let enabled = self
+            .config
+            .read()
+            .await
+            .assistants
+            .type_space_to_find_session;
+        DaemonResponse::success().with_type_space_to_find_session(enabled)
+    }
+
     /// Handle set idle-unload command: `after_secs` is how long a model may
     /// sit unused before it is unloaded, and `0` keeps models loaded.
     ///
