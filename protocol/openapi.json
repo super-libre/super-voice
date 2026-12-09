@@ -10656,7 +10656,7 @@
             }
           },
           "400": {
-            "description": "`text` missing, empty, or over the cap; a request still carrying the removed `voice`/`language`/`speed`/`instructions` fields; or a malformed body.",
+            "description": "`text` over the cap: `text_too_long`, in `error_code` and in `message`, which a daemon older than the code sent under `invalid_value`. `text` missing or empty; a request still carrying the removed `voice`/`language`/`speed`/`instructions` fields; or a malformed body: `invalid_value`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10745,7 +10745,7 @@
             }
           },
           "400": {
-            "description": "More text than one utterance may be (`text_too_long`).",
+            "description": "More text than one utterance may be: `text_too_long`, in `error_code` and in `message`. A daemon older than the code sent it under `invalid_value`, with the same `message`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10962,7 +10962,7 @@
             }
           },
           "400": {
-            "description": "`text` missing, empty, or over the cap; a request still carrying the removed `voice`/`language`/`speed`/`instructions` fields; or a malformed body.",
+            "description": "`text` over the cap: `text_too_long`, in `error_code` and in `message`, which a daemon older than the code sent under `invalid_value`. `text` missing or empty; a request still carrying the removed `voice`/`language`/`speed`/`instructions` fields; or a malformed body: `invalid_value`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15971,6 +15971,7 @@
           "invalid_audio_theme",
           "unsupported_language",
           "invalid_value",
+          "text_too_long",
           "not_found",
           "scope_denied",
           "rate_limited",
