@@ -13,6 +13,18 @@
 //! user asked to dictate; a cleanup step that is down must not cost them the
 //! words. Failures are logged, and the raw text is what gets typed.
 //!
+//! The user's corrections are applied here too, first, for the same reason
+//! (see [`super::corrections`]).
+//!
+//! A transcript that is nothing but a phrase of the repeat voice command
+//! ("say that again") is a command, not dictation: it goes on as the model
+//! heard it, neither corrected nor processed, so no correction or cleanup
+//! can turn it into something the command no longer matches. The
+//! keep-listening phrase is matched earlier still, on each part's raw text,
+//! before the parts are joined and reach this funnel (see
+//! `recording::keep_listening`). Corrections then apply once, to the joined
+//! transcript.
+//!
 //! This is also where a take is written to the log: the raw transcript, and
 //! right after it the processed one when a processor ran. Reading the two
 //! together is how to judge what the processor did to a take.
@@ -26,6 +38,7 @@ use crate::daemon::types::SuperSTTDaemon;
 use crate::stt_models::dispatch::{DispatchError, dispatch_post_process};
 use super_engine_daemon::stage::StageExt;
 use super_voice_shared::models::contexts::ExtraContext;
+use super_voice_shared::models::voice_commands::{self, VoiceCommand};
 
 /// How long a post-processing pass may take before the raw transcript is used
 /// instead.
@@ -66,6 +79,17 @@ impl SuperSTTDaemon {
         // Whole, and before any early return: this is the one line that says
         // what the model heard, whether or not a processor rewrites it.
         info!("Raw transcript: '{text}'");
+        // A command, matched on what the user said: kept as heard (see the
+        // module).
+        let repeats = self.voice_command_phrases(VoiceCommand::Repeat).await;
+        if voice_commands::is_only(&text, &repeats) {
+            info!("The transcript is a repeat phrase; keeping it as heard");
+            return text;
+        }
+        // The user's corrections go in first, so the processor works on the
+        // words the user meant, and every caller gets them whether or not a
+        // processor runs.
+        let text = self.correct_final(text).await;
         // Empty input covers "no speech": there is nothing to clean up, and a
         // processor handed an empty string tends to invent one.
         if text.trim().is_empty() {
@@ -329,6 +353,27 @@ mod tests {
         let raw = "The second feature similarly is to allow users";
         let out = daemon.post_process_final(raw.into(), None, None).await;
         assert_eq!(out, raw);
+    }
+
+    /// A take that is only a repeat phrase is a command: neither a
+    /// correction nor the processor touches it, so it still reads as one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_repeat_phrase_is_kept_as_heard() {
+        let daemon = daemon_with(Behavior::Uppercase).await;
+        daemon.config.write().await.transcription.corrections =
+            vec![super_voice_shared::models::word_rules::CorrectionRule {
+                heard: "repeat".into(),
+                written: "Rapid".into(),
+            }];
+        let out = daemon
+            .post_process_final("Repeat.".into(), None, None)
+            .await;
+        assert_eq!(out, "Repeat.");
+        // The same word inside a sentence is dictation, and is corrected.
+        let out = daemon
+            .post_process_final("repeat after me".into(), None, None)
+            .await;
+        assert_eq!(out, "RAPID AFTER ME");
     }
 
     /// A very short take still gets its cleanup: the slack covers the

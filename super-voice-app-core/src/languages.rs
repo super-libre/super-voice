@@ -248,13 +248,31 @@ fn is_region(sub: &str) -> bool {
 /// "English (XYZ)", and a bare unknown `xx` renders "xx".
 #[must_use]
 pub fn friendly_name(tag: &str) -> String {
+    name(tag, false)
+}
+
+/// [`friendly_name`], for a name inside a sentence: "this script is in
+/// English". French and Spanish write a language's name in lowercase there
+/// ("está en inglés", "est en anglais"), so in those catalogs the language
+/// and its script come out in lowercase, while a region keeps its capital:
+/// "inglés (Estados Unidos)". Every other language reads as
+/// [`friendly_name`] does.
+#[must_use]
+pub fn friendly_name_in_sentence(tag: &str) -> String {
+    name(tag, crate::i18n::lowercases_language_names())
+}
+
+/// [`friendly_name`], with the language and script in lowercase when
+/// `lowercase` is set.
+fn name(tag: &str, lowercase: bool) -> String {
+    let case = |name: String| if lowercase { name.to_lowercase() } else { name };
     if tag.eq_ignore_ascii_case("auto") {
         return crate::i18n::text("auto-detect", &[]);
     }
     let mut subtags = tag.split('-');
     let lang = subtags.next().unwrap_or(tag);
     let name = match lookup(BASE_LANGUAGES, lang) {
-        Some(n) => crate::i18n::text(n, &[]),
+        Some(n) => case(crate::i18n::text(n, &[])),
         None => lang.to_string(),
     };
     let mut qualifiers: Vec<String> = Vec::new();
@@ -264,7 +282,7 @@ pub fn friendly_name(tag: &str) -> String {
         }
         if is_script(sub) {
             qualifiers.push(match lookup(SCRIPTS, sub) {
-                Some(n) => crate::i18n::text(n, &[]),
+                Some(n) => case(crate::i18n::text(n, &[])),
                 None => sub.to_string(),
             });
         } else if is_region(sub) {
@@ -303,7 +321,15 @@ pub fn picker_rows(offers: &[String], query: &str) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{friendly_name, picker_rows};
+    use super::{friendly_name, name, picker_rows};
+
+    #[test]
+    fn a_name_inside_a_sentence_lowercases_the_language_and_script_only() {
+        assert_eq!(name("en", true), "english");
+        assert_eq!(name("zh-Hans-CN", true), "chinese (simplified, China)");
+        assert_eq!(name("xx", true), "xx");
+        assert_eq!(name("zh-Hans-CN", false), friendly_name("zh-Hans-CN"));
+    }
 
     #[test]
     fn picker_rows_sort_by_name_and_search_names_and_tags() {

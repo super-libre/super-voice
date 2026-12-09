@@ -37,6 +37,8 @@ pub struct DaemonAudioRecorder {
     pub audio_level_tx: broadcast::Sender<AudioLevel>,
     audio_theme: AudioTheme,
     volume: f32,
+    // How long a take waits for the user's first words before it stops.
+    no_speech_wait: Duration,
     // Audio device initialization state
     audio_device_cache: Arc<Mutex<Option<AudioDeviceCache>>>,
 }
@@ -87,6 +89,7 @@ impl DaemonAudioRecorder {
             audio_level_tx,
             audio_theme: theme,
             volume,
+            no_speech_wait: crate::audio::state::NO_SPEECH_TIMEOUT,
             audio_device_cache: Arc::new(Mutex::new(None)),
         };
 
@@ -96,6 +99,14 @@ impl DaemonAudioRecorder {
         }
 
         Ok(recorder)
+    }
+
+    /// Wait up to `wait` for the user's first words before the take stops,
+    /// rather than [`NO_SPEECH_TIMEOUT`](crate::audio::state::NO_SPEECH_TIMEOUT):
+    /// for a take that goes on after the user asked it to keep listening,
+    /// who may take a while to go on.
+    pub fn wait_for_speech(&mut self, wait: Duration) {
+        self.no_speech_wait = wait;
     }
 
     /// Change the audio theme
@@ -216,6 +227,7 @@ impl DaemonAudioRecorder {
         let mut state = self.recording_state.lock();
         *state = RecordingState::new();
         state.stop_after_silence = stop_after_silence;
+        state.no_speech_wait = self.no_speech_wait;
     }
 
     /// Set up the audio device, spawn the frequency-analysis task, and build the
@@ -328,7 +340,11 @@ impl DaemonAudioRecorder {
 
                 // If speech has been detected, rely on silence detection instead of timeout
                 // Only timeout if no speech has been detected at all
-                if !has_detected_speech && elapsed >= Duration::from_mins(1) {
+                // Past the wait for speech too, which the samples' own
+                // check counts from the take's first audio, a little later.
+                let limit =
+                    Duration::from_mins(1).max(self.no_speech_wait + Duration::from_secs(5));
+                if !has_detected_speech && elapsed >= limit {
                     log::warn!("⚠️ Recording timeout: No speech detected within 60 seconds");
                     return true;
                 }

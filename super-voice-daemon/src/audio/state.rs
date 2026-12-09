@@ -19,6 +19,13 @@ pub struct RecordingState {
     /// has heard it: a one-way latch, so a take that ends without it held no
     /// speech.
     pub voice: VoiceDetector,
+    /// How long the take waits for the user's first words before it stops:
+    /// [`NO_SPEECH_TIMEOUT`], or longer for a take that goes on after the
+    /// user asked it to keep listening.
+    pub no_speech_wait: Duration,
+    /// Whether the take stopped because the user went silent after speaking,
+    /// rather than by a stop signal or for hearing no speech.
+    pub stopped_on_silence: bool,
 }
 
 impl Default for RecordingState {
@@ -36,6 +43,8 @@ impl RecordingState {
             recording_start: None,
             stop_after_silence: None,
             voice: VoiceDetector::new(),
+            no_speech_wait: NO_SPEECH_TIMEOUT,
+            stopped_on_silence: false,
         }
     }
 

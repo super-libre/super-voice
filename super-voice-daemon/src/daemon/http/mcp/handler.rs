@@ -134,6 +134,8 @@ async fn call_context(
         shows_talk,
         autosends,
         hook: protocol::hook_of(params),
+        // OpenCode's prompt hook cannot drop the prompt it is told of.
+        drops_answered: assistant != Some(AssistantId::OpenCode),
     }
 }
 

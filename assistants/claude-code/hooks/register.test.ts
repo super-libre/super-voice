@@ -404,3 +404,66 @@ test('Talk\'s words that Claude Code refuses to send go back in the box for Ente
   expect(sent).toEqual([{ text: 'Fix the bug.', kind: 'composer', context: [SPOKEN_NOTE] }])
   await ui.unmount()
 })
+
+/** Super Voice answers a turn with `answer` for `event`, and with `{}`
+ * otherwise; what the plugin tells it is kept. The prompt box holds `box`. */
+function superVoiceAnswers(on: On, event: string, answer: Record<string, unknown>, box: string) {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  const told: Record<string, unknown>[] = []
+  on('mcp.call', (_, e) => {
+    if (e.tool === 'turn') {
+      told.push(e.args)
+    }
+    const said = e.tool === 'turn' && e.args.event === event ? answer : {}
+    return { value: { content: [{ type: 'text' as const, text: JSON.stringify(said) }] } }
+  })
+  const shown = { text: box, cursor: box.length }
+  on('prompt.read', () => ({ value: { ...shown } }))
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    shown.text = e.text
+    shown.cursor = e.text.length
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  const sent: string[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+    return { text: e.text, context: e.context, origin: e.origin }
+  })
+  return { told, filled, sent }
+}
+
+test('a dictation that asks Super Voice for the last reply again is cleared from the box, not sent', async ($, on) => {
+  const clock = mock.clock(on)
+  const { told, filled, sent } = superVoiceAnswers(
+    on,
+    'draft',
+    { dictated: true, answered: 'Reading the last reply aloud.', failed: false },
+    'Say that again.',
+  )
+
+  // As the composer applies it.
+  on('prompt.edit', (_, e) => e)
+  await $.prompt.edit({ text: 'Say that again.', inputText: '.', cursor: 15, start: 15, end: 15 } as Parameters<typeof $.prompt.edit>[0])
+  await clock.advance(10_000)
+
+  expect(told).toContainEqual(expect.objectContaining({ event: 'draft', text: 'Say that again.' }))
+  expect(filled).toEqual([''])
+  expect(sent).toEqual([])
+})
+
+test('a spoken prompt Super Voice answered itself never reaches Claude', async ($, on) => {
+  const { told, sent } = superVoiceAnswers(
+    on,
+    'prompt',
+    { spoken: false, answered: 'Reading the last reply aloud.', failed: false },
+    '',
+  )
+
+  await $.prompt.submit({ text: 'Repeat.', wait: false, origin: { kind: 'composer' } })
+
+  expect(told).toContainEqual(expect.objectContaining({ event: 'prompt', text: 'Repeat.' }))
+  expect(sent).toEqual([])
+})

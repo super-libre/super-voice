@@ -33,7 +33,12 @@ export function pickTerms(text: string): string[] {
   const terms: string[] = []
   const seen = new Set<string>()
   const add = (term: string) => {
-    if (terms.length >= MAX_TERMS || term.length < 2 || term.length > MAX_TERM_CHARS) {
+    if (
+      terms.length >= MAX_TERMS ||
+      term.length < 2 ||
+      term.length > MAX_TERM_CHARS ||
+      isGenerated(term)
+    ) {
       return
     }
     const key = term.toLowerCase()
@@ -71,9 +76,15 @@ function pickFromLine(line: string, add: (term: string) => void) {
     if (!word) {
       continue
     }
+    const opensQuote = /^["“‘'(]/.test(raw)
+    // A quote is a name of its own, apart from the words before it.
+    if (opensQuote) {
+      endName()
+    }
     if (isCapitalized(word)) {
       if (name.length === 0) {
-        nameStartsSentence = startsSentence
+        // A quote's first word is capitalized as a sentence's is.
+        nameStartsSentence = startsSentence || opensQuote
       }
       name.push(word)
     } else {
@@ -85,7 +96,7 @@ function pickFromLine(line: string, add: (term: string) => void) {
       add(word)
     }
     // A name ends where its sentence or clause does.
-    if (/[.!?:;,)]$/.test(raw.replace(/["'*_]+$/, ''))) {
+    if (/[.!?:;,)]$/.test(raw.replace(/["'*_]+$/, '')) || /["”]$/.test(raw)) {
       endName()
     }
     startsSentence = /[.!?:]["'*_)]*$/.test(raw)
@@ -127,6 +138,13 @@ function isIdentifier(word: string): boolean {
     /^[A-Za-z]\w*_\w+$/.test(word) ||
     (/^[A-Za-z][\w]*(-[\w]+)+$/.test(word) && /\d/.test(word))
   )
+}
+
+/** An id a machine made, as a hash, a UUID or a long number: no one says it
+ * aloud. Any part of it, between dashes, underscores, dots or slashes, that is
+ * six or more hex digits, some of them digits, makes it one. */
+function isGenerated(term: string): boolean {
+  return term.split(/[-_./]/).some(part => /^[0-9a-f]{6,}$/i.test(part) && /\d/.test(part))
 }
 
 function isAcronym(word: string): boolean {

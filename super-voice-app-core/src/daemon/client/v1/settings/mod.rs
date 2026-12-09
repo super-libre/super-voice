@@ -10,15 +10,18 @@
 //! [`super::models`], [`super::update`].
 
 pub mod audio_theme;
+pub mod corrections;
 pub mod hotkey;
 pub mod idle_unload;
 pub mod language;
 pub mod notification_method;
 pub mod preview_typing;
+pub mod pronunciations;
 pub mod read_method;
 pub mod recording_stop_mode;
 pub mod stop_after_silence;
 pub mod update_beta_optin;
 pub mod update_check_enabled;
+pub mod voice_commands;
 pub mod volume;
 pub mod write_method;

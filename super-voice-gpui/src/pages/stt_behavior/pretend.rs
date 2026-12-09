@@ -3,7 +3,8 @@
 //! ends a recording, after 3 s of silence, Auto types (a test came to Built-in), the Gentle sounds
 //! at 70 %, and the last test's words. Scenes: `testing`, the recording test
 //! running and hearing speech; `countdown`, the typing test counting down;
-//! `silent`, the sounds off.
+//! `silent`, the sounds off; `corrections`, scrolled to the corrections,
+//! which hold two either way.
 
 use gpui_kit::{Context, Window};
 use super_voice_app_core::pages::behavior::Input;
@@ -51,6 +52,16 @@ pub(super) fn fill(
     ] {
         behavior.send(input, window, cx);
     }
+    behavior.corrections.update(cx, |editor, cx| {
+        editor.pretend(
+            &[
+                ("super boys", "Super Voice"),
+                ("clawed code", "Claude Code"),
+            ],
+            window,
+            cx,
+        );
+    });
     if scenes.contains(&"countdown") {
         behavior.state.typing_countdown = Some(2);
     }
@@ -74,6 +85,11 @@ pub(super) fn fill(
         behavior.test.heard = Some(Heard::Words(
             "Pick up milk, eggs and the good bread on the way home.".into(),
         ));
+    }
+    if scenes.contains(&"corrections") {
+        behavior
+            .scroll
+            .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-330.)));
     }
     // The tests are at the bottom of the page: show them.
     if scenes.contains(&"testing") || scenes.contains(&"countdown") {

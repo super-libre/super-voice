@@ -231,18 +231,21 @@ path needs the `settings` scope:
 | `/v1/settings/audio_theme` | `GET`, `POST` | `settings` | [settings/audio_theme.md](./endpoints/v1/settings/audio_theme.md) |
 | `/v1/settings/audio_theme/list` | `GET` | `settings` | [settings/audio_theme/list.md](./endpoints/v1/settings/audio_theme/list.md) |
 | `/v1/settings/audio_theme/test` | `POST` | `settings` | [settings/audio_theme/test.md](./endpoints/v1/settings/audio_theme/test.md) |
+| `/v1/settings/corrections` | `GET`, `POST` | `settings` | [settings/corrections.md](./endpoints/v1/settings/corrections.md) |
 | `/v1/settings/hotkey` | `GET`, `POST`, `DELETE` | `settings` | [settings/hotkey.md](./endpoints/v1/settings/hotkey.md) |
 | `/v1/settings/idle_unload` | `GET`, `POST` | `settings` | [settings/idle_unload.md](./endpoints/v1/settings/idle_unload.md) |
 | `/v1/settings/language` | `GET`, `POST`, `DELETE` | `settings` | [settings/language.md](./endpoints/v1/settings/language.md) |
 | `/v1/settings/language/list` | `GET` | `settings` | [settings/language/list.md](./endpoints/v1/settings/language/list.md) |
 | `/v1/settings/notification_method` | `GET`, `POST` | `settings` | [settings/notification_method.md](./endpoints/v1/settings/notification_method.md) |
 | `/v1/settings/preview_typing` | `GET`, `POST` | `settings` | [settings/preview_typing.md](./endpoints/v1/settings/preview_typing.md) |
+| `/v1/settings/pronunciations` | `GET`, `POST` | `settings` | [settings/pronunciations.md](./endpoints/v1/settings/pronunciations.md) |
 | `/v1/settings/read_aloud_hotkey` | `GET`, `POST`, `DELETE` | `settings` | [settings/read_aloud_hotkey.md](./endpoints/v1/settings/read_aloud_hotkey.md) |
 | `/v1/settings/read_method` | `GET`, `POST` | `settings` | [settings/read_method.md](./endpoints/v1/settings/read_method.md) |
 | `/v1/settings/recording_stop_mode` | `GET`, `POST` | `settings` | [settings/recording_stop_mode.md](./endpoints/v1/settings/recording_stop_mode.md) |
 | `/v1/settings/stop_after_silence` | `GET`, `POST` | `settings` | [settings/stop_after_silence.md](./endpoints/v1/settings/stop_after_silence.md) |
 | `/v1/settings/update_beta_optin` | `GET`, `POST` | `settings` | [settings/update_beta_optin.md](./endpoints/v1/settings/update_beta_optin.md) |
 | `/v1/settings/update_check_enabled` | `GET`, `POST` | `settings` | [settings/update_check_enabled.md](./endpoints/v1/settings/update_check_enabled.md) |
+| `/v1/settings/voice_commands` | `GET`, `POST` | `settings` | [settings/voice_commands.md](./endpoints/v1/settings/voice_commands.md) |
 | `/v1/settings/volume` | `GET`, `POST` | `settings` | [settings/volume.md](./endpoints/v1/settings/volume.md) |
 | `/v1/settings/write_method` | `GET`, `POST` | `settings` | [settings/write_method.md](./endpoints/v1/settings/write_method.md) |
 | `/v1/settings/write_method/test` | `POST` | `settings` | [settings/write_method/test.md](./endpoints/v1/settings/write_method/test.md) |

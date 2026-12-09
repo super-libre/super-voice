@@ -237,6 +237,8 @@ const RESPONSE_KEYS: &[(&str, &str, &[&str])] = &[
         &["available_languages"],
     ),
     ("/v1/settings/hotkey", "get", &["hotkey"]),
+    ("/v1/settings/voice_commands", "get", &["voice_commands"]),
+    ("/v1/settings/voice_commands", "post", &["voice_commands"]),
     (
         "/v1/settings/read_aloud_hotkey",
         "get",

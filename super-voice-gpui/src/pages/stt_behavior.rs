@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Speech to text › Behavior: what stops a recording and whether its words
-//! are typed while heard, how they are typed, the sounds around a recording
+//! are typed while heard, how they are typed, the words the model keeps
+//! mishearing and how to write them, the sounds around a recording
 //! and their volume, and the tests: a recording through the daemon (its
 //! microphone live, its words as they come, then its transcript), typing into
 //! a field here, and typing into another window after a countdown.
@@ -31,10 +32,12 @@ use super_voice_app_core::pages::behavior::{self as page, Effect, Input};
 use super_voice_app_core::pages::recording_test as test;
 use super_voice_app_core::state::behavior::BehaviorState;
 use super_voice_app_core::state::recording_test::RecordingTest;
+use super_voice_app_core::state::word_rules::WordList;
 use super_voice_app_core::state::{AudioTheme, Microphone};
 use super_voice_shared::models::write_method::WriteMethod;
 
 use crate::effects::{self, CorePage, Runner, runner};
+use crate::pages::word_rules::WordRulesEditor;
 use crate::pages::{Page, PageView, PaletteCommand, take};
 use crate::shared::Shared;
 use crate::ui::page_header::PageHeader;
@@ -69,6 +72,8 @@ pub struct BehaviorPage {
     themes: Vec<AudioTheme>,
     volume: Entity<SliderState>,
     typing: Entity<InputState>,
+    /// The corrections' editor.
+    corrections: Entity<WordRulesEditor>,
     /// The recording test's take, while one records.
     take: Option<take::Take>,
     scroll: ScrollHandle,
@@ -116,6 +121,7 @@ impl PageView for BehaviorPage {
             cx,
         );
         subscriptions.push(Self::subscribe_silence(&silence, window, cx));
+        let corrections = cx.new(|cx| WordRulesEditor::new(WordList::Corrections, window, cx));
         let mut page = Self {
             state,
             test: RecordingTest::default(),
@@ -129,6 +135,7 @@ impl PageView for BehaviorPage {
             themes: Vec::new(),
             volume,
             typing,
+            corrections,
             take: None,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -141,6 +148,8 @@ impl PageView for BehaviorPage {
         // What the test showed belonged to a session that may be gone.
         self.send_test(test::Input::Reconnected, window, cx);
         Self::read(page::run_load(), window, cx);
+        self.corrections
+            .update(cx, |editor, cx| editor.reached(window, cx));
     }
 
     fn heard(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) {
@@ -156,6 +165,8 @@ impl PageView for BehaviorPage {
             Some("volume") => Self::read_one(page::run_load_volume(), window, cx),
             _ => {}
         }
+        self.corrections
+            .update(cx, |editor, cx| editor.heard(event, window, cx));
         if self.microphone.follow(event) {
             match *event {
                 Event::Recording(true) => self.levels.clear(),
@@ -537,6 +548,7 @@ impl Render for BehaviorPage {
                             .gap_6()
                             .child(self.recording(row, stacked, cx))
                             .child(self.typing_group(row, stacked, cx))
+                            .child(self.transcript(row))
                             .child(self.sounds(row, stacked, cx))
                             .child(self.tests(row, stacked, cx)),
                     ),
@@ -634,6 +646,16 @@ impl BehaviorPage {
                         .control(div().text_sm().child(page::write_method_name(method))),
                 )
             })
+    }
+
+    /// The words the model keeps mishearing, and how to write them.
+    fn transcript(&self, row: Pixels) -> impl IntoElement {
+        group("transcript", t("transcript")).child(
+            SettingsRow::new(t("corrections"))
+                .description(t("corrections-description"))
+                .width(row)
+                .detail(self.corrections.clone()),
+        )
     }
 
     fn sounds(&self, row: Pixels, stacked: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -828,6 +850,8 @@ mod tests {
             "cancel",
             "controls-how-to-stop-transcribing",
             "controls-how-transcribed-text-is-typed-into",
+            "corrections",
+            "corrections-description",
             "counts-down-before-typing-so-you-can",
             "live",
             "play-a-sound-when-a-recording-starts-and-stops",
@@ -845,6 +869,7 @@ mod tests {
             "test-recording",
             "the-sounds-a-recording-plays",
             "theme",
+            "transcript",
             "type-test-text",
             "typed-text-lands-here-progress",
             "types-a-short-string-into-the-field",

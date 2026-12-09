@@ -23,7 +23,7 @@
 
 use std::time::Duration;
 
-use log::{debug, info, warn};
+use log::{debug, info, trace, warn};
 use serde_json::Value;
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::PreviewSource;
@@ -86,6 +86,13 @@ impl SuperSTTDaemon {
         request_language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> Option<String> {
+        // The language the take is transcribed in, resolved as the batch path
+        // resolves it: the take's own, else the one picked for the model, else
+        // the primary language. Resolved before the guard below is taken,
+        // because resolving reads the model slot too, and a second read while
+        // holding one can wait forever behind a queued writer.
+        let language = self.resolve_active_language(request_language).await;
+
         // Held for the session's lifetime, exactly as the consumer WebSocket
         // path holds it: the model must not be swapped mid-stream.
         let guard = self.model.read().await;
@@ -112,7 +119,7 @@ impl SuperSTTDaemon {
             session,
             typer,
             write_mode,
-            request_language,
+            language.as_deref(),
             &incoming_tx,
             &mut outgoing_rx,
         );
@@ -132,14 +139,14 @@ impl SuperSTTDaemon {
         session: &RecordingSession,
         typer: &mut Typer,
         write_mode: bool,
-        request_language: Option<&str>,
+        language: Option<&str>,
         incoming_tx: &tokio::sync::mpsc::Sender<WsFrame>,
         outgoing_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsFrame>,
     ) -> Option<String> {
         let mut start = serde_json::json!({ "type": "start", "sample_rate": TARGET_RATE });
         // `auto` is the reserved "detect it" value, which the contract spells as
         // an absent field.
-        if let Some(language) = request_language.filter(|l| *l != "auto") {
+        if let Some(language) = language.filter(|l| *l != "auto") {
             start["language"] = Value::String(language.to_string());
         }
         if incoming_tx
@@ -249,7 +256,7 @@ impl SuperSTTDaemon {
             return true;
         }
 
-        debug!(
+        trace!(
             "Streaming {} samples to the realtime session",
             samples.len()
         );
@@ -423,5 +430,187 @@ mod tests {
     #[test]
     fn to_pcm16_of_nothing_is_nothing() {
         assert!(to_pcm16(&[]).is_empty());
+    }
+
+    mod start_language {
+        use super::super::super::RecordingSession;
+        use crate::daemon::types::{LoadedModel, put_model, test_daemon};
+        use crate::stt_models::ModelDefinition;
+        use crate::stt_models::transcribe::{ModelInfo, ModelInfoData, ModelState, Transcribe};
+        use crate::stt_models::wasm::ws_host::{ConsumerStreamTransport, WsFrame};
+        use std::collections::VecDeque;
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        use super_voice_registry_types::manifest::{Device, ModelRole, VoiceModel};
+        use super_voice_shared::models::contexts::ExtraContext;
+
+        const SOURCE: &str = "github.com/x/deepgram";
+        const MODEL: &str = "nova-3-realtime";
+
+        /// A realtime backend that keeps the `start` frame it was sent, then
+        /// answers the take's `stop` with an empty `done`.
+        struct StartFrameKeeper {
+            info: ModelInfoData,
+            start: Arc<Mutex<Option<serde_json::Value>>>,
+        }
+
+        impl ModelInfo for StartFrameKeeper {
+            fn info(&self) -> &ModelInfoData {
+                &self.info
+            }
+        }
+        impl ModelState for StartFrameKeeper {
+            fn device(&self) -> String {
+                "cpu".to_string()
+            }
+        }
+        #[async_trait::async_trait]
+        impl Transcribe for StartFrameKeeper {
+            async fn transcribe_audio(
+                &mut self,
+                _audio: &[f32],
+                _sample_rate: u32,
+                _language: Option<&str>,
+                _extra: Option<&ExtraContext>,
+            ) -> anyhow::Result<String> {
+                Ok(String::new())
+            }
+
+            async fn realtime_session(
+                &self,
+                mut transport: ConsumerStreamTransport,
+                _extra: Option<&ExtraContext>,
+            ) -> anyhow::Result<()> {
+                while let Some(frame) = transport.incoming.recv().await {
+                    let WsFrame::Text(text) = frame else { continue };
+                    let value: serde_json::Value = serde_json::from_str(&text)?;
+                    match value["type"].as_str() {
+                        Some("start") => *self.start.lock().unwrap() = Some(value),
+                        Some("stop") => break,
+                        _ => {}
+                    }
+                }
+                let _ = transport.outgoing.send(WsFrame::Text(
+                    r#"{"type":"done","transcription":""}"#.into(),
+                ));
+                Ok(())
+            }
+        }
+
+        /// A multilingual realtime model, loaded, that keeps its `start` frame.
+        fn realtime_model(start: &Arc<Mutex<Option<serde_json::Value>>>) -> LoadedModel {
+            LoadedModel {
+                definition: ModelDefinition {
+                    name: MODEL.to_string(),
+                    source: SOURCE.to_string(),
+                    is_multilingual: true,
+                    primary_language: "en".to_string(),
+                    supported_languages: ["en", "es", "fr"].map(String::from).to_vec(),
+                    estimated_vram_bytes: 0,
+                    processing_interval: Duration::from_secs(1),
+                    supported_devices: vec![Device::None],
+                    realtime: true,
+                    product: VoiceModel::new(ModelRole::Transcription),
+                    provider: None,
+                },
+                instance: Box::new(StartFrameKeeper {
+                    info: ModelInfoData::new(MODEL, SOURCE, true, true, Duration::from_secs(1)),
+                    start: Arc::clone(start),
+                }),
+            }
+        }
+
+        /// A take whose capture has already ended, with nothing captured.
+        async fn finished_take() -> RecordingSession {
+            let recorder_handle = tokio::spawn(async { anyhow::Ok(Vec::<f32>::new()) });
+            while !recorder_handle.is_finished() {
+                tokio::task::yield_now().await;
+            }
+            RecordingSession {
+                recorder_handle,
+                model_processing_interval: Duration::from_secs(1),
+                force_preview_support: false,
+                realtime: true,
+                preview_typing: false,
+                actually_typed: Arc::new(std::sync::Mutex::new(String::new())),
+                preview_buffer: Arc::new(parking_lot::Mutex::new(VecDeque::new())),
+                speech_state: Arc::new(parking_lot::Mutex::new(
+                    crate::audio::state::RecordingState::default(),
+                )),
+                device_sample_rate: 16_000,
+                start_time: tokio::time::Instant::now(),
+                take_limit: Duration::from_mins(10),
+            }
+        }
+
+        /// Stream one take, with `configure` applied to the daemon's
+        /// settings, and return the `start` frame the backend was sent.
+        async fn start_frame(
+            request_language: Option<&str>,
+            configure: impl FnOnce(&mut crate::config::DaemonConfig),
+        ) -> serde_json::Value {
+            let daemon = test_daemon().await;
+            configure(&mut *daemon.config.write().await);
+            let start = Arc::new(Mutex::new(None));
+            put_model(&daemon.model, realtime_model(&start)).await;
+            let session = finished_take().await;
+            let (sim, _screen) = crate::output::keyboard::Simulator::capture();
+            let mut typer = crate::output::typer::Typer::new(sim);
+
+            let transcript = daemon
+                .run_realtime_stream_loop(&session, &mut typer, false, request_language, None)
+                .await;
+
+            assert_eq!(transcript.as_deref(), Some(""), "the take streamed");
+            start
+                .lock()
+                .unwrap()
+                .take()
+                .expect("a start frame was sent")
+        }
+
+        /// The language picked for the model is the session's, though the
+        /// take itself named none, as a shortcut take never does.
+        #[tokio::test]
+        async fn the_models_language_reaches_the_start_frame() {
+            let frame = start_frame(None, |config| {
+                config.update_model_language(SOURCE.into(), MODEL.into(), Some("fr".into()));
+            })
+            .await;
+            assert_eq!(frame["language"], "fr", "{frame}");
+        }
+
+        /// With no language picked for the model, the primary language is.
+        #[tokio::test]
+        async fn the_primary_language_reaches_the_start_frame() {
+            let frame = start_frame(None, |config| {
+                config.update_primary_language(Some("es".into()));
+            })
+            .await;
+            assert_eq!(frame["language"], "es", "{frame}");
+        }
+
+        /// A take's own language still comes first.
+        #[tokio::test]
+        async fn the_takes_own_language_comes_first() {
+            let frame = start_frame(Some("fr"), |config| {
+                config.update_primary_language(Some("es".into()));
+            })
+            .await;
+            assert_eq!(frame["language"], "fr", "{frame}");
+        }
+
+        /// "Detect it" is an absent field, the same as no language at all.
+        #[tokio::test]
+        async fn auto_or_no_language_leaves_the_field_out() {
+            let auto = start_frame(None, |config| {
+                config.update_model_language(SOURCE.into(), MODEL.into(), Some("auto".into()));
+            })
+            .await;
+            assert!(auto.get("language").is_none(), "{auto}");
+
+            let none = start_frame(None, |_| {}).await;
+            assert!(none.get("language").is_none(), "{none}");
+        }
     }
 }
