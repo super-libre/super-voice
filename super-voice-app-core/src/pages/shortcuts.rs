@@ -12,7 +12,9 @@
 //! pause until the recording ends, so the keys the listener holds reach the
 //! app instead of dictating or reading aloud.
 
+use super_voice_shared::daemon::http_client::{HttpError, error_code};
 use super_voice_shared::models::hotkey;
+use super_voice_shared::models::protocol::ErrorCode;
 use super_voice_shared::models::shortcuts::{
     Shortcut, ShortcutId, ShortcutList, ShortcutMethod, ShortcutState,
 };
@@ -31,7 +33,7 @@ pub enum Input {
     Add(ShortcutId),
     Remove(ShortcutId),
     /// The daemon's answer to Add or Remove.
-    Changed(Result<ShortcutList, String>),
+    Changed(Result<ShortcutList, ChangeError>),
     /// Read the listener's keys and its agent again: the page was opened, on
     /// macOS.
     RefreshListener,
@@ -196,19 +198,22 @@ fn take_list(state: &mut ShortcutsState, list: ShortcutList) {
 }
 
 /// A change to the daemon's shortcuts failed.
-fn changed_failed(e: String) -> Outcome {
-    if turned_down(&e) {
-        log::info!("The shortcut was turned down in the desktop's dialog");
-        Outcome {
-            effects: vec![Effect::List],
-            ..Outcome::default()
+fn changed_failed(e: ChangeError) -> Outcome {
+    match e {
+        ChangeError::TurnedDown => {
+            log::info!("The shortcut was turned down in the desktop's dialog");
+            Outcome {
+                effects: vec![Effect::List],
+                ..Outcome::default()
+            }
         }
-    } else {
-        log::warn!("Could not change a shortcut: {e}");
-        Outcome {
-            effects: vec![Effect::List],
-            clear_notice: false,
-            notice: Some(Notice::CouldNotChange(e)),
+        ChangeError::Failed(e) => {
+            log::warn!("Could not change a shortcut: {e}");
+            Outcome {
+                effects: vec![Effect::List],
+                clear_notice: false,
+                notice: Some(Notice::CouldNotChange(e)),
+            }
         }
     }
 }
@@ -578,11 +583,25 @@ pub fn open_login_items() {
     super_voice_shared::launch_agents::open_login_items_settings();
 }
 
-/// Whether a change failed because the user turned the shortcut down in the
-/// desktop's own dialog.
-#[must_use]
-pub fn turned_down(error: &str) -> bool {
-    error.contains("shortcut_refused")
+/// Why adding or removing a shortcut came to no change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeError {
+    /// The user turned the shortcut down in the desktop's own dialog: the
+    /// daemon's `shortcut_refused` code.
+    TurnedDown,
+    /// Anything else, as the daemon or this client said it.
+    Failed(String),
+}
+
+impl ChangeError {
+    /// The error a failed change is: read by the daemon's code, never by its
+    /// words.
+    fn of(error: &HttpError) -> Self {
+        match error_code(error) {
+            Some(ErrorCode::ShortcutRefused) => Self::TurnedDown,
+            _ => Self::Failed(error.to_string()),
+        }
+    }
 }
 
 /// Where a shortcut the daemon set up is changed.
@@ -703,11 +722,19 @@ pub async fn run_list() -> Input {
 }
 
 pub async fn run_add(id: ShortcutId) -> Input {
-    Input::Changed(client::add_shortcut(id).await.map_err(|e| e.to_string()))
+    Input::Changed(
+        client::add_shortcut(id)
+            .await
+            .map_err(|e| ChangeError::of(&e)),
+    )
 }
 
 pub async fn run_remove(id: ShortcutId) -> Input {
-    Input::Changed(client::remove_shortcut(id).await.map_err(|e| e.to_string()))
+    Input::Changed(
+        client::remove_shortcut(id)
+            .await
+            .map_err(|e| ChangeError::of(&e)),
+    )
 }
 
 #[cfg(test)]
@@ -820,13 +847,28 @@ mod tests {
     /// every other failure is shown.
     #[test]
     fn only_a_refusal_is_the_user_turning_it_down() {
-        assert!(turned_down("shortcut_refused (HTTP 409)"));
-        assert!(!turned_down("shortcut_keys_taken (HTTP 409)"));
+        let answer = |code: &str, message: &str| HttpError::Daemon {
+            status: 409,
+            code: Some(code.to_string()),
+            message: Some(message.to_string()),
+        };
+        assert_eq!(
+            ChangeError::of(&answer("shortcut_refused", "You said no.")),
+            ChangeError::TurnedDown
+        );
+        // A message that names the code is not the code.
+        assert_eq!(
+            ChangeError::of(&answer("shortcut_keys_taken", "shortcut_refused")),
+            ChangeError::Failed("shortcut_keys_taken: shortcut_refused (HTTP 409)".into())
+        );
         let mut state = ShortcutsState::default();
-        let refused = update(&mut state, Input::Changed(Err("shortcut_refused".into())));
+        let refused = update(&mut state, Input::Changed(Err(ChangeError::TurnedDown)));
         assert_eq!(refused.notice, None);
         assert_eq!(refused.effects, [Effect::List]);
-        let failed = update(&mut state, Input::Changed(Err("no bus".into())));
+        let failed = update(
+            &mut state,
+            Input::Changed(Err(ChangeError::Failed("no bus".into()))),
+        );
         assert_eq!(failed.notice, Some(Notice::CouldNotChange("no bus".into())));
     }
 
@@ -1073,7 +1115,7 @@ mod tests {
                 .effects
                 .is_empty()
         );
-        update(&mut state, Input::Changed(Err("shortcut_refused".into())));
+        update(&mut state, Input::Changed(Err(ChangeError::TurnedDown)));
         assert_eq!(state.changing, None);
         assert_eq!(
             update(&mut state, Input::Remove(ShortcutId::ReadAloud)).effects,
