@@ -78,8 +78,23 @@ your permission", are said aloud, in every session.
 ## Install
 
 In the Super Voice app, open Assistants and press Connect next to Claude Code.
-Super Voice installs this plugin and gives Claude Code its key. Restart Claude
-Code to start using it.
+Super Voice writes this plugin as a marketplace of its own, to
+`~/.local/share/super-voice/assistants/claude-code`, installs it from there,
+and gives Claude Code its key. Restart Claude Code to start using it.
+
+The plugin's manifest carries the version of the Super Voice that wrote it, and
+the plugin says it with each session. When Super Voice is updated, the
+Assistants page says the plugin has an update, and **Update** writes the new
+one. Claude Code reads the plugin in place from that folder, so a session open
+then takes it at `/reload-plugins`, and a new one at once. A plugin installed
+from GitHub by an earlier Super Voice moves to the folder the first time you
+press Update or Connect, keeping its key.
+
+This repository's own marketplace, `.claude-plugin/marketplace.json` at its
+root, still works for adding the plugin by hand
+(`claude plugin marketplace add super-libre/super-voice`), but the copy Super
+Voice writes is the supported way: its version matches Super Voice's, and
+Update keeps it so.
 
 To try it from a checkout instead, have the daemon install it from there: set
 `SUPER_VOICE_CLAUDE_MARKETPLACE` to the checkout's directory in the daemon's
@@ -92,4 +107,6 @@ systemctl --user restart super-voice
 ```
 
 The plugin then loads from the checkout, so edits reach Claude Code at its next
-start. Connecting again without the variable goes back to the plugin on GitHub.
+start or `/reload-plugins`. The Assistants page says it is installed from a
+folder, and offers no update. Connecting again without the variable goes back to
+Super Voice's own copy.

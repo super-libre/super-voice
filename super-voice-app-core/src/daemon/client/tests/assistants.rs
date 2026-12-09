@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! `v1/assistants` — the Assistants page's nine calls.
+//! `v1/assistants` — the Assistants page's eleven calls.
 
 use serde_json::json;
 use super_voice_shared::models::assistants::{AssistantId, AssistantState};
 
 use super::fake_daemon::{FakeDaemon, Reply};
 use crate::daemon::client::v1::assistants::{
-    connect_assistant, create_key, disconnect_assistant, list_assistants, remove_key,
-    set_announce_when_needed, set_autosend_dictated_prompts, set_conversation_context,
-    set_show_talk,
+    assistant_timings, connect_assistant, create_key, disconnect_assistant, list_assistants,
+    remove_key, set_announce_when_needed, set_autosend_dictated_prompts, set_conversation_context,
+    set_show_talk, update_plugin,
 };
 
 /// What the daemon answers the list's calls with: Claude Code in `claude`'s
@@ -174,4 +174,70 @@ async fn a_refused_connect_reports_the_daemons_reason() {
 
     assert!(error.to_string().contains("assistant_not_found"), "{error}");
     assert_eq!(daemon.request().path(), "/assistants/antigravity/connect");
+}
+
+/// Updating a plugin posts to the assistant's own path, and reads the
+/// plugin each assistant has from the list it answers.
+#[tokio::test]
+async fn a_plugin_is_updated_on_its_own_path() {
+    let daemon = FakeDaemon::start().await;
+    let mut answer = list("connected", true);
+    answer["assistants"][0]["plugin"] =
+        json!({ "installed_version": "0.3.1", "shipped_version": "0.3.1" });
+    answer["assistants"][0]["sessions"] = json!([{
+        "id": "s1", "agents": 0, "speaking": false, "listening": false,
+        "started_at": "2026-12-07T09:00:00Z", "plugin_version": "0.3.0",
+    }]);
+    daemon.reply(Reply::json(&answer));
+
+    let updated = update_plugin(AssistantId::ClaudeCode)
+        .await
+        .expect("updated");
+
+    let plugin = updated.assistants[0].plugin.as_ref().expect("a plugin");
+    assert_eq!(plugin.installed_version.as_deref(), Some("0.3.1"));
+    assert!(!plugin.update_available, "absent is false");
+    assert!(!plugin.from_folder, "absent is false");
+    assert_eq!(
+        updated.assistants[0].sessions[0].plugin_version.as_deref(),
+        Some("0.3.0")
+    );
+    assert_eq!(updated.assistants[1].plugin, None);
+    let request = daemon.request();
+    assert_eq!(
+        (request.method.as_str(), request.path(), request.json()),
+        ("POST", "/assistants/claude-code/plugin", json!({}))
+    );
+}
+
+/// An assistant's timings are read from its own path, and only times come
+/// back.
+#[tokio::test]
+async fn timings_are_read_for_one_assistant() {
+    let daemon = FakeDaemon::start().await;
+    daemon.reply(Reply::json(&json!({
+        "exchanges": [
+            { "kind": "turn", "at": "2026-12-07T09:42:10Z", "spoken": true,
+              "answer_ms": 12400, "read_aloud": true, "reply_first_audio_ms": 820 },
+        ],
+        "summary": {
+            "turns": 1, "spoken_turns": 1, "listens": 0, "listens_heard": 0, "speaks": 0,
+            "answer": { "count": 1, "median_ms": 12400, "p90_ms": 12400 },
+        },
+    })));
+
+    let timings = assistant_timings(AssistantId::Codex).await.expect("read");
+
+    assert_eq!(timings.exchanges.len(), 1);
+    assert_eq!(timings.summary.turns, 1);
+    assert_eq!(
+        timings.summary.answer.map(|stat| stat.median_ms),
+        Some(12_400)
+    );
+    assert_eq!(timings.summary.transcript, None);
+    let request = daemon.request();
+    assert_eq!(
+        (request.method.as_str(), request.path()),
+        ("GET", "/assistants/codex/timings")
+    );
 }

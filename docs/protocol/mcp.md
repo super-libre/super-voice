@@ -100,8 +100,55 @@ It never logs a key or a token.
 
 A tool that cannot do its work answers with a result whose `isError` is `true`
 and whose text says why, so the model can tell the user: no model loaded, a
-recording in the way, and so on. Silence is not an error: `listen` answers
-`(no speech detected)`.
+recording in the way, and so on.
+
+### What `listen` heard
+
+Silence is not an error. `listen` answers with the same fields
+[`POST /stt/transcribe`](endpoints/v1/transcribe.md#no-speech) gives a take,
+`transcription` and `no_speech`, whether it heard speech or not: as its
+`structuredContent`, and as its text, in compact JSON, for the model.
+`transcription` is what the user said, empty when `no_speech` is `true`.
+
+When the user spoke:
+
+```json
+{
+  "content": [{ "type": "text", "text": "{\"transcription\":\"Fix the bug.\",\"no_speech\":false}" }],
+  "structuredContent": { "transcription": "Fix the bug.", "no_speech": false },
+  "isError": false
+}
+```
+
+When the take heard no speech:
+
+```json
+{
+  "content": [{ "type": "text", "text": "{\"transcription\":\"\",\"no_speech\":true}" }],
+  "structuredContent": { "transcription": "", "no_speech": true },
+  "isError": false
+}
+```
+
+A client, like an assistant's plugin, reads `structuredContent` first, then
+the text, and says no speech in its own words. `listen` declares no `outputSchema`, so a
+client that validates one has nothing to hold the result to. A failed
+`listen` carries no `structuredContent`, and its text says why.
+
+A daemon older than this JSON answers the text alone: the words as plain
+text, or `(no speech detected)` when the take heard no speech. A plugin that
+has to work with one takes `(no speech detected)` as no speech, and any other
+text as the words.
+
+Claude Code's and OpenCode's plugins from before the JSON took any text but
+`(no speech detected)` as the user's words, and would send the JSON as the
+user's prompt. So `listen` answers a session of either one's key in that old
+form, with no `structuredContent`, until its plugin says its
+`plugin_version` ([Sessions](#sessions), item 1). Plugins say it since a
+change that came after the JSON, so any version said is one that reads it. A
+newer plugin that says none, as one read from a checkout, reads the old form
+too. Codex's and the Antigravity CLI's plugins never read `listen`'s answer,
+and a client with no plugin gets the JSON.
 
 ### The plugin's tools
 
@@ -139,7 +186,8 @@ The daemon tells apart the sessions of one assistant: one Claude Code session,
 one Codex thread. A tool call names its session by what the client says of
 itself, first match wins:
 
-1. The argument `session`, `{"id", "agent", "folder", "name"?}`. No tool
+1. The argument `session`, `{"id", "agent", "folder", "name"?,
+   "plugin_version"?}`. No tool
    declares it, and it is not a tool's own argument. `name` is the
    session's name as its assistant shows it: the title of a Claude Code or
    OpenCode session, or an Antigravity CLI conversation, which their plugins
@@ -153,7 +201,14 @@ itself, first match wins:
    anything the model put there. Claude Code's leaves the model's calls as
    they are, since auto mode approves a call only as the model made it, and
    refuses one that fills `session`. The daemon names the model's calls by
-   their connection, item 3.
+   their connection, item 3. `plugin_version` is the version of the plugin
+   making the call, which is the version of the Super Voice that wrote it:
+   Claude Code's from its manifest, OpenCode's from the `version.json` beside
+   it, Codex's and the Antigravity CLI's filled into their hooks as the
+   daemon writes them. The daemon keeps the last one said, and lists it with
+   the session, so the app can mark a session still running an older copy
+   after the plugin is updated. A placeholder left unfilled,
+   `{plugin_version}`, as in a plugin's files read from a checkout, is none.
 2. `_meta`: Claude Code's `claudecode/sessionId` and `claudecode/agentId`;
    Codex's `sessionId` (the conversation) and `threadId` (an agent's thread,
    when it differs), with the folder from the first git root in

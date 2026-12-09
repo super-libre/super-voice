@@ -23,7 +23,7 @@ use super::identity::{identity, kept};
 use super::protocol::{self, Access, Handled, Plugin, Tool, TurnEvent};
 use super::tools;
 use crate::assistants::calls::Caller;
-use crate::assistants::sessions::Who;
+use crate::assistants::sessions::{Sessions, Who};
 use crate::assistants::{configs, thread_names};
 use crate::daemon::assistant_handlers::key_assistant;
 use crate::daemon::http::state::AppState;
@@ -129,6 +129,7 @@ async fn call_context(
     };
     tools::CallContext {
         who,
+        assistant,
         announces,
         uses_context,
         shows_talk,
@@ -234,7 +235,16 @@ pub(crate) async fn post(
                 ),
             }
             let progress = progress_token(&message["params"]);
-            stream_call(Arc::clone(&state.daemon), caller, call, id, tool, progress)
+            let form = listen_answer_of(&state.daemon.assistants.sessions, assistant, &call.who);
+            stream_call(
+                Arc::clone(&state.daemon),
+                caller,
+                call,
+                id,
+                tool,
+                progress,
+                form,
+            )
         }
     }
 }
@@ -254,6 +264,18 @@ fn describe(caller: &Caller) -> String {
         Caller::Key(key) => format!("key {key}"),
         Caller::Session(_) => "a session".to_string(),
     }
+}
+
+/// How `listen` answers a call from `who`, by `assistant`'s key: as
+/// [`protocol::listen_answer`] says for the plugin version its session
+/// runs. A plugin says it with its own calls, so the model's calls, which
+/// say none, are told the one their session's plugin said.
+fn listen_answer_of(
+    sessions: &Sessions,
+    assistant: Option<AssistantId>,
+    who: &Who,
+) -> protocol::ListenAnswer {
+    protocol::listen_answer(assistant, sessions.plugin_version(who).as_deref())
 }
 
 /// Who made a call, for the log: the assistant, a key made by hand by the
@@ -337,7 +359,8 @@ fn json(status: StatusCode, message: &Value) -> Response {
 }
 
 /// Run `tool` for request `id`, and stream its answer, with its progress
-/// under `progress` when the request named a token.
+/// under `progress` when the request named a token. A `listen` answers in
+/// `form`.
 ///
 /// The tool runs on a task of its own, so it is never dropped midway. The
 /// stream is fed from another, which cancels the call when a keepalive finds
@@ -349,6 +372,7 @@ fn stream_call(
     id: Value,
     tool: Tool,
     progress: Option<Value>,
+    form: protocol::ListenAnswer,
 ) -> Response {
     let name = tool.name();
     let in_flight = daemon
@@ -387,7 +411,7 @@ fn stream_call(
                             Err(format!("Super Voice could not {name}: {e}"))
                         }
                     };
-                    let answer = protocol::result(&id, protocol::tool_result(outcome));
+                    let answer = protocol::result(&id, protocol::answer(name, outcome, form));
                     let _ = frames.send(Ok(super_engine_daemon::events::sse_frame(
                         "message",
                         &answer.to_string(),
@@ -419,8 +443,100 @@ fn stream_call(
 
 #[cfg(test)]
 mod tests {
-    use super::{keepalive, listen_log, progress_token};
+    use super::{keepalive, listen_answer_of, listen_log, progress_token};
+    use crate::assistants::calls::Caller;
+    use crate::assistants::sessions::{Sessions, Who};
+    use crate::daemon::http::mcp::identity::identity;
+    use crate::daemon::http::mcp::protocol::ListenAnswer;
     use serde_json::{Value, json};
+    use super_voice_shared::models::assistants::AssistantId;
+
+    /// The session a `tools/call` with `params` names, from `key`, as a
+    /// call is touched before it runs.
+    fn touched(sessions: &Sessions, key: &str, params: &Value) -> Who {
+        let who = Who {
+            caller: Caller::Key(key.to_string()),
+            named: identity(params),
+            connection: None,
+        };
+        sessions.touch(&who);
+        who
+    }
+
+    /// Talk's `listen`, which names its session, as a plugin adds it.
+    fn talk(session: Value) -> Value {
+        json!({ "name": "listen", "arguments": { "asked": true, "session": session } })
+    }
+
+    /// The model's `listen` in Claude Code, which names its session in
+    /// `_meta` alone.
+    fn models(id: &str) -> Value {
+        json!({ "name": "listen", "arguments": {}, "_meta": { "claudecode/sessionId": id } })
+    }
+
+    /// A Claude Code session whose plugin says no version runs one from
+    /// before `listen`'s JSON: Talk's call and the model's both get plain
+    /// text.
+    #[test]
+    fn an_older_plugins_session_hears_plain_text() {
+        let sessions = Sessions::default();
+        let claude = Some(AssistantId::ClaudeCode);
+        let who = touched(
+            &sessions,
+            "cc",
+            &talk(json!({ "id": "s1", "folder": "/w" })),
+        );
+        assert_eq!(
+            listen_answer_of(&sessions, claude, &who),
+            ListenAnswer::PlainText
+        );
+        let who = touched(&sessions, "cc", &models("s1"));
+        assert_eq!(
+            listen_answer_of(&sessions, claude, &who),
+            ListenAnswer::PlainText
+        );
+        // Its model's call before any of its plugin's, as after the daemon
+        // started again.
+        let who = touched(&sessions, "cc", &models("s2"));
+        assert_eq!(
+            listen_answer_of(&sessions, claude, &who),
+            ListenAnswer::PlainText
+        );
+    }
+
+    /// A session whose plugin said its version gets the JSON, on Talk's call
+    /// and on the model's, which says none of its own.
+    #[test]
+    fn a_newer_plugins_session_hears_json() {
+        let sessions = Sessions::default();
+        for assistant in [AssistantId::ClaudeCode, AssistantId::OpenCode] {
+            let key = assistant.display_name();
+            let session = json!({ "id": "s1", "folder": "/w", "plugin_version": "0.3.0" });
+            let who = touched(&sessions, key, &talk(session));
+            assert_eq!(
+                listen_answer_of(&sessions, Some(assistant), &who),
+                ListenAnswer::Json
+            );
+            let who = touched(&sessions, key, &models("s1"));
+            assert_eq!(
+                listen_answer_of(&sessions, Some(assistant), &who),
+                ListenAnswer::Json
+            );
+        }
+    }
+
+    /// A client with no plugin, by a key made by hand or the user's own
+    /// token, gets the JSON.
+    #[test]
+    fn a_client_with_no_plugin_hears_json() {
+        let sessions = Sessions::default();
+        let who = touched(
+            &sessions,
+            "mine",
+            &json!({ "name": "listen", "arguments": {} }),
+        );
+        assert_eq!(listen_answer_of(&sessions, None, &who), ListenAnswer::Json);
+    }
 
     /// A `listen`'s log line has what its client sent, each field on a line
     /// of its own, whole.

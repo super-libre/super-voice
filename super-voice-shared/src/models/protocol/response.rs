@@ -16,6 +16,13 @@ pub struct DaemonResponse {
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcription: Option<String>,
+    /// Whether a take heard no speech: `true` exactly when it succeeded with
+    /// an empty `transcription`. The code a client shows its own words for,
+    /// in its own language; `message` is only the daemon's log line. Absent
+    /// from a daemon older than the field, and from responses that are not a
+    /// take's: read it through [`Self::heard_no_speech`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_speech: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -326,6 +333,27 @@ impl DaemonResponse {
     pub fn with_transcription(mut self, transcription: String) -> Self {
         self.transcription = Some(transcription);
         self
+    }
+
+    /// Say whether the take heard no speech. See [`Self::no_speech`].
+    #[must_use]
+    pub fn with_no_speech(mut self, no_speech: bool) -> Self {
+        self.no_speech = Some(no_speech);
+        self
+    }
+
+    /// Whether this take heard no speech: its `no_speech`, or, from a daemon
+    /// older than that field, whether it succeeded with an empty
+    /// transcription, which is what the field says.
+    #[must_use]
+    pub fn heard_no_speech(&self) -> bool {
+        self.no_speech.unwrap_or_else(|| {
+            self.status == "success"
+                && self
+                    .transcription
+                    .as_deref()
+                    .is_some_and(|text| text.trim().is_empty())
+        })
     }
 
     #[must_use]
@@ -662,5 +690,23 @@ mod tests {
             json.contains(r#""resolved_write_method":"built_in""#),
             "resolved backend must reach the wire verbatim: {json}"
         );
+    }
+
+    /// A take says it heard no speech by its code. From a daemon older than
+    /// the code, an empty transcription says it; a response that is not a
+    /// take's never does.
+    #[test]
+    fn no_speech_is_the_code_or_an_empty_take() {
+        let take = |text: &str| DaemonResponse::success().with_transcription(text.to_string());
+        assert!(take("").with_no_speech(true).heard_no_speech());
+        assert!(!take("Yes.").with_no_speech(false).heard_no_speech());
+        assert!(take("  ").heard_no_speech());
+        assert!(!take("Yes.").heard_no_speech());
+        assert!(!DaemonResponse::success().heard_no_speech());
+        assert!(!DaemonResponse::error("no model").heard_no_speech());
+        let json = serde_json::to_value(take("").with_no_speech(true)).expect("serialize");
+        assert_eq!(json["no_speech"], true);
+        let json = serde_json::to_value(DaemonResponse::success()).expect("serialize");
+        assert!(json.get("no_speech").is_none(), "{json}");
     }
 }

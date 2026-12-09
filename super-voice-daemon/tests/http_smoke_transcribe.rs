@@ -140,7 +140,7 @@ fn silence() -> Vec<f32> {
 ///
 /// This is the one path through `/stt/transcribe` that runs the real backend host
 /// end to end — request built, dispatched to a loaded component, and narrowed
-/// back to the documented `{status, transcription}` body.
+/// back to the documented `{status, transcription, no_speech}` body.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn precaptured_audio_comes_back_as_a_transcript() {
     let Some(component) = common::mock_component() else {
@@ -165,6 +165,8 @@ async fn precaptured_audio_comes_back_as_a_transcript() {
         common::MOCK_TRANSCRIPTION,
         "the transcript must come from the component that was loaded: {body}"
     );
+    // Words were heard: the code says so, whatever language the client shows.
+    assert_eq!(body["no_speech"], false, "{body}");
 }
 
 /// A per-request `language` rides along with the buffer. The mock ignores it,

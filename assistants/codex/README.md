@@ -2,7 +2,9 @@
 
 Hear Codex answer what you say to it, with [Super Voice](https://github.com/super-libre/super-voice) on your own machine.
 
-Connect Codex on the Assistants page of the Super Voice app. Super Voice adds its MCP server to `~/.codex/config.toml`, writes this folder as a marketplace to `~/.local/share/super-voice/assistants/codex`, and installs the plugin from it with `codex plugin add super-voice@super-voice`. Disconnecting uninstalls it.
+Connect Codex on the Assistants page of the Super Voice app. Super Voice adds its MCP server to `~/.codex/config.toml`, writes this folder as a marketplace to `~/.local/share/super-voice/assistants/codex`, and installs the plugin from it with `codex plugin add super-voice@super-voice`. The plugin's manifest carries the version of the Super Voice that wrote it, and its hooks say it with each session (the `{plugin_version}` placeholder here). Disconnecting uninstalls it.
+
+When Super Voice is updated, the Assistants page says the plugin has an update, and **Update** writes and installs the new one. Restart Codex to use it: Codex reads its plugins when it starts.
 
 Codex runs a plugin's hooks only once you trust them: open `/hooks` in Codex and review Super Voice's.
 

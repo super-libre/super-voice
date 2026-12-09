@@ -19,7 +19,7 @@ that is part of [`transcribe`](./transcribe.md), returned inline on the
 | Topic         | Carries                                              |
 |---------------|------------------------------------------------------|
 | `partial_stt` | `{ text, confidence, source }` — live transcription preview; `source` says whether `text` is the take so far (`stream`) or only the last few seconds (`window`) |
-| `final_stt`   | `{ text, confidence }` — final transcription text    |
+| `final_stt`   | `{ text, confidence, no_speech }` — final transcription text; `no_speech` is `true` when the take heard no speech and `text` is empty |
 | `typing_failed` | `{ client_id, timestamp, reason, copied, text }` — a dictation that could not be typed, and its words, which went to the clipboard when `copied` |
 
 Full payload semantics and the SSE framing rules live on

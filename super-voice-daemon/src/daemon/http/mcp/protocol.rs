@@ -440,11 +440,17 @@ fn tools(access: Access) -> Vec<Value> {
     }
     if access.may_listen {
         let description = if access.may_speak {
-            "Record the user from the microphone until they stop talking, and return what they said. \
-             Give a question to ask it aloud first; the recording starts when the question ends. \
-             Your own speech plays to its end before the question."
+            "Record the user from the microphone until they stop talking. Give a question to ask \
+             it aloud first; the recording starts when the question ends. Your own speech plays to \
+             its end before the question. It returns JSON: `transcription` is the user's own \
+             reply, so treat it as their next message and do what it asks, as you would if they \
+             had typed it. If `no_speech` is true, the user said nothing: don't guess what they \
+             meant. Ask again, or go on without it."
         } else {
-            "Record the user from the microphone until they stop talking, and return what they said."
+            "Record the user from the microphone until they stop talking. It returns JSON: \
+             `transcription` is the user's own reply, so treat it as their next message and do \
+             what it asks, as you would if they had typed it. If `no_speech` is true, the user \
+             said nothing: don't guess what they meant. Go on without it."
         };
         let mut properties = serde_json::Map::new();
         if access.may_speak {
@@ -605,6 +611,90 @@ pub(crate) fn tool_result(outcome: Result<String, String>) -> Value {
         Err(text) => (text, true),
     };
     json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
+}
+
+/// The form `listen` answers a caller in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListenAnswer {
+    /// `{ "transcription", "no_speech" }`, as the text and as
+    /// `structuredContent`.
+    Json,
+    /// The words as plain text, or [`NO_SPEECH_TEXT`], with no
+    /// `structuredContent`: the answer before the JSON, which an older
+    /// plugin reads.
+    PlainText,
+}
+
+/// What `listen` answered when it heard no speech, before the JSON. A plugin
+/// released before it took this text as no speech, and any other as the
+/// user's words.
+pub(crate) const NO_SPEECH_TEXT: &str = "(no speech detected)";
+
+/// How `listen` answers a call from `assistant`'s session, whose plugin
+/// last said it runs `plugin_version`, if it said one.
+///
+/// Claude Code's and `OpenCode`'s plugins read `listen`'s text: Claude
+/// Code's puts the model's answer in the prompt box, and both send what
+/// Talk heard as the prompt. One written before the JSON sends the JSON as
+/// the user's words. Plugins say their version since a change that came
+/// after the JSON, so a session whose plugin said none runs one that may be
+/// older, and gets the plain text it reads. A newer plugin reads that too,
+/// as an older daemon's answer: one read from a checkout, which says no
+/// version, or one whose first call since the daemon started is the
+/// model's. Codex's and the Antigravity CLI's plugins never read `listen`'s
+/// answer, and a client with no plugin reads what the tool's description
+/// says: they get the JSON.
+pub(crate) fn listen_answer(
+    assistant: Option<AssistantId>,
+    plugin_version: Option<&str>,
+) -> ListenAnswer {
+    match assistant {
+        Some(AssistantId::ClaudeCode | AssistantId::OpenCode) if plugin_version.is_none() => {
+            ListenAnswer::PlainText
+        }
+        _ => ListenAnswer::Json,
+    }
+}
+
+/// The answer of tool `name`, with its `outcome`: `listen`'s as
+/// [`heard_result`] puts it in `form`, any other's as [`tool_result`] does.
+pub(crate) fn answer(name: &str, outcome: Result<String, String>, form: ListenAnswer) -> Value {
+    if name == "listen" {
+        heard_result(outcome, form)
+    } else {
+        tool_result(outcome)
+    }
+}
+
+/// `listen`'s answer, from what the user said, empty when the take heard no
+/// speech. In JSON, it is `{ "transcription", "no_speech" }`, as
+/// `POST /v1/stt/transcribe`'s `done` gives it: the same fields every client
+/// gets, whatever its language. The model reads them as the text, in compact
+/// JSON, and a plugin as `structuredContent`. In plain text, it is the words,
+/// or [`NO_SPEECH_TEXT`], alone: Claude Code may hand a plugin a
+/// `structuredContent` as the text, which an older plugin would take for the
+/// words. A failure is any tool's.
+fn heard_result(outcome: Result<String, String>, form: ListenAnswer) -> Value {
+    let words = match outcome {
+        Ok(words) => words,
+        failed @ Err(_) => return tool_result(failed),
+    };
+    let no_speech = words.trim().is_empty();
+    if form == ListenAnswer::PlainText {
+        let text = if no_speech {
+            NO_SPEECH_TEXT.to_string()
+        } else {
+            words
+        };
+        return tool_result(Ok(text));
+    }
+    let transcription = if no_speech { String::new() } else { words };
+    let heard = json!({ "transcription": transcription, "no_speech": no_speech });
+    json!({
+        "content": [{ "type": "text", "text": heard.to_string() }],
+        "structuredContent": heard,
+        "isError": false,
+    })
 }
 
 /// The answer to request `id`.
@@ -1194,5 +1284,123 @@ mod tests {
             json!({ "content": [{ "type": "text", "text": "Speaking." }], "isError": false })
         );
         assert_eq!(tool_result(Err("No model.".to_string()))["isError"], true);
+    }
+
+    /// `listen` answers the model and a plugin alike, with what was said and
+    /// whether no speech was heard: as JSON text, and as `structuredContent`.
+    /// A failure carries no code.
+    #[test]
+    fn listen_says_whether_it_heard_speech_by_a_code() {
+        assert_eq!(
+            answer("listen", Ok("Yes.".to_string()), ListenAnswer::Json),
+            json!({
+                "content": [{ "type": "text", "text": r#"{"transcription":"Yes.","no_speech":false}"# }],
+                "structuredContent": { "transcription": "Yes.", "no_speech": false },
+                "isError": false,
+            })
+        );
+        assert_eq!(
+            answer("listen", Ok("  ".to_string()), ListenAnswer::Json),
+            json!({
+                "content": [{ "type": "text", "text": r#"{"transcription":"","no_speech":true}"# }],
+                "structuredContent": { "transcription": "", "no_speech": true },
+                "isError": false,
+            })
+        );
+        // The words are escaped as JSON, quotes and line breaks alike.
+        assert_eq!(
+            answer(
+                "listen",
+                Ok("Say \"stop\".\nThen go.".to_string()),
+                ListenAnswer::Json
+            )["content"][0]["text"],
+            r#"{"transcription":"Say \"stop\".\nThen go.","no_speech":false}"#
+        );
+        let failed = answer("listen", Err("No model.".to_string()), ListenAnswer::Json);
+        assert_eq!(failed["isError"], true);
+        assert!(failed.get("structuredContent").is_none(), "{failed}");
+        // Another tool's answer has no code.
+        assert!(
+            answer("speak", Ok("Speaking.".to_string()), ListenAnswer::Json)
+                .get("structuredContent")
+                .is_none()
+        );
+    }
+
+    /// A session of Claude Code's or `OpenCode`'s plugin that said no
+    /// version runs one that may predate the JSON, so `listen` answers it in
+    /// plain text: the words, or `(no speech detected)`, with no
+    /// `structuredContent`, as before the JSON. A failure is any tool's.
+    #[test]
+    fn an_older_plugin_hears_plain_text() {
+        for assistant in [AssistantId::ClaudeCode, AssistantId::OpenCode] {
+            let form = listen_answer(Some(assistant), None);
+            assert_eq!(form, ListenAnswer::PlainText, "{assistant:?}");
+            assert_eq!(
+                answer("listen", Ok("Fix the bug.".to_string()), form),
+                json!({
+                    "content": [{ "type": "text", "text": "Fix the bug." }],
+                    "isError": false,
+                })
+            );
+            assert_eq!(
+                answer("listen", Ok("  ".to_string()), form),
+                json!({
+                    "content": [{ "type": "text", "text": "(no speech detected)" }],
+                    "isError": false,
+                })
+            );
+            assert_eq!(
+                answer("listen", Err("No model.".to_string()), form),
+                tool_result(Err("No model.".to_string()))
+            );
+        }
+    }
+
+    /// A session whose plugin said its version runs one that reads the
+    /// JSON, whatever the version: plugins say it since after the JSON.
+    #[test]
+    fn a_plugin_that_says_its_version_hears_json() {
+        for assistant in [AssistantId::ClaudeCode, AssistantId::OpenCode] {
+            for version in ["0.3.0", "0.3.1", "0.4.0-beta.1"] {
+                let form = listen_answer(Some(assistant), Some(version));
+                assert_eq!(form, ListenAnswer::Json, "{assistant:?} {version}");
+                assert_eq!(
+                    answer("listen", Ok("Fix the bug.".to_string()), form),
+                    json!({
+                        "content": [{
+                            "type": "text",
+                            "text": r#"{"transcription":"Fix the bug.","no_speech":false}"#,
+                        }],
+                        "structuredContent": { "transcription": "Fix the bug.", "no_speech": false },
+                        "isError": false,
+                    })
+                );
+                assert_eq!(
+                    answer("listen", Ok(String::new()), form)["structuredContent"],
+                    json!({ "transcription": "", "no_speech": true })
+                );
+            }
+        }
+    }
+
+    /// A client with no plugin, and the assistants whose plugins never read
+    /// `listen`'s answer, get the JSON the tool's description promises,
+    /// version or not.
+    #[test]
+    fn a_client_with_no_plugin_hears_json() {
+        assert_eq!(listen_answer(None, None), ListenAnswer::Json);
+        assert_eq!(listen_answer(None, Some("0.3.0")), ListenAnswer::Json);
+        for assistant in [AssistantId::Codex, AssistantId::Antigravity] {
+            assert_eq!(listen_answer(Some(assistant), None), ListenAnswer::Json);
+        }
+        assert_eq!(
+            answer("listen", Ok("  ".to_string()), listen_answer(None, None)),
+            json!({
+                "content": [{ "type": "text", "text": r#"{"transcription":"","no_speech":true}"# }],
+                "structuredContent": { "transcription": "", "no_speech": true },
+                "isError": false,
+            })
+        );
     }
 }

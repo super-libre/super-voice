@@ -565,12 +565,18 @@ impl Page {
 
     /// Whether the page reads from the daemon when it answers even while
     /// another page is shown: those whose sidebar mark comes from what they
-    /// read (how many notes, clips and voices; an update ready).
+    /// read (how many notes, clips and voices; an update ready, of Super
+    /// Voice, a backend or an assistant's plugin).
     #[must_use]
     pub const fn reads_while_hidden(self) -> bool {
         matches!(
             self,
-            Self::Notes | Self::Clips | Self::Voices | Self::Library | Self::Updates
+            Self::Notes
+                | Self::Clips
+                | Self::Voices
+                | Self::Library
+                | Self::Assistants
+                | Self::Updates
         )
     }
 
@@ -670,7 +676,6 @@ mod tests {
                 Page::TtsModels,
                 Page::TtsBehavior,
                 Page::Shortcuts,
-                Page::Assistants,
                 Page::Settings,
                 Page::About,
             ]

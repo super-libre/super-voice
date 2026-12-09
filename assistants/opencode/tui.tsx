@@ -17,7 +17,6 @@ import { Plugin } from '@opencode/plugin/tui'
 import { Show, createSignal } from 'solid-js'
 
 import { type Heard, type Outcome, type Status, Voice } from './rpc'
-import { NO_SPEECH } from './voice'
 
 /** How often the row asks Super Voice what this session's speech is doing
  * while something goes on: speech, Talk, a spoken conversation, or a reply
@@ -59,9 +58,9 @@ export default Plugin.define({
       armed = undefined
       setPhase('listening')
       const heard = await voice.talk({ sessionID }).catch(() => ({ error: 'Super Voice is not reachable.' }))
-      const { text, error } = heard as Heard
+      const { text, noSpeech, error } = heard as Heard
       const words = (text ?? '').trim()
-      if (error || !words || words === NO_SPEECH) {
+      if (error || noSpeech || !words) {
         setPhase('idle')
         context.ui.toast.show({ message: error || 'No speech heard.', variant: error ? 'error' : 'info' })
         return

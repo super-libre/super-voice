@@ -6,6 +6,7 @@
 use crate::daemon::client::internal::session::with_settings_token;
 use crate::daemon::client::internal::transport;
 use super_voice_shared::daemon::http_client::HttpResult;
+use super_voice_shared::models::assistant_timings::AssistantTimings;
 use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
 
 /// `GET /assistants` — every assistant, every key made by hand, and the
@@ -17,6 +18,17 @@ pub async fn list_assistants() -> HttpResult<AssistantList> {
     .await
 }
 
+/// `GET /assistants/{id}/timings` — how long the assistant's exchanges with
+/// the user took: the last ones, and what all it keeps come to.
+pub async fn assistant_timings(id: AssistantId) -> HttpResult<AssistantTimings> {
+    let path = format!("/assistants/{id}/timings");
+    with_settings_token(move |socket, token| {
+        let path = path.clone();
+        async move { transport::get_json(socket, &token, &path).await }
+    })
+    .await
+}
+
 /// `POST /assistants/{id}/connect` — make the assistant a key and write Super
 /// Voice into its config. Answers the list.
 ///
@@ -24,6 +36,22 @@ pub async fn list_assistants() -> HttpResult<AssistantList> {
 /// marketplace and installs its plugin, and each may take up to two minutes.
 pub async fn connect_assistant(id: AssistantId) -> HttpResult<AssistantList> {
     let path = format!("/assistants/{id}/connect");
+    with_settings_token(move |socket, token| {
+        let path = path.clone();
+        async move {
+            transport::post_json_no_timeout(socket, &token, &path, &serde_json::json!({})).await
+        }
+    })
+    .await
+}
+
+/// `POST /assistants/{id}/plugin` — write and install the daemon's own
+/// version of the assistant's plugin again. Answers the list.
+///
+/// Without the usual timeout, as connecting: each of the assistant's plugin
+/// commands may take up to two minutes.
+pub async fn update_plugin(id: AssistantId) -> HttpResult<AssistantList> {
+    let path = format!("/assistants/{id}/plugin");
     with_settings_token(move |socket, token| {
         let path = path.clone();
         async move {

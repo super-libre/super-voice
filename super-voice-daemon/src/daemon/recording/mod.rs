@@ -368,11 +368,13 @@ impl SuperSTTDaemon {
                     DaemonResponse::success()
                         .with_message("Recording completed - No speech detected".to_string())
                         .with_transcription(String::new())
+                        .with_no_speech(true)
                 } else {
                     info!("🎤 Recording completed: '{transcription}'");
                     DaemonResponse::success()
                         .with_message("Recording completed successfully".to_string())
                         .with_transcription(transcription)
+                        .with_no_speech(false)
                 }
             }
             // Capture/transcription failed after the cycle started. `finalize`
@@ -386,9 +388,11 @@ impl SuperSTTDaemon {
             // Setup failed before capture began: no `recording_started`/state(true)
             // went out, and the claim was dropped with the cycle.
             // Stopped before it took the microphone.
+            // It heard nothing, as a take with no speech did.
             Err(e) if e.is::<RecordingCancelled>() => DaemonResponse::success()
                 .with_message(DaemonResponse::RECORDING_CANCELLED_MSG.to_string())
-                .with_transcription(String::new()),
+                .with_transcription(String::new())
+                .with_no_speech(true),
             Err(e) => {
                 error!("🎤 Recording setup failed: {e}");
                 self.surface_failure(
@@ -725,8 +729,12 @@ impl SuperSTTDaemon {
 
         // Final transcription text — success only; failures are conveyed by
         // transcribing_stopped's `error`. Widgets need `global_transcriptions`.
+        // The take succeeded and came to no words: what a client shows its
+        // own "no speech" for.
+        let no_speech = transcription_success && final_text.trim().is_empty();
         if transcription_success {
-            self.events.publish_final_stt(final_text.to_string(), 1.0);
+            self.events
+                .publish_final_stt(final_text.to_string(), 1.0, no_speech);
         }
 
         // Transcribing phase ended (widget bus).
@@ -735,6 +743,7 @@ impl SuperSTTDaemon {
                 client_id: CLIENT_ID.to_string(),
                 timestamp: Utc::now().to_rfc3339(),
                 transcription_success,
+                no_speech,
                 error,
             });
     }

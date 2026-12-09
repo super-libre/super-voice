@@ -2,7 +2,9 @@
 
 Talk to OpenCode and hear its answers, with [Super Voice](https://github.com/super-libre/super-voice) on your own machine. For OpenCode 2.
 
-Connect OpenCode on the Assistants page of the Super Voice app. Super Voice adds its MCP server to OpenCode's config and writes this plugin to `~/.config/opencode/plugins/super-voice`, which OpenCode loads by itself. Disconnecting deletes it.
+Connect OpenCode on the Assistants page of the Super Voice app. Super Voice adds its MCP server to OpenCode's config and writes this plugin to `~/.config/opencode/plugins/super-voice`, which OpenCode loads by itself, with a `version.json` beside it that says which Super Voice wrote it. Disconnecting deletes it.
+
+When Super Voice is updated, the Assistants page says the plugin has an update, and **Update** writes the new one. OpenCode loads it by itself. The plugin says its version with each session, so the page can tell a session still on the old copy.
 
 ## In OpenCode
 

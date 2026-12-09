@@ -175,7 +175,8 @@ async fn dispatch(matches: &ArgMatches, socket_path: PathBuf) -> Result<()> {
             let event = sub
                 .get_one::<String>("event")
                 .context("an event is required")?;
-            assistant_hook::run(socket_path, assistant, event).await;
+            let plugin_version = sub.get_one::<String>("plugin-version").map(String::as_str);
+            assistant_hook::run(socket_path, assistant, event, plugin_version).await;
             Ok(())
         }
         _ => {
@@ -481,12 +482,12 @@ async fn cmd_record(
             resp.message.unwrap_or_else(|| "record failed".to_string()),
         ));
     }
-    if let Some(transcription) = resp.transcription {
-        if transcription.trim().is_empty() {
-            println!("(no speech detected)");
-        } else {
-            println!("{transcription}");
-        }
+    // The daemon says a take heard no speech by its code; the words for it
+    // are the CLI's own.
+    if resp.heard_no_speech() {
+        println!("(no speech detected)");
+    } else if let Some(transcription) = resp.transcription {
+        println!("{transcription}");
     } else if let Some(message) = resp.message {
         println!("{message}");
     } else {

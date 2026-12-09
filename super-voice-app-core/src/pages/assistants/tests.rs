@@ -4,11 +4,23 @@ use std::path::Path;
 
 use chrono::{TimeZone, Utc};
 use super_voice_shared::models::assistants::{
-    Assistant, AssistantId, AssistantList, AssistantSession, AssistantState,
+    Assistant, AssistantId, AssistantList, AssistantPlugin, AssistantSession, AssistantState,
 };
 
 use super::*;
+use crate::state::assistants::{AssistantTab, PluginUpdate, SessionFilter, Wait};
 
+/// A plugin at `installed`, this release being `shipped`.
+fn plugin(installed: &str, shipped: &str) -> AssistantPlugin {
+    AssistantPlugin {
+        installed_version: Some(installed.to_string()),
+        shipped_version: shipped.to_string(),
+        update_available: installed != shipped,
+        from_folder: false,
+    }
+}
+
+/// Claude Code in `state`; connected, with its plugin up to date.
 fn list(state: AssistantState) -> AssistantList {
     AssistantList {
         assistants: vec![Assistant {
@@ -19,10 +31,230 @@ fn list(state: AssistantState) -> AssistantList {
             show_talk: false,
             autosend_dictated_prompts: false,
             sessions: Vec::new(),
+            plugin: (state == AssistantState::Connected).then(|| plugin("0.3.1", "0.3.1")),
         }],
         custom_keys: Vec::new(),
         address: "http://127.0.0.1:7300/v1/mcp".to_string(),
     }
+}
+
+/// Claude Code connected, its plugin at `installed`, this release `0.3.1`.
+fn with_plugin(installed: &str) -> AssistantList {
+    let mut list = list(AssistantState::Connected);
+    list.assistants[0].plugin = Some(plugin(installed, "0.3.1"));
+    list
+}
+
+/// A session of Claude Code's running plugin `version`.
+fn session_on(version: Option<&str>) -> AssistantSession {
+    AssistantSession {
+        id: Some("s1".into()),
+        folder: None,
+        name: None,
+        agents: 0,
+        speaking: false,
+        listening: false,
+        started_at: "2026-12-07T09:00:00Z".into(),
+        last_used_at: None,
+        plugin_version: version.map(str::to_string),
+    }
+}
+
+/// An out-of-date plugin says so for the row, the page and the sidebar;
+/// one up to date, one from the user's folder, or one not read yet, doesn't.
+#[test]
+fn an_out_of_date_plugin_says_so() {
+    let old = with_plugin("0.3.0");
+    assert!(plugin_out_of_date(&old.assistants[0]));
+    assert!(any_plugin_out_of_date(&old));
+    assert!(!any_plugin_out_of_date(&with_plugin("0.3.1")));
+    let mut folder = with_plugin("4a27a77f56bc");
+    if let Some(plugin) = folder.assistants[0].plugin.as_mut() {
+        plugin.update_available = false;
+        plugin.from_folder = true;
+    }
+    assert!(!any_plugin_out_of_date(&folder));
+    let mut unread = with_plugin("0.3.0");
+    unread.assistants[0].plugin = None;
+    assert!(!any_plugin_out_of_date(&unread));
+    let mut gone = with_plugin("0.3.0");
+    gone.assistants[0].state = AssistantState::Found;
+    assert!(!any_plugin_out_of_date(&gone), "only a connected one's");
+}
+
+/// The line under the name says the version it has and the one ready, or
+/// that it updates, or comes from a folder; a commit is not said.
+#[test]
+fn the_page_says_which_plugin_it_has() {
+    let line = |list: &AssistantList, updating| plugin_line(&list.assistants[0], updating);
+    assert_eq!(
+        line(&with_plugin("0.3.1"), false),
+        Some(PluginLine::Version("0.3.1".into()))
+    );
+    assert_eq!(
+        line(&with_plugin("0.3.0"), false),
+        Some(PluginLine::Ready {
+            installed: Some("0.3.0".into()),
+            shipped: "0.3.1".into()
+        })
+    );
+    assert_eq!(
+        line(&with_plugin("4a27a77f56bc"), false),
+        Some(PluginLine::Ready {
+            installed: None,
+            shipped: "0.3.1".into()
+        }),
+        "a copy from GitHub has a commit, not a version"
+    );
+    assert_eq!(
+        line(&with_plugin("0.3.0"), true),
+        Some(PluginLine::Updating {
+            installed: Some("0.3.0".into()),
+            shipped: "0.3.1".into()
+        })
+    );
+    let mut folder = with_plugin("4a27a77f56bc");
+    if let Some(plugin) = folder.assistants[0].plugin.as_mut() {
+        plugin.update_available = false;
+        plugin.from_folder = true;
+    }
+    assert_eq!(line(&folder, false), Some(PluginLine::FromFolder));
+    let mut unread = with_plugin("0.3.0");
+    unread.assistants[0].plugin = None;
+    assert_eq!(line(&unread, false), None);
+
+    for release in ["0.3.1", "0.3.0-beta.7", "1.10.0"] {
+        assert!(is_release(release), "{release}");
+    }
+    for other in ["4a27a77f56bc", "unknown", "", "1", "a.b"] {
+        assert!(!is_release(other), "{other}");
+    }
+}
+
+/// Update is sent once; done, the page says the version it has now and the
+/// one it had; the update shown goes when the page is left.
+#[test]
+fn a_plugin_is_updated_once_and_says_what_it_came_to() {
+    let id = AssistantId::ClaudeCode;
+    let mut state = AssistantsState {
+        list: Some(with_plugin("0.3.0")),
+        ..AssistantsState::default()
+    };
+    update(&mut state, Input::Open(id));
+    assert_eq!(
+        update(&mut state, Input::UpdatePlugin(id)).effects,
+        [Effect::UpdatePlugin(id)]
+    );
+    assert!(state.updating.contains(&id));
+    assert!(
+        update(&mut state, Input::UpdatePlugin(id))
+            .effects
+            .is_empty(),
+        "once at a time"
+    );
+    let done = update(
+        &mut state,
+        Input::PluginUpdated(id, Ok(with_plugin("0.3.1"))),
+    );
+    assert_eq!(done.notice, None);
+    assert!(state.updating.is_empty());
+    assert_eq!(
+        state.plugin_updates.get(&id),
+        Some(&PluginUpdate::Updated {
+            version: "0.3.1".into(),
+            from: Some("0.3.0".into())
+        })
+    );
+    assert!(!any_plugin_out_of_date(state.list.as_ref().expect("list")));
+    update(&mut state, Input::Close);
+    assert!(state.plugin_updates.is_empty(), "the page left forgets it");
+}
+
+/// An update that failed says why on the page, not in a toast, with the
+/// details behind a toggle, reads the list again, and Update stays.
+#[test]
+fn a_failed_update_says_why_and_stays_offered() {
+    let id = AssistantId::ClaudeCode;
+    let mut state = AssistantsState {
+        list: Some(with_plugin("0.3.0")),
+        open: Some(id),
+        ..AssistantsState::default()
+    };
+    update(&mut state, Input::UpdatePlugin(id));
+    let failed = update(
+        &mut state,
+        Input::PluginUpdated(id, Err("claude plugin install failed".into())),
+    );
+    assert_eq!(failed.effects, [Effect::List]);
+    assert_eq!(failed.notice, None, "said on the page");
+    assert_eq!(
+        state.plugin_updates.get(&id),
+        Some(&PluginUpdate::Failed {
+            error: "claude plugin install failed".into(),
+            details: false
+        })
+    );
+    update(&mut state, Input::TogglePluginDetails(id));
+    assert!(matches!(
+        state.plugin_updates.get(&id),
+        Some(PluginUpdate::Failed { details: true, .. })
+    ));
+    assert!(any_plugin_out_of_date(state.list.as_ref().expect("list")));
+    // Trying again takes the failure down.
+    update(&mut state, Input::UpdatePlugin(id));
+    assert!(!state.plugin_updates.contains_key(&id));
+}
+
+/// A session that says an older version than the one installed runs an
+/// older copy; one that says none, or the installed one, doesn't.
+#[test]
+fn a_session_on_an_older_copy_is_marked() {
+    let list = with_plugin("0.3.1");
+    let claude = &list.assistants[0];
+    assert_eq!(
+        on_old_copy(&session_on(Some("0.3.0")), claude),
+        Some("0.3.0")
+    );
+    assert_eq!(on_old_copy(&session_on(Some("0.3.1")), claude), None);
+    assert_eq!(on_old_copy(&session_on(None), claude), None);
+    assert_eq!(follow_up(AssistantId::ClaudeCode), FollowUp::ReloadPlugins);
+    assert_eq!(follow_up(AssistantId::Codex), FollowUp::Restart);
+    assert_eq!(follow_up(AssistantId::Antigravity), FollowUp::Restart);
+    assert_eq!(follow_up(AssistantId::OpenCode), FollowUp::Nothing);
+}
+
+/// While the daemon still reads a connected assistant's plugin, the list is
+/// read again soon, once at a time, and not forever.
+#[test]
+fn the_list_is_read_again_while_a_plugin_is_read() {
+    let mut reading = with_plugin("0.3.1");
+    reading.assistants[0].plugin = None;
+    let mut state = AssistantsState::default();
+    let soon = |outcome: &Outcome| outcome.effects.contains(&Effect::ListSoon);
+    assert!(soon(&update(
+        &mut state,
+        Input::Loaded(Ok(reading.clone()))
+    )));
+    assert!(
+        !soon(&update(&mut state, Input::Loaded(Ok(reading.clone())))),
+        "one on its way already"
+    );
+    for _ in 0..4 {
+        assert!(soon(&update(
+            &mut state,
+            Input::Reread(Ok(reading.clone()))
+        )));
+    }
+    assert!(
+        !soon(&update(&mut state, Input::Reread(Ok(reading.clone())))),
+        "a daemon that never says stops being asked"
+    );
+    assert!(!soon(&update(
+        &mut state,
+        Input::Reread(Ok(with_plugin("0.3.1")))
+    )));
+    assert_eq!(state.plugin_rereads, 0, "said: counted again from nothing");
+    assert!(soon(&update(&mut state, Input::Loaded(Ok(reading)))));
 }
 
 /// Connect is asked first, sent once, and a failure leaves the dialog up to
@@ -227,6 +459,7 @@ fn a_session_shows_its_name_else_its_folder() {
         listening: false,
         started_at: "2026-11-25T09:15:00Z".into(),
         last_used_at: None,
+        plugin_version: None,
     };
     assert_eq!(
         session_name(&session(
@@ -285,4 +518,275 @@ fn a_key_says_when_it_was_made() {
         made_on("last week", &now),
         MadeOn::Unread("last week".into())
     );
+}
+
+/// A connected assistant's timings are read when the page is reached, and
+/// again only once one of its sessions has spoken or listened; one that is
+/// not connected has none, and loses what it had.
+#[test]
+fn timings_are_read_when_the_assistant_is_used() {
+    use super_voice_shared::models::assistant_timings::{AssistantTimings, TimingSummary};
+    let mut state = AssistantsState::default();
+    assert_eq!(update(&mut state, Input::Reached).effects, [Effect::List]);
+    let connected = list(AssistantState::Connected);
+    assert_eq!(
+        update(&mut state, Input::Loaded(Ok(connected.clone()))).effects,
+        [Effect::Timings(AssistantId::ClaudeCode)]
+    );
+    // The list read again, as every two seconds.
+    assert!(
+        update(&mut state, Input::Loaded(Ok(connected.clone())))
+            .effects
+            .is_empty()
+    );
+    let summary = TimingSummary {
+        turns: 1,
+        ..TimingSummary::default()
+    };
+    let timings = AssistantTimings {
+        exchanges: Vec::new(),
+        summary,
+    };
+    let outcome = update(
+        &mut state,
+        Input::TimingsLoaded(AssistantId::ClaudeCode, Ok(Box::new(timings.clone()))),
+    );
+    assert_eq!(outcome, Outcome::default());
+    assert_eq!(state.timings.get(&AssistantId::ClaudeCode), Some(&timings));
+
+    // One of its sessions spoke.
+    let mut used = connected.clone();
+    used.assistants[0].sessions = vec![AssistantSession {
+        id: Some("s1".into()),
+        folder: None,
+        name: None,
+        agents: 0,
+        speaking: true,
+        listening: false,
+        started_at: "2026-11-25T09:15:00Z".into(),
+        last_used_at: Some("2026-11-25T09:16:00Z".into()),
+        plugin_version: None,
+    }];
+    assert_eq!(
+        update(&mut state, Input::Loaded(Ok(used.clone()))).effects,
+        [Effect::Timings(AssistantId::ClaudeCode)]
+    );
+    // A failure is not said, and not asked again until it is used.
+    let failed = update(
+        &mut state,
+        Input::TimingsLoaded(AssistantId::ClaudeCode, Err("gone".into())),
+    );
+    assert_eq!(failed, Outcome::default());
+    assert!(
+        update(&mut state, Input::Loaded(Ok(used)))
+            .effects
+            .is_empty()
+    );
+    // Reached again, it is read again.
+    update(&mut state, Input::Reached);
+    assert_eq!(
+        update(&mut state, Input::Loaded(Ok(connected))).effects,
+        [Effect::Timings(AssistantId::ClaudeCode)]
+    );
+
+    assert!(
+        update(&mut state, Input::Loaded(Ok(list(AssistantState::Found))))
+            .effects
+            .is_empty()
+    );
+    assert!(state.timings.is_empty());
+}
+
+/// The list says how soon replies start and how long the assistant answers
+/// in, each by its median, and only those it has times for.
+#[test]
+fn timings_are_said_by_their_medians() {
+    use super_voice_shared::models::assistant_timings::{TimingStat, TimingSummary};
+    let stat = |median_ms| {
+        Some(TimingStat {
+            count: 3,
+            median_ms,
+            p90_ms: median_ms * 2,
+            idle_count: 0,
+            loaded: None,
+            idle: None,
+        })
+    };
+    let summary = TimingSummary {
+        turns: 3,
+        answer: stat(12_400),
+        reply_first_audio: stat(820),
+        transcript: stat(400),
+        recording: stat(4_000),
+        ..TimingSummary::default()
+    };
+    assert_eq!(
+        timing_facts(&summary),
+        [
+            TimingFact::RepliesStart("0.8".into()),
+            TimingFact::Answers("12".into()),
+        ]
+    );
+    let typed_only = TimingSummary {
+        answer: stat(3_000),
+        ..TimingSummary::default()
+    };
+    assert_eq!(timing_facts(&typed_only), [TimingFact::Answers("3".into())]);
+    assert!(timing_facts(&TimingSummary::default()).is_empty());
+
+    assert_eq!(seconds_figure(0), "0");
+    assert_eq!(seconds_figure(49), "0");
+    assert_eq!(seconds_figure(50), "0.1");
+    assert_eq!(seconds_figure(2_000), "2");
+    assert_eq!(seconds_figure(9_940), "9.9");
+    assert_eq!(seconds_figure(9_960), "10");
+    assert_eq!(seconds_figure(12_400), "12");
+    assert_eq!(seconds_figure(12_600), "13");
+}
+
+/// An assistant's page opens on its sessions, in the list's place; Back, or
+/// the assistant no longer connected, goes back to the list.
+#[test]
+fn an_assistant_opens_its_own_page() {
+    let mut state = AssistantsState {
+        list: Some(list(AssistantState::Connected)),
+        ..AssistantsState::default()
+    };
+    state.tab = AssistantTab::Behavior;
+    state.session_filter = SessionFilter::Ended;
+    assert_eq!(
+        update(&mut state, Input::Open(AssistantId::ClaudeCode)),
+        Outcome::default()
+    );
+    assert_eq!(state.open, Some(AssistantId::ClaudeCode));
+    assert_eq!(
+        state.tab,
+        AssistantTab::Sessions,
+        "it opens on its sessions"
+    );
+    assert_eq!(state.session_filter, SessionFilter::All);
+
+    // Opened again, as from the palette, it stays where it was.
+    update(&mut state, Input::ShowTab(AssistantTab::Behavior));
+    update(&mut state, Input::Open(AssistantId::ClaudeCode));
+    assert_eq!(state.tab, AssistantTab::Behavior);
+
+    update(&mut state, Input::Close);
+    assert_eq!(state.open, None);
+
+    // Disconnected from elsewhere: the list read again closes its page.
+    update(&mut state, Input::Open(AssistantId::ClaudeCode));
+    update(
+        &mut state,
+        Input::Loaded(Ok(list(AssistantState::Connected))),
+    );
+    assert_eq!(state.open, Some(AssistantId::ClaudeCode));
+    update(&mut state, Input::Loaded(Ok(list(AssistantState::Found))));
+    assert_eq!(state.open, None);
+}
+
+/// The Timings tab reads the timings again as it opens; the other tabs read
+/// nothing, and no tab reads with no assistant open.
+#[test]
+fn the_timings_tab_reads_the_timings_again() {
+    let mut state = AssistantsState::default();
+    assert!(
+        update(&mut state, Input::ShowTab(AssistantTab::Timings))
+            .effects
+            .is_empty(),
+        "no assistant open"
+    );
+    update(&mut state, Input::Open(AssistantId::ClaudeCode));
+    assert!(
+        update(&mut state, Input::ShowTab(AssistantTab::Behavior))
+            .effects
+            .is_empty()
+    );
+    assert_eq!(state.tab, AssistantTab::Behavior);
+    assert_eq!(
+        update(&mut state, Input::ShowTab(AssistantTab::Timings)).effects,
+        [Effect::Timings(AssistantId::ClaudeCode)]
+    );
+    assert_eq!(state.tab, AssistantTab::Timings);
+    assert!(state.timings_asked.contains(&AssistantId::ClaudeCode));
+}
+
+/// The wait picked stays picked from one assistant's page to the next.
+#[test]
+fn the_wait_picked_stays() {
+    let mut state = AssistantsState::default();
+    assert_eq!(state.wait, Wait::ReplyStarts);
+    update(&mut state, Input::Open(AssistantId::ClaudeCode));
+    update(&mut state, Input::ChooseWait(Wait::Answer));
+    update(&mut state, Input::Open(AssistantId::Codex));
+    assert_eq!(state.wait, Wait::Answer);
+}
+
+/// The last exchanges are filtered by a session that has some, and go back
+/// to all sessions when it has none left.
+#[test]
+fn the_session_filter_stays_in_reach() {
+    use super_voice_shared::models::assistant_timings::{
+        AssistantTimings, Exchange, TimingSummary,
+    };
+    let speak = |session: Option<&str>| Exchange::Speak {
+        at: "2026-12-07T09:40:03Z".into(),
+        session: session.map(Into::into),
+        first_audio_ms: Some(700),
+        played_ms: Some(3_100),
+        speech_model: None,
+    };
+    let mut connected = list(AssistantState::Connected);
+    connected.assistants[0].sessions = vec![AssistantSession {
+        id: Some("s1".into()),
+        folder: None,
+        name: Some("Super Voice macOS".into()),
+        agents: 0,
+        speaking: false,
+        listening: false,
+        started_at: "2026-11-25T09:15:00Z".into(),
+        last_used_at: None,
+        plugin_version: None,
+    }];
+    let mut state = AssistantsState {
+        list: Some(connected),
+        ..AssistantsState::default()
+    };
+    update(&mut state, Input::Open(AssistantId::ClaudeCode));
+    let timings = |exchanges: Vec<Exchange>| AssistantTimings {
+        summary: TimingSummary::of(&exchanges),
+        exchanges,
+    };
+    update(
+        &mut state,
+        Input::TimingsLoaded(
+            AssistantId::ClaudeCode,
+            Ok(Box::new(timings(vec![
+                speak(Some("s1")),
+                speak(Some("gone")),
+            ]))),
+        ),
+    );
+    update(
+        &mut state,
+        Input::FilterSessions(SessionFilter::Session("s1".into())),
+    );
+    assert_eq!(state.session_filter, SessionFilter::Session("s1".into()));
+    // A session with no exchanges is not a choice.
+    update(
+        &mut state,
+        Input::FilterSessions(SessionFilter::Session("s9".into())),
+    );
+    assert_eq!(state.session_filter, SessionFilter::All);
+
+    update(&mut state, Input::FilterSessions(SessionFilter::Ended));
+    // Read again with only s1's: no ended session is left.
+    update(
+        &mut state,
+        Input::TimingsLoaded(
+            AssistantId::ClaudeCode,
+            Ok(Box::new(timings(vec![speak(Some("s1"))]))),
+        ),
+    );
+    assert_eq!(state.session_filter, SessionFilter::All);
 }

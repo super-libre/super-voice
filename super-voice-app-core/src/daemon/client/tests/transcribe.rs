@@ -7,7 +7,7 @@ use serde_json::json;
 use super_voice_shared::models::protocol::PreviewSource;
 
 use super::fake_daemon::{FakeDaemon, Reply};
-use crate::daemon::client::v1::transcribe::{self, RecordEvent};
+use crate::daemon::client::v1::transcribe::{self, RecordEvent, Transcript};
 
 /// An SSE body, as the daemon writes it: blocks of `event:`/`data:` lines
 /// separated by a blank line.
@@ -31,9 +31,9 @@ fn preview_of(event: &RecordEvent) -> (&str, Option<PreviewSource>) {
     }
 }
 
-fn final_of(event: &RecordEvent) -> Result<&str, &str> {
+fn final_of(event: &RecordEvent) -> Result<&Transcript, &str> {
     match event {
-        RecordEvent::Final(result) => result.as_deref().map_err(String::as_str),
+        RecordEvent::Final(result) => result.as_ref().map_err(String::as_str),
         RecordEvent::Preview { .. } => panic!("expected the final event"),
     }
 }
@@ -97,14 +97,32 @@ async fn previews_stream_before_the_final_transcript() {
         preview_of(&events[1]),
         ("hello wor", Some(PreviewSource::Window))
     );
-    assert_eq!(final_of(&events[2]), Ok("hello world"));
+    assert_eq!(
+        final_of(&events[2]),
+        Ok(&Transcript::Words("hello world".into()))
+    );
 }
 
-/// An empty transcript is a successful recording of nothing, not a failure,
-/// and comes back as it is: what to make of it is the caller's. The test
-/// panel says so in words; a note is simply not made.
+/// A take that heard no speech is a successful recording of nothing, not a
+/// failure, and the daemon says so by its code: what to show for it is the
+/// caller's. The test panel says so in words; a note is simply not made.
 #[tokio::test]
-async fn an_empty_transcript_comes_back_as_it_is() {
+async fn no_speech_comes_back_by_its_code() {
+    let daemon = FakeDaemon::start().await;
+    daemon.reply(Reply::raw(
+        200,
+        "text/event-stream",
+        sse(&[("done", json!({ "transcription": "", "no_speech": true }))]),
+    ));
+
+    let events = drain().await;
+
+    assert_eq!(final_of(&events[0]), Ok(&Transcript::NoSpeech));
+}
+
+/// A daemon older than `no_speech` says it with an empty transcript.
+#[tokio::test]
+async fn an_older_daemons_empty_transcript_is_no_speech() {
     let daemon = FakeDaemon::start().await;
     daemon.reply(Reply::raw(
         200,
@@ -114,7 +132,7 @@ async fn an_empty_transcript_comes_back_as_it_is() {
 
     let events = drain().await;
 
-    assert_eq!(final_of(&events[0]), Ok("   "));
+    assert_eq!(final_of(&events[0]), Ok(&Transcript::NoSpeech));
 }
 
 #[tokio::test]

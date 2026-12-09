@@ -11,7 +11,7 @@
             "input": {
               "event": "seen",
               "hook": "codex",
-              "session": { "id": "${session_id}", "folder": "${cwd}" }
+              "session": { "id": "${session_id}", "folder": "${cwd}", "plugin_version": "{plugin_version}" }
             }
           }
         ]
@@ -28,7 +28,7 @@
               "event": "prompt",
               "text": "${prompt}",
               "hook": "codex",
-              "session": { "id": "${session_id}", "folder": "${cwd}" }
+              "session": { "id": "${session_id}", "folder": "${cwd}", "plugin_version": "{plugin_version}" }
             }
           }
         ]
@@ -45,7 +45,7 @@
               "event": "reply",
               "text": "${last_assistant_message}",
               "hook": "codex",
-              "session": { "id": "${session_id}", "folder": "${cwd}" }
+              "session": { "id": "${session_id}", "folder": "${cwd}", "plugin_version": "{plugin_version}" }
             }
           }
         ]
@@ -61,7 +61,7 @@
             "input": {
               "text": "Codex needs your permission.",
               "hook": "codex",
-              "session": { "id": "${session_id}", "folder": "${cwd}" }
+              "session": { "id": "${session_id}", "folder": "${cwd}", "plugin_version": "{plugin_version}" }
             }
           }
         ]

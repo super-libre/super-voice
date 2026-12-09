@@ -56,7 +56,10 @@ const FRAME: std::time::Duration = std::time::Duration::from_millis(60);
 /// `notifications-off` and `notifications-on` (Settings' row, Finish
 /// setup's item); `accessibility` (the pane's name before macOS 27);
 /// `typing-failed` and `typing-failed-secure` (the toast for a dictation that
-/// went to the clipboard); `scroll-typed` (Models scrolled to the Typed step).
+/// went to the clipboard); `scroll-typed` (Models scrolled to the Typed step);
+/// `tall` (a window [`TALL`] high, for a page longer than the usual window);
+/// `hover:<element>` (the pointer over the element of that name, for its
+/// tooltip, after the tooltip's delay).
 const SHELL_SCENES: &[&str] = &[
     "palette",
     "drawer",
@@ -72,7 +75,14 @@ const SHELL_SCENES: &[&str] = &[
     "typing-failed",
     "typing-failed-secure",
     "scroll-typed",
+    "tall",
 ];
+
+/// How long the pointer rests on an element before the shot.
+const HOVER_WAIT: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// The window's height in the `tall` scene.
+const TALL: f32 = 1400.;
 
 /// What the command line asks for.
 struct Shot {
@@ -164,7 +174,11 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
         DaemonStatus::Connected
     };
     let down = status != DaemonStatus::Connected;
-    let height = crate::WINDOW_SIZE.1;
+    let height = if scenes.contains(&"tall") {
+        TALL
+    } else {
+        crate::WINDOW_SIZE.1
+    };
     let (handle, shell) = cx.update(|cx| {
         let services = Services {
             connection: cx.new(|_| Connection::fixed(status)),
@@ -226,6 +240,10 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
             window.click(button, cx);
         })?;
     }
+    // The pointer over an element, for its tooltip.
+    if let Some(name) = scenes.iter().find_map(|scene| scene.strip_prefix("hover:")) {
+        hover(&mut cx, handle, name)?;
+    }
     // More frames, with the background work and some time between: a frame
     // asks for the images, which load off the UI thread, and the next draws
     // them; what a scene opens (the drawer, the palette) slides or fades in
@@ -240,6 +258,30 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
     let image = cx.capture_screenshot(handle)?;
     image.save(&shot.out)?;
+    Ok(())
+}
+
+/// Rest the pointer on the element named `name`, once the window is drawn,
+/// long enough for its tooltip's delay to pass.
+fn hover(
+    cx: &mut HeadlessAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+    name: &str,
+) -> anyhow::Result<()> {
+    let name = gpui_kit::SharedString::from(name.to_string());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        if window.try_find(name.clone()).is_some() {
+            window.hover(name.clone(), cx);
+        } else {
+            log::warn!("no element named {name} to hover");
+        }
+    })?;
+    for _ in 0..ANIMATION_FRAMES {
+        cx.run_until_parked();
+        cx.advance_clock(HOVER_WAIT / ANIMATION_FRAMES);
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
+    }
     Ok(())
 }
 

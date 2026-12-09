@@ -22,11 +22,13 @@ import { readTitle } from './title'
 import {
   type Answer,
   MODEL_TOOL_NAMES,
-  NO_SPEECH,
   NOT_SPOKEN_TO,
   PLUGIN_TOOL_NAMES,
   SPOKEN_NOTE,
   fieldsOf,
+  heardOf,
+  heardText,
+  structuredOf,
 } from './voice'
 
 const speaking = atom({ plugin: 'super-voice', key: 'isSpeaking' } as const, false)
@@ -155,6 +157,12 @@ let checkInTimer: Timer | undefined
  * outlast the timer's beat. */
 let isCheckingIn = false
 
+/** This plugin's version, as its manifest says: the Super Voice release
+ * that wrote it. Sent with the session, so Super Voice can tell a session
+ * still on an older copy, until `/reload-plugins` loads the new one. `null`
+ * until read; none when the manifest says none, as in a checkout. */
+let pluginVersion: string | undefined | null = null
+
 /** Super Voice's MCP server as Claude Code names it, once connected. */
 let server = `plugin:${NAME}:${SERVER_KEY}`
 
@@ -176,8 +184,32 @@ function isOwnOrigin(origin: { kind: string }): boolean {
   return origin.kind === 'plugin' && (origin as { name?: string }).name === NAME
 }
 
+/** The version a plugin manifest, `text`, states; none when it states
+ * none, or is not JSON. */
+function versionOf(text: string): string | undefined {
+  try {
+    const version = (JSON.parse(text) as { version?: unknown } | null)?.version
+    return typeof version === 'string' && version.trim() ? version.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** This plugin's version, read from its manifest once a load: the copy
+ * Claude Code loaded, which a reload reads again. */
+async function pluginVersionNow($: EngineInterface): Promise<string | undefined> {
+  if (pluginVersion === null) {
+    pluginVersion = await $.fs
+      .read(`${$.plugin.root}/.claude-plugin/plugin.json`)
+      .then(versionOf)
+      .catch(() => undefined)
+  }
+  return pluginVersion
+}
+
 /** This session as Super Voice's tools take it: `id` when given, else the
- * session's own, with its title as its `name` when it has one. */
+ * session's own, with its title as its `name` when it has one, and the
+ * version of this plugin. */
 async function sessionOf($: EngineInterface, id?: string) {
   if (folder === undefined) {
     folder = await $.session.cwd().catch(() => '')
@@ -185,10 +217,12 @@ async function sessionOf($: EngineInterface, id?: string) {
   // The title is this session's: one ended before, as after `/clear`, is
   // told with no name.
   const name = id === undefined ? await titleNow($) : undefined
+  const version = await pluginVersionNow($)
   return {
     id: id ?? (await $.session.id()),
     ...(folder ? { folder } : {}),
     ...(name ? { name } : {}),
+    ...(version ? { plugin_version: version } : {}),
   }
 }
 
@@ -224,7 +258,7 @@ async function call(
   try {
     const result = await $.mcp.call(server, tool, { ...args, session: await sessionOf($, id) })
     const text = result.content.map(block => (block.type === 'text' ? block.text : '')).join('')
-    return { text, isError: result.isError }
+    return { text, isError: result.isError, structured: result.structuredContent }
   } catch {
     return { text: '', isError: true }
   }
@@ -480,11 +514,11 @@ async function recordAndFill($: EngineInterface) {
     await call($, 'stop')
     $.ui.toast('Talk stopped: it recorded longer than Claude Code waits.')
   } else {
-    words = heard.text.trim()
-  }
-  if (words === NO_SPEECH) {
-    $.ui.toast('No speech heard.')
-    words = ''
+    const said = heardOf(heard)
+    if (said.noSpeech) {
+      $.ui.toast('No speech heard.')
+    }
+    words = said.words
   }
   if (!words) {
     await setTalk($, { phase: 'idle' })
@@ -705,9 +739,12 @@ export const register: Register = on => {
     await update($, claudeWorking, () => false)
     await update($, readingAgain, () => '')
     // A reload starts the session's check-ins over too. The Talk switch is
-    // kept as last seen until Super Voice says.
+    // kept as last seen until Super Voice says. The version is the copy
+    // just loaded: read now, before Super Voice may write a newer one.
     openedId = undefined
     readTitleAgain()
+    pluginVersion = null
+    await pluginVersionNow($)
     checkInTimer?.cancel()
     checkInTimer = $.clock.every(CHECK_IN_MS, () => void checkIn($))
     void checkIn($)
@@ -809,15 +846,20 @@ export const register: Register = on => {
     if (heard.deny !== undefined || heard.isError) {
       return heard
     }
-    const words = (heard.text ?? '').trim()
+    const text = (heard.text ?? '').trim()
     // Claude Code moved the call to the background: its answer is that
     // notice, not what the user said. The recording goes on, and its words
     // reach Claude as the task's notification when it ends, so nothing goes
     // in the prompt box now.
-    if (movedToBackground(words) !== undefined) {
+    if (movedToBackground(text) !== undefined) {
       return heard
     }
-    if (!words || words === NO_SPEECH) {
+    const { words, noSpeech } = heardOf({
+      text,
+      isError: false,
+      structured: structuredOf(heard.result),
+    })
+    if (noSpeech) {
       // Nothing was said: the user stopped the recording or stayed quiet. The
       // question is dismissed, so Claude's turn ends here, as the user's Esc
       // would end it, with nothing for it to answer.
@@ -839,7 +881,8 @@ export const register: Register = on => {
     while (answer === undefined) {
       await $.process.run(['sleep', '0.25'], { timeoutMs: 5000 }).catch(() => undefined)
     }
-    return answer.text === undefined ? heard : { result: answer.text }
+    // Claude gets the box as sent, in the JSON Super Voice answers with.
+    return answer.text === undefined ? heard : { result: heardText(answer.text) }
   })
 
   // A key in the box, a cursor move included: the user is editing, or about

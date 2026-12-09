@@ -50,6 +50,9 @@ pub struct TranscribingStoppedEvent {
     pub client_id: String,
     pub timestamp: String,
     pub transcription_success: bool,
+    /// Whether the take succeeded and heard no speech, so it came to no
+    /// words. `false` when it failed.
+    pub no_speech: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -93,6 +96,10 @@ pub struct SttEvent {
     /// final, which is neither kind of preview.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<PreviewSource>,
+    /// Whether a final's take heard no speech, so its `text` is empty. Set
+    /// on every final, absent on a partial.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_speech: Option<bool>,
 }
 
 // ---------- Topic table ------------------------------------------------------
@@ -195,14 +202,17 @@ impl EventBus {
             text,
             confidence,
             source: Some(source),
+            no_speech: None,
         });
     }
 
-    pub fn publish_final_stt(&self, text: String, confidence: f32) {
+    /// Publish a take's final text, and whether it heard no speech.
+    pub fn publish_final_stt(&self, text: String, confidence: f32, no_speech: bool) {
         let _ = self.final_stt.send(SttEvent {
             text,
             confidence,
             source: None,
+            no_speech: Some(no_speech),
         });
     }
 
@@ -246,6 +256,40 @@ impl EventBus {
             }
         }
         self.publish_daemon_status_changed(payload);
+    }
+}
+
+/// The topics an assistant's exchange is timed by, typed, for a watcher in
+/// the daemon rather than a client of `/events`.
+impl EventBus {
+    /// `speaking_state` and `speech_progress`: when an utterance is first
+    /// heard, and when it ends.
+    #[must_use]
+    pub fn subscribe_speech(
+        &self,
+    ) -> (
+        tokio::sync::broadcast::Receiver<crate::tts::daemon::events::SpeakingStateEvent>,
+        tokio::sync::broadcast::Receiver<crate::tts::daemon::events::SpeechProgressEvent>,
+    ) {
+        (
+            self.speaking_state.subscribe(),
+            self.speech_progress.subscribe(),
+        )
+    }
+
+    /// `recording_started` and `recording_stopped`: when a take's capture
+    /// began and ended.
+    #[must_use]
+    pub fn subscribe_capture(
+        &self,
+    ) -> (
+        tokio::sync::broadcast::Receiver<RecordingStartedEvent>,
+        tokio::sync::broadcast::Receiver<RecordingStoppedEvent>,
+    ) {
+        (
+            self.recording_started.subscribe(),
+            self.recording_stopped.subscribe(),
+        )
     }
 }
 
@@ -310,13 +354,15 @@ mod tests {
 
     /// `source` is what tells a client whether a preview replaces the last one
     /// or extends it, so a partial carries it on the wire — and a final does
-    /// not, since a final is neither.
+    /// not, since a final is neither. A final says whether its take heard no
+    /// speech; a partial does not.
     #[test]
-    fn a_partial_carries_its_source_and_a_final_omits_it() {
+    fn a_partial_carries_its_source_and_a_final_its_no_speech() {
         let partial = serde_json::to_value(SttEvent {
             text: "hi".into(),
             confidence: 1.0,
             source: Some(PreviewSource::Window),
+            no_speech: None,
         })
         .expect("serializes");
         assert_eq!(partial["source"], "window");
@@ -325,9 +371,12 @@ mod tests {
             text: "hi".into(),
             confidence: 1.0,
             source: None,
+            no_speech: Some(false),
         })
         .expect("serializes");
         assert!(final_.get("source").is_none(), "got {final_}");
+        assert_eq!(final_["no_speech"], false);
+        assert!(partial.get("no_speech").is_none(), "got {partial}");
     }
 
     /// A feature's status names the feature; the daemon's own news names
@@ -368,12 +417,14 @@ mod tests {
             client_id: "test-client".into(),
             timestamp: "2026-06-08T00:00:00Z".into(),
             transcription_success: true,
+            no_speech: true,
             error: None,
         });
         let (topic, payload) = rx.recv_json().await.expect("should receive");
         assert_eq!(topic, "transcribing_stopped");
         assert_eq!(payload["client_id"], serde_json::json!("test-client"));
         assert_eq!(payload["transcription_success"], serde_json::json!(true));
+        assert_eq!(payload["no_speech"], serde_json::json!(true));
         assert!(
             payload.get("error").is_none(),
             "None fields must be omitted"

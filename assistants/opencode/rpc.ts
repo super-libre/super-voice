@@ -9,8 +9,8 @@ import { Rpc } from '@opencode/plugin/rpc'
 export type SessionInput = { sessionID: string }
 /** `read`'s input: the session, and how far back from its last reply. */
 export type ReadInput = SessionInput & { back: number }
-/** What Talk heard, or why it heard nothing. */
-export type Heard = { text?: string; error?: string }
+/** What Talk heard, whether it heard no speech, or why it failed. */
+export type Heard = { text?: string; noSpeech?: boolean; error?: string }
 /** What a call that answers nothing on success came to: why it failed. */
 export type Outcome = { error?: string }
 /** What this session's speech is doing, whether its turn under way was
@@ -32,7 +32,11 @@ export const Voice = Rpc.define({
       input: session,
       output: {
         type: 'object',
-        properties: { text: { type: 'string' }, error: { type: 'string' } },
+        properties: {
+          text: { type: 'string' },
+          noSpeech: { type: 'boolean' },
+          error: { type: 'string' },
+        },
         additionalProperties: false,
       },
     },

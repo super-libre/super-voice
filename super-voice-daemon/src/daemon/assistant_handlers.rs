@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! `/assistants`' work: connecting and disconnecting an assistant, its
-//! switches, and the keys made by hand. What the assistants are and how
+//! `/assistants`' work: connecting and disconnecting an assistant, updating
+//! its plugin, its switches, and the keys made by hand. What the assistants are and how
 //! Super Voice gets into their configs and installs their plugins is
 //! [`crate::assistants`].
 
 use crate::assistants::calls::Caller;
+use crate::assistants::plugin_versions::{self, Stamp};
 use crate::assistants::sessions::SessionView;
 use crate::assistants::{self, Error, KEY_SCOPES, MCP_PATH};
 use crate::daemon::types::SuperSTTDaemon;
 use chrono::SecondsFormat;
 use log::{info, warn};
+use std::path::PathBuf;
 use super_engine_daemon::auth::{AssistantKey, Auth};
 use super_voice_shared::models::assistants::{
-    Assistant, AssistantId, AssistantList, AssistantSession, CustomKey, NewKey,
+    Assistant, AssistantId, AssistantList, AssistantPlugin, AssistantSession, AssistantState,
+    CustomKey, NewKey,
 };
 
 /// A change to an assistant's switches: each `None` is left as it is.
@@ -66,6 +69,12 @@ pub(crate) fn key_assistant(auth: &Auth, key_id: &str) -> Option<AssistantId> {
         .and_then(|key| key.name.parse::<AssistantId>().ok())
 }
 
+/// Whether the daemon's environment names another place for `id`'s plugin
+/// than its own: then it is never out of date.
+fn plugin_elsewhere(id: AssistantId) -> bool {
+    id == AssistantId::ClaudeCode && assistants::claude_marketplace_from_env().is_some()
+}
+
 /// A session as the list shows it. `playing` is the utterance now playing.
 fn listed(session: &SessionView, playing: Option<&str>) -> AssistantSession {
     AssistantSession {
@@ -81,6 +90,7 @@ fn listed(session: &SessionView, playing: Option<&str>) -> AssistantSession {
         last_used_at: session
             .last_used_at
             .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true)),
+        plugin_version: session.plugin_version.clone(),
     }
 }
 
@@ -100,11 +110,17 @@ impl SuperSTTDaemon {
             .iter()
             .map(|id| (*id, key_of(&keys, *id).is_some()))
             .collect();
-        // Reading the configs and looking for the programs is file I/O.
+        // Reading the configs and looking for the programs is file I/O. A
+        // connected one's program and plugin files too, for its plugin.
         let states = tokio::task::spawn_blocking(move || {
             has_key
                 .into_iter()
-                .map(|(id, has_key)| (id, assistants::state(id, has_key)))
+                .map(|(id, has_key)| {
+                    let state = assistants::state(id, has_key);
+                    let plugin = (state == AssistantState::Connected)
+                        .then(|| (assistants::find_program(id), plugin_versions::stamp(id)));
+                    (id, state, plugin)
+                })
                 .collect::<Vec<_>>()
         })
         .await
@@ -128,9 +144,10 @@ impl SuperSTTDaemon {
         let config = self.config.read().await;
         let assistants = states
             .into_iter()
-            .map(|(id, state)| Assistant {
+            .map(|(id, state, plugin)| Assistant {
                 id,
                 state,
+                plugin: plugin.and_then(|(program, stamp)| self.plugin_known(id, program, stamp)),
                 announce_when_needed: config.assistants.announces_when_needed(id),
                 conversation_context: config.assistants.uses_conversation_context(id),
                 show_talk: config.assistants.shows_talk(id),
@@ -154,6 +171,67 @@ impl SuperSTTDaemon {
             custom_keys,
             address: self.mcp_address().await,
         }
+    }
+
+    /// What the daemon last read of connected assistant `id`'s plugin, its
+    /// files now at `stamp`; a read starts with `program` when there is
+    /// none yet, or they changed. `None` until the first read answers.
+    fn plugin_known(
+        &self,
+        id: AssistantId,
+        program: Option<PathBuf>,
+        stamp: Stamp,
+    ) -> Option<AssistantPlugin> {
+        let installed = self.assistants.plugin_versions.known(id, program, stamp)?;
+        Some(plugin_versions::plugin_of(&installed, plugin_elsewhere(id)))
+    }
+
+    /// Read `id`'s plugin again now, after a connect or an update, so the
+    /// list that answers it says the new one.
+    async fn reread_plugin(&self, id: AssistantId) {
+        let program = tokio::task::spawn_blocking(move || assistants::find_program(id))
+            .await
+            .ok()
+            .flatten();
+        self.assistants.plugin_versions.refresh(id, program).await;
+    }
+
+    /// Update connected assistant `id`'s plugin: write and install this
+    /// release's again, as connecting does, with the key it has. Its key,
+    /// its entry and its switches stay. A Claude Code plugin installed from
+    /// GitHub, as releases before this one did, moves to the daemon's own
+    /// copy.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotConnected`] when it is not connected, [`Error::NotFound`]
+    /// when Claude Code's program is gone, and [`Error::Plugin`] when the
+    /// files cannot be written or a command fails or runs too long: the
+    /// plugin it had stays, as far as the assistant kept it.
+    pub async fn update_assistant_plugin(
+        &self,
+        auth: &Auth,
+        id: AssistantId,
+    ) -> Result<AssistantList, Error> {
+        let _changing = self.assistants.changing().await;
+        let keys = auth.assistant_keys();
+        let secret = key_of(&keys, id).and_then(|key| auth.assistant_key_secret(&key.id));
+        let connected = tokio::task::spawn_blocking(move || assistants::has_entry(id))
+            .await
+            .unwrap_or(false);
+        let Some(secret) = secret.filter(|_| connected) else {
+            return Err(Error::NotConnected);
+        };
+        let program = tokio::task::spawn_blocking(move || assistants::find_program(id))
+            .await
+            .ok()
+            .flatten();
+        let url = self.mcp_address().await;
+        info!("Updating {}'s plugin", id.display_name());
+        let updated = assistants::install_plugin(id, program.as_deref(), &url, &secret).await;
+        self.reread_plugin(id).await;
+        updated?;
+        Ok(self.list_assistants(auth).await)
     }
 
     /// Connect assistant `id`: make it a key, or use the one it has, and
@@ -201,6 +279,7 @@ impl SuperSTTDaemon {
             }
             return Err(e);
         }
+        self.reread_plugin(id).await;
         Ok(self.list_assistants(auth).await)
     }
 
@@ -277,6 +356,7 @@ impl SuperSTTDaemon {
             .map(|key| key.id)
             .collect();
         let revoked = self.revoke_keys(auth, &keys).await;
+        self.assistants.plugin_versions.forget(id);
         removed?;
         revoked?;
         Ok(self.list_assistants(auth).await)

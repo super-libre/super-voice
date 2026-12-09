@@ -314,6 +314,7 @@ pub(crate) struct TranscribeBody {
 
 /// A one-shot transcription result, for the pre-captured path.
 #[derive(serde::Serialize, utoipa::ToSchema)]
+#[allow(clippy::struct_field_names, reason = "the fields are the wire's names")]
 pub(crate) struct Transcription {
     /// Always `success`.
     #[schema(example = "success")]
@@ -322,6 +323,10 @@ pub(crate) struct Transcription {
     /// successful transcription, not a failure.
     #[schema(example = "hello world")]
     transcription: String,
+    /// Whether the audio held no speech, so `transcription` is empty. A
+    /// client keys off this, and says so in its own words.
+    #[schema(example = false)]
+    no_speech: bool,
 }
 
 async fn transcribe_precaptured(s: &AppState, body: serde_json::Value) -> axum::response::Response {
@@ -339,6 +344,7 @@ async fn transcribe_precaptured(s: &AppState, body: serde_json::Value) -> axum::
     let resp = dispatch(&s.daemon, req).await;
     narrowed(resp, |r| Transcription {
         status: "success",
+        no_speech: r.heard_no_speech(),
         transcription: r.transcription.unwrap_or_default(),
     })
 }
@@ -376,8 +382,12 @@ closing the connection stops the recording. Frames are:
 | `event:` | `data:` |
 |---|---|
 | `preview` | `{ \"text\": \"hello wor…\", \"source\": \"window\" }` |
-| `done` | `{ \"transcription\": \"hello world\" }` |
+| `done` | `{ \"transcription\": \"hello world\", \"no_speech\": false }` |
 | `error` | `{ \"message\": \"…\" }` |
+
+`no_speech` is `true` when the take heard no speech, and its `transcription` is \
+then empty. It is a code, not words: a client says so in its own language. The \
+pre-captured result carries it too.
 
 A preview's `source` says what its text spans: `stream` is a realtime model's own \
 running transcript, everything heard so far, and each frame extends the last; \
@@ -679,6 +689,7 @@ fn transcribe_mic_sse(
             if resp.status == "success" {
                 let payload = serde_json::json!({
                     "transcription": resp.transcription,
+                    "no_speech": resp.heard_no_speech(),
                 });
                 let _ = emit_sse_event(&line_tx, "done", &payload);
             } else {

@@ -142,8 +142,42 @@ test("the plugin's calls name the session by its title, read again with each pro
     { id: 'session-1', folder: '/home/user/project', name: 'Super Voice macOS' },
     { id: 'session-1', folder: '/home/user/project', name: 'Renamed' },
   ])
-  // custom-title.json alone, once a prompt: never the transcript.
-  expect(read).toEqual([CUSTOM_TITLE, CUSTOM_TITLE])
+  // custom-title.json alone, once a prompt: never the transcript. The
+  // plugin's manifest, once, for its version.
+  expect(read.filter(path => !path.endsWith(MANIFEST))).toEqual([CUSTOM_TITLE, CUSTOM_TITLE])
+})
+
+// The plugin's own manifest, under its folder.
+const MANIFEST = '/.claude-plugin/plugin.json'
+
+test("the plugin's calls say its version, as its manifest states it", async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('session.info', () => ({ value: { transcriptPath: TRANSCRIPT } }))
+  on('fs.stat', () => ({ deny: 'ENOENT' }))
+  const read: string[] = []
+  on('fs.read', (_, e) => {
+    read.push(e.path)
+    return e.path.endsWith(MANIFEST)
+      ? { value: JSON.stringify({ name: 'super-voice', version: '0.3.1' }) }
+      : { deny: 'ENOENT' }
+  })
+  const sessions: unknown[] = []
+  on('mcp.call', (_, e) => {
+    sessions.push(e.args.session)
+    return { value: { content: [{ type: 'text', text: '{}' }] } }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context, origin: e.origin }))
+
+  await $.prompt.submit({ text: 'First.', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Second.', wait: false, origin: { kind: 'composer' } })
+
+  expect(sessions).toEqual([
+    { id: 'session-1', folder: '/home/user/project', plugin_version: '0.3.1' },
+    { id: 'session-1', folder: '/home/user/project', plugin_version: '0.3.1' },
+  ])
+  // Read once a load, not on every call.
+  expect(read.filter(path => path.endsWith(MANIFEST))).toHaveLength(1)
 })
 
 test("without custom-title.json, the session's title is read from its transcript's end, then wider", async ($, on) => {
@@ -330,8 +364,17 @@ function talkHears(on: On, words: string) {
   on('session.id', () => ({ value: 'session-1' }))
   on('session.cwd', () => ({ value: '/home/user/project' }))
   on('mcp.call', (_, e) => {
-    const answer =
-      e.tool === 'listen' ? words : JSON.stringify(e.tool === 'turn' ? { spoken: true } : {})
+    if (e.tool === 'listen') {
+      // As Super Voice answers: the same JSON as the text and the structured result.
+      const heard = { transcription: words, no_speech: false }
+      return {
+        value: {
+          content: [{ type: 'text' as const, text: JSON.stringify(heard) }],
+          structuredContent: heard,
+        },
+      }
+    }
+    const answer = JSON.stringify(e.tool === 'turn' ? { spoken: true } : {})
     return { value: { content: [{ type: 'text' as const, text: answer }] } }
   })
   const box = { text: '', cursor: 0 }
@@ -466,4 +509,105 @@ test('a spoken prompt Super Voice answered itself never reaches Claude', async (
 
   expect(told).toContainEqual(expect.objectContaining({ event: 'prompt', text: 'Repeat.' }))
   expect(sent).toEqual([])
+})
+
+test('Talk that heard no speech, by its code, says so and leaves the box empty', async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.call', (_, e) => {
+    if (e.tool === 'listen') {
+      return {
+        value: {
+          content: [{ type: 'text' as const, text: '{"transcription":"","no_speech":true}' }],
+          structuredContent: { transcription: '', no_speech: true },
+        },
+      }
+    }
+    return { value: { content: [{ type: 'text' as const, text: '{}' }] } }
+  })
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+
+  const ui = await pressTalk($)
+
+  expect(toasts).toEqual(['No speech heard.'])
+  expect(filled).toEqual([])
+  await ui.unmount()
+})
+
+test("Claude's listen that heard no speech, by its code, ends the turn with nothing in the box", async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.call', (_, e) => {
+    const answer = e.tool === 'turn' ? { spoken: true } : {}
+    return { value: { content: [{ type: 'text', text: JSON.stringify(answer) }] } }
+  })
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context, origin: e.origin }))
+  // As a client that hands on the structured result as the text answers.
+  const text = JSON.stringify({ transcription: '', no_speech: true })
+  on('tool.run', { tool: LISTEN }, () => ({ result: text, text }))
+
+  await $.prompt.submit({ text: 'Ask me something.', wait: false, origin: { kind: 'composer' } })
+  const result = await $.tool.call({ tool: LISTEN })
+
+  expect(refusal(result)).toBeUndefined()
+  expect(filled).toEqual([])
+})
+
+test("Claude's listen puts the words in the box, not its JSON, and answers Claude with the box in JSON", async ($, on) => {
+  mock.clock(on)
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.call', (_, e) => {
+    const answer = e.tool === 'turn' ? { spoken: true } : {}
+    return { value: { content: [{ type: 'text', text: JSON.stringify(answer) }] } }
+  })
+  const box = { text: '', cursor: 0 }
+  on('prompt.read', () => ({ value: { ...box } }))
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    box.text = e.text
+    box.cursor = e.text.length
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context, origin: e.origin }))
+  on('process.run', () => ({ value: { code: 0, stdout: '', stderr: '' } }))
+  // As Super Voice answers: the same JSON as the text and the structured result.
+  const heard = { transcription: 'Fix the bug.', no_speech: false }
+  const text = JSON.stringify(heard)
+  on('tool.run', { tool: LISTEN }, () => ({
+    result: { content: [{ type: 'text', text }], structuredContent: heard },
+    text,
+  }))
+
+  await $.prompt.submit({ text: 'Ask me something.', wait: false, origin: { kind: 'composer' } })
+  const answered = $.tool.call({ tool: LISTEN })
+  // The box is filled as the hook goes on.
+  for (let i = 0; i < 10_000 && filled.length === 0; i++) {
+    await Promise.resolve()
+  }
+  expect(filled).toEqual(['Fix the bug.'])
+  // The user edits the answer and sends it with Enter.
+  await $.prompt.submit({ text: 'Fix the big bug.', wait: false, origin: { kind: 'composer' } })
+  const result = await answered
+
+  // Claude gets the box as the user sent it, in Super Voice's JSON.
+  expect(refusal(result)).toBeUndefined()
+  expect((result as { result?: unknown }).result).toBe(
+    '{"transcription":"Fix the big bug.","no_speech":false}',
+  )
 })

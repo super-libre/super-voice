@@ -31,6 +31,7 @@
 mod handler;
 mod identity;
 pub(crate) mod protocol;
+pub(crate) mod timing;
 mod tools;
 
 use crate::assistants::MCP_PATH;

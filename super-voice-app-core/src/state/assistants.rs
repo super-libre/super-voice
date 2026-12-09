@@ -2,8 +2,9 @@
 //! The Assistants page: what the daemon says about each AI assistant, and the
 //! two dialogs the page opens.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use super_voice_shared::models::assistant_timings::AssistantTimings;
 use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
 
 /// What the Assistants page shows.
@@ -17,11 +18,33 @@ pub struct AssistantsState {
     pub key: Option<KeyDialog>,
     /// The assistants with a Disconnect running, whose button waits for it.
     pub disconnecting: HashSet<AssistantId>,
+    /// The assistants whose plugin is being updated, whose Update waits.
+    pub updating: HashSet<AssistantId>,
+    /// How each assistant's last plugin update went, while its page shows
+    /// it: until the page is left, or it is updated again or disconnected.
+    pub plugin_updates: HashMap<AssistantId, PluginUpdate>,
+    /// How many times in a row the list was read again soon, for a connected
+    /// assistant whose plugin the daemon was still reading.
+    pub plugin_rereads: u8,
+    /// A read soon is on its way.
+    pub rereading: bool,
     /// The assistants connected since the app started. An assistant reads its
     /// config when it starts, so each row says to restart it.
     pub connected_here: HashSet<AssistantId>,
     /// The connected assistant whose own page is open, in the list's place.
     pub open: Option<AssistantId>,
+    /// The tab its page shows.
+    pub tab: AssistantTab,
+    /// The wait the Timings tab's chart shows, and its table's selected row.
+    pub wait: Wait,
+    /// Whose exchanges the Timings tab's last exchanges are.
+    pub session_filter: SessionFilter,
+    /// How long each connected assistant's exchanges take, once read: the
+    /// last ones, and the summary of all the daemon keeps.
+    pub timings: HashMap<AssistantId, AssistantTimings>,
+    /// The assistants whose timings have been asked for since they were last
+    /// used: asked again once one of their sessions speaks or listens.
+    pub timings_asked: HashSet<AssistantId>,
 }
 
 impl AssistantsState {
@@ -30,6 +53,67 @@ impl AssistantsState {
     pub fn dialog_open(&self) -> bool {
         self.connect.is_some() || self.key.is_some()
     }
+}
+
+/// How an assistant's plugin update went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginUpdate {
+    /// It has `version` now, the daemon's own. `from` is the version it had,
+    /// when the daemon knew it.
+    Updated {
+        version: String,
+        from: Option<String>,
+    },
+    /// It could not be updated: `error`, the daemon's words, which the page
+    /// shows once `details` is on. The update is still offered.
+    Failed { error: String, details: bool },
+}
+
+/// A tab of an assistant's page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AssistantTab {
+    /// The sessions it has open. The page opens on it.
+    #[default]
+    Sessions,
+    /// How long its exchanges take.
+    Timings,
+    /// Its switches.
+    Behavior,
+}
+
+impl AssistantTab {
+    /// The tabs, in the order the page shows them.
+    pub const ALL: [Self; 3] = [Self::Sessions, Self::Timings, Self::Behavior];
+}
+
+/// One of the waits an exchange has, in the order the page lists them:
+/// Super Voice's first, then the assistant's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Wait {
+    /// From a reply to the first of it heard.
+    #[default]
+    ReplyStarts,
+    /// From a `listen`'s question to the first of it heard.
+    QuestionStarts,
+    /// From a status update said aloud with `speak`, which is neither a
+    /// reply nor a question, to the first of it heard.
+    StatusStarts,
+    /// From the end of a recording to the user's words.
+    Transcript,
+    /// From a prompt to the assistant's reply.
+    Answer,
+}
+
+/// Whose exchanges the last exchanges show.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SessionFilter {
+    /// Every session's.
+    #[default]
+    All,
+    /// The open session with this id's.
+    Session(String),
+    /// Those of sessions that have ended, or that had no id.
+    Ended,
 }
 
 /// The Connect dialog: the assistant it asks about.
