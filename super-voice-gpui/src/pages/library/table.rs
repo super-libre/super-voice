@@ -55,7 +55,7 @@ const STATE_WORDS: Pixels = px(130.);
 /// How the rows are laid out.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Layout {
-    /// The name, then two columns this wide: kind and where it runs, and the
+    /// The name, then two columns this wide: what it does and where it runs, and the
     /// state.
     Columns { kind: Pixels, state: Pixels },
     /// One column, the row's facts stacked under its name; the side margin.
@@ -68,7 +68,7 @@ pub enum Layout {
 pub fn layout(rows: &[Row], width: Pixels, margin: Pixels, window: &Window) -> Layout {
     let xs = |text: &str, weight| text_width(text, 0.75, weight, window);
     let sm = |text: &str| text_width(text, 0.875, FontWeight::NORMAL, window);
-    let mut kind = xs(&t("library-kind-and-runs"), FontWeight::MEDIUM);
+    let mut kind = xs(&t("library-what-and-where"), FontWeight::MEDIUM);
     let mut state = xs(&t("library-state"), FontWeight::MEDIUM);
     // A pill: its border, padding, dot and gap around its words.
     let pill = |text: SharedString| xs(&text, FontWeight::NORMAL) + px(33.);
@@ -342,7 +342,7 @@ pub fn head(kind: Pixels, state: Pixels, cx: &App) -> AnyElement {
             div()
                 .w(kind)
                 .flex_shrink_0()
-                .child(t("library-kind-and-runs")),
+                .child(t("library-what-and-where")),
         )
         .child(div().w(state).flex_shrink_0().child(t("library-state")))
         .into_any_element()

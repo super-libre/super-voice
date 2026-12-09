@@ -1481,7 +1481,7 @@ mod tests {
         for key in [
             "library-all-features",
             "library-all-kinds",
-            "library-kind-and-runs",
+            "library-what-and-where",
             "library-show-in-models",
             "library-pick-framework",
             "library-key-notice",
