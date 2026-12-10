@@ -973,10 +973,11 @@ pub(crate) fn voice_program() -> String {
 pub fn run(id: ShortcutId) {
     let args = cosmic(id).args;
     info!("Shortcut {id} pressed: voice {args}");
-    let command = tokio::process::Command::new(voice_program())
+    let mut command = tokio::process::Command::new(voice_program());
+    crate::console::no_window(&mut command)
         .args(args.split_whitespace())
-        .stdin(std::process::Stdio::null())
-        .output();
+        .stdin(std::process::Stdio::null());
+    let command = command.output();
     tokio::spawn(async move {
         match command.await {
             Ok(out) if out.status.success() => {}

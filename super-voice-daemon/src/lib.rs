@@ -5,6 +5,7 @@ pub mod backend_headers;
 mod backend_supports;
 pub mod cli;
 pub mod config;
+mod console;
 pub mod crash;
 pub mod daemon;
 pub mod download_progress;

@@ -109,15 +109,12 @@ mod platform {
     use std::os::windows::process::CommandExt as _;
     use std::process::{Command, Stdio};
 
-    /// `CREATE_NO_WINDOW`: no console window comes up with it.
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
     pub fn copy(text: &str) -> Result<()> {
         let mut child = Command::new("clip.exe")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
+            .creation_flags(crate::console::CREATE_NO_WINDOW)
             .spawn()
             .context("could not start clip.exe")?;
         let mut bytes = vec![0xFF, 0xFE];

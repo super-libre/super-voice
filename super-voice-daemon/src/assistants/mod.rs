@@ -1062,6 +1062,7 @@ async fn run_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    crate::console::no_window(&mut command);
     // A program installed with npm runs `node` through `env`, and a service's
     // `PATH` may not reach it.
     if let Some(path) = child_path(program) {

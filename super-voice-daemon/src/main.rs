@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! `super-voice-daemon`, the service both features run in.
+
+// A background service, not a console program: no console window comes up
+// with it. Its log goes to a file there (`super_voice_shared::logging`).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use anyhow::Result;
 
 #[tokio::main]
