@@ -158,6 +158,19 @@ test('a new prompt and its reply are what the next focus claim carries, read onc
   await server.dispose()
 })
 
+test("the focus claim's terms leave out the common words a list or heading capitalizes", async () => {
+  const server = await startServer([
+    { role: 'user', content: [{ type: 'text', text: 'What does it show?' }] },
+    {
+      role: 'assistant',
+      content: [{ type: 'text', text: '## Show Who Is Talking\n\n- When it starts, Super Voice shows it.\n- The row lists who.' }],
+    },
+  ])
+  await server.rpc().focus({ sessionID: 's1' })
+  expect(server.claims().at(-1)!.args.terms).toEqual(['Super Voice'])
+  await server.dispose()
+})
+
 test("the model's context call goes through in a typed turn, named as its session", async () => {
   const server = await startServer()
   await server.run('session.prompt', { sessionID: 's1', prompt: { text: 'Fix it.' }, metadata: {} })

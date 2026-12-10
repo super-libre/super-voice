@@ -65,54 +65,188 @@ export function pickTerms(text: string): string[] {
     const quoted = span.trim()
     add(isPath(quoted) ? lastPart(quoted) : quoted)
   }
-  for (const line of prose.replace(/`[^`\n]+`/g, ' ').split('\n')) {
-    pickFromLine(line, add)
+  const { picked, plain, midSentence } = scan(prose.replace(/`[^`\n]+`/g, ' '))
+  for (const item of picked) {
+    const term = typeof item === 'string' ? item : nameOf(item, plain, midSentence)
+    if (term) {
+      add(term)
+    }
   }
   return terms
 }
 
-function pickFromLine(line: string, add: (term: string) => void) {
-  // A run of capitalized words is one name: "Claude Code".
-  let name: string[] = []
-  let nameStartsSentence = false
-  const endName = () => {
-    if (name.length > 1 || (name.length === 1 && !nameStartsSentence)) {
-      add(name.join(' '))
-    }
-    name = []
-  }
+// A run of capitalized words is one name: "Claude Code". But a common word
+// is capitalized too, for where it stands, and a name is told from it by
+// that:
+//
+// 1. A sentence starts at the start of the text; after ".", "!", "?" or ":";
+//    after a blank line, a rule, a heading or a table row; at a line that opens with
+//    a list, quote or heading marker; in each table cell; and at a bold label
+//    that opens a line ("**Warning:**"), and after it. A line with no marker
+//    goes on with the sentence of the line before, as wrapped text does.
+// 2. A run that starts a sentence loses its first word, unless the text
+//    capitalizes that word mid-sentence elsewhere: "What Super Voice" is
+//    "Super Voice". One word left is a name only if the text capitalizes it
+//    mid-sentence too: "Show Who" is nothing. And "Claude Code" stays whole
+//    when the text says "Claude" mid-sentence elsewhere.
+// 3. A heading or label in Title Case, two or more words all capitalized, is
+//    capitalized for its form, so its runs are left out: "Show Who Is
+//    Talking". A name in it is picked where the text uses it.
+// 4. A run whose every word the text also uses in lower case is common
+//    words, not a name: "Who", "Talking To", "Warning". This needs no list
+//    of words, so it holds in any language.
+// 5. A quote is a name of its own, apart from the words before it, but one
+//    capitalized word quoted is not a name, as a sentence's first is not.
+
+/** Where a run of capitalized words stands, which says what its capitals
+ * mean: mid-sentence, at a sentence's start, at a quote's, or in a heading
+ * or label in Title Case. */
+type Stands = 'prose' | 'sentence' | 'quote' | 'title'
+
+interface Run {
+  words: string[]
+  stands: Stands
+}
+
+/** What the prose holds: its terms and runs, in order; the words it uses in
+ * lower case; and the words it capitalizes mid-sentence, in a run that
+ * starts no sentence, quote or heading. */
+interface Scan {
+  picked: (string | Run)[]
+  plain: Set<string>
+  midSentence: Set<string>
+}
+
+/** List, quote and task markers that open a line: "- ", "* ", "> ", "1. ",
+ * "2) ", "[x] ", one or more. */
+const LINE_MARKERS = /^\s*(?:(?:[-*+•>]|\d+[.)]|\[[ xX]\])\s+)+/u
+const HEADING = /^\s*#{1,6}\s+/
+/** A bold span that opens a line, as a label: "**Warning:**". */
+const BOLD_LABEL = /^(\*\*|__)(.+?)\1:?/
+
+function scan(prose: string): Scan {
+  const found: Scan = { picked: [], plain: new Set(), midSentence: new Set() }
   let startsSentence = true
-  for (const raw of line.split(/\s+/)) {
+  for (const line of prose.split('\n')) {
+    // A blank line, a rule ("---") or a table's "|---|" ends a sentence.
+    if (!/[\p{L}\p{N}]/u.test(line)) {
+      startsSentence = true
+      continue
+    }
+    const heading = HEADING.test(line)
+    let rest = line.replace(HEADING, '')
+    const marked = LINE_MARKERS.test(rest)
+    rest = rest.replace(LINE_MARKERS, '').trimStart()
+    const tableRow = rest.startsWith('|')
+    const label = tableRow ? null : BOLD_LABEL.exec(rest)
+    if (heading || marked || tableRow || label) {
+      startsSentence = true
+    }
+    const segments = tableRow
+      ? rest.split('|')
+      : label
+        ? [label[0], rest.slice(label[0].length)]
+        : [rest]
+    segments.forEach((segment, n) => {
+      if (n > 0) {
+        startsSentence = true
+      }
+      const title = isTitleCase(segment)
+      startsSentence = scanSegment(segment, title, startsSentence, found) || title
+    })
+    if (heading || tableRow) {
+      startsSentence = true
+    }
+  }
+  for (const item of found.picked) {
+    if (typeof item !== 'string' && item.stands === 'prose') {
+      item.words.forEach(word => found.midSentence.add(word))
+    }
+  }
+  return found
+}
+
+/** Add what `segment`, a line or a part of one, holds to `found`. Whether
+ * the text after it starts a sentence. */
+function scanSegment(segment: string, title: boolean, startsSentence: boolean, found: Scan): boolean {
+  let run: string[] = []
+  let stands: Stands = 'prose'
+  const endRun = () => {
+    if (run.length > 0) {
+      found.picked.push({ words: run, stands })
+    }
+    run = []
+  }
+  for (const raw of segment.split(/\s+/)) {
     const word = bare(raw)
     if (!word) {
+      continue
+    }
+    // A dash or other mark between words ends a name, not a sentence.
+    if (!/[\p{L}\p{N}]/u.test(word)) {
+      endRun()
       continue
     }
     const opensQuote = /^["“‘'(]/.test(raw)
     // A quote is a name of its own, apart from the words before it.
     if (opensQuote) {
-      endName()
+      endRun()
     }
     if (isCapitalized(word)) {
-      if (name.length === 0) {
-        // A quote's first word is capitalized as a sentence's is.
-        nameStartsSentence = startsSentence || opensQuote
+      if (run.length === 0) {
+        stands = title ? 'title' : opensQuote ? 'quote' : startsSentence ? 'sentence' : 'prose'
       }
-      name.push(word)
+      run.push(word)
     } else {
-      endName()
+      endRun()
+      if (word === word.toLowerCase() && /\p{L}/u.test(word)) {
+        found.plain.add(word)
+      }
     }
     if (isPath(word)) {
-      add(lastPart(word))
+      found.picked.push(lastPart(word))
     } else if (isIdentifier(word) || isAcronym(word)) {
-      add(word)
+      found.picked.push(word)
     }
     // A name ends where its sentence or clause does.
     if (/[.!?:;,)]$/.test(raw.replace(/["'*_]+$/, '')) || /["”]$/.test(raw)) {
-      endName()
+      endRun()
     }
     startsSentence = /[.!?:]["'*_)]*$/.test(raw)
   }
-  endName()
+  endRun()
+  return startsSentence
+}
+
+/** The name `run` is, by the rules above, if it is one. */
+function nameOf(run: Run, plain: Set<string>, midSentence: Set<string>): string | undefined {
+  if (run.stands === 'title' || (run.stands === 'quote' && run.words.length === 1)) {
+    return undefined
+  }
+  let words = run.words
+  if (run.stands === 'sentence' && !midSentence.has(words[0])) {
+    words = words.slice(1)
+    // One word left tells nothing more than the one before it did: "Show
+    // Who" or "Claude Code" at a sentence's start. It is picked where the
+    // text says it mid-sentence.
+    if (words.length === 1 && !midSentence.has(words[0])) {
+      return undefined
+    }
+  }
+  if (words.length === 0 || words.every(word => plain.has(word.toLowerCase()))) {
+    return undefined
+  }
+  return words.join(' ')
+}
+
+/** A heading or label in Title Case: two or more words, every one of them
+ * capitalized. */
+function isTitleCase(segment: string): boolean {
+  const words = segment
+    .split(/\s+/)
+    .map(bare)
+    .filter(word => /\p{L}/u.test(word))
+  return words.length >= 2 && words.every(word => /^\p{Lu}/u.test(word))
 }
 
 /** `raw` without the punctuation and markup around it, or a possessive. */
