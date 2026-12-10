@@ -13,9 +13,15 @@
 //!
 //! GNOME says who owns the clipboard as the session starts, but that first
 //! word can arrive before the portal counts the session as having the
-//! clipboard, and be dropped. So until the next change the owner's types are
-//! unknown ([`Owner::mime_types`] is `None`), not taken for an empty
-//! clipboard.
+//! clipboard, and be dropped. KDE never says it: it speaks only of changes
+//! after the session asked for the clipboard. So until the next change the
+//! owner's types are unknown ([`Owner::mime_types`] is `None`), not taken for
+//! an empty clipboard.
+//!
+//! A portal answers a read at once, with a pipe the owner then writes into.
+//! KDE's never answers a read of a type nobody offers, an empty clipboard
+//! included. So a read of a type the owner is not known to offer waits for
+//! that answer only briefly ([`UNOFFERED_ANSWER_WAIT`]).
 
 use crate::portal::PORTAL_BUS;
 use crate::portal::PORTAL_PATH;
@@ -34,6 +40,12 @@ const CLIPBOARD_IFACE: &str = "org.freedesktop.portal.Clipboard";
 
 /// How long a call may take.
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a read of a type the owner is not known to offer may wait for
+/// the portal's answer. One that offers it is answered within milliseconds;
+/// KDE leaves one nobody offers unanswered (see the module docs), and the
+/// whole read of the selection must not wait on it.
+const UNOFFERED_ANSWER_WAIT: Duration = Duration::from_millis(500);
 
 /// The types an app copies text as, in the order they are read in. GTK and
 /// Qt apps offer the first; X11 apps, through Xwayland, the X11 names.
@@ -123,6 +135,20 @@ pub(crate) struct Owner {
 }
 
 impl Owner {
+    /// How long the portal may take to answer a read of `mime_type`: at
+    /// most [`UNOFFERED_ANSWER_WAIT`] unless the owner is known to offer it.
+    fn answer_wait(&self, mime_type: &str) -> Duration {
+        let offered = self
+            .mime_types
+            .as_ref()
+            .is_some_and(|types| types.iter().any(|kind| kind == mime_type));
+        if offered {
+            TIMEOUT
+        } else {
+            UNOFFERED_ANSWER_WAIT
+        }
+    }
+
     /// The owner after a `SelectionOwnerChanged` carrying `options`. No
     /// `mime_types` means nothing owns the clipboard now.
     fn changed(&self, options: &HashMap<String, OwnedValue>) -> Self {
@@ -301,8 +327,8 @@ impl Clipboard {
     ///
     /// # Errors
     ///
-    /// When nothing owns the clipboard, the session owns it, or the owner
-    /// does not hand the content over in time.
+    /// When nothing owns the clipboard, the session owns it, the owner does
+    /// not offer `mime_type`, or it does not hand the content over in time.
     pub(crate) async fn read(
         &self,
         mime_type: &str,
@@ -310,7 +336,7 @@ impl Clipboard {
         wait: Duration,
     ) -> Result<Vec<u8>> {
         let fd: zbus::zvariant::OwnedFd = tokio::time::timeout(
-            TIMEOUT,
+            self.owner().answer_wait(mime_type),
             self.proxy
                 .call("SelectionRead", &(self.handle.as_ref(), mime_type)),
         )
@@ -449,6 +475,32 @@ mod tests {
         let put_back = copied.changed(&options(Some(&["text/html"]), Some(true)));
         assert_eq!(put_back.changes, 2);
         assert!(put_back.ours);
+    }
+
+    /// A read is waited on in full only for a type the owner is known to
+    /// offer. Before the portal has said what it offers, after it said
+    /// nothing owns the clipboard, or for a type it does not offer, KDE's
+    /// portal never answers, so the wait is short.
+    #[test]
+    fn only_an_offered_type_is_waited_on_in_full() {
+        let unknown = Owner::default();
+        assert_eq!(
+            unknown.answer_wait("text/plain;charset=utf-8"),
+            UNOFFERED_ANSWER_WAIT
+        );
+
+        let empty = unknown.changed(&options(None, None));
+        assert_eq!(
+            empty.answer_wait("text/plain;charset=utf-8"),
+            UNOFFERED_ANSWER_WAIT
+        );
+
+        let text = unknown.changed(&options(Some(&["text/plain"]), Some(false)));
+        assert_eq!(text.answer_wait("text/plain"), TIMEOUT);
+        assert_eq!(
+            text.answer_wait("text/plain;charset=utf-8"),
+            UNOFFERED_ANSWER_WAIT
+        );
     }
 
     /// An owner that leaves (its app quit) leaves an empty clipboard, not an
