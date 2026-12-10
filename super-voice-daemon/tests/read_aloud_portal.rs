@@ -2,8 +2,9 @@
 //! `POST /tts/speak/read` through the desktop portal, end to end: a real
 //! daemon on a session with no data-control protocol, as on GNOME, and a fake
 //! portal on a session bus of their own. The fake answers `RemoteDesktop`
-//! and `Clipboard` the way GNOME's portal does, and plays the focused app:
-//! Ctrl+Insert, with Insert pressed by its keycode, copies its selection.
+//! and `Clipboard` the way GNOME's portal does, or KDE's, and plays the
+//! focused app: Ctrl+Insert, with Insert pressed by its keycode, copies its
+//! selection.
 //!
 //! The daemon's `WAYLAND_DISPLAY` names no compositor, so it reads nobody's
 //! real clipboard, and the bus is a `dbus-daemon` with a config of the
@@ -133,6 +134,11 @@ struct Desktop {
     /// Whether that word comes after the answer to `Start`, as it did on a
     /// real GNOME.
     owner_after_start: bool,
+    /// Whether the portal acts as KDE's (Plasma 6.8): it never answers a
+    /// `SelectionRead` of a type nobody offers, an empty clipboard included.
+    /// It never says who owns the clipboard as a session starts either; a
+    /// KDE test leaves `owner_at_start` off.
+    kde: bool,
     clipboard: Option<Owner>,
     /// What the focused app copies on Ctrl+Insert, if anything is selected.
     selection: Option<String>,
@@ -384,13 +390,15 @@ impl RemoteDesktop {
 
 struct Clipboard(Shared);
 
-#[zbus::interface(name = "org.freedesktop.portal.Clipboard", spawn = false)]
+/// Each call on a task of its own: a read KDE's portal leaves unanswered
+/// must not hold up the calls after it.
+#[zbus::interface(name = "org.freedesktop.portal.Clipboard")]
 impl Clipboard {
     fn request_clipboard(&self, _session: OwnedObjectPath, _options: HashMap<String, OwnedValue>) {
         self.0.lock().unwrap().calls.push("RequestClipboard".into());
     }
 
-    fn selection_read(
+    async fn selection_read(
         &self,
         _session: OwnedObjectPath,
         mime_type: String,
@@ -398,23 +406,32 @@ impl Clipboard {
         let content = {
             let mut desktop = self.0.lock().unwrap();
             desktop.calls.push(format!("SelectionRead {mime_type}"));
-            match &desktop.clipboard {
+            let offered = match &desktop.clipboard {
                 Some(Owner::App(content)) => content
                     .iter()
                     .find(|(kind, _)| *kind == mime_type)
-                    .map(|(_, bytes)| bytes.clone())
-                    .unwrap_or_default(),
-                Some(Owner::Session) => {
+                    .map(|(_, bytes)| bytes.clone()),
+                _ => None,
+            };
+            match (&desktop.clipboard, offered) {
+                (_, Some(bytes)) => Some(bytes),
+                (Some(Owner::Session), None) => {
                     return Err(zbus::fdo::Error::Failed(
                         "Tried to read own selection".into(),
                     ));
                 }
-                None => {
+                // KDE's portal leaves the call without an answer.
+                (_, None) if desktop.kde => None,
+                (Some(Owner::App(_)), None) => Some(Vec::new()),
+                (None, None) => {
                     return Err(zbus::fdo::Error::Failed(
                         "No selection owner available".into(),
                     ));
                 }
             }
+        };
+        let Some(content) = content else {
+            return std::future::pending().await;
         };
         let (reader, mut writer) = std::io::pipe().expect("a pipe");
         // On a thread of its own, as an app writes: the content may be more
@@ -499,6 +516,17 @@ fn desktop_with(clipboard: &str) -> Desktop {
         allow_clipboard: true,
         owner_at_start: true,
         clipboard: Some(Owner::App(copied(clipboard))),
+        ..Desktop::default()
+    }
+}
+
+/// A desktop whose portal acts as KDE's (see [`Desktop::kde`]), its
+/// clipboard owned by `clipboard`, or by nothing.
+fn kde_with(clipboard: Option<Owner>) -> Desktop {
+    Desktop {
+        allow_clipboard: true,
+        kde: true,
+        clipboard,
         ..Desktop::default()
     }
 }
@@ -780,4 +808,87 @@ async fn a_late_word_of_the_owner_is_not_the_copy() {
     let (_, body) = read_aloud(&daemon, &token).await;
     assert_eq!(body["error_code"], "nothing_to_read", "{body}");
     assert!(desktop.lock().unwrap().offered.is_empty());
+}
+
+/// KDE with nothing on the clipboard: the portal never said who owns it, and
+/// never answers a read of it. The selection is still read, with no wait on
+/// that read, and nothing is put back: the clipboard keeps the copy.
+#[tokio::test]
+async fn an_empty_clipboard_on_kde_is_not_waited_on() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(home.path());
+    let (_conn, desktop) = fake_desktop(
+        &bus,
+        Desktop {
+            selection: Some("Selected words.".into()),
+            ..kde_with(None)
+        },
+    )
+    .await;
+    let (daemon, token) = start("read-portal-kde-empty", &bus, "selection").await;
+
+    let started = std::time::Instant::now();
+    let (_, body) = read_aloud(&daemon, &token).await;
+    let took = started.elapsed();
+    assert_eq!(body["error_code"], "model_not_loaded", "{body}");
+    // The portal's own call timeout is 5 s: well under it.
+    assert!(took < Duration::from_secs(3), "took {took:?}");
+
+    let desktop = desktop.lock().unwrap();
+    let probe = format!("SelectionRead {TEXT}");
+    assert!(
+        position(&desktop.calls, &probe) < desktop.calls.iter().rposition(|c| *c == probe).unwrap(),
+        "what it held is asked for before the copy, the copy after: {:?}",
+        desktop.calls
+    );
+    assert!(desktop.offered.is_empty(), "{:?}", desktop.offered);
+    assert_eq!(desktop.keys.len(), 4, "{:?}", desktop.keys);
+}
+
+/// KDE with text on the clipboard, which the portal never described: the
+/// text is still kept and put back after the copy.
+#[tokio::test]
+async fn a_clipboard_on_kde_is_put_back() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(home.path());
+    let (conn, desktop) = fake_desktop(
+        &bus,
+        Desktop {
+            selection: Some("Selected words.".into()),
+            ..kde_with(Some(Owner::App(copied("Copied before."))))
+        },
+    )
+    .await;
+    let (daemon, token) = start("read-portal-kde-kept", &bus, "selection").await;
+
+    let (_, body) = read_aloud(&daemon, &token).await;
+    assert_eq!(body["error_code"], "model_not_loaded", "{body}");
+
+    let offered = desktop.lock().unwrap().offered.clone();
+    assert_eq!(offered.len(), 1, "{offered:?}");
+    assert!(offered[0].contains(&TEXT.to_string()), "{offered:?}");
+    let (handed, bytes) = paste(&conn, &desktop, TEXT, 5).await;
+    assert!(handed);
+    assert_eq!(bytes, b"Copied before.");
+}
+
+/// KDE with nothing on the clipboard, read as it is: nothing to read, said
+/// at once rather than after the portal's call timeout.
+#[tokio::test]
+async fn an_empty_clipboard_on_kde_is_nothing_to_read() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(home.path());
+    let (_conn, desktop) = fake_desktop(&bus, kde_with(None)).await;
+    let (daemon, token) = start("read-portal-kde-clipboard", &bus, "clipboard").await;
+
+    let started = std::time::Instant::now();
+    let (status, body) = read_aloud(&daemon, &token).await;
+    let took = started.elapsed();
+    assert_eq!(body["error_code"], "nothing_to_read", "{body}");
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(took < Duration::from_secs(3), "took {took:?}");
+
+    let desktop = desktop.lock().unwrap();
+    assert!(desktop.keys.is_empty(), "{:?}", desktop.keys);
+    assert!(desktop.offered.is_empty(), "{:?}", desktop.offered);
 }

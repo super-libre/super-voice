@@ -170,7 +170,8 @@ fn save(
     }
     let Some(types) = &owner.mime_types else {
         // Not told yet what the owner offers: keep its text, if it has any.
-        // An owner without text, or no owner, can't be told from here.
+        // An owner without text, or no owner, can't be told from here, and
+        // KDE's portal never answers then: the read gives up on it quickly.
         return match read(TEXT_TYPES[0], SAVE_LIMIT) {
             Ok(bytes) if !bytes.is_empty() && fits(&bytes, SAVE_LIMIT) => Saved::Known(
                 TEXT_TYPES
