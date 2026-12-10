@@ -191,14 +191,14 @@ pub trait Transcribe: ModelState {
 
     /// Run a realtime streaming session, pumping frames between the
     /// consumer and an upstream until the session ends. Default:
-    /// unsupported. Only WASM backends serving a `realtime` model override
-    /// this.
+    /// unsupported. WASM and subprocess backends serving a `realtime` model
+    /// override this.
     ///
     /// `extra` is the dictation's own context, sent at the session's start, as
     /// for [`transcribe_audio`](Self::transcribe_audio).
     async fn realtime_session(
         &self,
-        transport: crate::stt_models::wasm::ws_host::ConsumerStreamTransport,
+        transport: super_engine_daemon::realtime::ConsumerStreamTransport,
         extra: Option<&ExtraContext>,
     ) -> Result<()> {
         let _ = (transport, extra);
