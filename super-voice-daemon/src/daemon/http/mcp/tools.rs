@@ -71,11 +71,22 @@ pub(crate) struct CallContext {
     /// `/read`, rather than send it to the assistant. A spoken prompt that is
     /// only a repeat phrase is answered so only for one that does.
     pub(crate) drops_answered: bool,
+    /// Whether the user muted the session's speech, or its assistant's:
+    /// only what the user asks to hear plays.
+    pub(crate) muted: bool,
 }
 
 /// Why `speak` and `listen` are refused in a turn the user typed.
 const NOT_SPOKEN_TO: &str = "The user typed this prompt, so answer in writing. Super Voice \
     speaks and listens only while the user is talking to you by voice.";
+
+/// What a muted session's `speak` answers: not an error, so the model
+/// carries on in writing.
+const NOT_SAID_MUTED: &str = "Not said: the user muted speech for this session. Answer in writing.";
+
+/// Why a muted session's `listen` with a question is refused.
+const NOT_ASKED_MUTED: &str = "Not asked: the user muted speech for this session. Ask your \
+    question in writing instead.";
 
 /// Why a `speak` waiting for the session's speech to end was not said.
 const NOT_SAID_STOPPED: &str = "Not said: the user stopped your speech while this waited its turn.";
@@ -118,6 +129,15 @@ pub(crate) async fn run(
         {
             Some(Err(NOT_SPOKEN_TO.to_string()))
         }
+        // Muted, the model's own speech says nothing, and it asks in
+        // writing. A `listen` with no question only records, which the user
+        // asked for by talking.
+        Tool::Speak { asked: false, .. } if call.muted => Some(Ok(NOT_SAID_MUTED.to_string())),
+        Tool::Listen {
+            question: Some(_),
+            asked: false,
+            ..
+        } if call.muted => Some(Err(NOT_ASKED_MUTED.to_string())),
         // What the user asked to hear, like a reply read again, speaks at once.
         Tool::Speak { text, asked: true } => {
             let timed = time_speak(daemon, call).await;
@@ -161,6 +181,9 @@ pub(crate) async fn run(
         } => Some(Ok(keep_context(daemon, call, context, no_answer_needed))),
         Tool::Stop => Some(Ok(stop(daemon, who).await)),
         Tool::Status => Some(Ok(status(daemon, who, call))),
+        Tool::Announce { .. } if call.muted => {
+            Some(Ok(for_caller(call, NOT_SAID_MUTED.to_string())))
+        }
         Tool::Announce { text } if call.announces => speak(daemon, who, text, cancel, None)
             .await
             .map(|said| said.map(|answer| for_caller(call, answer))),
@@ -168,10 +191,7 @@ pub(crate) async fn run(
             call,
             "Not said: the user turned announcing off for this assistant.".to_string(),
         ))),
-        Tool::Session(event) => Some(Ok(for_caller(
-            call,
-            session_event(daemon, call, event).to_string(),
-        ))),
+        Tool::Session(event) => Some(Ok(for_caller(call, session_event(daemon, call, event)))),
         Tool::Turn(TurnEvent::Prompt {
             text,
             spoken,
@@ -203,7 +223,7 @@ pub(crate) async fn run(
                 read_answer(call.hook, outcome)
             } else {
                 sessions.set_spoken(who, spoken);
-                prompt_answer(call.hook, spoken, again.is_none())
+                prompt_answer(call.hook, spoken, again.is_none(), call.muted)
             }
         })),
         Tool::Turn(TurnEvent::Reply { text }) => read_reply(daemon, call, text, cancel).await,
@@ -234,29 +254,33 @@ pub(crate) async fn run(
 }
 
 /// What a plugin says of `call`'s session, done: what to answer.
-fn session_event(daemon: &SuperSTTDaemon, call: &CallContext, event: SessionEvent) -> &'static str {
+fn session_event(daemon: &SuperSTTDaemon, call: &CallContext, event: SessionEvent) -> String {
     let who = &call.who;
     let assistants = &daemon.assistants;
     match event {
         SessionEvent::Start => {
             assistants.sessions.open(who);
-            "Started."
+            "Started.".to_string()
         }
         SessionEvent::End => {
             assistants.sessions.close(who);
             assistants.focus.forget(who);
-            "Ended."
+            "Ended.".to_string()
         }
         SessionEvent::Seen => {
             assistants.sessions.touch(who);
-            "Seen."
+            "Seen.".to_string()
         }
+        SessionEvent::Inbox { all_in_folder } => inbox(daemon, who, all_in_folder),
+        SessionEvent::Delivered { message, sent } => delivered(daemon, call, &message, sent),
         SessionEvent::Focus { terms } => {
             let claimed = assistants.focus.claim(Claim {
                 who: who.clone(),
                 assistant: call.assistant,
                 terms,
             });
+            // The `assistants` topic says when the focus moves.
+            assistants.sessions.changed.notify_one();
             // Each claim, at most once a second while the user types and on
             // each space, so the log shows when one came, and how long after
             // the space a dictation typed to find the session.
@@ -273,9 +297,68 @@ fn session_event(daemon: &SuperSTTDaemon, call: &CallContext, event: SessionEven
                 ),
                 None => log::info!("Focus claimed by {session}{moved}"),
             }
-            "Focused."
+            "Focused.".to_string()
         }
     }
+}
+
+/// The messages waiting for `who`'s session, or with `all_in_folder`, for
+/// every session of its key in its folder, now handed out: as JSON, each
+/// with the session it is for.
+fn inbox(daemon: &SuperSTTDaemon, who: &Who, all_in_folder: bool) -> String {
+    use crate::assistants::outbox::Asking;
+    let asking = match (&who.named.folder, all_in_folder) {
+        (Some(folder), true) => Asking::Folder {
+            caller: who.caller.clone(),
+            folder: folder.clone(),
+        },
+        _ => Asking::Session(who.clone()),
+    };
+    let messages: Vec<serde_json::Value> = daemon
+        .assistants
+        .outbox
+        .take(&asking)
+        .into_iter()
+        .map(|message| {
+            log::info!("Message {} handed to its plugin", message.id);
+            serde_json::json!({
+                "id": message.id,
+                "session": message.who.named.id,
+                "text": message.text,
+                "spoken": message.spoken,
+            })
+        })
+        .collect();
+    serde_json::json!({ "messages": messages }).to_string()
+}
+
+/// `call`'s plugin says how sending message `id` went: `sent` when the
+/// assistant took it as a prompt.
+fn delivered(daemon: &SuperSTTDaemon, call: &CallContext, id: &str, sent: bool) -> String {
+    use crate::assistants::outbox::Outcome;
+    use crate::daemon::assistant_handlers::Owner;
+    use crate::daemon::events::AssistantsEvent;
+    let outcome = if sent {
+        Outcome::Sent
+    } else {
+        Outcome::Refused
+    };
+    let Some((message, state)) = daemon
+        .assistants
+        .outbox
+        .settle(&call.who.caller, id, outcome)
+    else {
+        return "No such message: it expired, or was settled already.".to_string();
+    };
+    log::info!("Message {} {state}", message.id);
+    daemon
+        .events
+        .publish_assistants(AssistantsEvent::MessageState {
+            id: message.id,
+            session: Owner::Assistant(message.assistant).name(message.who.named.id),
+            state,
+        });
+    "Noted.".to_string()
 }
 
 /// Keep `context` as the conversation's, for `call`'s session's next take:
@@ -303,10 +386,11 @@ fn keep_context(
 /// The answer to a prompt's turn: for a Codex hook, the context that goes
 /// beside a spoken prompt, or nothing; for a plugin, whether it was spoken
 /// and, when the turn is `new`, that context. A plugin whose hook runs before
-/// each model call adds it to the turn once.
-fn prompt_answer(hook: Option<Hook>, spoken: bool, new: bool) -> String {
+/// each model call adds it to the turn once. A `muted` session's reply is not
+/// read aloud, so it gets no note, and its plugin is told so.
+fn prompt_answer(hook: Option<Hook>, spoken: bool, new: bool, muted: bool) -> String {
     match hook {
-        Some(Hook::Codex) if spoken => serde_json::json!({
+        Some(Hook::Codex) if spoken && !muted => serde_json::json!({
             "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
                 "additionalContext": SPOKEN_NOTE,
@@ -314,6 +398,7 @@ fn prompt_answer(hook: Option<Hook>, spoken: bool, new: bool) -> String {
         })
         .to_string(),
         Some(Hook::Codex) => String::new(),
+        None if muted => serde_json::json!({ "spoken": spoken, "muted": true }).to_string(),
         None => serde_json::json!({
             "spoken": spoken,
             "note": (spoken && new).then_some(SPOKEN_NOTE),
@@ -567,7 +652,7 @@ async fn read_reply(
         spoken,
         answer_ms: answered.map(timing::ms),
     };
-    let mut read = spoken && !text.trim().is_empty();
+    let mut read = spoken && !call.muted && !text.trim().is_empty();
     if read {
         read = turn_to_speak(daemon, who, cancel).await?;
     }
@@ -600,6 +685,9 @@ async fn read_reply(
         record(daemon, call, turn.exchange(None));
     }
     let mut answer = serde_json::json!({ "read": read });
+    if call.muted {
+        answer["muted"] = true.into();
+    }
     // Absent when the reply may need an answer, as from a Super Voice
     // before the field.
     if sessions.no_answer_needed(who) {
@@ -631,21 +719,7 @@ async fn stop(daemon: &SuperSTTDaemon, who: &Who) -> String {
     let mut stopped = Vec::new();
     // Its speech still waiting for the model, or still being made, is called
     // off; what of it already plays is silenced.
-    // Each stop is counted before the speech ends, so a speech of the
-    // session's waiting its turn sees why it ended.
-    let making = sessions.speaking(who);
-    if let Some(task) = &making {
-        sessions.speech_stopped(who);
-        task.abort();
-    }
-    let playing = sessions
-        .utterance(who)
-        .filter(|utterance| is_playing(daemon, utterance));
-    if let Some(utterance) = &playing {
-        sessions.speech_stopped(who);
-        silence_if_speaking(daemon, utterance).await;
-    }
-    if making.is_some() || playing.is_some() {
+    if daemon.silence_session(who).await {
         stopped.push("speech");
     }
     if sessions.is_recording(who)
@@ -709,6 +783,7 @@ fn status(daemon: &SuperSTTDaemon, who: &Who, call: &CallContext) -> String {
         "listening": daemon.assistants.sessions.is_recording(who),
         "talk": call.shows_talk,
         "autosend": call.autosends,
+        "muted": call.muted,
     })
     .to_string()
 }
@@ -1162,6 +1237,7 @@ mod tests {
             autosends: true,
             hook: None,
             drops_answered: true,
+            muted: false,
         }
     }
 
@@ -1262,6 +1338,7 @@ mod tests {
                 "listening": false,
                 "talk": true,
                 "autosend": true,
+                "muted": false,
             })
         );
         // An utterance of its own that is not the one playing is not stopped.
@@ -1611,6 +1688,195 @@ mod tests {
         };
         assert!(text.contains("turned announcing off"), "{text}");
         assert!(daemon.tts.speech.current().is_none());
+    }
+
+    /// Muted, the model's own speech says nothing and asks for writing, a
+    /// question is refused, the reply is not read, and announcing is quiet;
+    /// what the user asked for still plays, and status says so.
+    #[tokio::test]
+    async fn a_muted_session_says_nothing_of_its_own() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let muted = CallContext {
+            muted: true,
+            ..call()
+        };
+        let speak = run(
+            &daemon,
+            Tool::Speak {
+                text: "Done.".to_string(),
+                asked: false,
+            },
+            &muted,
+            &cancel,
+        )
+        .await;
+        assert_eq!(speak, Some(Ok(NOT_SAID_MUTED.to_string())));
+        let ask = run(
+            &daemon,
+            Tool::Listen {
+                question: Some("Which one?".to_string()),
+                context: None,
+                asked: false,
+            },
+            &muted,
+            &cancel,
+        )
+        .await;
+        assert_eq!(ask, Some(Err(NOT_ASKED_MUTED.to_string())));
+        let announce = run(
+            &daemon,
+            Tool::Announce {
+                text: "Claude needs your permission.".to_string(),
+            },
+            &muted,
+            &cancel,
+        )
+        .await;
+        assert_eq!(announce, Some(Ok(NOT_SAID_MUTED.to_string())));
+        assert!(daemon.tts.speech.current().is_none());
+
+        let prompt = Tool::Turn(TurnEvent::Prompt {
+            text: "Read me the plan.".to_string(),
+            spoken: Some(true),
+            heard: None,
+            again: false,
+        });
+        let Some(Ok(told)) = run(&daemon, prompt, &muted, &cancel).await else {
+            panic!("an answer");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&told).expect("JSON"),
+            serde_json::json!({ "spoken": true, "muted": true })
+        );
+        let reply = Tool::Turn(TurnEvent::Reply {
+            text: "Here it is.".to_string(),
+        });
+        let Some(Ok(read)) = run(&daemon, reply, &muted, &cancel).await else {
+            panic!("an answer");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&read).expect("JSON"),
+            serde_json::json!({ "read": false, "muted": true })
+        );
+        let Some(Ok(status)) = run(&daemon, Tool::Status, &muted, &cancel).await else {
+            panic!("an answer");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&status).expect("JSON")["muted"],
+            true
+        );
+    }
+
+    /// A plugin takes its session's messages once, and says how each went;
+    /// a folder's plugin takes those of every session of its key there.
+    #[tokio::test]
+    async fn a_plugin_takes_its_messages_and_says_how_they_went() {
+        use crate::assistants::outbox::Asking;
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let mut events = daemon.events.subscribe(Topic::Assistants);
+        let to = Who {
+            named: Named {
+                id: Some("s1".into()),
+                folder: Some("/p".into()),
+                ..Named::default()
+            },
+            ..call().who
+        };
+        let id = daemon
+            .assistants
+            .outbox
+            .queue(
+                &to,
+                AssistantId::ClaudeCode,
+                Some("/p".into()),
+                "Run it.".into(),
+                true,
+            )
+            .expect("queued");
+        let own = CallContext {
+            who: to.clone(),
+            ..call()
+        };
+        let inbox = Tool::Session(SessionEvent::Inbox {
+            all_in_folder: false,
+        });
+        let Some(Ok(taken)) = run(&daemon, inbox, &own, &cancel).await else {
+            panic!("an answer");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&taken).expect("JSON"),
+            serde_json::json!({ "messages": [
+                { "id": id, "session": "s1", "text": "Run it.", "spoken": true }
+            ] })
+        );
+        assert!(
+            daemon
+                .assistants
+                .outbox
+                .take(&Asking::Session(to.clone()))
+                .is_empty(),
+            "handed out once"
+        );
+        let delivered = Tool::Session(SessionEvent::Delivered {
+            message: id.clone(),
+            sent: true,
+        });
+        assert_eq!(
+            run(&daemon, delivered, &own, &cancel).await,
+            Some(Ok("Noted.".to_string()))
+        );
+        let (_, said) = events.recv_json_str().await.expect("an event");
+        let said: serde_json::Value = serde_json::from_str(&said).expect("JSON");
+        assert_eq!(said["event"], "message_state");
+        assert_eq!(said["id"], id.as_str());
+        assert_eq!(said["state"], "delivered");
+
+        // Another session in the folder, taken by the folder's plugin, which
+        // names no session.
+        let other = Who {
+            named: Named {
+                id: Some("s2".into()),
+                ..Named::default()
+            },
+            ..to.clone()
+        };
+        daemon
+            .assistants
+            .outbox
+            .queue(
+                &other,
+                AssistantId::OpenCode,
+                Some("/p".into()),
+                "Lint.".into(),
+                false,
+            )
+            .expect("queued");
+        let folder = CallContext {
+            who: Who {
+                named: Named {
+                    folder: Some("/p".into()),
+                    ..Named::default()
+                },
+                ..call().who
+            },
+            ..call()
+        };
+        let inbox = Tool::Session(SessionEvent::Inbox {
+            all_in_folder: true,
+        });
+        let Some(Ok(taken)) = run(&daemon, inbox, &folder, &cancel).await else {
+            panic!("an answer");
+        };
+        let taken: serde_json::Value = serde_json::from_str(&taken).expect("JSON");
+        assert_eq!(taken["messages"][0]["session"], "s2");
+        assert!(
+            daemon
+                .assistants
+                .outbox
+                .accepts(&other, Some("/p"), std::time::Instant::now())
+        );
     }
 
     /// A session opens and closes on its plugin's word.

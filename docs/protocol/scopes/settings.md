@@ -35,6 +35,7 @@ scope and asked for `daemon_status_changed` or `download_progress`.
 | `/stt/pipeline/{stage}/model`, `/stt/pipeline/{stage}/model/{model}/device` (when it reloads), and the same under `/tts/pipeline` | Yes — `daemon_status_changed` (and `download_progress` while files are being pulled). Each names the `feature` it is about; speech to text's also carry the `stage`, since every stage reports its own model lifecycle. Text to speech has one stage, so its events carry no `stage`. |
 | `/stt/pipeline/1`, `/tts/pipeline/1` (backend selection)                                                                            | Yes — `daemon_status_changed` (`active_backend_changed` variant)                                      |
 | Every `/settings/{name}` write, `/stt/pipeline/{stage}` (post-processing stages), every write under `/stt/context` and `/stt/backend/{backend_id}/context`, `/tts/pipeline/{stage}/model/{model}/voice`, and (under the [`voices`](./voices.md) scope) every write under `/tts/voice` | Yes — `daemon_status_changed` (`settings_changed` variant, carrying which setting changed)            |
+| `PATCH /assistants/{id}`, `PATCH /assistants/sessions`, `PUT` and `DELETE /assistants/target`, `POST /assistants/messages` | Yes — the `assistants` topic, which this scope itself grants: `assistants_changed`, `session_state`, `focus_changed` and `message_state`. See [events.md](../endpoints/v1/events.md#assistants). |
 
 ## Endpoint reference
 
@@ -53,6 +54,7 @@ scope and asked for `daemon_status_changed` or `download_progress`.
 | [`/settings/voice_commands`](../endpoints/v1/settings/voice_commands.md) | POST, GET | The phrases that keep a take listening or ask for the last thing said again                              |
 | [`/settings/preview_typing`](../endpoints/v1/settings/preview_typing.md)      | POST, GET  | Toggle live typing of preview text while recording                                                    |
 | [`/settings/type_space_to_find_session`](../endpoints/v1/settings/type_space_to_find_session.md) | POST, GET | Whether a shortcut dictation types a space, then erases it, to find the assistant session the user is in |
+| [`/settings/assistants_muted`](../endpoints/v1/settings/assistants_muted.md) | POST, GET | Whether every assistant is muted: each session stays quiet, as a muted one does |
 | [`/settings/hotkey`](../endpoints/v1/settings/hotkey.md)                      | GET, POST, DELETE | The keys the macOS shortcut listener dictates with                                             |
 | [`/settings/read_aloud_hotkey`](../endpoints/v1/settings/read_aloud_hotkey.md) | GET, POST, DELETE | The keys the macOS shortcut listener reads aloud with                                         |
 | [`/stt/pipeline`](../endpoints/v1/pipeline.md)                  | GET        | The ordered stages a transcript passes through                                                        |

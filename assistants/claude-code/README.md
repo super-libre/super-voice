@@ -63,6 +63,16 @@ permission rule of yours refuses it. Turning off **Use the conversation as
 context** for Claude Code on the Assistants page leaves the names and terms
 out.
 
+A Super Voice app can send a session a message, or make it the target of your
+dictations. The plugin takes them each time it checks in, every 5 seconds, and
+sends each as your prompt once Claude is free. A dictation to the target counts
+as spoken, so its reply is read aloud. After you stop Claude with Esc, Claude
+Code takes no prompt from a plugin, so a message then is refused.
+
+When you mute a session, or all of Claude Code, Claude doesn't speak. It
+answers in writing, and its replies aren't read aloud. Talk, 🔊 and `/read`
+still play.
+
 ## Requirements
 
 Super Voice installed, with the daemon running and a model selected for each

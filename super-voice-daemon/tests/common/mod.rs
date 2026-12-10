@@ -169,6 +169,20 @@ pub async fn subscribe_daemon_status(
     hyper::client::conn::http1::SendRequest<http_body_util::Empty<hyper::body::Bytes>>,
     hyper::body::Incoming,
 ) {
+    subscribe(sock, token, "daemon_status_changed").await
+}
+
+/// Open `/v1/events` subscribed to `topics` and read until the `subscribed`
+/// ack, returning the connection (kept alive by the caller) and the body to
+/// read more from.
+pub async fn subscribe(
+    sock: &std::path::Path,
+    token: &str,
+    topics: &str,
+) -> (
+    hyper::client::conn::http1::SendRequest<http_body_util::Empty<hyper::body::Bytes>>,
+    hyper::body::Incoming,
+) {
     use hyper::client::conn::http1::handshake;
     let stream = tokio::net::UnixStream::connect(sock)
         .await
@@ -182,7 +196,7 @@ pub async fn subscribe_daemon_status(
     });
     let req = hyper::Request::builder()
         .method(Method::GET)
-        .uri("http://voice.local/v1/events?topics=daemon_status_changed")
+        .uri(format!("http://voice.local/v1/events?topics={topics}"))
         .header("host", "voice.local")
         .header("authorization", format!("Bearer {token}"))
         .body(http_body_util::Empty::new())

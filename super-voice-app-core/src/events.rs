@@ -32,8 +32,9 @@ use crate::daemon::client::SETTINGS_SCOPES;
 /// and `typing_failed` the toast for a dictation that went to the clipboard
 /// (`global_transcriptions`, since it carries the words).
 /// `transcribing_started` / `transcribing_stopped` say the daemon is turning
-/// a take into words (`recording_events`), and `speech_progress` how much of
-/// an utterance has been spoken (`playback_events`).
+/// a take into words (`recording_events`), `speech_progress` how much of
+/// an utterance has been spoken (`playback_events`), and `assistants` that
+/// the assistants' sessions moved on (`settings`).
 ///
 /// Oldest first: a new topic goes at the end. A daemon older than the app
 /// refuses a topic it doesn't know (`400 invalid_topic`), and [`subscribe`]
@@ -50,6 +51,7 @@ pub const TOPICS: &[&str] = &[
     "transcribing_started",
     "transcribing_stopped",
     "speech_progress",
+    "assistants",
 ];
 
 /// Something the daemon said, or the stream itself.
@@ -101,6 +103,9 @@ pub enum Event {
     Install(RegistryEvent),
     /// A dictation was transcribed and could not be typed.
     TypingFailed(TypingFailed),
+    /// The assistants' sessions moved on: the focus, what one is doing, or
+    /// anything else `GET /assistants` lists. The list says what is now.
+    Assistants,
 }
 
 /// A dictation the daemon could not type: why, whether its words are on the
@@ -353,6 +358,7 @@ pub fn parse(event: &WidgetEvent) -> Option<Event> {
         }
         "transcribing_started" => Some(Event::Transcribing(true)),
         "transcribing_stopped" => Some(Event::Transcribing(false)),
+        "assistants" => Some(Event::Assistants),
         "speech_progress" => Some(Event::SpeechProgress {
             spoken_ms: p.get("spoken_ms").and_then(Value::as_u64).unwrap_or(0),
         }),

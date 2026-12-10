@@ -10,8 +10,8 @@ slow-consumer behavior, revoked / shutdown frames — live in
 
 - **Required scope:** any valid token, then **per topic**. Each requested topic
   is gated by the scope that grants it (see the Topics tables below):
-  `recording_events`, `audio_visualization`, `global_transcriptions`, or
-  `daemon_status`.
+  `recording_events`, `audio_visualization`, `global_transcriptions`,
+  `daemon_status`, `playback_events`, or `settings`.
 - `Authorization: Bearer <session_token>` is required.
 - Requesting a topic the token's scopes don't grant fails the **whole**
   subscription with `403 scope_denied` before the stream opens — partial
@@ -230,7 +230,7 @@ a dictation app's progress bar. The daemon's own news names no feature and is
 every client's: `update_available`, `shortcuts_paused` and `shortcuts_resumed`, and `settings_changed` for a setting that
 is the daemon's (the global `language`, `idle_unload`, `audio_theme`, `volume`,
 `notification_method`, `update_check_enabled`, `update_beta_optin`,
-`voice_commands`, `type_space_to_find_session`), or a
+`voice_commands`, `type_space_to_find_session`, `assistants_muted`), or a
 backend's, which can serve both features (`options`: one of a backend's
 [options](./backends/options.md) set or cleared; `secrets`: one of its
 [secrets](./backends/secrets.md) stored or cleared). The rest
@@ -282,6 +282,35 @@ the transcript and the recording itself stay behind the
 [`voices` scope](../../scopes/voices.md), which is granted separately from the
 `daemon_status` scope that carries this event.
 
+### Assistants
+
+| Topic        | Scope      | Payload |
+|--------------|------------|---------|
+| `assistants` | `settings` | The AI assistants' sessions, live, as [`GET /assistants`](./assistants.md#get-assistants) lists them. `event` says what happened; see below. |
+
+Each payload names what happened in `event`:
+
+| `event`              | Fields | When |
+|----------------------|--------|------|
+| `focus_changed`      | `focus`, as `GET /assistants` gives it; absent when none holds | The session a shortcut dictation goes to changed: a claim from another session, a claim that ran out, a target picked or cleared. A claim that only moves `until`, as each key the user types does, says nothing. |
+| `session_state`      | The session, then `speaking`, `utterance_id` (while speaking), `listening`, `dictating`, `muted` | One session started or stopped speaking, listening or dictating, or was muted or unmuted. Every flag is present. |
+| `assistants_changed` | None | Anything else the list shows changed: a session came, ended or left the list, was renamed, or began or stopped taking messages; an assistant's switches changed; or the user muted or unmuted every assistant. Fetch `GET /assistants` again. |
+| `message_state`      | `id`, the session, `state` | A [message](./assistants.md#messages) moved on: `queued`, `delivered`, `refused` or `expired`. |
+
+A session is named by `assistant`, or `custom_key` (the key's `id`) for a key
+made by hand's session, and `session`, its id, absent for one that names none.
+
+```
+event: assistants
+data: {"event":"session_state","assistant":"claude-code","session":"4f1c…","speaking":true,"utterance_id":"utt_7f3a","listening":false,"dictating":false,"muted":false}
+
+event: assistants
+data: {"event":"message_state","id":"msg_5d1e9a0c2b47","assistant":"claude-code","session":"4f1c…","state":"delivered"}
+```
+
+The daemon looks for changes when a session moves, when speech starts or stops,
+and once a second. So a change shows within about a second, and one that comes
+and goes within the same second may not show at all.
 
 ## Closing the stream
 

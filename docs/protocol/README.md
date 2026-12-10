@@ -229,6 +229,7 @@ path needs the `settings` scope:
 
 | Path | Methods | Scope | Reference |
 |---|---|---|---|
+| `/v1/settings/assistants_muted` | `GET`, `POST` | `settings` | [settings/assistants_muted.md](./endpoints/v1/settings/assistants_muted.md) |
 | `/v1/settings/audio_theme` | `GET`, `POST` | `settings` | [settings/audio_theme.md](./endpoints/v1/settings/audio_theme.md) |
 | `/v1/settings/audio_theme/list` | `GET` | `settings` | [settings/audio_theme/list.md](./endpoints/v1/settings/audio_theme/list.md) |
 | `/v1/settings/audio_theme/test` | `POST` | `settings` | [settings/audio_theme/test.md](./endpoints/v1/settings/audio_theme/test.md) |

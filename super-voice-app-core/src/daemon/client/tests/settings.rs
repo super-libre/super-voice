@@ -6,8 +6,8 @@ use serde_json::json;
 
 use super::fake_daemon::{FakeDaemon, Reply};
 use crate::daemon::client::v1::settings::{
-    audio_theme, corrections, hotkey, idle_unload, language, notification_method, preview_typing,
-    pronunciations, read_method, recording_stop_mode, stop_after_silence,
+    assistants_muted, audio_theme, corrections, hotkey, idle_unload, language, notification_method,
+    preview_typing, pronunciations, read_method, recording_stop_mode, stop_after_silence,
     type_space_to_find_session, update_beta_optin, update_check_enabled, voice_commands, volume,
     write_method,
 };
@@ -73,6 +73,9 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
     type_space_to_find_session::set_type_space_to_find_session(true)
         .await
         .expect("type space to find session set");
+    assistants_muted::set_assistants_muted(true)
+        .await
+        .expect("assistants muted set");
 
     let sent: Vec<(String, serde_json::Value)> = daemon
         .requests()
@@ -118,6 +121,10 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
                 "/settings/type_space_to_find_session".to_string(),
                 json!({ "enabled": true })
             ),
+            (
+                "/settings/assistants_muted".to_string(),
+                json!({ "enabled": true })
+            ),
         ]
     );
 }
@@ -128,7 +135,7 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
 #[tokio::test]
 async fn a_getter_whose_field_is_absent_falls_back_to_the_daemons_default() {
     let daemon = FakeDaemon::start().await;
-    for _ in 0..9 {
+    for _ in 0..10 {
         daemon.reply(Reply::json(&json!({ "status": "success" })));
     }
 
@@ -178,6 +185,30 @@ async fn a_getter_whose_field_is_absent_falls_back_to_the_daemons_default() {
             .expect("type space to find session"),
         "typing a space to find the session is on unless the daemon says otherwise"
     );
+    assert!(
+        !assistants_muted::get_assistants_muted()
+            .await
+            .expect("assistants muted"),
+        "every assistant speaks unless the daemon says otherwise"
+    );
+}
+
+/// Whether every assistant is muted is read off its own field.
+#[tokio::test]
+async fn muting_every_assistant_is_read_back() {
+    let daemon = FakeDaemon::start().await;
+    daemon.reply(Reply::json(
+        &json!({ "status": "success", "assistants_muted": true }),
+    ));
+
+    let muted = assistants_muted::get_assistants_muted()
+        .await
+        .expect("assistants muted read");
+
+    let request = daemon.request();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path(), "/settings/assistants_muted");
+    assert!(muted);
 }
 
 /// Whether a dictation types a space to find the session is read off its own

@@ -204,6 +204,10 @@ pub struct DaemonResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub type_space_to_find_session: Option<bool>,
 
+    // Whether every assistant is muted
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assistants_muted: Option<bool>,
+
     // Seconds a model may sit unused before it is unloaded; 0 keeps it loaded
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idle_unload_after_secs: Option<u64>,
@@ -656,6 +660,12 @@ impl DaemonResponse {
     #[must_use]
     pub fn with_type_space_to_find_session(mut self, enabled: bool) -> Self {
         self.type_space_to_find_session = Some(enabled);
+        self
+    }
+
+    #[must_use]
+    pub fn with_assistants_muted(mut self, muted: bool) -> Self {
+        self.assistants_muted = Some(muted);
         self
     }
 

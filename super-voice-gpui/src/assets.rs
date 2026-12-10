@@ -42,6 +42,7 @@ icon_assets!(
         Upload,
         UserRoundPen,
         Volume2,
+        VolumeX,
         WandSparkles,
     ]
 );

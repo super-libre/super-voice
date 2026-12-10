@@ -765,9 +765,7 @@ assistant-connected = Conectado
 assistant-replies-start-in = Las respuestas empiezan en
 assistant-answers-in = Responde en
 seconds-figure = { $seconds } s
-assistant-sessions-listening = { $count } escuchando
 assistant-sessions-speaking = { $count } hablando
-assistant-session-listening-now = escuchando
 assistant-session-speaking-now = hablando
 open-assistant = Abrir { $name }
 timings = Tiempos
@@ -853,7 +851,9 @@ disconnect-assistant-description = Quita el plugin y la clave de Super Voice de 
 use-conversation-as-context = Usar la conversación como contexto
 session-unnamed = Sesión
 session-speaking = Hablando
-session-listening = Escuchando
+session-talking-to = Le estás hablando
+session-muted = Sin sonido
+assistant-talking-to-session = Le estás hablando a { $session }
 session-agents = { $count ->
         [one] { $count } agente
        *[other] { $count } agentes

@@ -611,3 +611,117 @@ test("Claude's listen puts the words in the box, not its JSON, and answers Claud
     '{"transcription":"Fix the big bug.","no_speech":false}',
   )
 })
+
+/** A session that Super Voice holds `messages` for, as its check-in takes
+ * them: what the plugin tells Super Voice is kept, as is what it sends
+ * Claude Code and appends to the session. `refuses` makes Claude Code refuse
+ * the plugin's prompts, as after the user's Stop. */
+function messagesWaiting(
+  on: On,
+  messages: Record<string, unknown>[],
+  options: { refuses?: boolean; muted?: boolean } = {},
+) {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.connect', () => ({
+    value: { isConnected: true as const, server: 'plugin:super-voice:voice' },
+  }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const told: Record<string, unknown>[] = []
+  let waiting = messages
+  on('mcp.call', (_, e) => {
+    told.push({ tool: e.tool, ...e.args })
+    let answer: Record<string, unknown> = {}
+    if (e.tool === 'session' && e.args.event === 'inbox') {
+      answer = { messages: waiting }
+      waiting = []
+    } else if (e.tool === 'turn' && e.args.event === 'prompt') {
+      answer = options.muted ? { spoken: e.args.spoken, muted: true } : { spoken: e.args.spoken }
+    }
+    return { value: { content: [{ type: 'text' as const, text: JSON.stringify(answer) }] } }
+  })
+  const sent: { text: string; kind: string; context?: readonly string[] }[] = []
+  on('prompt.submit', (_, e) => {
+    if (options.refuses && e.origin.kind === 'plugin') {
+      return { drop: 'A Stop stands.' }
+    }
+    sent.push({ text: e.text, kind: e.origin.kind, context: e.context })
+    return { text: e.text, context: e.context, origin: e.origin }
+  })
+  const appended: unknown[] = []
+  on('session.append', (_, e, next) => {
+    appended.push(e.message)
+    return next(e)
+  })
+  const delivered = () =>
+    told
+      .filter(call => call.tool === 'session' && call.event === 'delivered')
+      .map(call => ({ message: call.message, outcome: call.outcome }))
+  return { told, sent, appended, delivered }
+}
+
+test("a message Super Voice holds is sent as the user's spoken prompt, and said sent", async ($, on) => {
+  mock.clock(on)
+  const { told, sent, appended, delivered } = messagesWaiting(on, [
+    { id: 'msg_1', session: 'session-1', text: 'Run the tests.', spoken: true },
+  ])
+
+  await $.session.start({ cwd: '/home/user/project', surface: null, isInteractive: true })
+  await new Promise(resolve => setTimeout(resolve, 50))
+
+  expect(sent).toEqual([expect.objectContaining({ text: 'Run the tests.' })])
+  expect(JSON.stringify(appended)).toContain(SPOKEN_NOTE)
+  expect(told).toContainEqual(
+    expect.objectContaining({ tool: 'turn', event: 'prompt', text: 'Run the tests.', spoken: true }),
+  )
+  expect(delivered()).toEqual([{ message: 'msg_1', outcome: 'sent' }])
+})
+
+test('a message Claude Code refuses, as after a Stop, is said refused', async ($, on) => {
+  mock.clock(on)
+  const { sent, delivered } = messagesWaiting(
+    on,
+    [{ id: 'msg_1', session: 'session-1', text: 'Run the tests.', spoken: false }],
+    { refuses: true },
+  )
+
+  await $.session.start({ cwd: '/home/user/project', surface: null, isInteractive: true })
+  await new Promise(resolve => setTimeout(resolve, 50))
+
+  expect(sent).toEqual([])
+  expect(delivered()).toEqual([{ message: 'msg_1', outcome: 'refused' }])
+})
+
+test('a spoken message to a muted session gets no spoken note', async ($, on) => {
+  mock.clock(on)
+  const { sent, appended, delivered } = messagesWaiting(
+    on,
+    [{ id: 'msg_1', session: 'session-1', text: 'Run the tests.', spoken: true }],
+    { muted: true },
+  )
+
+  await $.session.start({ cwd: '/home/user/project', surface: null, isInteractive: true })
+  await new Promise(resolve => setTimeout(resolve, 50))
+
+  expect(sent).toEqual([expect.objectContaining({ text: 'Run the tests.' })])
+  expect(appended).toEqual([])
+  expect(delivered()).toEqual([{ message: 'msg_1', outcome: 'sent' }])
+})
+
+test("a spoken prompt in a muted session goes to Claude without the spoken note", async ($, on) => {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.call', (_, e) => {
+    const answer = e.tool === 'turn' ? { spoken: true, muted: true } : {}
+    return { value: { content: [{ type: 'text', text: JSON.stringify(answer) }] } }
+  })
+  const sent: (readonly string[] | undefined)[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context)
+    return { text: e.text, context: e.context, origin: e.origin }
+  })
+
+  await $.prompt.submit({ text: 'Read me the plan.', wait: false, origin: { kind: 'composer' } })
+
+  expect(sent).toEqual([undefined])
+})

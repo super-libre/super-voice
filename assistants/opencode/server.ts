@@ -11,6 +11,10 @@
 // last prompt and reply, and lets the model keep the conversation's context
 // with `context` every turn, typed or spoken, without asking. A reply the
 // model said needs no answer is read without the microphone opening after it.
+// It takes the messages Super Voice holds for the sessions in its folder,
+// every few seconds, and sends each as the user's prompt, queued behind the
+// turn under way. A session the user muted gets no note that its reply is
+// read aloud.
 
 import { Plugin } from '@opencode/plugin'
 
@@ -29,11 +33,23 @@ const PLUGIN_TOOLS = PLUGIN_TOOL_NAMES.map(tool => `${SERVER}_${tool}`)
  * typed or spoken. */
 const CONTEXT_TOOL = `${SERVER}_context`
 
+/** How often the plugin takes the messages Super Voice holds for its
+ * folder's sessions. Super Voice lets a session take messages while its
+ * plugin asks within 15 seconds. */
+const INBOX_EVERY_MS = 3_000
+
 /** Whether a stored user message was spoken: sent by Talk, or one Super Voice
  * knew as dictated. */
 function isSpoken(metadata: unknown): boolean {
   const voice = (metadata as { superVoice?: { spoken?: unknown } } | undefined)?.superVoice
   return voice?.spoken === true
+}
+
+/** Whether a stored user message was sent while the user muted its session:
+ * its reply is not read aloud, so the model gets no note that it will be. */
+function isMuted(metadata: unknown): boolean {
+  const voice = (metadata as { superVoice?: { muted?: unknown } } | undefined)?.superVoice
+  return voice?.muted === true
 }
 
 /** The placeholder title of a session from before OpenCode 2, which named
@@ -206,12 +222,17 @@ export default Plugin.define({
         text: event.prompt.text,
         ...(isTalk ? { spoken: true } : {}),
       })
-      const isPromptSpoken = isTalk || fieldsOf(answer).spoken === true
+      const fields = fieldsOf(answer)
+      const isPromptSpoken = isTalk || fields.spoken === true
       spoken.set(event.sessionID, isPromptSpoken)
-      if (isPromptSpoken && !isTalk) {
-        // Kept with the message, so the note goes with it in every request.
+      if (isPromptSpoken && (!isTalk || fields.muted === true)) {
+        // Kept with the message, so the note goes with it in every request,
+        // or stays out of every one while the session is muted.
         const voice = (event.metadata?.superVoice ?? {}) as Record<string, unknown>
-        event.metadata = { ...event.metadata, superVoice: { ...voice, spoken: true } }
+        event.metadata = {
+          ...event.metadata,
+          superVoice: { ...voice, spoken: true, ...(fields.muted === true ? { muted: true } : {}) },
+        }
       }
     })
 
@@ -221,7 +242,9 @@ export default Plugin.define({
     // next, so the model's prompt cache holds.
     const told = await ctx.session.hook('context', event => {
       event.messages = event.messages.map(message =>
-        roleOf(message) === 'user' && isSpoken(message.metadata) ? withNote(message) : message,
+        roleOf(message) === 'user' && isSpoken(message.metadata) && !isMuted(message.metadata)
+          ? withNote(message)
+          : message,
       )
     })
 
@@ -313,6 +336,44 @@ export default Plugin.define({
       }
     })
 
+    // A message Super Voice holds for a session here goes to it as the
+    // user's prompt, queued behind the turn under way. Asking for them is
+    // what tells Super Voice these sessions take messages. Each is said sent,
+    // or refused when OpenCode would not take it.
+    const deliver = async (id: string, sessionID: string, text: string, isSpokenMessage: boolean) => {
+      let outcome = 'sent'
+      try {
+        await ctx.session.prompt({
+          sessionID,
+          text,
+          ...(isSpokenMessage ? { metadata: { superVoice: { spoken: true } } } : {}),
+          delivery: 'queue',
+        })
+      } catch {
+        outcome = 'refused'
+      }
+      await call('session', sessionID, { event: 'delivered', message: id, outcome })
+    }
+    const takeMessages = async () => {
+      const answer = await voice.call('session', {
+        event: 'inbox',
+        all_in_folder: true,
+        session: { folder, ...(pluginVersion ? { plugin_version: pluginVersion } : {}) },
+      })
+      const { messages } = fieldsOf(answer)
+      if (!Array.isArray(messages)) {
+        return
+      }
+      for (const message of messages) {
+        const { id, session: sessionID, text, spoken: isSpokenMessage } = (message ?? {}) as Record<string, unknown>
+        if (typeof id === 'string' && typeof sessionID === 'string' && typeof text === 'string') {
+          void deliver(id, sessionID, text, isSpokenMessage === true)
+        }
+      }
+    }
+    const inbox = setInterval(() => void takeMessages().catch(() => {}), INBOX_EVERY_MS)
+    void takeMessages().catch(() => {})
+
     // Sessions and permission requests come as events, from every location:
     // this instance answers for its own.
     const events = new AbortController()
@@ -351,6 +412,7 @@ export default Plugin.define({
     })().catch(() => {})
 
     return async () => {
+      clearInterval(inbox)
       events.abort()
       for (const registration of [reading, hidden, prompted, told, guarded, allowed, rpc, idle]) {
         await registration.dispose()

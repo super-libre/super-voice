@@ -289,6 +289,15 @@ pub struct AssistantsConfig {
         deserialize_with = "super_voice_shared::utils::serde_helpers::deserialize_or_default"
     )]
     pub autosend_dictated_prompts: BTreeMap<String, bool>,
+    /// Whether each assistant's sessions speak aloud, by its wire id: off
+    /// mutes them all. Kept as
+    /// [`announce_when_needed`](Self::announce_when_needed) is: only a
+    /// `false`.
+    #[serde(
+        default,
+        deserialize_with = "super_voice_shared::utils::serde_helpers::deserialize_or_default"
+    )]
+    pub speaks_aloud: BTreeMap<String, bool>,
     /// Whether a dictation started with Super Voice's shortcut types a space
     /// into the focused window as it starts, to find the assistant session
     /// the user is in, and a backspace that erases it. A
@@ -301,6 +310,12 @@ pub struct AssistantsConfig {
     /// answer. On when absent, and written as it is, so an off one is kept.
     #[serde(default = "default_type_space_to_find_session")]
     pub type_space_to_find_session: bool,
+    /// Whether the user muted every assistant: while on, each session of
+    /// every assistant, and of every key made by hand, stays quiet as a
+    /// muted one does. What the user asks to hear still plays. Off when
+    /// absent.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 const fn default_type_space_to_find_session() -> bool {
@@ -314,12 +329,25 @@ impl Default for AssistantsConfig {
             conversation_context: BTreeMap::new(),
             show_talk: BTreeMap::new(),
             autosend_dictated_prompts: BTreeMap::new(),
+            speaks_aloud: BTreeMap::new(),
             type_space_to_find_session: default_type_space_to_find_session(),
+            muted: false,
         }
     }
 }
 
 impl AssistantsConfig {
+    /// Whether `id`'s sessions speak aloud: the user has not muted it.
+    #[must_use]
+    pub fn speaks_aloud(&self, id: AssistantId) -> bool {
+        is_on(&self.speaks_aloud, id)
+    }
+
+    /// Keep whether `id`'s sessions speak aloud.
+    pub fn set_speaks_aloud(&mut self, id: AssistantId, on: bool) {
+        set_on(&mut self.speaks_aloud, id, on);
+    }
+
     /// Whether `id`'s plugin sends a prompt dictated into it by itself.
     #[must_use]
     pub fn autosends_dictated_prompts(&self, id: AssistantId) -> bool {

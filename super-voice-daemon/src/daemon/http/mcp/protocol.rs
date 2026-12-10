@@ -180,6 +180,13 @@ pub(crate) enum SessionEvent {
     /// The user is in it: they just typed in its prompt box. `terms` are
     /// the ones its plugin picked from the last prompt and reply.
     Focus { terms: Vec<String> },
+    /// The plugin takes the messages waiting for its session, or with
+    /// `all_in_folder`, for every session of its key in its folder. Asking
+    /// is what makes them take messages.
+    Inbox { all_in_folder: bool },
+    /// The plugin sent message `message` as a prompt, or the assistant
+    /// would not take it.
+    Delivered { message: String, sent: bool },
 }
 
 /// A turn of a session: the prompt that starts it, and the reply that ends
@@ -375,8 +382,25 @@ impl Tool {
                     Some("focus") => Ok(Self::Session(SessionEvent::Focus {
                         terms: focus_terms(&args["terms"]),
                     })),
+                    Some("inbox") => Ok(Self::Session(SessionEvent::Inbox {
+                        all_in_folder: args["all_in_folder"].as_bool() == Some(true),
+                    })),
+                    Some("delivered") => Ok(Self::Session(SessionEvent::Delivered {
+                        message: required_text(args, "message")?,
+                        sent: match optional_text(args, "outcome")?.as_deref() {
+                            Some("sent") => true,
+                            Some("refused") => false,
+                            _ => {
+                                return Err(CallError::Arguments(
+                                    "`outcome` is \"sent\" or \"refused\"".to_string(),
+                                ));
+                            }
+                        },
+                    })),
                     _ => Err(CallError::Arguments(
-                        "`event` is \"start\", \"end\", \"seen\" or \"focus\"".to_string(),
+                        "`event` is \"start\", \"end\", \"seen\", \"focus\", \"inbox\" or \
+                         \"delivered\""
+                            .to_string(),
                     )),
                 }
             }
@@ -665,7 +689,8 @@ fn plugin_tools(may_speak: bool, marked: bool) -> Vec<Value> {
             "name": "status",
             "title": "Status",
             "description": "Whether this session's own speech is playing, and whether it is recording, as \
-                {\"speaking\": bool, \"listening\": bool}.",
+                {\"speaking\": bool, \"listening\": bool}, and whether the user muted its speech, as \
+                \"muted\".",
             "inputSchema": empty,
         }),
         json!({
@@ -673,12 +698,21 @@ fn plugin_tools(may_speak: bool, marked: bool) -> Vec<Value> {
             "title": "Session",
             "description": "Say that this session started or ended, so Super Voice lists it while it is open. \
                 Or say that the user is in it, as they type in its prompt box, with the terms of its \
-                conversation: a dictation they start within 10 seconds is this session's.",
+                conversation: a dictation they start within 10 seconds is this session's. Or take \
+                the messages waiting for it (`inbox`), as {\"messages\": [{\"id\", \"session\", \
+                \"text\", \"spoken\"}]}, each handed out once, and say how sending one went \
+                (`delivered`, with its `message` id and an `outcome` of sent or refused).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "event": { "type": "string", "enum": ["start", "end", "seen", "focus"] },
+                    "event": {
+                        "type": "string",
+                        "enum": ["start", "end", "seen", "focus", "inbox", "delivered"],
+                    },
                     "terms": { "type": "array", "items": { "type": "string" } },
+                    "all_in_folder": { "type": "boolean" },
+                    "message": { "type": "string" },
+                    "outcome": { "type": "string", "enum": ["sent", "refused"] },
                 },
                 "required": ["event"],
             },
@@ -1167,6 +1201,39 @@ mod tests {
                 tool: Tool::Session(SessionEvent::Focus { terms: vec![] })
             }
         );
+        // A plugin takes its messages, and says how each went.
+        assert_eq!(
+            call(
+                "session",
+                json!({ "event": "inbox", "all_in_folder": true })
+            ),
+            Handled::Call {
+                id: json!(1),
+                tool: Tool::Session(SessionEvent::Inbox {
+                    all_in_folder: true
+                })
+            }
+        );
+        assert_eq!(
+            call(
+                "session",
+                json!({ "event": "delivered", "message": "msg_1", "outcome": "refused" })
+            ),
+            Handled::Call {
+                id: json!(1),
+                tool: Tool::Session(SessionEvent::Delivered {
+                    message: "msg_1".into(),
+                    sent: false
+                })
+            }
+        );
+        assert!(matches!(
+            call(
+                "session",
+                json!({ "event": "delivered", "message": "msg_1", "outcome": "maybe" })
+            ),
+            Handled::Reply(_)
+        ));
         // A hook that runs before each model call says the turn's prompt
         // again; a prompt is a new turn otherwise.
         for (again, sent) in [

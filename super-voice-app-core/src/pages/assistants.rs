@@ -912,6 +912,75 @@ pub fn used_ago_now(last_used_at: Option<&str>) -> Option<Ago> {
     used_ago(last_used_at, Utc::now())
 }
 
+/// Whether the user is talking to `session` now: a dictation they started
+/// with the shortcut records for it, or one of its own `listen` calls
+/// records them (Talk, or a question it asked).
+#[must_use]
+pub const fn talked_to(session: &AssistantSession) -> bool {
+    session.dictating || session.listening
+}
+
+/// The session of `assistant` the user is talking to now. `None` when it is
+/// none of its sessions.
+#[must_use]
+pub fn assistant_talking_to(assistant: &Assistant) -> Option<&AssistantSession> {
+    assistant.sessions.iter().find(|session| talked_to(session))
+}
+
+/// Whether every session of `assistant` is muted: the user muted it, or
+/// every assistant.
+#[must_use]
+pub const fn assistant_muted(list: &AssistantList, assistant: &Assistant) -> bool {
+    list.muted || !assistant.speaks_aloud
+}
+
+/// The one chip a session's row shows: what it is doing with the user now,
+/// or that it does not speak aloud.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionChip {
+    /// The user is talking to it: [`talked_to`].
+    TalkingTo,
+    /// Speech it started is playing.
+    Speaking,
+    /// It does not speak aloud: the user muted it, its assistant, or every
+    /// assistant.
+    Muted,
+}
+
+/// The chip `session` shows, `assistant`'s or, when `None`, a key's made by
+/// hand. One at a time: the user talks or listens, never both. Talking to
+/// comes first, since a dictation stops the speech; then Speaking; then
+/// Muted, which a muted session's speech or `listen` the user asked for
+/// hides while it lasts.
+#[must_use]
+pub fn session_chip(
+    list: &AssistantList,
+    assistant: Option<&Assistant>,
+    session: &AssistantSession,
+) -> Option<SessionChip> {
+    if talked_to(session) {
+        Some(SessionChip::TalkingTo)
+    } else if session.speaking {
+        Some(SessionChip::Speaking)
+    } else if session.muted
+        || list.muted
+        || assistant.is_some_and(|assistant| !assistant.speaks_aloud)
+    {
+        Some(SessionChip::Muted)
+    } else {
+        None
+    }
+}
+
+/// What a daemon event means for the page: the sessions moved on, or every
+/// assistant was muted or unmuted. The list is read again.
+#[must_use]
+pub fn heard(event: &crate::events::Event) -> Option<Input> {
+    let assistants = matches!(event, crate::events::Event::Assistants)
+        || crate::events::setting_changed(event) == Some("assistants_muted");
+    assistants.then_some(Input::Refresh)
+}
+
 /// When a key was made, as the page says it: today or yesterday at a time,
 /// or the date and time for anything older, in the viewer's time zone.
 #[derive(Debug, Clone, PartialEq, Eq)]

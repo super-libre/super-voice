@@ -625,6 +625,32 @@ async fn settings_scope_endpoints() {
     )
     .await;
 
+    // --- GET /assistants_muted: off by default ---
+    let (s, body) = raw_get_json(&http_socket, "/settings/assistants_muted", &settings_token).await;
+    assert_eq!(s, StatusCode::OK, "GET /assistants_muted: {body}");
+    assert_eq!(body["status"], "success");
+    assert_eq!(body["assistants_muted"], false);
+
+    // --- POST /assistants_muted: round-trip on ---
+    let (s, _) = raw_post_json(
+        &http_socket,
+        "/settings/assistants_muted",
+        &settings_token,
+        serde_json::json!({ "enabled": true }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "POST /assistants_muted");
+    let (_, body) = raw_get_json(&http_socket, "/settings/assistants_muted", &settings_token).await;
+    assert_eq!(body["assistants_muted"], true);
+    // Restore.
+    let _ = raw_post_json(
+        &http_socket,
+        "/settings/assistants_muted",
+        &settings_token,
+        serde_json::json!({ "enabled": false }),
+    )
+    .await;
+
     // --- GET /update_beta_optin ---
     let (s, body) =
         raw_get_json(&http_socket, "/settings/update_beta_optin", &settings_token).await;

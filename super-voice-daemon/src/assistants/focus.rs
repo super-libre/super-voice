@@ -245,6 +245,16 @@ impl Focus {
         last.as_ref().map(|(claim, _)| claim.clone())
     }
 
+    /// The session the user is in at `now`, as [`Self::current`] says, and
+    /// when its claim arrived, which says when it stops holding.
+    #[must_use]
+    pub fn current_since(&self, now: Instant) -> Option<(Claim, Instant)> {
+        let last = self.last.lock();
+        last.as_ref()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < FOCUS_HOLDS)
+            .cloned()
+    }
+
     /// `who`'s session ended: its claim, if it holds the last one, goes with
     /// it.
     pub fn forget(&self, who: &Who) {
@@ -291,6 +301,12 @@ mod tests {
             focus.current(now + Duration::from_secs(9)),
             Some(claim("a"))
         );
+        assert_eq!(
+            focus.current_since(now + Duration::from_secs(9)),
+            Some((claim("a"), now)),
+            "it says when it came"
+        );
+        assert_eq!(focus.current_since(now + FOCUS_HOLDS), None);
         assert_eq!(focus.current(now + FOCUS_HOLDS), None);
         assert_eq!(focus.current(now), None, "dropped once it ran out");
     }

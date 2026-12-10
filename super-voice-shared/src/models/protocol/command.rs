@@ -227,6 +227,12 @@ pub enum Command {
         enabled: bool,
     },
     GetTypeSpaceToFindSession,
+    /// Whether every assistant is muted: each session stays quiet, as a
+    /// muted one does.
+    SetAssistantsMuted {
+        enabled: bool,
+    },
+    GetAssistantsMuted,
     /// The raw wire string, unparsed; `handle_set_update_beta_optin` parses it
     /// (mirrors `SetNotificationMethod`).
     SetUpdateBetaOptin {

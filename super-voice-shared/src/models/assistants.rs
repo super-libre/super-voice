@@ -94,6 +94,11 @@ pub struct Assistant {
     /// Whether its plugin sends a prompt the user dictated into it with
     /// Super Voice's shortcut by itself, after a countdown: Claude Code's.
     pub autosend_dictated_prompts: bool,
+    /// Whether its sessions speak aloud: off mutes them all. What the user
+    /// asks to hear, like Talk or a reply read again, still plays. On when
+    /// absent, as from a daemon before the switch, which had no mute.
+    #[serde(default = "on")]
+    pub speaks_aloud: bool,
     /// Its open sessions, oldest first.
     #[serde(default)]
     pub sessions: Vec<AssistantSession>,
@@ -139,11 +144,20 @@ const fn is_false(value: &bool) -> bool {
     !*value
 }
 
+/// For `default`: a switch that is on until the user turns it off.
+const fn on() -> bool {
+    true
+}
+
 /// An open session of an assistant: one conversation, like one Claude Code
 /// session or one Codex thread. Listed from its first request, or from when
 /// its plugin says it started, until it ends or goes quiet.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "a wire shape: each flag is one thing the session is doing"
+)]
 pub struct AssistantSession {
     /// The session's id, as the assistant names it. Absent when it names
     /// none: then all its requests are one session.
@@ -164,8 +178,26 @@ pub struct AssistantSession {
     pub agents: usize,
     /// Speech it started is playing.
     pub speaking: bool,
-    /// It is recording the user.
+    /// The utterance it is speaking, while `speaking`, as `speaking_state`
+    /// and `speech_progress` name it. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(example = "utt_7f3a"))]
+    pub utterance_id: Option<String>,
+    /// One of its `listen` calls is recording the user.
     pub listening: bool,
+    /// A dictation the user started with Super Voice's shortcut is
+    /// recording for it: it held the focus as the take began, or is the
+    /// target. Absent is false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dictating: bool,
+    /// The user muted its speech: it does not speak aloud until they unmute
+    /// it. Absent is false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
+    /// Its plugin takes messages now: a client may send it one, and pick it
+    /// as the target of the user's dictations. Absent is false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub accepts_messages: bool,
     /// When it was first seen, in RFC 3339.
     #[cfg_attr(feature = "openapi", schema(example = "2026-11-20T09:15:00Z"))]
     pub started_at: String,
@@ -209,6 +241,94 @@ pub struct AssistantList {
     /// Where an MCP client reaches Super Voice.
     #[cfg_attr(feature = "openapi", schema(example = "http://127.0.0.1:7300/v1/mcp"))]
     pub address: String,
+    /// The session a dictation the user starts with Super Voice's shortcut
+    /// goes to now. Absent when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<AssistantFocus>,
+    /// The user muted every assistant: each session of each one, and of
+    /// each key made by hand, stays quiet as a muted session does, whatever
+    /// its own `muted` and its assistant's `speaks_aloud` say. Absent is
+    /// false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
+}
+
+/// How a session came to hold the focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusBy {
+    /// The user typed in its prompt box, and its plugin said so.
+    Claim,
+    /// The user picked it as the target.
+    Pin,
+}
+
+wire_enum_strings!(FocusBy {
+    Claim => "claim",
+    Pin => "pin",
+});
+
+/// The session a dictation started with Super Voice's shortcut goes to.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AssistantFocus {
+    /// The session's assistant.
+    pub assistant: AssistantId,
+    /// The session's id. Absent for an assistant's one session that names
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(example = "4f1c2b"))]
+    pub session: Option<String>,
+    /// `claim` when the user typed in it, `pin` when they picked it.
+    pub by: FocusBy,
+    /// When a claim stops holding, in RFC 3339: 10 seconds after it came.
+    /// A new claim moves it. `null` for a pin, which holds until it is
+    /// cleared.
+    #[cfg_attr(feature = "openapi", schema(example = "2026-11-20T09:42:20Z"))]
+    pub until: Option<String>,
+}
+
+/// One session of an assistant, as a request names it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionRef {
+    /// The session's assistant.
+    pub assistant: AssistantId,
+    /// The session's id, as the list gives it. Absent for an assistant's one
+    /// session that names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(example = "4f1c2b"))]
+    pub session: Option<String>,
+}
+
+/// Where a message to a session stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageState {
+    /// It waits for the session's plugin to take it.
+    Queued,
+    /// The plugin sent it to the assistant, as a prompt.
+    Delivered,
+    /// The assistant would not take it, as after the user stopped it.
+    Refused,
+    /// No plugin took it in time, or its session ended first.
+    Expired,
+}
+
+wire_enum_strings!(MessageState {
+    Queued => "queued",
+    Delivered => "delivered",
+    Refused => "refused",
+    Expired => "expired",
+});
+
+/// A message just queued for a session.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct QueuedMessage {
+    /// What names the message in `message_state` events.
+    #[cfg_attr(feature = "openapi", schema(example = "msg_5d1e9a0c"))]
+    pub id: String,
+    /// `queued`.
+    pub state: MessageState,
 }
 
 /// A key just made by hand, with the key itself. This is the only time the
@@ -248,6 +368,7 @@ mod tests {
             conversation_context: false,
             show_talk: true,
             autosend_dictated_prompts: true,
+            speaks_aloud: true,
             sessions: Vec::new(),
             plugin: None,
         };
@@ -261,11 +382,78 @@ mod tests {
                 "conversation_context": false,
                 "show_talk": true,
                 "autosend_dictated_prompts": true,
+                "speaks_aloud": true,
                 "sessions": [],
             })
         );
         let back: Assistant = serde_json::from_value(json).expect("deserializes");
         assert_eq!(back, assistant);
+    }
+
+    /// A daemon from before the mute had none: its assistants speak.
+    #[test]
+    fn an_assistant_from_before_the_mute_speaks_aloud() {
+        let assistant: Assistant = serde_json::from_value(serde_json::json!({
+            "id": "codex", "state": "found", "announce_when_needed": true,
+            "conversation_context": true, "show_talk": true,
+            "autosend_dictated_prompts": true, "sessions": [],
+        }))
+        .expect("deserializes");
+        assert!(assistant.speaks_aloud);
+    }
+
+    /// A session's new flags are left out while false, and its utterance
+    /// while it speaks none. A list's focus is absent while nothing holds,
+    /// and a pin's has no end.
+    #[test]
+    fn a_sessions_flags_are_absent_while_false() {
+        let session: AssistantSession = serde_json::from_value(serde_json::json!({
+            "id": "s1", "agents": 0, "speaking": false, "listening": false,
+            "started_at": "2026-11-20T09:15:00Z",
+        }))
+        .expect("deserializes");
+        assert!(!session.dictating && !session.muted && !session.accepts_messages);
+        assert_eq!(session.utterance_id, None);
+        let json = serde_json::to_value(&session).expect("serializes");
+        for flag in ["dictating", "muted", "accepts_messages", "utterance_id"] {
+            assert!(json.get(flag).is_none(), "{flag} in {json}");
+        }
+        let focus = AssistantFocus {
+            assistant: AssistantId::ClaudeCode,
+            session: Some("s1".into()),
+            by: FocusBy::Pin,
+            until: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&focus).expect("serializes"),
+            serde_json::json!({ "assistant": "claude-code", "session": "s1", "by": "pin", "until": null })
+        );
+        assert_eq!(
+            serde_json::to_value(MessageState::Expired).expect("serializes"),
+            "expired"
+        );
+    }
+
+    /// A list says every assistant is muted only while they are: absent is
+    /// false.
+    #[test]
+    fn a_list_is_muted_only_while_the_user_mutes_every_assistant() {
+        let mut list = AssistantList {
+            assistants: Vec::new(),
+            custom_keys: Vec::new(),
+            address: "http://127.0.0.1:7300/v1/mcp".into(),
+            focus: None,
+            muted: false,
+        };
+        let json = serde_json::to_value(&list).expect("serializes");
+        assert!(json.get("muted").is_none(), "{json}");
+        let back: AssistantList = serde_json::from_value(json).expect("deserializes");
+        assert!(!back.muted);
+        list.muted = true;
+        assert_eq!(
+            serde_json::to_value(&list).expect("serializes")["muted"],
+            true
+        );
     }
 
     /// A plugin's flags are left out while they are false, and read as false

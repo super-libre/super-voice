@@ -43,6 +43,13 @@ pub enum ErrorCode {
     /// `POST /assistants/{id}/connect`: the daemon found no sign of the
     /// assistant on this computer, so it was not connected.
     AssistantNotFound,
+    /// `PUT /assistants/target` and `POST /assistants/messages`: the session
+    /// does not take messages now, as its `accepts_messages` says. Its plugin
+    /// cannot send a prompt, or is not running.
+    SessionCannotTakeMessages,
+    /// `POST /assistants/messages`: the session has as many messages waiting
+    /// as it may. Try again once its plugin has taken some.
+    OutboxFull,
 
     // --- 400 Bad Request: the client gave the daemon something it couldn't
     // use. ---
@@ -101,7 +108,9 @@ impl ErrorCode {
             | Self::ShortcutKeysTaken
             | Self::ShortcutsUnsupported
             | Self::ShortcutRefused
-            | Self::AssistantNotFound => 409,
+            | Self::AssistantNotFound
+            | Self::SessionCannotTakeMessages
+            | Self::OutboxFull => 409,
             Self::InvalidModel
             | Self::InvalidBackend
             | Self::CudaUnavailable

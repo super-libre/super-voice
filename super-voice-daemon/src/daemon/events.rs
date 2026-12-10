@@ -111,6 +111,71 @@ pub struct SttEvent {
     pub no_speech: Option<bool>,
 }
 
+/// One session, as the `assistants` topic's events name it: by its
+/// assistant, or by the key made by hand it came with, and its id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SessionName {
+    /// Its assistant. Absent for a key made by hand's session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assistant: Option<super_voice_shared::models::assistants::AssistantId>,
+    /// The key made by hand it came with, by the key's id. Absent for an
+    /// assistant's session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_key: Option<String>,
+    /// Its id. Absent for a session that names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+/// What a session is doing, as `session_state` says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "a wire shape: each flag is one thing the session is doing"
+)]
+pub struct SessionState {
+    pub speaking: bool,
+    /// The utterance it speaks, while it speaks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utterance_id: Option<String>,
+    pub listening: bool,
+    pub dictating: bool,
+    pub muted: bool,
+}
+
+/// An event of the `assistants` topic: the assistants' sessions, live. Each
+/// carries `event`, what happened.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum AssistantsEvent {
+    /// The session a shortcut dictation goes to changed, or none holds now:
+    /// `focus` is what `GET /assistants` gives, absent when none.
+    FocusChanged {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        focus: Option<super_voice_shared::models::assistants::AssistantFocus>,
+    },
+    /// A session started or stopped speaking, listening or dictating, or
+    /// was muted or unmuted.
+    SessionState {
+        #[serde(flatten)]
+        session: SessionName,
+        #[serde(flatten)]
+        state: SessionState,
+    },
+    /// Something else the list says changed: a session came or went, or
+    /// was renamed, or began or stopped taking messages; or an assistant's
+    /// switches changed. Fetch `GET /assistants` again.
+    AssistantsChanged,
+    /// A message sent to a session moved on.
+    MessageState {
+        /// The message, as `POST /assistants/messages` named it.
+        id: String,
+        #[serde(flatten)]
+        session: SessionName,
+        state: super_voice_shared::models::assistants::MessageState,
+    },
+}
+
 // ---------- Topic table ------------------------------------------------------
 
 super_engine_daemon::event_topics! {
@@ -166,6 +231,13 @@ super_engine_daemon::event_topics! {
         wire: "playback_frequency_bands", scope: "audio_visualization",
         field: playback_frequency_bands, payload: super_engine_daemon::events::FrequencyBandsEvent,
         capacity: super_engine_daemon::events::AUDIO_BUF_CAPACITY,
+    },
+    /// The assistants' sessions, live: which one a dictation goes to, what
+    /// each is doing, and the messages sent to them. In `settings`, as
+    /// `GET /assistants` is.
+    Assistants {
+        wire: "assistants", scope: "settings",
+        field: assistants, payload: AssistantsEvent, capacity: STATE_BUF_CAPACITY,
     },
 }
 
@@ -267,6 +339,14 @@ impl EventBus {
             }
         }
         self.publish_daemon_status_changed(payload);
+    }
+}
+
+/// The `assistants` topic's publisher.
+impl EventBus {
+    /// Publish an `assistants` event.
+    pub fn publish_assistants(&self, event: AssistantsEvent) {
+        let _ = self.assistants.send(event);
     }
 }
 
@@ -481,6 +561,60 @@ mod tests {
         assert_eq!(
             Topic::PlaybackFrequencyBands.required_scope(),
             "audio_visualization"
+        );
+        assert_eq!(Topic::Assistants.required_scope(), "settings");
+    }
+
+    /// Each `assistants` event says what happened in `event`, and names its
+    /// session flat beside it.
+    #[test]
+    fn an_assistants_event_says_what_happened() {
+        use super_voice_shared::models::assistants::{AssistantId, MessageState};
+        let session = SessionName {
+            assistant: Some(AssistantId::ClaudeCode),
+            custom_key: None,
+            session: Some("s1".into()),
+        };
+        let state = serde_json::to_value(AssistantsEvent::SessionState {
+            session: session.clone(),
+            state: SessionState {
+                speaking: true,
+                utterance_id: Some("utt_1".into()),
+                listening: false,
+                dictating: false,
+                muted: false,
+            },
+        })
+        .expect("serializes");
+        assert_eq!(
+            state,
+            serde_json::json!({
+                "event": "session_state", "assistant": "claude-code", "session": "s1",
+                "speaking": true, "utterance_id": "utt_1", "listening": false,
+                "dictating": false, "muted": false,
+            })
+        );
+        let message = serde_json::to_value(AssistantsEvent::MessageState {
+            id: "msg_1".into(),
+            session,
+            state: MessageState::Delivered,
+        })
+        .expect("serializes");
+        assert_eq!(
+            message,
+            serde_json::json!({
+                "event": "message_state", "id": "msg_1", "assistant": "claude-code",
+                "session": "s1", "state": "delivered",
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(AssistantsEvent::FocusChanged { focus: None })
+                .expect("serializes"),
+            serde_json::json!({ "event": "focus_changed" })
+        );
+        assert_eq!(
+            serde_json::to_value(AssistantsEvent::AssistantsChanged).expect("serializes"),
+            serde_json::json!({ "event": "assistants_changed" })
         );
     }
 

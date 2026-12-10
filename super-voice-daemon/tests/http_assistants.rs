@@ -997,7 +997,8 @@ async fn an_assistant_that_is_not_here_is_not_connected() {
     assert_eq!(state_of(&list, "antigravity"), "not_found");
 }
 
-/// Only Super Voice's own clients may make a key or see one. Listing,
+/// Only Super Voice's own clients may make a key or see one, pick the target,
+/// or send a session a message. Listing,
 /// disconnecting and changing are for any `settings` token.
 #[tokio::test]
 async fn only_super_voice_s_own_clients_make_or_see_a_key() {
@@ -1010,6 +1011,17 @@ async fn only_super_voice_s_own_clients_make_or_see_a_key() {
             Method::POST,
             "/assistants/keys",
             Some(json!({ "name": "Mine" })),
+        ),
+        (
+            Method::PUT,
+            "/assistants/target",
+            Some(json!({ "assistant": "codex", "session": "s1" })),
+        ),
+        (Method::DELETE, "/assistants/target", None),
+        (
+            Method::POST,
+            "/assistants/messages",
+            Some(json!({ "assistant": "codex", "session": "s1", "text": "Hi." })),
         ),
     ] {
         let (status, refused) = call(&daemon, &token, method.clone(), path, body.as_ref()).await;
