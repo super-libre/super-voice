@@ -265,7 +265,7 @@ fn named_call(tool_call: &Value, session: &Value) -> Value {
 /// the last model response with text.
 fn last_reply(path: &str) -> Option<String> {
     let path = match path.strip_prefix("~/") {
-        Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
+        Some(rest) => dirs::home_dir()?.join(rest),
         None => PathBuf::from(path),
     };
     reply_in(&std::fs::read_to_string(Path::new(&path)).ok()?)

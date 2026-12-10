@@ -38,6 +38,8 @@
     gpui-kit = "=0.11.0"
     # When a clip was made, and today, for its row.
     chrono.workspace = true
+    # The user's home folder, which a session's folder is shown under as `~`.
+    dirs.workspace = true
     # Reading the daemon's event stream (src/daemon_events.rs).
     futures-util.workspace = true
     # The desktop's languages, for the words (the catalogs are the core's).

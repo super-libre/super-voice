@@ -555,7 +555,8 @@ fn reload() -> Outcome {
 /// daemon's words, or the app's when it words them itself. The user's home
 /// directory is collapsed back to `$HOME`.
 pub fn show_failure(cards: &mut ModelsState, stage: Stage, message: &str) {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home =
+        dirs::home_dir().map_or_else(String::new, |home| home.to_string_lossy().into_owned());
     cards.operations.set(
         stage,
         ModelOperationState::Error {

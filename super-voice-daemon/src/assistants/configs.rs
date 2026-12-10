@@ -105,10 +105,37 @@ pub fn codex_file() -> Option<PathBuf> {
     Some(codex_home()?.join("config.toml"))
 }
 
-/// `word` as `sh` reads it back: as it is when it is plain, in single quotes
-/// otherwise.
+/// `word` as the shell that runs an assistant's hook commands reads it back:
+/// `sh` on Linux and macOS ([`sh_quote`]), and on Windows `cmd.exe`
+/// ([`cmd_quote`]), which Node, that the assistants run on, starts a command
+/// in there.
 #[must_use]
 pub fn shell_quote(word: &str) -> String {
+    if cfg!(windows) {
+        cmd_quote(word)
+    } else {
+        sh_quote(word)
+    }
+}
+
+/// `word` as `cmd.exe` reads it back: as it is when nothing in it is special
+/// to `cmd.exe`, in double quotes otherwise. A Windows path cannot hold a
+/// double quote, so one never needs escaping.
+fn cmd_quote(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || r"\/._-+:@=,".contains(c));
+    if plain {
+        word.to_string()
+    } else {
+        format!("\"{word}\"")
+    }
+}
+
+/// `word` as `sh` reads it back: as it is when it is plain, in single quotes
+/// otherwise.
+fn sh_quote(word: &str) -> String {
     let plain = !word.is_empty()
         && word
             .chars()
@@ -997,17 +1024,45 @@ default_tools_approval_mode = \"approve\"
     /// A path with a space or a quote in it is quoted for `sh`; a plain one
     /// is left as it is.
     #[test]
-    fn shell_quote_quotes_what_sh_would_split() {
-        assert_eq!(shell_quote("/usr/local/bin/voice"), "/usr/local/bin/voice");
+    fn sh_quote_quotes_what_sh_would_split() {
+        assert_eq!(sh_quote("/usr/local/bin/voice"), "/usr/local/bin/voice");
         assert_eq!(
-            shell_quote("/Applications/Super Voice.app/Contents/MacOS/super-voice-cli"),
+            sh_quote("/Applications/Super Voice.app/Contents/MacOS/super-voice-cli"),
             "'/Applications/Super Voice.app/Contents/MacOS/super-voice-cli'"
         );
+        assert_eq!(sh_quote("/home/o'neil/voice"), r"'/home/o'\''neil/voice'");
+        assert_eq!(sh_quote(""), "''");
+    }
+
+    /// A Windows path with a space, or anything else `cmd.exe` would read
+    /// apart, is put in double quotes; a plain one is left as it is.
+    #[test]
+    fn cmd_quote_quotes_what_cmd_would_split() {
         assert_eq!(
-            shell_quote("/home/o'neil/voice"),
-            r"'/home/o'\''neil/voice'"
+            cmd_quote(r"C:\Users\ana\AppData\Local\Programs\voice.exe"),
+            r"C:\Users\ana\AppData\Local\Programs\voice.exe"
         );
-        assert_eq!(shell_quote(""), "''");
+        assert_eq!(
+            cmd_quote(r"C:\Program Files\Super Voice\voice.exe"),
+            r#""C:\Program Files\Super Voice\voice.exe""#
+        );
+        assert_eq!(
+            cmd_quote(r"C:\Users\R&D\voice.exe"),
+            r#""C:\Users\R&D\voice.exe""#
+        );
+        assert_eq!(cmd_quote(""), r#""""#);
+    }
+
+    /// Each platform's hooks run in its own shell.
+    #[test]
+    fn shell_quote_quotes_for_the_platforms_shell() {
+        let word = "/home/o'neil/voice";
+        let expected = if cfg!(windows) {
+            cmd_quote(word)
+        } else {
+            sh_quote(word)
+        };
+        assert_eq!(shell_quote(word), expected);
     }
 
     // OpenCode.

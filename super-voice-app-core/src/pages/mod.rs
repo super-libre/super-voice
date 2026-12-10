@@ -36,8 +36,7 @@ pub mod word_rules;
 /// or home. Left alone, a dialog opens wherever the app was started from.
 #[must_use]
 pub fn export_start() -> std::path::PathBuf {
-    let home = std::env::var_os("HOME").map_or_else(std::path::PathBuf::new, Into::into);
-    export_start_in(&home)
+    export_start_in(&dirs::home_dir().unwrap_or_default())
 }
 
 /// [`export_start`] for the home folder `home`.

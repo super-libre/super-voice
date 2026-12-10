@@ -20,6 +20,8 @@
     # Microphone capture for cloned-voice reference recordings, and clip
     # playback. Speech the user asks for still plays through the daemon.
     cpal.workspace = true
+    # The user's home folder, where an export dialog opens.
+    dirs.workspace = true
     futures-util.workspace = true
     # Clips are WAV files, and so are the recordings.
     hound.workspace = true

@@ -1013,7 +1013,7 @@ impl AssistantsPage {
         cx: &App,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let home = dirs::home_dir();
         v_flex()
             .rounded(theme.radius)
             .border_1()

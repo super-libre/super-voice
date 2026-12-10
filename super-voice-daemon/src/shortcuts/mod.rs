@@ -961,7 +961,7 @@ pub(crate) fn voice_program() -> String {
             let dir = exe.parent()?.to_path_buf();
             ["voice", "super-voice-cli"]
                 .into_iter()
-                .map(|name| dir.join(name))
+                .map(|name| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
                 .find(|voice| voice.is_file())
         })
         .map_or_else(|| "voice".to_string(), |voice| voice.display().to_string())
