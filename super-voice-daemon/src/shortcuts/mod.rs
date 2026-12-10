@@ -20,7 +20,11 @@
 //!    Hyprland's config, in a file of its own the config loads
 //!    ([`hyprland`]), and where it cannot, the user binds them there, to the
 //!    global shortcut the list names.
-//! 3. Anything else: the user binds the command in the desktop's settings.
+//! 3. Windows: the daemon registers the keys itself, while it runs
+//!    ([`windows`]), and runs the same `voice` when they are pressed. The
+//!    ones the user added are in the config, and registered again at every
+//!    start.
+//! 4. Anything else: the user binds the command in the desktop's settings.
 //!
 //! Contract: `docs/protocol/endpoints/v1/shortcuts.md`.
 
@@ -31,6 +35,8 @@ pub mod hyprland;
 pub mod pause;
 #[cfg(target_os = "linux")]
 pub mod portal;
+#[cfg(windows)]
+pub mod windows;
 
 use log::{info, warn};
 use super_voice_shared::cosmic_shortcuts::{self, Status};
@@ -89,11 +95,15 @@ pub struct Shortcuts {
     /// When the portal said each shortcut went down and came up. See
     /// [`held`].
     pub held: std::sync::Arc<held::Held>,
+    /// On Windows, the thread that registers the keys, once started, or why
+    /// it could not be.
+    #[cfg(windows)]
+    keys: std::sync::OnceLock<Result<windows::Keys, String>>,
 }
 
 impl Shortcuts {
-    /// How the daemon puts shortcuts on the desktop it runs in. Only a Linux
-    /// desktop takes them from the daemon: anywhere else it is `manual`.
+    /// How the daemon puts shortcuts on the desktop it runs in: on Linux by
+    /// the desktop, on Windows `windows`, and anywhere else `manual`.
     // `allow`, not `expect`: clippy 1.98 files these under `unused_async_trait_impl`
     // and later releases under `unused_async`, so either `expect` goes unfulfilled
     // on some toolchain.
@@ -111,7 +121,9 @@ impl Shortcuts {
         }
         #[cfg(target_os = "linux")]
         let method = detect_method().await;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        let method = ShortcutMethod::Windows;
+        #[cfg(not(any(target_os = "linux", windows)))]
         let method = ShortcutMethod::Manual;
         if method == ShortcutMethod::Manual {
             log::debug!("Keyboard shortcuts: manual");
@@ -129,6 +141,10 @@ impl Shortcuts {
     /// Every shortcut and where it stands.
     pub async fn list(&self) -> ShortcutList {
         let method = self.method().await;
+        #[cfg(windows)]
+        if method == ShortcutMethod::Windows {
+            return self.list_on_windows().await;
+        }
         let cosmic_file = if method == ShortcutMethod::Cosmic {
             tokio::task::spawn_blocking(cosmic_file)
                 .await
@@ -381,6 +397,114 @@ impl Shortcuts {
             let _ = saved;
             Err(Error::Unsupported)
         }
+    }
+}
+
+#[cfg(windows)]
+impl Shortcuts {
+    /// The thread that registers the shortcuts' keys, started the first time
+    /// it is needed. `None` when it could not be.
+    fn keys(&self) -> Option<&windows::Keys> {
+        let keys = self.keys.get_or_init(|| {
+            windows::Keys::start(tokio::runtime::Handle::current()).inspect_err(|e| {
+                warn!("Shortcuts: {e}");
+            })
+        });
+        keys.as_ref().ok()
+    }
+
+    /// Every shortcut and where it stands on Windows: registered, or not and
+    /// whether another program holds its keys.
+    async fn list_on_windows(&self) -> ShortcutList {
+        let mut registered = Vec::new();
+        let mut taken = Vec::new();
+        if let Some(keys) = self.keys() {
+            for id in ShortcutId::ALL {
+                if keys.is_registered(id) {
+                    registered.push(id);
+                } else if !keys.free(id).await {
+                    taken.push(id);
+                }
+            }
+        }
+        list_on_windows(&registered, &taken)
+    }
+
+    /// Register shortcut `id`'s keys.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::KeysTaken`] when another program holds them, and
+    /// [`Error::Write`] when Windows refused them otherwise.
+    pub async fn register(&self, id: ShortcutId) -> Result<(), Error> {
+        let keys = self
+            .keys()
+            .ok_or_else(|| Error::Write("the shortcut keys could not be registered".into()))?;
+        keys.register(id).await.map_err(|refusal| match refusal {
+            windows::Refusal::Taken => Error::KeysTaken,
+            windows::Refusal::Failed(why) => Error::Write(why),
+        })
+    }
+
+    /// Whether shortcut `id`'s keys are registered now.
+    pub fn is_registered(&self, id: ShortcutId) -> bool {
+        self.keys().is_some_and(|keys| keys.is_registered(id))
+    }
+
+    /// Let go of shortcut `id`'s keys.
+    pub async fn unregister(&self, id: ShortcutId) {
+        if let Some(keys) = self.keys() {
+            keys.unregister(id).await;
+        }
+    }
+}
+
+/// The keys shortcut `id` has on Windows: as `global-hotkey` reads them, and
+/// as people write them.
+///
+/// Win+Alt+Space dictates and Win+Alt+Shift+Space reads aloud: Linux's
+/// Super+Space and Super+Shift+Space with Alt, since Windows keeps those two
+/// for switching the input language. Ctrl+Alt+Space, the Mac's, is the
+/// Claude app's on Windows, and Alt+Space opens a window's menu.
+#[must_use]
+pub const fn windows_keys(id: ShortcutId) -> (&'static str, &'static str) {
+    match id {
+        ShortcutId::Dictate => ("super+alt+Space", "Win+Alt+Space"),
+        ShortcutId::ReadAloud => ("super+alt+shift+Space", "Win+Alt+Shift+Space"),
+    }
+}
+
+/// Every shortcut and where it stands on Windows, given the ones whose keys
+/// are `registered` and the ones whose keys another program holds, `taken`.
+#[must_use]
+pub fn list_on_windows(registered: &[ShortcutId], taken: &[ShortcutId]) -> ShortcutList {
+    let shortcuts = ShortcutId::ALL
+        .into_iter()
+        .map(|id| {
+            let state = if registered.contains(&id) {
+                ShortcutState::Installed
+            } else if taken.contains(&id) {
+                ShortcutState::Taken
+            } else {
+                ShortcutState::Missing
+            };
+            Shortcut {
+                id,
+                state,
+                keys: windows_keys(id).1.to_string(),
+                command: format!("voice {}", cosmic(id).args),
+                global_shortcut: None,
+                config_line: None,
+            }
+        })
+        .collect();
+    ShortcutList {
+        status: "success".to_string(),
+        method: ShortcutMethod::Windows,
+        removable: true,
+        user_binds_keys: false,
+        desktop: String::new(),
+        shortcuts,
     }
 }
 
@@ -921,7 +1045,7 @@ fn is_gnome(desktop: Option<&str>) -> bool {
 /// own settings.
 fn removable(method: ShortcutMethod, desktop: &str) -> bool {
     match method {
-        ShortcutMethod::Cosmic => true,
+        ShortcutMethod::Cosmic | ShortcutMethod::Windows => true,
         ShortcutMethod::Portal => {
             is_kde(Some(desktop)) || is_gnome(Some(desktop)) || is_hyprland(Some(desktop))
         }
@@ -1037,6 +1161,10 @@ pub fn list_from(
                     }
                     (None, _) => (ShortcutState::Missing, shortcut.keys()),
                 },
+                ShortcutMethod::Windows if bound.iter().any(|b| b.id == id) => {
+                    (ShortcutState::Installed, windows_keys(id).1.to_string())
+                }
+                ShortcutMethod::Windows => (ShortcutState::Missing, windows_keys(id).1.to_string()),
                 ShortcutMethod::Manual => (ShortcutState::Manual, shortcut.keys()),
             };
             Shortcut {
@@ -1462,5 +1590,28 @@ mod tests {
         assert_eq!(with(&[Dictate, ReadAloud], Dictate, false), [ReadAloud]);
         assert_eq!(with(&[], ReadAloud, false), []);
         assert_eq!(with(&[ReadAloud], ReadAloud, true), [ReadAloud]);
+    }
+
+    /// On Windows a shortcut registered is set up on its own keys, one whose
+    /// keys another program holds is taken, and Remove takes one off.
+    #[test]
+    fn on_windows_the_list_says_which_keys_are_registered_or_taken() {
+        let list = list_on_windows(&[ShortcutId::Dictate], &[ShortcutId::ReadAloud]);
+        assert_eq!(list.method, ShortcutMethod::Windows);
+        assert!(list.removable);
+        let [dictate, read_aloud] = list.shortcuts.as_slice() else {
+            panic!("two shortcuts");
+        };
+        assert_eq!(dictate.state, ShortcutState::Installed);
+        assert_eq!(dictate.keys, "Win+Alt+Space");
+        assert_eq!(dictate.command, "voice record --write");
+        assert_eq!(read_aloud.state, ShortcutState::Taken);
+        assert_eq!(read_aloud.keys, "Win+Alt+Shift+Space");
+        let none = list_on_windows(&[], &[]);
+        assert!(
+            none.shortcuts
+                .iter()
+                .all(|s| s.state == ShortcutState::Missing)
+        );
     }
 }

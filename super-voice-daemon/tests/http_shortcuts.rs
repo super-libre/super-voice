@@ -129,7 +129,8 @@ async fn cosmic_never_adds_over_taken_keys() {
 }
 
 /// A desktop the daemon has no method for lists each shortcut for the user
-/// to bind, and refuses to add one.
+/// to bind, and refuses to add one. Not on Windows, which always has one.
+#[cfg(not(windows))]
 #[tokio::test]
 async fn other_desktops_are_left_to_the_user() {
     let (daemon, token) = start("shortcuts-manual", "Sway", None).await;

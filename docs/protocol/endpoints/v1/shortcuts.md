@@ -17,11 +17,12 @@ How the daemon puts a shortcut on the desktop is the `method`:
 |-----------|---------------------------------------------|--------------------------------------------------------------------------------------------------------|
 | `cosmic`  | COSMIC                                      | Writes an entry to COSMIC's custom shortcuts, which runs the command.                                 |
 | `portal`  | One with the `GlobalShortcuts` portal, such as KDE Plasma, GNOME or Hyprland | Binds it in a portal session it holds, and runs the command when it is pressed. |
+| `windows` | Windows                                     | Registers its keys itself (`RegisterHotKey`), while it runs, and runs the command when they are pressed. |
 | `manual`  | Any other                                   | Nothing. The user binds `command` in the desktop's own keyboard settings.                             |
 
 `removable` says whether `DELETE /shortcuts/{id}` takes a shortcut off the
-desktop, so a client offers to remove one. It is true on COSMIC, and through the
-portal on KDE Plasma, GNOME and Hyprland. Through the portal elsewhere it is
+desktop, so a client offers to remove one. It is true on COSMIC, on Windows, and
+through the portal on KDE Plasma, GNOME and Hyprland. Through the portal elsewhere it is
 false: see below.
 
 On Hyprland each shortcut also has `global_shortcut`, the name the desktop
@@ -45,11 +46,26 @@ Each shortcut's `state`:
 |-------------|-------------------------------------------------------------------------------------------|
 | `installed` | Set up, on `keys`. Those can be other keys than its own, if the user rebound it, and are empty when the desktop does not say. On Hyprland, empty when no bind in its config runs it: nothing fires until keys are bound, as `config_line` does. |
 | `missing`   | Not set up, and `keys` are free. `POST /shortcuts/{id}` adds it.                         |
-| `taken`     | Not set up, and another shortcut holds `keys`. The user binds `command` to other keys.   |
+| `taken`     | Not set up, and another shortcut holds `keys`. The user binds `command` to other keys. On Windows, another program registered them: adding it works once that program lets go of them. |
 | `manual`    | The `manual` method: the user binds `command` in the desktop's settings.                 |
 
 The daemon asks the desktop on every request, so a shortcut changed in its
 settings shows here at once.
+
+### On Windows
+
+Windows has no setting that runs a command on a key, so the daemon registers the
+keys itself, with `RegisterHotKey`, and runs `command` when they are pressed:
+Win+Alt+Space dictates and Win+Alt+Shift+Space reads aloud. Windows keeps
+Win+Space and Win+Shift+Space for switching the input language. The keys are
+registered with `MOD_NOREPEAT`, so a shortcut held down is one press.
+
+Only one program holds a key combination. When another program holds a
+shortcut's keys, its state is `taken`, and `POST /shortcuts/{id}` answers
+`shortcut_keys_taken` until that program lets go of them. The ones the user
+added are kept in the daemon's config, and registered again at every start and
+whenever the list is read: one whose keys another program holds stays added,
+lists as `taken`, and is registered once that program lets go.
 
 ### Through the portal
 

@@ -165,7 +165,7 @@ impl IdleUnloadConfig {
 }
 
 /// The keyboard shortcuts the daemon binds itself. COSMIC's live in COSMIC's
-/// own shortcuts file, so only the portal's are here.
+/// own shortcuts file, so only the portal's and Windows' are here.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutsConfig {
     /// The shortcuts the user added through the desktop's `GlobalShortcuts`
@@ -190,6 +190,15 @@ pub struct ShortcutsConfig {
         deserialize_with = "super_voice_shared::utils::serde_helpers::deserialize_or_default"
     )]
     pub gnome_keys_taken: Vec<ShortcutId>,
+    /// The shortcuts the user added on Windows, whose keys the daemon
+    /// registers again at every start: Windows keeps them only while the
+    /// daemon holds them.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "super_voice_shared::utils::serde_helpers::deserialize_or_default"
+    )]
+    pub windows: Vec<ShortcutId>,
     /// The keys the macOS shortcut listener (`voice hotkey`) listens for,
     /// written as [`Binding`](super_voice_shared::models::hotkey::Binding)
     /// writes them. `None` is the default,

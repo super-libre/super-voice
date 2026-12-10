@@ -10344,6 +10344,7 @@ dependencies = [
  "enigo",
  "futures",
  "futures-util",
+ "global-hotkey",
  "hex",
  "hound",
  "http-body",

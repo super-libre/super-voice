@@ -136,8 +136,13 @@
 # needs no permission.
 [target.'cfg(windows)'.dependencies]
     enigo.workspace = true
-    # The keyboard layout typing looks each character up in.
+    # The keyboard shortcuts (src/shortcuts/windows.rs): RegisterHotKey, as
+    # the macOS listener registers its keys.
+    global-hotkey = "0.10"
+    # The keyboard layout typing looks each character up in, and the message
+    # loop that gets the shortcuts' presses. The version global-hotkey builds.
     windows-sys = { version = "0.59", features = [
+        "Win32_System_Threading",
         "Win32_UI_Input_KeyboardAndMouse",
         "Win32_UI_WindowsAndMessaging",
     ] }

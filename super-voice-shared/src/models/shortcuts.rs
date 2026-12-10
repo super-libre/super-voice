@@ -36,6 +36,10 @@ pub enum ShortcutMethod {
     /// The desktop's `GlobalShortcuts` portal. The desktop asks the user which
     /// keys to use, and tells the daemon when they are pressed.
     Portal,
+    /// Windows: the daemon registers the keys itself, while it runs, and runs
+    /// the command when they are pressed. Windows has no setting that runs a
+    /// command on a key, so nothing else could.
+    Windows,
     /// Neither. The user binds the command in the desktop's own settings.
     Manual,
 }
@@ -43,6 +47,7 @@ pub enum ShortcutMethod {
 wire_enum_strings!(ShortcutMethod {
     Cosmic => "cosmic",
     Portal => "portal",
+    Windows => "windows",
     Manual => "manual",
 });
 
@@ -54,7 +59,8 @@ pub enum ShortcutState {
     /// Not set up, and its keys are free: `POST /shortcuts/{id}` adds it.
     Missing,
     /// Not set up, and another shortcut holds its keys. The user binds the
-    /// command to other keys.
+    /// command to other keys. On Windows, another app registered them: adding
+    /// it works once that app lets go of them.
     Taken,
     /// This desktop has no method the daemon can use. The user binds the
     /// command in the desktop's settings.
@@ -113,8 +119,8 @@ pub struct ShortcutList {
     pub status: String,
     pub method: ShortcutMethod,
     /// Whether `DELETE /shortcuts/{id}` takes a shortcut off the desktop, so
-    /// a client offers to remove one: on COSMIC, and through the portal on
-    /// KDE Plasma, GNOME and Hyprland. Through the portal elsewhere it only
+    /// a client offers to remove one: on COSMIC, on Windows, and through the
+    /// portal on KDE Plasma, GNOME and Hyprland. Through the portal elsewhere it only
     /// stops Super Voice binding it, and the desktop keeps it until the user
     /// removes it in its own settings.
     pub removable: bool,
