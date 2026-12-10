@@ -7,7 +7,8 @@
 //! every shortcut the user added, and binds them again at every start. A press
 //! arrives as `Activated` on that session. Nothing unbinds a shortcut: the
 //! daemon closes the session and binds the ones left in a new one, and the
-//! desktop may still list a dropped one in its settings.
+//! desktop may still list a dropped one in its settings. A release arrives as
+//! `Deactivated`.
 //!
 //! KDE Plasma lists in a new session the shortcuts it kept, before anything
 //! is bound in it. A shortcut the daemon saved but KDE no longer has was
@@ -45,7 +46,7 @@ use log::{debug, info, warn};
 use std::collections::HashMap;
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use super_voice_shared::cosmic_shortcuts;
 use super_voice_shared::models::shortcuts::ShortcutId;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
@@ -55,6 +56,11 @@ const SESSION_IFACE: &str = "org.freedesktop.portal.Session";
 
 /// How long a call may take, other than a bind.
 const TIMEOUT_SECS: u64 = 10;
+
+/// How long after an `Activated` of a shortcut still down another one is
+/// the desktop repeating it, not a new press. Longer than the longest repeat
+/// delay GNOME's settings offer, 2 seconds.
+const REPEAT_WINDOW: Duration = Duration::from_millis(2500);
 
 /// How long a bind may take. The desktop can ask the user first, in a dialog,
 /// and a client's request waits on the answer, up to its own 90 s.
@@ -148,16 +154,27 @@ impl Session {
         let portal = zbus::Proxy::new(&conn, PORTAL_BUS, PORTAL_PATH, GLOBAL_SHORTCUTS_IFACE)
             .await
             .context("Failed to create GlobalShortcuts proxy")?;
-        // Listening before the session exists, so no press is missed.
-        let mut activated = portal
-            .receive_signal("Activated")
+        // Listening before the session exists, so no press is missed. One
+        // stream for every signal, so a release never comes before its press.
+        let mut signals = portal
+            .receive_all_signals()
             .await
             .context("Failed to listen for shortcut presses")?;
         let handle = create_session(&conn, &portal).await?;
 
         let ours = handle.clone();
         let listener = tokio::spawn(async move {
-            while let Some(signal) = activated.next().await {
+            let mut repeats = Repeats::default();
+            while let Some(signal) = signals.next().await {
+                let down = match signal
+                    .header()
+                    .member()
+                    .map(zbus::names::MemberName::as_str)
+                {
+                    Some("Activated") => true,
+                    Some("Deactivated") => false,
+                    _ => continue,
+                };
                 let body = signal.body();
                 let Ok((session, id, _, _)) = body.deserialize::<(
                     OwnedObjectPath,
@@ -171,8 +188,13 @@ impl Session {
                     continue;
                 }
                 match id.parse::<ShortcutId>() {
-                    Ok(id) => pressed(id),
-                    Err(e) => debug!("GlobalShortcuts portal: press of {e}"),
+                    Ok(id) if down => {
+                        if repeats.activated(id, Instant::now()) {
+                            pressed(id);
+                        }
+                    }
+                    Ok(id) => repeats.deactivated(id),
+                    Err(e) => debug!("GlobalShortcuts portal: press or release of {e}"),
                 }
             }
         });
@@ -297,6 +319,45 @@ impl Session {
         if let Err(e) = closed.await {
             debug!("GlobalShortcuts portal: closing {}: {e}", self.handle);
         }
+    }
+}
+
+/// Which `Activated` signals are new presses, and which the desktop repeats
+/// for keys still held. A press toggles what the shortcut runs, so a repeat
+/// taken for a press would stop a dictation the user is holding the keys of.
+///
+/// GNOME says `Activated` for each key repeat while the keys are held: after
+/// the repeat delay, then about every 30 ms. KDE Plasma and Hyprland say it
+/// once. Every one of them says `Deactivated` when the keys come up. So an
+/// `Activated` of a shortcut with no `Deactivated` since its last one is a
+/// repeat, as long as it comes within [`REPEAT_WINDOW`] of that one. Should
+/// a `Deactivated` be lost, the repeats stop with the hold, and the next
+/// press after the window runs.
+#[derive(Default)]
+struct Repeats {
+    /// Each shortcut that is down: when it last said `Activated`, and
+    /// whether it has repeated in this hold.
+    down: HashMap<ShortcutId, (Instant, bool)>,
+}
+
+impl Repeats {
+    /// `Activated` of `id` at `at`. Answers whether it is a new press.
+    fn activated(&mut self, id: ShortcutId, at: Instant) -> bool {
+        let held = self
+            .down
+            .get(&id)
+            .filter(|(last, _)| at.saturating_duration_since(*last) < REPEAT_WINDOW)
+            .map(|&(_, repeated)| repeated);
+        if held == Some(false) {
+            debug!("GlobalShortcuts portal: {id} is held, and its repeats are not presses");
+        }
+        self.down.insert(id, (at, held.is_some()));
+        held.is_none()
+    }
+
+    /// `Deactivated` of `id`: its keys came up.
+    fn deactivated(&mut self, id: ShortcutId) {
+        self.down.remove(&id);
     }
 }
 
@@ -660,6 +721,43 @@ mod tests {
         assert!(said.contains("App info not found"), "{said}");
         let unknown = fallback_warning("App info not found", None);
         assert!(unknown.contains("hyprctl globalshortcuts"), "{unknown}");
+    }
+
+    /// A shortcut held runs once, though GNOME repeats `Activated` for it.
+    /// It runs again once it came up, or once the repeats stop for longer
+    /// than a repeat could take, when its `Deactivated` was lost.
+    #[test]
+    fn a_held_shortcut_is_one_press() {
+        const DICTATE: ShortcutId = ShortcutId::Dictate;
+        let mut repeats = Repeats::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+
+        assert!(repeats.activated(DICTATE, at(0)), "the press");
+        // GNOME's repeat delay, then its repeat interval, for 3 seconds.
+        let held: Vec<bool> = (500..3000)
+            .step_by(30)
+            .map(|ms| repeats.activated(DICTATE, at(ms)))
+            .collect();
+        assert!(held.iter().all(|&press| !press), "repeats: {held:?}");
+        assert!(
+            repeats.activated(ShortcutId::ReadAloud, at(3000)),
+            "another shortcut is its own press"
+        );
+        repeats.deactivated(DICTATE);
+        assert!(repeats.activated(DICTATE, at(3100)), "a tap after the hold");
+        repeats.deactivated(DICTATE);
+
+        // The longest repeat delay GNOME's settings offer.
+        assert!(repeats.activated(DICTATE, at(4000)));
+        assert!(!repeats.activated(DICTATE, at(6000)), "its first repeat");
+
+        // A lost `Deactivated`: the next press after the window runs.
+        let lost = 6000 + u64::try_from(REPEAT_WINDOW.as_millis()).unwrap();
+        assert!(
+            repeats.activated(DICTATE, at(lost)),
+            "a press after the window"
+        );
     }
 
     #[test]
