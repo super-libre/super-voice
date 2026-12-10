@@ -232,6 +232,16 @@ pub trait Transcribe: ModelState {
         let _ = context;
     }
 
+    /// Whether the process serving the model has exited, so nothing will
+    /// answer it until it is loaded again. Asked after a realtime session
+    /// fails, before the take falls back to a one-shot transcription.
+    ///
+    /// Default `false`: an in-process backend cannot exit apart from the
+    /// daemon.
+    async fn has_exited(&self) -> bool {
+        false
+    }
+
     /// Release any external resources the backend holds. Default no-op.
     ///
     /// Subprocess backends override this to stop the `systemd-run --user`

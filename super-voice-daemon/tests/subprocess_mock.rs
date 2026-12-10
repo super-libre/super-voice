@@ -108,8 +108,9 @@ primary_language = "en"
 supported_languages = ["en"]
 supported_devices = ["cpu"]
 
-# Realtime models: one streams a session through, one refuses it, and one
-# exits partway through the session, as a crash would end it.
+# Realtime models: one streams a session through, one refuses it, one exits
+# partway through the session, as a crash would end it, and one refuses it and
+# then stops answering pings for a while, as a backend busy on its GPU would.
 [[models]]
 name = "mock-realtime"
 role = "transcription"
@@ -130,6 +131,15 @@ supported_devices = ["cpu"]
 
 [[models]]
 name = "mock-realtime-crashes"
+role = "transcription"
+realtime = true
+multilingual = false
+primary_language = "en"
+supported_languages = ["en"]
+supported_devices = ["cpu"]
+
+[[models]]
+name = "mock-realtime-busy"
 role = "transcription"
 realtime = true
 multilingual = false
@@ -756,6 +766,10 @@ async fn a_failed_realtime_session_leaves_one_shot_working() {
             .any(|f| f["type"] == "error" && f["message"] == "mock refused the session"),
         "no error frame in {seen:?}"
     );
+    assert!(
+        !backend.has_exited().await,
+        "a backend that refused a session is still running, and is not loaded again"
+    );
 
     let text = backend
         .transcribe_audio(&vec![0.0f32; 1600], 16000, None, None)
@@ -765,8 +779,9 @@ async fn a_failed_realtime_session_leaves_one_shot_working() {
     backend.shutdown().await.expect("clean shutdown");
 }
 
-/// A backend that exits in the middle of a realtime session is started again
-/// for the take's one-shot fallback, so the take is not lost with it.
+/// A backend that exits in the middle of a realtime session is taken for
+/// exited, and the load the daemon then runs, the stage's reload, gives the
+/// take's one-shot fallback its text.
 #[tokio::test]
 async fn a_backend_that_dies_in_a_realtime_session_is_started_again() {
     if std::env::var("SUPER_VOICE_TEST_SUBPROCESS").is_err() {
@@ -790,11 +805,49 @@ async fn a_backend_that_dies_in_a_realtime_session_is_started_again() {
     )
     .await;
     result.expect_err("the backend exited mid-session");
+    assert!(backend.has_exited().await, "the crashed backend is exited");
 
+    // What the reload does: the slot stops the model it holds, then builds
+    // the same model again.
+    backend.shutdown().await.expect("stop the exited backend");
+    drop(backend);
+    let mut backend =
+        SubprocessBackend::spawn(&dir, "mock-realtime-crashes", "cpu", None, Vec::new())
+            .await
+            .expect("the model loads again after its backend crashed");
     let text = backend
         .transcribe_audio(&vec![0.0f32; 1600], 16000, None, None)
         .await
-        .expect("the fallback must start the backend again");
+        .expect("transcribe");
     assert_eq!(text, "mock transcription");
+    backend.shutdown().await.expect("clean shutdown");
+}
+
+/// A backend that does not answer its ping in time is busy, not exited: only
+/// a refused connection or a missing socket means its process is gone.
+#[tokio::test]
+async fn a_backend_too_busy_to_answer_is_not_taken_for_exited() {
+    if std::env::var("SUPER_VOICE_TEST_SUBPROCESS").is_err() {
+        return; // needs a systemd --user session
+    }
+    install_crypto_provider();
+    let (dir, _cleanup) = seed_backend_dir("realtime-busy");
+    let mut backend = SubprocessBackend::spawn(&dir, "mock-realtime-busy", "cpu", None, Vec::new())
+        .await
+        .expect("spawn + load mock backend");
+
+    let (result, _) = run_realtime(
+        &backend,
+        vec![
+            text(serde_json::json!({"type": "start", "sample_rate": 16000})),
+            text(serde_json::json!({"type": "stop"})),
+        ],
+    )
+    .await;
+    result.expect_err("the backend refused the session");
+    assert!(
+        !backend.has_exited().await,
+        "a backend that is slow to answer is still running"
+    );
     backend.shutdown().await.expect("clean shutdown");
 }

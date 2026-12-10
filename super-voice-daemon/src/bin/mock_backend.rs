@@ -7,8 +7,10 @@
 //! `GET /v1/transcribe/realtime` is a WebSocket session: it counts the samples
 //! it is sent, previews after each binary frame, and answers `stop` with a
 //! `done` naming the count, the sample rate and the model (`x-voice-model`).
-//! The model `mock-realtime-fails` refuses the session at `start`, and
-//! `mock-realtime-crashes` exits at its first binary frame.
+//! The model `mock-realtime-fails` refuses the session at `start`,
+//! `mock-realtime-crashes` exits at its first binary frame, and
+//! `mock-realtime-busy` refuses it and then holds every `/v1/ping` for
+//! [`BUSY_PING_DELAY`].
 
 #[path = "mock/serve.rs"]
 mod serve;
@@ -31,6 +33,8 @@ struct AppState {
     kernel_polls_left: AtomicU32,
     /// A prepare finished and no load has started since.
     prepared: AtomicBool,
+    /// A [`REALTIME_BUSY`] session ran: pings answer late from then on.
+    busy: AtomicBool,
 }
 
 #[tokio::main]
@@ -39,12 +43,10 @@ async fn main() {
         loaded: AtomicBool::new(false),
         kernel_polls_left: AtomicU32::new(0),
         prepared: AtomicBool::new(false),
+        busy: AtomicBool::new(false),
     });
     let app = Router::new()
-        .route(
-            "/v1/ping",
-            get(|| async { Json(json!({ "status": "success", "message": "pong" })) }),
-        )
+        .route("/v1/ping", get(ping))
         .route("/v1/status", get(status))
         .route("/v1/load", post(load))
         .route("/v1/prepare", post(prepare))
@@ -59,6 +61,16 @@ async fn main() {
         .with_state(state);
 
     serve::serve(app).await;
+}
+
+/// How long a busy backend holds a ping: longer than the daemon waits for one.
+const BUSY_PING_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn ping(State(s): State<Arc<AppState>>) -> Json<Value> {
+    if s.busy.load(Ordering::SeqCst) {
+        tokio::time::sleep(BUSY_PING_DELAY).await;
+    }
+    Json(json!({ "status": "success", "message": "pong" }))
 }
 
 /// Polls a [`BUILDS_KERNELS`] load reports progress for before it is ready.
@@ -268,6 +280,10 @@ const REALTIME_FAILS: &str = "mock-realtime-fails";
 /// the middle of it, as a driver crash would end it.
 const REALTIME_CRASHES: &str = "mock-realtime-crashes";
 
+/// The model a test opens a realtime session on to have the backend refuse it
+/// and then answer pings late, as one busy on its GPU would.
+const REALTIME_BUSY: &str = "mock-realtime-busy";
+
 /// `GET /v1/transcribe/realtime`: upgrade to a WebSocket, if the model is
 /// loaded, and serve one session.
 async fn realtime(
@@ -281,10 +297,10 @@ async fn realtime(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_string();
-    ws.on_upgrade(move |socket| realtime_session(socket, loaded, model))
+    ws.on_upgrade(move |socket| realtime_session(socket, s, loaded, model))
 }
 
-async fn realtime_session(mut socket: WebSocket, loaded: bool, model: String) {
+async fn realtime_session(mut socket: WebSocket, s: Arc<AppState>, loaded: bool, model: String) {
     if !loaded {
         send_error(&mut socket, "not_ready").await;
         return;
@@ -299,7 +315,8 @@ async fn realtime_session(mut socket: WebSocket, loaded: bool, model: String) {
                 };
                 match frame.get("type").and_then(Value::as_str) {
                     Some("start") => {
-                        if model == REALTIME_FAILS {
+                        if model == REALTIME_FAILS || model == REALTIME_BUSY {
+                            s.busy.store(model == REALTIME_BUSY, Ordering::SeqCst);
                             send_error(&mut socket, "mock refused the session").await;
                             return;
                         }

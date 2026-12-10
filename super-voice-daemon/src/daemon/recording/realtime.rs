@@ -25,10 +25,12 @@ use std::time::Duration;
 
 use log::{debug, info, trace, warn};
 use serde_json::Value;
+use super_engine_daemon::stage::{Load, StageExt};
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::PreviewSource;
 
 use super::RecordingSession;
+use crate::daemon::device_management::PipelineStage;
 use crate::daemon::model_management::idle::PipelineLoad;
 use crate::daemon::types::SuperSTTDaemon;
 use crate::output::typer::Typer;
@@ -127,9 +129,31 @@ impl SuperSTTDaemon {
 
         if let Err(e) = session_result {
             warn!("realtime streaming session ended with error: {e:#}");
+            let exited = loaded.instance.has_exited().await;
+            // The reload takes the slot's turn, which waits for this guard.
+            drop(guard);
+            if exited {
+                self.reload_exited_model().await;
+            }
             return None;
         }
         transcript
+    }
+
+    /// Load the transcription model again after its backend's process exited
+    /// in a realtime session, so the take's one-shot fallback has a model to
+    /// run on. The reload is the stage's own, as an option change runs it:
+    /// the app sees the model loading, and a reload that fails leaves the
+    /// stage empty, which the fallback then reports.
+    async fn reload_exited_model(&self) {
+        warn!("The transcription backend exited during its realtime session; loading it again");
+        match self.stage(PipelineStage::Transcription).reload().await {
+            Load::Loaded { model, .. } => info!("Loaded {model} again for the take"),
+            Load::Failed { model, error } => {
+                warn!("Could not load {model} again for the take: {error:#}");
+            }
+            _ => {}
+        }
     }
 
     /// Feed captured audio into the session and forward what comes back.
@@ -521,7 +545,7 @@ mod tests {
         }
 
         /// A take whose capture has already ended, with nothing captured.
-        async fn finished_take() -> RecordingSession {
+        pub(super) async fn finished_take() -> RecordingSession {
             let recorder_handle = tokio::spawn(async { anyhow::Ok(Vec::<f32>::new()) });
             while !recorder_handle.is_finished() {
                 tokio::task::yield_now().await;
@@ -611,6 +635,124 @@ mod tests {
 
             let none = start_frame(None, |_| {}).await;
             assert!(none.get("language").is_none(), "{none}");
+        }
+    }
+
+    /// A realtime session that fails has its model loaded again when its
+    /// backend exited with it, so the take's one-shot fallback is not sent to
+    /// a dead process, and left alone when its backend still runs.
+    mod exited_backend {
+        use super::start_language::finished_take;
+        use crate::daemon::types::{LoadedModel, put_model, test_daemon};
+        use crate::stt_models::ModelDefinition;
+        use crate::stt_models::transcribe::{ModelInfo, ModelInfoData, ModelState, Transcribe};
+        use crate::stt_models::wasm::ws_host::ConsumerStreamTransport;
+        use std::time::Duration;
+        use super_voice_registry_types::manifest::{Device, ModelRole, VoiceModel};
+        use super_voice_shared::models::contexts::ExtraContext;
+
+        const SOURCE: &str = "github.com/x/local-realtime";
+        const MODEL: &str = "local-realtime";
+
+        /// A realtime backend whose every session fails, and whose process
+        /// has `exited` or not.
+        struct FailingSession {
+            info: ModelInfoData,
+            exited: bool,
+        }
+
+        impl ModelInfo for FailingSession {
+            fn info(&self) -> &ModelInfoData {
+                &self.info
+            }
+        }
+        impl ModelState for FailingSession {
+            fn device(&self) -> String {
+                "cpu".to_string()
+            }
+        }
+        #[async_trait::async_trait]
+        impl Transcribe for FailingSession {
+            async fn transcribe_audio(
+                &mut self,
+                _audio: &[f32],
+                _sample_rate: u32,
+                _language: Option<&str>,
+                _extra: Option<&ExtraContext>,
+            ) -> anyhow::Result<String> {
+                Ok(String::new())
+            }
+
+            async fn realtime_session(
+                &self,
+                _transport: ConsumerStreamTransport,
+                _extra: Option<&ExtraContext>,
+            ) -> anyhow::Result<()> {
+                anyhow::bail!("the backend went away")
+            }
+
+            async fn has_exited(&self) -> bool {
+                self.exited
+            }
+        }
+
+        fn failing_model(exited: bool) -> LoadedModel {
+            LoadedModel {
+                definition: ModelDefinition {
+                    name: MODEL.to_string(),
+                    source: SOURCE.to_string(),
+                    is_multilingual: false,
+                    primary_language: "en".to_string(),
+                    supported_languages: vec!["en".to_string()],
+                    estimated_vram_bytes: 0,
+                    processing_interval: Duration::from_secs(1),
+                    supported_devices: vec![Device::Cpu],
+                    realtime: true,
+                    product: VoiceModel::new(ModelRole::Transcription),
+                    provider: None,
+                },
+                instance: Box::new(FailingSession {
+                    info: ModelInfoData::new(MODEL, SOURCE, false, false, Duration::from_secs(1)),
+                    exited,
+                }),
+            }
+        }
+
+        /// Run one take whose session fails, and return whether the model it
+        /// ran on is still the one in the slot afterwards.
+        async fn model_kept_after_failed_session(exited: bool) -> bool {
+            let daemon = test_daemon().await;
+            put_model(&daemon.model, failing_model(exited)).await;
+            let session = finished_take().await;
+            let (sim, _screen) = crate::output::keyboard::Simulator::capture();
+            let mut typer = crate::output::typer::Typer::new(sim);
+
+            let transcript = daemon
+                .run_realtime_stream_loop(&session, &mut typer, false, None, None)
+                .await;
+            assert_eq!(transcript, None, "a failed session falls back");
+            daemon.model.read().await.is_some()
+        }
+
+        /// The model is loaded again: here no backend is installed to build
+        /// it from, so the reload stops the dead one and leaves the slot
+        /// empty, as a reload that fails does.
+        #[tokio::test]
+        async fn an_exited_backend_is_loaded_again() {
+            assert!(
+                !model_kept_after_failed_session(true).await,
+                "the dead model was not reloaded"
+            );
+        }
+
+        /// A backend that refused the session, or lost its client, still has
+        /// its model loaded: nothing is reloaded.
+        #[tokio::test]
+        async fn a_running_backend_is_not_loaded_again() {
+            assert!(
+                model_kept_after_failed_session(false).await,
+                "a running model was reloaded"
+            );
         }
     }
 }

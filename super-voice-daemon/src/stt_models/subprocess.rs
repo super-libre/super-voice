@@ -11,12 +11,11 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
-use log::{info, warn};
+use log::info;
 use super_engine_daemon::subprocess::{self as engine, Start, json_headers};
 use super_voice_shared::models::protocol::LoadProgress;
 
@@ -35,9 +34,10 @@ use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
 
 const SAMPLE_RATE: u32 = 16000;
 
-/// How long a backend has to answer `/v1/ping` after a failed realtime
-/// session before it is taken for dead.
-const PING_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long [`SubprocessBackend::has_exited`] waits for a ping's answer. A
+/// backend that has not answered by then is running and busy: only a
+/// connection that fails means it has exited.
+const EXIT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A running, sandboxed subprocess backend usable as a [`Transcribe`] model.
 pub struct SubprocessBackend {
@@ -48,9 +48,6 @@ pub struct SubprocessBackend {
     /// request, kept whole so a dictation's own can be added to it. `None`
     /// when the model takes no context.
     user_context: parking_lot::RwLock<Option<DictationContext>>,
-    /// A realtime session ended in an error since the last transcription, so
-    /// the backend may have died with it. See [`Self::restart_if_gone`].
-    session_failed: AtomicBool,
 }
 
 impl SubprocessBackend {
@@ -180,36 +177,7 @@ impl SubprocessBackend {
             model_id: model_name.to_string(),
             info,
             user_context: parking_lot::RwLock::new(None),
-            session_failed: AtomicBool::new(false),
         })
-    }
-
-    /// Start the backend again if a realtime session failed since the last
-    /// transcription and the backend no longer answers.
-    ///
-    /// A backend that crashes in the middle of a session takes the session
-    /// with it, and the take falls back to a one-shot transcription of the
-    /// whole recording, which must not go to the dead process. The engine's
-    /// load starts a backend that has died again before it loads, so that is
-    /// what restarts it here. A backend that still answers is left alone: a
-    /// session it refused or a client that hung up leaves it loaded, and a
-    /// second load of a loaded backend is not one the contract defines.
-    async fn restart_if_gone(&mut self) -> Result<()> {
-        if !std::mem::take(self.session_failed.get_mut()) {
-            return Ok(());
-        }
-        let ping = self.backend.request("GET", "/v1/ping", &[], Vec::new());
-        if let Ok(Ok((200, _))) = tokio::time::timeout(PING_TIMEOUT, ping).await {
-            return Ok(());
-        }
-        warn!(
-            "backend {} stopped answering after a failed realtime session; starting it again",
-            self.backend.label()
-        );
-        self.backend
-            .load(None)
-            .await
-            .context("start the backend again after its realtime session failed")
     }
 
     /// The user's dictation context the model was loaded with, which a
@@ -306,7 +274,6 @@ impl Transcribe for SubprocessBackend {
         language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> Result<String> {
-        self.restart_if_gone().await?;
         // The daemon owns resampling; backends receive 16 kHz.
         let audio16 = resample(audio, sample_rate, SAMPLE_RATE, ResampleQuality::Fast)?;
         let body = crate::stt_models::v1::build_transcribe_body(&audio16, SAMPLE_RATE, language)?;
@@ -336,10 +303,6 @@ impl Transcribe for SubprocessBackend {
     /// once, at session start, so a context edited mid-take applies to the next
     /// session.
     ///
-    /// A session that fails has the next transcription check that the backend
-    /// is still running first, since that transcription is often the take's
-    /// fallback. See [`Self::restart_if_gone`].
-    ///
     /// # Errors
     /// Returns an error if the backend cannot be dialed, or if the session ends
     /// any way but the backend's `done`.
@@ -348,20 +311,39 @@ impl Transcribe for SubprocessBackend {
         transport: ConsumerStreamTransport,
         extra: Option<&ExtraContext>,
     ) -> Result<()> {
-        let session = async {
-            let socket = self
-                .backend
-                .websocket("/v1/transcribe/realtime", &self.session_headers(extra))
-                .await?;
-            let (to_backend, from_backend) = socket.split();
-            relay(to_backend, from_backend, transport, STOP_IDLE_TIMEOUT).await
-        };
-        let result = session.await;
-        if result.is_err() {
-            self.session_failed.store(true, Ordering::SeqCst);
-        }
-        result
+        let socket = self
+            .backend
+            .websocket("/v1/transcribe/realtime", &self.session_headers(extra))
+            .await?;
+        let (to_backend, from_backend) = socket.split();
+        relay(to_backend, from_backend, transport, STOP_IDLE_TIMEOUT).await
     }
+
+    /// Whether the backend's process has exited: its socket is gone, or
+    /// refuses the connection. A backend that takes the connection is
+    /// running, whether its ping answers in time or not, since one busy on a
+    /// long decode may answer late, and stopping it would end that decode.
+    async fn has_exited(&self) -> bool {
+        let ping = self.backend.request("GET", "/v1/ping", &[], Vec::new());
+        match tokio::time::timeout(EXIT_PROBE_TIMEOUT, ping).await {
+            Ok(Err(e)) => is_connection_failure(&e),
+            Ok(Ok(_)) | Err(_) => false,
+        }
+    }
+}
+
+/// Whether `error` is a connection to a backend that could not be made: no
+/// socket, or nothing listening on it. What a backend whose process has exited
+/// gives, at once.
+fn is_connection_failure(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            )
+        })
+    })
 }
 
 /// Stop backends left behind by a previous daemon run. See
