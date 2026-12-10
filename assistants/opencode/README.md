@@ -23,6 +23,6 @@ When Super Voice is updated, the Assistants page says the plugin has an update, 
 ## Files
 
 - `server.ts`, the server part: OpenCode has no way for a plugin to call an MCP tool through its own connection, so it holds one of its own (`mcp.ts`), with the address and key from OpenCode's entry for Super Voice. It tells Super Voice of each session and prompt, and which session you are in, keeps the plugin's own tools from the model, reads replies, and announces permission requests.
-- `tui.tsx`, the TUI part: the row, the key, `/read`, and telling which session you type in (`focus.ts`). It asks the server part over plugin RPC (`rpc.ts`).
+- `tui.tsx`, the TUI part: the row, the key, `/read`, and telling which session you type in (`focus.ts`). It asks the server part of the session's folder over plugin RPC (`rpc.ts`): OpenCode's background service runs one for each folder open in any TUI.
 - `terms.ts`: the names and terms Talk listens for, and a dictation you start in a session, picked from the last prompt and reply. It's the Claude Code plugin's, linked.
 - `*.test.ts`: the tests, which `just test-opencode-plugin` runs with Bun. They stand in for OpenCode's own modules.
