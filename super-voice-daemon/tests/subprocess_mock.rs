@@ -108,7 +108,8 @@ primary_language = "en"
 supported_languages = ["en"]
 supported_devices = ["cpu"]
 
-# Realtime models: one streams a session through, one refuses it.
+# Realtime models: one streams a session through, one refuses it, and one
+# exits partway through the session, as a crash would end it.
 [[models]]
 name = "mock-realtime"
 role = "transcription"
@@ -120,6 +121,15 @@ supported_devices = ["cpu"]
 
 [[models]]
 name = "mock-realtime-fails"
+role = "transcription"
+realtime = true
+multilingual = false
+primary_language = "en"
+supported_languages = ["en"]
+supported_devices = ["cpu"]
+
+[[models]]
+name = "mock-realtime-crashes"
 role = "transcription"
 realtime = true
 multilingual = false
@@ -751,6 +761,40 @@ async fn a_failed_realtime_session_leaves_one_shot_working() {
         .transcribe_audio(&vec![0.0f32; 1600], 16000, None, None)
         .await
         .expect("transcribe");
+    assert_eq!(text, "mock transcription");
+    backend.shutdown().await.expect("clean shutdown");
+}
+
+/// A backend that exits in the middle of a realtime session is started again
+/// for the take's one-shot fallback, so the take is not lost with it.
+#[tokio::test]
+async fn a_backend_that_dies_in_a_realtime_session_is_started_again() {
+    if std::env::var("SUPER_VOICE_TEST_SUBPROCESS").is_err() {
+        return; // needs a systemd --user session
+    }
+    install_crypto_provider();
+    let (dir, _cleanup) = seed_backend_dir("realtime-crashes");
+    let mut backend =
+        SubprocessBackend::spawn(&dir, "mock-realtime-crashes", "cpu", None, Vec::new())
+            .await
+            .expect("spawn + load mock backend");
+
+    let (result, _) = run_realtime(
+        &backend,
+        vec![
+            text(serde_json::json!({"type": "start", "sample_rate": 16000})),
+            WsFrame::Binary(vec![0u8; 1600 * 2]),
+            WsFrame::Binary(vec![0u8; 1600 * 2]),
+            text(serde_json::json!({"type": "stop"})),
+        ],
+    )
+    .await;
+    result.expect_err("the backend exited mid-session");
+
+    let text = backend
+        .transcribe_audio(&vec![0.0f32; 1600], 16000, None, None)
+        .await
+        .expect("the fallback must start the backend again");
     assert_eq!(text, "mock transcription");
     backend.shutdown().await.expect("clean shutdown");
 }

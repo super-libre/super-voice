@@ -7,7 +7,8 @@
 //! `GET /v1/transcribe/realtime` is a WebSocket session: it counts the samples
 //! it is sent, previews after each binary frame, and answers `stop` with a
 //! `done` naming the count, the sample rate and the model (`x-voice-model`).
-//! The model `mock-realtime-fails` refuses the session at `start`.
+//! The model `mock-realtime-fails` refuses the session at `start`, and
+//! `mock-realtime-crashes` exits at its first binary frame.
 
 #[path = "mock/serve.rs"]
 mod serve;
@@ -263,6 +264,10 @@ async fn process(
 /// The model a test opens a realtime session on to have the backend refuse it.
 const REALTIME_FAILS: &str = "mock-realtime-fails";
 
+/// The model a test opens a realtime session on to have the backend exit in
+/// the middle of it, as a driver crash would end it.
+const REALTIME_CRASHES: &str = "mock-realtime-crashes";
+
 /// `GET /v1/transcribe/realtime`: upgrade to a WebSocket, if the model is
 /// loaded, and serve one session.
 async fn realtime(
@@ -318,6 +323,10 @@ async fn realtime_session(mut socket: WebSocket, loaded: bool, model: String) {
                 }
             }
             Message::Binary(bytes) => {
+                if model == REALTIME_CRASHES {
+                    eprintln!("mock: the driver crashed during the session");
+                    std::process::exit(134);
+                }
                 samples += bytes.len() / 2;
                 let preview =
                     json!({ "type": "preview", "text": format!("heard {samples} samples") });
