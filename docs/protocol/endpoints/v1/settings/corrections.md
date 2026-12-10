@@ -31,12 +31,20 @@ How a rule matches:
     `I think`.
   - No space is left before a mark. `I think um.` is `I think.`
   - A comma that set the words off goes with them where nothing needs it: at
-    the start, after another comma, or after the end of a sentence.
-    `Um, I think` is `I think`, and `So, um, I think` is `So, I think`.
+    the start of the text or of a line, after another comma, or after the
+    end of a sentence. `Um, I think` is `I think`, and `So, um, I think` is
+    `So, I think`.
   - A sentence of nothing but the words goes. `Right. Um. Next.` is
     `Right. Next.`
-  - The words around keep their case, as with any rule. `Um, so we go.` is
-    `so we go.`
+  - Where the words started a sentence with a capital, the word that now
+    starts it gets one. A sentence starts at the start of the text or of a
+    line, or after `.`, `?` or `!` and a space. `Um, so we go.` is
+    `So we go.`, and `Right. Um, next.` is `Right. Next.`
+  - Only a word in lowercase gets a capital. A word with a capital, a digit
+    or `_` in it stays as it is: `Um, iPhone sales rose.` is
+    `iPhone sales rose.` A word in a script without case stays too.
+  - Elsewhere the words around keep their case, as with any rule.
+    `So, Um, we go` is `So, we go`.
 
 There are no patterns or regular expressions: `heard` is the words to find.
 

@@ -170,7 +170,7 @@ fn a_word_taken_out_takes_the_comma_that_set_it_off() {
     assert_eq!(rules.apply("I think so, um."), "I think so.");
     assert_eq!(rules.apply("I think so, um"), "I think so");
     assert_eq!(rules.apply("I think so, um,"), "I think so");
-    assert_eq!(rules.apply("Right. Um, next."), "Right. next.");
+    assert_eq!(rules.apply("Right. Um, next."), "Right. Next.");
     // A sentence of nothing but the word goes.
     assert_eq!(rules.apply("Right. Um. Next."), "Right. Next.");
     assert_eq!(rules.apply("Um. Next."), "Next.");
@@ -182,9 +182,9 @@ fn a_word_taken_out_takes_the_comma_that_set_it_off() {
 fn a_word_taken_out_matches_any_case_and_leaves_the_rest_as_it_is() {
     let rules = corrections(&[("um", ""), ("you know", "")]);
     assert_eq!(rules.apply("UM I Um think um"), "I think");
-    // The word after keeps its case, as it does beside any rule's
-    // replacement.
-    assert_eq!(rules.apply("Um, so we go."), "so we go.");
+    // Mid-sentence, the word after keeps its case, as it does beside any
+    // rule's replacement.
+    assert_eq!(rules.apply("We Um, so we go."), "We, so we go.");
     assert_eq!(
         rules.apply("It is, You  Know, fine. you\nknow It works"),
         "It is, fine. It works"
@@ -206,4 +206,58 @@ fn a_word_taken_out_keeps_the_text_around_it() {
     // A script written without spaces closes up.
     let rules = corrections(&[("嗯", "")]);
     assert_eq!(rules.apply("我嗯想，嗯，好。"), "我想，好。");
+}
+
+#[test]
+fn the_word_that_now_starts_a_sentence_is_capitalized() {
+    let rules = corrections(&[("um", ""), ("you know", "")]);
+    // At the start of the text, after each sentence's end, after a line
+    // break.
+    assert_eq!(rules.apply("Um, so we go."), "So we go.");
+    assert_eq!(rules.apply("Um so we go."), "So we go.");
+    assert_eq!(rules.apply("Right. Um, next."), "Right. Next.");
+    assert_eq!(rules.apply("Right? Um, next."), "Right? Next.");
+    assert_eq!(rules.apply("Right! Um next."), "Right! Next.");
+    assert_eq!(rules.apply("Right\nUm, next."), "Right\nNext.");
+    // Words taken out one after another hand the capital on.
+    assert_eq!(rules.apply("Um, um, you know, so."), "So.");
+    // The words a correction puts in go in as written.
+    let replaced = corrections(&[("um", ""), ("clawed code", "Claude code")]);
+    assert_eq!(
+        replaced.apply("Um, clawed code works."),
+        "Claude code works."
+    );
+}
+
+#[test]
+fn a_capital_is_given_only_where_one_was_taken() {
+    let rules = corrections(&[("um", "")]);
+    // The model had not capitalized the word: no sentence start to keep.
+    assert_eq!(rules.apply("um, so we go."), "so we go.");
+    assert_eq!(rules.apply("Right. um, next."), "Right. next.");
+    // Mid-sentence, nothing is re-cased.
+    assert_eq!(rules.apply("I said Um, okay"), "I said, okay");
+    assert_eq!(rules.apply("So, Um, we go"), "So, we go");
+    assert_eq!(rules.apply("so um we go"), "so we go");
+}
+
+#[test]
+fn a_word_with_a_capital_or_a_digit_keeps_its_case() {
+    let rules = corrections(&[("um", "")]);
+    assert_eq!(rules.apply("Um, iPhone sales rose."), "iPhone sales rose.");
+    assert_eq!(rules.apply("Um, macOS works."), "macOS works.");
+    assert_eq!(rules.apply("Um, NASA called."), "NASA called.");
+    assert_eq!(rules.apply("Um, v2 ships."), "v2 ships.");
+    assert_eq!(rules.apply("Um, snake_case wins."), "snake_case wins.");
+}
+
+#[test]
+fn a_capital_is_given_in_any_script_that_has_one() {
+    let rules = corrections(&[("euh", ""), ("嗯", "")]);
+    assert_eq!(rules.apply("Euh, élise arrive."), "Élise arrive.");
+    assert_eq!(rules.apply("Bon. Euh, ça va."), "Bon. Ça va.");
+    // A script without case is left as it is.
+    assert_eq!(rules.apply("嗯，我想。"), "我想。");
+    let rules = corrections(&[("Ну", "")]);
+    assert_eq!(rules.apply("Ну, давай."), "Давай.");
 }

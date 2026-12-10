@@ -28,8 +28,11 @@
 //!   leave, so the text reads as if they were never there: one space between
 //!   the words either side, none before a mark (`I think um.` →
 //!   `I think.`), and the comma that set them off where nothing needs it
-//!   (`Um, I think` → `I think`, `So, um, I think` → `So, I think`). The
-//!   words around keep their case, as they do for any rule.
+//!   (`Um, I think` → `I think`, `So, um, I think` → `So, I think`). Where
+//!   the words began a sentence with a capital, the word now starting it
+//!   gets one (`Um, so we go.` → `So we go.`), when it is all lowercase:
+//!   `iPhone`, `macOS` and acronyms stay as they are. Elsewhere the words
+//!   around keep their case, as they do for any rule.
 //!
 //! No regular expressions: what a user types is the words to find.
 
@@ -99,6 +102,10 @@ impl WordReplacer {
         let mut out: Option<String> = None;
         // Bytes of `text` before here are in `out` already.
         let mut copied = 0;
+        // The word, as an index into `chars`, that now starts a sentence
+        // whose capitalized first words were taken out: its first letter
+        // goes in uppercase.
+        let mut capital_at = None;
         let mut at = 0;
         while at < chars.len() {
             let Some((end, replace)) = self.match_at(&chars, at) else {
@@ -106,9 +113,18 @@ impl WordReplacer {
                 continue;
             };
             let out = out.get_or_insert_with(|| String::with_capacity(text.len()));
-            out.push_str(&text[copied..chars[at].0]);
+            // A word matched where a capital was due: taken out too, it
+            // hands the capital on; replaced, it goes in as written.
+            let inherited = capital_at == Some(at);
+            if inherited {
+                capital_at = None;
+            }
+            push_copied(out, text, &chars, copied..chars[at].0, &mut capital_at);
             let next = if replace.is_empty() {
-                close_gap(out, &chars, end)
+                let capital = inherited || chars[at].1.is_uppercase();
+                let (next, word) = close_gap(out, &chars, end, capital);
+                capital_at = word;
+                next
             } else {
                 out.push_str(replace);
                 end
@@ -119,7 +135,7 @@ impl WordReplacer {
         match out {
             None => Cow::Borrowed(text),
             Some(mut out) => {
-                out.push_str(&text[copied..]);
+                push_copied(&mut out, text, &chars, copied..text.len(), &mut capital_at);
                 Cow::Owned(out)
             }
         }
@@ -138,30 +154,46 @@ impl WordReplacer {
 }
 
 /// Tidies the gap words taken out leave, `out` being the text before them
-/// and `chars[end..]` the text after: where to go on reading from.
+/// and `chars[end..]` the text after: where to go on reading from, and the
+/// word to capitalize there, if any.
 ///
 /// - Between two words, one space stays: the one before.
 /// - Before a mark (`,`, `.`, `)`), no space: the mark follows the word
 ///   before. A sentence's end after a comma takes the comma's place.
 /// - A comma after the words goes too, with its space, where nothing before
-///   needs it: at the start, after another comma, or after a sentence's end.
-///   So does a sentence's end, at the start or after another one: a sentence
-///   of nothing but the words goes.
+///   needs it: at the start of the text or of a line, after another comma,
+///   or after a sentence's end. So does a sentence's end, at the start or
+///   after another one: a sentence of nothing but the words goes.
 /// - At the end of the text, no space and no comma is left trailing.
-fn close_gap(out: &mut String, chars: &[(usize, char)], end: usize) -> usize {
+/// - Where the words started a sentence (the start of the text or of a
+///   line, or after `.`, `?` or `!` and a space) and were `capital`, the
+///   word now starting it is capitalized, when it is all lowercase.
+fn close_gap(
+    out: &mut String,
+    chars: &[(usize, char)],
+    end: usize,
+    capital: bool,
+) -> (usize, Option<usize>) {
     let after_space = skip_whitespace(chars, end);
     let kept = out.trim_end().len();
     let before = out[..kept].chars().next_back();
     let spaced_before = kept < out.len();
+    let line_start = before.is_none() || out[kept..].contains('\n');
     let Some(next) = chars.get(after_space).map(|(_, c)| *c) else {
         out.truncate(kept);
         drop_pause(out, before);
-        return after_space;
+        return (after_space, None);
+    };
+    let sentence_start =
+        line_start || (spaced_before && before.is_some_and(|b| matches!(b, '.' | '?' | '!')));
+    let capital_at = |next: usize| {
+        let word = skip_whitespace(chars, next);
+        (capital && sentence_start && all_lowercase(chars, word)).then_some(word)
     };
     let mark_goes = if pause(next) {
-        before.is_none_or(|b| pause(b) || stop(b))
+        line_start || before.is_some_and(|b| pause(b) || stop(b))
     } else {
-        stop(next) && before.is_none_or(stop)
+        stop(next) && (line_start || before.is_some_and(stop))
     };
     if mark_goes {
         let resume = skip_whitespace(chars, after_space + 1);
@@ -170,23 +202,60 @@ fn close_gap(out: &mut String, chars: &[(usize, char)], end: usize) -> usize {
             drop_pause(out, before);
         } else if before.is_some() && !spaced_before {
             // The space after the mark is the only one left between words.
-            return after_space + 1;
+            return (after_space + 1, capital_at(resume));
         }
-        return resume;
+        return (resume, capital_at(resume));
     }
     if closing(next) {
         out.truncate(kept);
         if stop(next) {
             drop_pause(out, before);
         }
-        return after_space;
+        return (after_space, None);
     }
     if before.is_none() || spaced_before {
-        after_space
+        (after_space, capital_at(after_space))
     } else {
         // Nothing between the word before and these (a script written
         // without spaces, or an opening bracket): what came after stays.
-        end
+        (end, None)
+    }
+}
+
+/// Whether the word at `at` is one to capitalize: it starts with a
+/// lowercase letter and has no capital, digit or `_` in it, so a name like
+/// `iPhone` or `macOS`, an acronym or a word of code is left as it is, and
+/// so is a word in a script without case.
+fn all_lowercase(chars: &[(usize, char)], at: usize) -> bool {
+    chars.get(at).is_some_and(|(_, c)| c.is_lowercase())
+        && chars[at..]
+            .iter()
+            .map(|(_, c)| *c)
+            .take_while(|c| is_word(*c))
+            .all(|c| !c.is_uppercase() && !c.is_numeric() && c != '_')
+}
+
+/// `text[bytes]` onto `out`, with the first letter of the word at
+/// `capital_at` in uppercase when it is in there. Either way the capital is
+/// spent.
+fn push_copied(
+    out: &mut String,
+    text: &str,
+    chars: &[(usize, char)],
+    bytes: std::ops::Range<usize>,
+    capital_at: &mut Option<usize>,
+) {
+    let capital = capital_at
+        .take()
+        .map(|at| chars[at])
+        .filter(|(byte, _)| bytes.contains(byte));
+    match capital {
+        Some((byte, letter)) => {
+            out.push_str(&text[bytes.start..byte]);
+            out.extend(letter.to_uppercase());
+            out.push_str(&text[byte + letter.len_utf8()..bytes.end]);
+        }
+        None => out.push_str(&text[bytes]),
     }
 }
 
