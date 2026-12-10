@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Speech from a file: `voice transcribe <file.wav>` sends a recording the
-//! user already has to the active model, and says how long the model took.
+//! Speech from a file and into one: `voice transcribe <file.wav>` sends a
+//! recording the user already has to the active model, and `voice speak
+//! --output <file.wav>` writes speech to a file instead of playing it. Each
+//! says how long the model took.
 
+use std::io::Cursor;
 use std::path::Path;
 use std::time::Instant;
 
@@ -81,6 +84,41 @@ pub async fn transcribe(
         .ok_or_else(|| HttpError::Other(format!("the answer has no transcription: {answer}")))?;
     println!("{text}");
     eprintln!("Transcribed {seconds:.1} s of audio in {took:.2} s.");
+    Ok(())
+}
+
+/// Speak `text` with the active model into the WAV file `out`, through
+/// `POST /tts/synthesize`, which plays nothing. Prints the file's path, then
+/// how long the model took for how much audio.
+///
+/// # Errors
+/// When the daemon refuses or fails, or the file cannot be written.
+pub async fn synthesize(
+    socket_path: std::path::PathBuf,
+    token: String,
+    text: String,
+    out: &Path,
+) -> HttpResult<()> {
+    let started = Instant::now();
+    let wav = transport::post_json_for_bytes(
+        socket_path,
+        &token,
+        "/tts/synthesize",
+        &serde_json::json!({ "text": text }),
+    )
+    .await?;
+    let took = started.elapsed().as_secs_f64();
+    std::fs::write(out, &wav)
+        .map_err(|e| HttpError::Other(format!("cannot write {}: {e}", out.display())))?;
+    println!("{}", out.display());
+    match hound::WavReader::new(Cursor::new(&wav)) {
+        Ok(reader) => {
+            let rate = reader.spec().sample_rate;
+            let seconds = f64::from(reader.duration()) / f64::from(rate.max(1));
+            eprintln!("Spoke {seconds:.1} s of audio at {rate} Hz in {took:.2} s.");
+        }
+        Err(e) => eprintln!("Spoke in {took:.2} s, but the daemon's WAV does not read: {e}"),
+    }
     Ok(())
 }
 

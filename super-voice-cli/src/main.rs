@@ -49,6 +49,9 @@ const SCOPES: &[&str] = &["transcribe", "speak", "status"];
 /// user for `settings` only when it needs it. The token it gets covers the
 /// other commands as well.
 const SETTINGS_SCOPES: &[&str] = &["transcribe", "speak", "status", "settings"];
+/// `voice speak --output` takes `synthesize` too, to have the audio back.
+/// Only it, so the CLI asks the user for that scope only when it needs it.
+const SYNTHESIZE_SCOPES: &[&str] = &["transcribe", "speak", "status", "synthesize"];
 /// What the shortcut listener (`voice hotkey`) asks for, under its own
 /// identity: to record (`transcribe`) and read aloud (`speak`), `status` to
 /// know whether either is running, to read its keys (`settings`), and to
@@ -134,6 +137,25 @@ async fn dispatch(matches: &ArgMatches, socket_path: PathBuf) -> Result<()> {
             })
             .await
             .context("record failed")
+        }
+        // `--output`: into a file, through `POST /tts/synthesize`, which
+        // plays nothing. That takes the `synthesize` scope too, since the
+        // audio leaves the daemon.
+        Some(("speak", sub)) if sub.contains_id("output") => {
+            let out = sub
+                .get_one::<PathBuf>("output")
+                .cloned()
+                .context("an output file is required")?;
+            let text = read_text(sub)?;
+            run_with_token_as(
+                APP_ID,
+                APP_NAME,
+                SYNTHESIZE_SCOPES,
+                socket_path.clone(),
+                |t| audio_file::synthesize(socket_path.clone(), t, text.clone(), &out),
+            )
+            .await
+            .context("speak failed")
         }
         Some(("speak", sub)) if matches!(sub.subcommand(), Some(("stop", _))) => {
             run_with_token(socket_path.clone(), |t| {
@@ -272,6 +294,14 @@ fn build_cli() -> Command {
                 .args_conflicts_with_subcommands(true)
                 .subcommand(Command::new("stop").about("Stop the speech now playing"))
                 .arg(
+                    Arg::new("output")
+                        .long("output")
+                        .short('o')
+                        .value_name("FILE")
+                        .help("Write the speech to this WAV file instead of playing it, and say how long it took")
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
                     Arg::new("text")
                         .help("The text to speak; omit to read it from stdin. To speak the word \"stop\", put `--` before it")
                         .num_args(0..)
@@ -363,7 +393,7 @@ fn read_arg(speak: Command) -> Command {
             .long("read")
             .help("Speak the selected or copied text, as the read method in the app says. If speech is playing, stop it instead")
             .action(ArgAction::SetTrue)
-            .conflicts_with("text"),
+            .conflicts_with_all(["text", "output"]),
     )
 }
 
