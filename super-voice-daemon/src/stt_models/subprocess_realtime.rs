@@ -151,13 +151,16 @@ fn to_pcm16(samples: &[f32]) -> Vec<u8> {
 /// on the relay writing audio. The client's frames go through a
 /// [`RateConverter`]; every backend frame goes to the client as it is.
 ///
-/// Before `stop` there is no timeout. Once the client sends `stop` or a
-/// Close, or hangs up (the backend is then sent a Close), the relay gives up when the backend
-/// sends nothing for `stop_idle_timeout`.
+/// Before `stop` there is no idle timeout. Once the client sends `stop` or a
+/// Close, or hangs up (the backend is then sent a Close), the relay gives up
+/// when the backend sends nothing for `stop_idle_timeout`. At any time, it also
+/// gives up when one frame waits `stop_idle_timeout` for the backend to read
+/// it: a backend that stopped reading would otherwise hold the client, and the
+/// model, forever.
 ///
 /// Returns `Ok` once a `done` is forwarded, without waiting for the backend to
 /// close. Every other end is an error: an `error` frame (naming its message),
-/// the backend closing or failing, the idle timeout, or a client frame the
+/// the backend closing or failing, either timeout, or a client frame the
 /// converter refuses, which the client is told about first. On every end the
 /// backend socket is closed.
 ///
@@ -179,7 +182,13 @@ where
     let (stopped_tx, stopped_rx) = watch::channel(false);
 
     let result = {
-        let upstream = client_to_backend(incoming, &mut to_backend, &outgoing, &stopped_tx);
+        let upstream = client_to_backend(
+            incoming,
+            &mut to_backend,
+            &outgoing,
+            &stopped_tx,
+            stop_idle_timeout,
+        );
         let downstream = backend_to_client(from_backend, &outgoing, stopped_rx, stop_idle_timeout);
         tokio::pin!(upstream, downstream);
         let mut upstream_done = false;
@@ -208,21 +217,24 @@ where
 
 /// The client's half of [`relay`]: convert each client frame and send it to
 /// the backend. Ends `Ok` once the client hangs up (after sending the backend
-/// a Close) or the backend's socket stops taking frames, and `Err` on a frame
-/// the converter refuses.
+/// a Close) or the backend's socket is gone, and `Err` on a frame the
+/// converter refuses or a frame the backend leaves unread for `stall_timeout`.
 async fn client_to_backend<Tx>(
     mut incoming: tokio::sync::mpsc::Receiver<WsFrame>,
     to_backend: &mut Tx,
     outgoing: &tokio::sync::mpsc::UnboundedSender<WsFrame>,
     stopped: &watch::Sender<bool>,
+    stall_timeout: Duration,
 ) -> Result<()>
 where
     Tx: Sink<WsFrame, Error = anyhow::Error> + Unpin + Send,
 {
     let mut converter = RateConverter::new();
     while let Some(frame) = incoming.recv().await {
-        // Armed as `stop` (or a Close) arrives rather than once it is sent, so
-        // a backend that stopped reading cannot hold the relay forever.
+        // Armed as `stop` (or a Close) arrives rather than once it is sent.
+        // That only helps when the backend stops reading at that very frame;
+        // one that stopped earlier leaves an audio frame unsent, which the
+        // stall timeout below ends.
         let ends_the_take = match &frame {
             WsFrame::Text(text) => frame_type(text).as_deref() == Some("stop"),
             WsFrame::Close(_) => true,
@@ -239,12 +251,16 @@ where
                 return Err(e);
             }
         };
-        if let Err(e) = to_backend.send(frame).await {
-            // The backend's socket is gone. Its stream says how the session
-            // ended, or the idle timer ends it.
-            log::debug!("realtime relay could not write to the backend: {e:#}");
-            stopped.send_replace(true);
-            return Ok(());
+        match tokio::time::timeout(stall_timeout, to_backend.send(frame)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                // The backend's socket is gone. Its stream says how the
+                // session ended, or the idle timer ends it.
+                log::debug!("realtime relay could not write to the backend: {e:#}");
+                stopped.send_replace(true);
+                return Ok(());
+            }
+            Err(_) => return Err(stopped_reading(stall_timeout)),
         }
     }
     // The client hung up without waiting for the transcript.
@@ -253,10 +269,22 @@ where
         code: 1000,
         reason: String::new(),
     });
-    if let Err(e) = to_backend.send(close).await {
-        log::debug!("realtime relay could not close the backend session: {e:#}");
+    match tokio::time::timeout(stall_timeout, to_backend.send(close)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => {
+            log::debug!("realtime relay could not close the backend session: {e:#}");
+            Ok(())
+        }
+        Err(_) => Err(stopped_reading(stall_timeout)),
     }
-    Ok(())
+}
+
+/// The error for a backend that left one frame unread for `stall_timeout`.
+fn stopped_reading(stall_timeout: Duration) -> anyhow::Error {
+    anyhow!(
+        "the backend stopped reading: one frame waited {} s",
+        stall_timeout.as_secs()
+    )
 }
 
 /// The backend's half of [`relay`]: forward every backend frame to the client
@@ -664,6 +692,71 @@ mod tests {
         assert!(session.await.unwrap().is_err());
         assert!(began.elapsed() >= STOP_IDLE_TIMEOUT);
         assert!(h.backend_closed.load(Ordering::SeqCst));
+    }
+
+    /// A backend that is alive but never reads: every send and the close stay
+    /// pending forever.
+    struct StuckSink {
+        closed: Arc<AtomicBool>,
+    }
+
+    impl Sink<WsFrame> for StuckSink {
+        type Error = anyhow::Error;
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<anyhow::Result<()>> {
+            Poll::Pending
+        }
+
+        fn start_send(self: Pin<&mut Self>, _: WsFrame) -> anyhow::Result<()> {
+            unreachable!("poll_ready never says ready")
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<anyhow::Result<()>> {
+            Poll::Pending
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<anyhow::Result<()>> {
+            self.closed.store(true, Ordering::SeqCst);
+            Poll::Pending
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_backend_that_stops_reading_before_stop_is_given_up() {
+        let (client_tx, incoming) = mpsc::channel(CONSUMER_INCOMING_CAPACITY);
+        let (outgoing, _client_rx) = mpsc::unbounded_channel();
+        // The backend's stream stays open and silent.
+        let (_backend_tx, from_backend) = fmpsc::unbounded::<anyhow::Result<WsFrame>>();
+        let closed = Arc::new(AtomicBool::new(false));
+        let to_backend = StuckSink {
+            closed: Arc::clone(&closed),
+        };
+        let session = tokio::spawn(relay(
+            to_backend,
+            from_backend,
+            ConsumerStreamTransport { incoming, outgoing },
+            STOP_IDLE_TIMEOUT,
+        ));
+
+        // The client keeps streaming and never sends stop.
+        let began = tokio::time::Instant::now();
+        client_tx.send(start(16000)).await.unwrap();
+        client_tx.send(WsFrame::Binary(pcm16(160))).await.unwrap();
+
+        let err = session.await.unwrap().unwrap_err();
+        assert!(
+            began.elapsed() >= STOP_IDLE_TIMEOUT,
+            "{:?}",
+            began.elapsed()
+        );
+        assert!(
+            began.elapsed() <= STOP_IDLE_TIMEOUT + CLOSE_TIMEOUT,
+            "{:?}",
+            began.elapsed()
+        );
+        assert!(format!("{err:#}").contains("stopped reading"), "{err:#}");
+        assert!(closed.load(Ordering::SeqCst));
+        drop(client_tx);
     }
 
     #[tokio::test(start_paused = true)]
