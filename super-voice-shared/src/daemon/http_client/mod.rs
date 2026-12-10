@@ -186,7 +186,7 @@ pub mod transport {
             .header("authorization", format!("Bearer {token}"))
             .body(Full::new(Bytes::from(body)))
             .map_err(|e| HttpError::Other(format!("Failed to build request: {e}")))?;
-        let stream = tokio::net::UnixStream::connect(&socket_path)
+        let stream = super_engine_client::local::connect(&socket_path)
             .await
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
