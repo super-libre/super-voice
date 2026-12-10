@@ -5,7 +5,7 @@ use crate::daemon::model_management::idle::PipelineLoad;
 use crate::daemon::types::{PreviewFrame, SuperSTTDaemon};
 use crate::output::typer::Typer;
 use anyhow::Result;
-use log::{debug, info, warn};
+use log::{debug, info, trace, warn};
 use std::sync::Arc;
 use std::time::Duration;
 use super_voice_shared::models::contexts::ExtraContext;
@@ -408,10 +408,8 @@ impl SuperSTTDaemon {
         let text = corrected.as_str();
         let processed = crate::output::preview::preprocess_text(text, true);
 
-        info!(
-            "Preview ({source}): '{}'",
-            processed.chars().take(30).collect::<String>()
-        );
+        // Every partial, in full: trace, so a long dictation doesn't fill the log.
+        trace!("Preview ({source}): '{processed}'");
 
         // Live preview to widgets holding `global_transcriptions`.
         self.events
