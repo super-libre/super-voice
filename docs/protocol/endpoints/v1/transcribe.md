@@ -99,6 +99,10 @@ and only a model that takes a context hears it. Its limits are a context's:
 a 4000-character prompt, and 200 terms of 4000 characters in all. Nothing is
 stored.
 
+The body may be up to 64 MiB, which holds about ten minutes of 16 kHz
+`audio_data` sent at four decimals. A larger body is refused with `413`. For
+longer audio, send it in parts.
+
 `audio_cues` changes this recording only. It never writes the configured
 theme, so a client that wants a silent take does not need the `settings`
 scope, and a crash mid-take leaves nothing to restore. See

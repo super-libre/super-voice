@@ -771,10 +771,22 @@ pub(crate) async fn transcribe_stop(State(s): State<AppState>) -> Response {
     })
 }
 
+/// The largest body `POST /stt/transcribe` takes: 64 MiB, in place of axum's
+/// default of 2 MiB.
+///
+/// Pre-captured audio travels as a JSON array of samples, a few bytes each
+/// (`-0.0123,` is eight), so the default took only about 15 seconds of 16 kHz
+/// audio. This takes about ten minutes of it sent at four decimals, as `voice
+/// transcribe` sends a file.
+pub(crate) const MAX_TRANSCRIBE_BODY_BYTES: usize = 64 * 1024 * 1024;
+
 /// Client-scope transcription routes, the realtime WebSocket among them.
 pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
     R::new()
         .routes(routes!(transcribe))
+        .layer(axum::extract::DefaultBodyLimit::max(
+            MAX_TRANSCRIBE_BODY_BYTES,
+        ))
         .routes(routes!(transcribe_stop))
         .routes(routes!(realtime_ws_handler))
 }

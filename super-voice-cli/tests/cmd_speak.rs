@@ -7,6 +7,7 @@
 //!
 //! - `speak`      → `POST /v1/tts/speak`      : text from arguments or from stdin.
 //! - `speak stop` → `POST /v1/tts/speak/stop` : idempotent against an idle daemon.
+//! - `speak --output` → `POST /v1/tts/synthesize` : into a file, played nowhere.
 //! - `speak --read` → `GET /v1/status`, then `POST /v1/tts/speak/read`: says
 //!   when the daemon has no Wayland session to read from.
 //!
@@ -148,6 +149,35 @@ fn speak_reads_text_from_stdin_when_no_arguments_are_given() {
         "piped text must reach the daemon and get its refusal, not a local \
          'no text given' error; got `{combined}`"
     );
+}
+
+/// `speak --output` reaches `POST /v1/tts/synthesize`, which plays nothing,
+/// and surfaces its refusal when no model is loaded. A refused synthesis
+/// leaves no file behind.
+#[test]
+fn speak_output_routes_to_synthesize_and_writes_nothing_when_refused() {
+    let daemon = spawn_daemon();
+    let dir = tempfile::tempdir().expect("a folder for the file");
+    let out = dir.path().join("speech.wav");
+    let (code, stdout, stderr) = run_cli(
+        &daemon,
+        &[
+            "speak",
+            "--output",
+            out.to_str().expect("utf8 path"),
+            "hello",
+        ],
+    );
+    let combined = format!("{stdout}\n{stderr}");
+    assert_ne!(
+        code, 0,
+        "speak --output with no model loaded must not report success; got `{combined}`"
+    );
+    assert!(
+        combined.contains("model_not_loaded"),
+        "the daemon's coded refusal must reach the user; got `{combined}`"
+    );
+    assert!(!out.exists(), "a refused synthesis must write no file");
 }
 
 /// `stop` against an idle daemon is idempotent: the daemon answers `200` with
