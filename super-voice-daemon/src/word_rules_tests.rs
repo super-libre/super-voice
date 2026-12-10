@@ -121,7 +121,11 @@ fn a_rule_ending_in_punctuation_needs_no_boundary_there() {
 
 #[test]
 fn empty_rules_and_empty_text_change_nothing() {
-    let rules = corrections(&[("", "x"), ("y", ""), ("  ", "z")]);
+    let rules = corrections(&[("", "x"), ("  ", "z"), ("", "")]);
+    assert!(rules.is_empty());
+    assert!(matches!(rules.apply("x y z"), Cow::Borrowed("x y z")));
+    // Saying a word as nothing is not a pronunciation.
+    let rules = pronunciations(&[("y", ""), ("z", "  ")]);
     assert!(rules.is_empty());
     assert!(matches!(rules.apply("x y z"), Cow::Borrowed("x y z")));
     let rules = corrections(&[("x", "y")]);
@@ -133,4 +137,73 @@ fn empty_rules_and_empty_text_change_nothing() {
 fn of_two_rules_for_the_same_words_the_first_applies() {
     let rules = corrections(&[("super boys", "Super Voice"), ("Super Boys", "Super Toys")]);
     assert_eq!(rules.apply("super boys"), "Super Voice");
+}
+
+#[test]
+fn a_correction_with_nothing_written_takes_the_word_out() {
+    let rules = corrections(&[("um", "")]);
+    // At the start, in the middle and at the end.
+    assert_eq!(rules.apply("um I think so"), "I think so");
+    assert_eq!(rules.apply("I um think so"), "I think so");
+    assert_eq!(rules.apply("I think so um"), "I think so");
+    assert_eq!(rules.apply("um"), "");
+    // Whole words only, as any rule.
+    assert_eq!(rules.apply("umbrella and drum"), "umbrella and drum");
+    assert!(matches!(rules.apply("I think so"), Cow::Borrowed(_)));
+}
+
+#[test]
+fn a_word_taken_out_leaves_no_space_before_a_mark() {
+    let rules = corrections(&[("um", "")]);
+    assert_eq!(rules.apply("I think um."), "I think.");
+    assert_eq!(rules.apply("Is it um?"), "Is it?");
+    assert_eq!(rules.apply("I said um, okay"), "I said, okay");
+    assert_eq!(rules.apply("(as I said um) yes"), "(as I said) yes");
+}
+
+#[test]
+fn a_word_taken_out_takes_the_comma_that_set_it_off() {
+    let rules = corrections(&[("um", ""), ("uh", "")]);
+    assert_eq!(rules.apply("Um, I think so."), "I think so.");
+    assert_eq!(rules.apply("So, um, I think so."), "So, I think so.");
+    assert_eq!(rules.apply("So, um, uh, I think so."), "So, I think so.");
+    assert_eq!(rules.apply("I think so, um."), "I think so.");
+    assert_eq!(rules.apply("I think so, um"), "I think so");
+    assert_eq!(rules.apply("I think so, um,"), "I think so");
+    assert_eq!(rules.apply("Right. Um, next."), "Right. next.");
+    // A sentence of nothing but the word goes.
+    assert_eq!(rules.apply("Right. Um. Next."), "Right. Next.");
+    assert_eq!(rules.apply("Um. Next."), "Next.");
+    assert_eq!(rules.apply("Right. Um."), "Right.");
+    assert_eq!(rules.apply("So,um, I think"), "So, I think");
+}
+
+#[test]
+fn a_word_taken_out_matches_any_case_and_leaves_the_rest_as_it_is() {
+    let rules = corrections(&[("um", ""), ("you know", "")]);
+    assert_eq!(rules.apply("UM I Um think um"), "I think");
+    // The word after keeps its case, as it does beside any rule's
+    // replacement.
+    assert_eq!(rules.apply("Um, so we go."), "so we go.");
+    assert_eq!(
+        rules.apply("It is, You  Know, fine. you\nknow It works"),
+        "It is, fine. It works"
+    );
+}
+
+#[test]
+fn a_word_taken_out_keeps_the_text_around_it() {
+    let rules = corrections(&[("um", ""), ("clawed code", "Claude Code")]);
+    // One rule taking a word out beside another replacing one.
+    assert_eq!(
+        rules.apply("ask um clawed code um about it"),
+        "ask Claude Code about it"
+    );
+    // A line break after the word: the space before it stays.
+    assert_eq!(rules.apply("I um\nthink"), "I think");
+    // Repeated.
+    assert_eq!(rules.apply("I um um think"), "I think");
+    // A script written without spaces closes up.
+    let rules = corrections(&[("嗯", "")]);
+    assert_eq!(rules.apply("我嗯想，嗯，好。"), "我想，好。");
 }

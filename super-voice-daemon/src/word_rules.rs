@@ -23,6 +23,13 @@
 //! - **Leftmost, then longest.** The text is read from the start; where
 //!   several rules match at the same place, the longest wins, so a rule for
 //!   `clawed code` beats one for `clawed`.
+//! - **Nothing takes the words out.** A rule replacing with nothing (a
+//!   correction for a filler word) removes the words and tidies the gap they
+//!   leave, so the text reads as if they were never there: one space between
+//!   the words either side, none before a mark (`I think um.` →
+//!   `I think.`), and the comma that set them off where nothing needs it
+//!   (`Um, I think` → `I think`, `So, um, I think` → `So, I think`). The
+//!   words around keep their case, as they do for any rule.
 //!
 //! No regular expressions: what a user types is the words to find.
 
@@ -37,6 +44,7 @@ struct Compiled {
     /// The words looked for, as characters. A space stands for any run of
     /// whitespace.
     find: Vec<char>,
+    /// What goes in their place. Empty takes them out.
     replace: String,
 }
 
@@ -99,9 +107,14 @@ impl WordReplacer {
             };
             let out = out.get_or_insert_with(|| String::with_capacity(text.len()));
             out.push_str(&text[copied..chars[at].0]);
-            out.push_str(replace);
-            copied = chars.get(end).map_or(text.len(), |(byte, _)| *byte);
-            at = end;
+            let next = if replace.is_empty() {
+                close_gap(out, &chars, end)
+            } else {
+                out.push_str(replace);
+                end
+            };
+            copied = chars.get(next).map_or(text.len(), |(byte, _)| *byte);
+            at = next;
         }
         match out {
             None => Cow::Borrowed(text),
@@ -122,6 +135,92 @@ impl WordReplacer {
             Some((end, rule.replace.as_str()))
         })
     }
+}
+
+/// Tidies the gap words taken out leave, `out` being the text before them
+/// and `chars[end..]` the text after: where to go on reading from.
+///
+/// - Between two words, one space stays: the one before.
+/// - Before a mark (`,`, `.`, `)`), no space: the mark follows the word
+///   before. A sentence's end after a comma takes the comma's place.
+/// - A comma after the words goes too, with its space, where nothing before
+///   needs it: at the start, after another comma, or after a sentence's end.
+///   So does a sentence's end, at the start or after another one: a sentence
+///   of nothing but the words goes.
+/// - At the end of the text, no space and no comma is left trailing.
+fn close_gap(out: &mut String, chars: &[(usize, char)], end: usize) -> usize {
+    let after_space = skip_whitespace(chars, end);
+    let kept = out.trim_end().len();
+    let before = out[..kept].chars().next_back();
+    let spaced_before = kept < out.len();
+    let Some(next) = chars.get(after_space).map(|(_, c)| *c) else {
+        out.truncate(kept);
+        drop_pause(out, before);
+        return after_space;
+    };
+    let mark_goes = if pause(next) {
+        before.is_none_or(|b| pause(b) || stop(b))
+    } else {
+        stop(next) && before.is_none_or(stop)
+    };
+    if mark_goes {
+        let resume = skip_whitespace(chars, after_space + 1);
+        if resume == chars.len() {
+            out.truncate(kept);
+            drop_pause(out, before);
+        } else if before.is_some() && !spaced_before {
+            // The space after the mark is the only one left between words.
+            return after_space + 1;
+        }
+        return resume;
+    }
+    if closing(next) {
+        out.truncate(kept);
+        if stop(next) {
+            drop_pause(out, before);
+        }
+        return after_space;
+    }
+    if before.is_none() || spaced_before {
+        after_space
+    } else {
+        // Nothing between the word before and these (a script written
+        // without spaces, or an opening bracket): what came after stays.
+        end
+    }
+}
+
+/// `out`, ending in `before` with no space after it, without that mark when
+/// it pauses: nothing follows it now that the words after it are out.
+fn drop_pause(out: &mut String, before: Option<char>) {
+    if let Some(b) = before.filter(|b| pause(*b)) {
+        out.truncate(out.len() - b.len_utf8());
+        let left = out.trim_end().len();
+        out.truncate(left);
+    }
+}
+
+/// The first index from `at` that is not whitespace.
+fn skip_whitespace(chars: &[(usize, char)], mut at: usize) -> usize {
+    while chars.get(at).is_some_and(|(_, c)| c.is_whitespace()) {
+        at += 1;
+    }
+    at
+}
+
+/// Whether `c` is a mark that pauses inside a sentence.
+fn pause(c: char) -> bool {
+    matches!(c, ',' | ';' | ':' | '，' | '、' | '；' | '：')
+}
+
+/// Whether `c` is a mark that ends a sentence.
+fn stop(c: char) -> bool {
+    matches!(c, '.' | '?' | '!' | '…' | '。' | '？' | '！')
+}
+
+/// Whether `c` is a mark written right after the word before it.
+fn closing(c: char) -> bool {
+    pause(c) || stop(c) || matches!(c, ')' | ']' | '}' | '»' | '”' | '’' | '）' | '」' | '』')
 }
 
 /// Where `find` matching `chars` from `at` ends, if it does, whole words

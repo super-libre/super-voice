@@ -98,11 +98,23 @@ impl WordRulesState {
 
     /// The list the rows hold, as the daemon would store it: blank and
     /// repeated rules dropped, each side trimmed.
+    ///
+    /// A row with nothing to replace with is one still being typed, so it is
+    /// left out, unless the daemon holds it already: a correction with
+    /// nothing written, taking a word out, set by another client, stays.
     #[must_use]
     pub fn typed(&self) -> Vec<Rule> {
+        let held = self.held();
         let rules: Vec<_> = self
             .rows
             .iter()
+            .filter(|row| {
+                !row.replace.trim().is_empty() || {
+                    let find = row.find.split_whitespace().collect::<Vec<_>>().join(" ");
+                    held.iter()
+                        .any(|(held_find, replace)| replace.is_empty() && *held_find == find)
+                }
+            })
             .map(
                 |row| super_voice_shared::models::word_rules::CorrectionRule {
                     heard: row.find.clone(),

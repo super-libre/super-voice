@@ -4275,6 +4275,45 @@ async fn corrections_are_stored_and_applied_to_a_final_transcript() {
     assert_eq!(get.corrections, Some(stored));
 }
 
+/// A correction with nothing written is stored, read back, and takes its
+/// words out of a final transcript, and out of a preview, with the space
+/// they leave.
+#[tokio::test]
+async fn a_correction_with_nothing_written_takes_its_words_out() {
+    let daemon = test_daemon().await;
+    let mut set = make_request("set_corrections");
+    set.data = Some(serde_json::json!({ "corrections": [
+        { "heard": " um ", "written": "" },
+        { "heard": "you know", "written": " " },
+        { "heard": "clawed code", "written": "Claude Code" },
+    ] }));
+    let set = daemon.handle_command(set).await;
+    assert_eq!(set.status, "success", "{set:?}");
+    let stored = set.corrections.expect("the list as stored");
+    assert_eq!(
+        stored
+            .iter()
+            .map(|rule| (rule.heard.as_str(), rule.written.as_str()))
+            .collect::<Vec<_>>(),
+        [("um", ""), ("you know", ""), ("clawed code", "Claude Code")]
+    );
+    let get = daemon.handle_command(make_request("get_corrections")).await;
+    assert_eq!(get.corrections, Some(stored));
+
+    let text = daemon
+        .post_process_final(
+            "Um, ask clawed code, you know, about it um.".to_string(),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(text, "ask Claude Code, about it.");
+    assert_eq!(
+        daemon.apply_corrections("I um think".to_string()).await,
+        "I think"
+    );
+}
+
 /// The pronunciations are stored, read back, and handed to the speech
 /// engine.
 #[tokio::test]

@@ -17,8 +17,9 @@ anything is typed or answered. A rule matches whole words or phrases, without re
 case, and its `written` goes in exactly as given; where two rules match at the same \
 place, the longer wins.
 
-Each side is trimmed, and a rule missing either side, or looking for the same words as \
-an earlier rule, is dropped; the answer is the list as stored. At most 500 rules, each \
+An empty `written` takes the words out, with the space they leave. Each side is \
+trimmed, and a rule with no `heard`, or looking for the same words as an earlier rule, \
+is dropped; the answer is the list as stored. At most 500 rules, each \
 side at most 200 characters; more is a `400`. An empty list clears them.",
     "Every rule, in order. Replaces the stored list.",
 );

@@ -8,7 +8,8 @@
 //!   (`kubectl` → `cube control`).
 //! - A [`CorrectionRule`] is for speech to text: every transcript has each
 //!   `heard` word or phrase written as `written` (`super boys` →
-//!   `Super Voice`).
+//!   `Super Voice`). An empty `written` takes the words out: a rule for `um`
+//!   with nothing written removes the filler.
 //!
 //! In both, `written` is how the word is spelled. A rule matches whole words
 //! or phrases, without regard to case; the daemon applies them.
@@ -49,7 +50,8 @@ pub struct CorrectionRule {
     #[cfg_attr(feature = "openapi", schema(example = "super boys"))]
     #[serde(default)]
     pub heard: String,
-    /// What is written in its place, exactly as given.
+    /// What is written in its place, exactly as given. Empty takes the words
+    /// out of the transcript, with the space they leave.
     #[cfg_attr(feature = "openapi", schema(example = "Super Voice"))]
     #[serde(default)]
     pub written: String,
@@ -57,6 +59,9 @@ pub struct CorrectionRule {
 
 /// One rule of either list: a word or phrase to find, and what replaces it.
 pub trait WordRule: Clone {
+    /// Whether an empty [`replace`](Self::replace) is a rule of its own,
+    /// taking the words out, rather than one with a side missing.
+    const MAY_REPLACE_WITH_NOTHING: bool;
     /// The word or phrase looked for.
     fn find(&self) -> &str;
     /// What replaces it.
@@ -66,6 +71,8 @@ pub trait WordRule: Clone {
 }
 
 impl WordRule for PronunciationRule {
+    const MAY_REPLACE_WITH_NOTHING: bool = false;
+
     fn find(&self) -> &str {
         &self.written
     }
@@ -81,6 +88,9 @@ impl WordRule for PronunciationRule {
 }
 
 impl WordRule for CorrectionRule {
+    // A correction may take words out: a filler the model writes down.
+    const MAY_REPLACE_WITH_NOTHING: bool = true;
+
     fn find(&self) -> &str {
         &self.heard
     }
@@ -96,13 +106,15 @@ impl WordRule for CorrectionRule {
 }
 
 /// `rules` as they are stored: each side trimmed, the whitespace inside the
-/// word or phrase looked for collapsed to single spaces, a rule missing
-/// either side dropped, and of two rules looking for the same words, without
-/// regard to case, the first kept.
+/// word or phrase looked for collapsed to single spaces, a rule missing a
+/// side dropped, and of two rules looking for the same words, without regard
+/// to case, the first kept.
 ///
-/// The app edits a list as one row per rule and keeps an empty row for the
-/// next one, so blanks arrive by design. A rule with nothing to replace with
-/// is one still being typed, not a request to delete the words.
+/// A rule with nothing to look for is always dropped: the app edits a list
+/// as one row per rule and keeps an empty row for the next one, so blanks
+/// arrive by design. A rule with nothing to replace with is kept where the
+/// list [may replace with nothing](WordRule::MAY_REPLACE_WITH_NOTHING) (a
+/// correction taking a word out) and dropped otherwise.
 #[must_use]
 pub fn clean<R: WordRule>(rules: &[R]) -> Vec<R> {
     let mut seen = std::collections::HashSet::new();
@@ -111,7 +123,7 @@ pub fn clean<R: WordRule>(rules: &[R]) -> Vec<R> {
         .filter_map(|rule| {
             let find = rule.find().split_whitespace().collect::<Vec<_>>().join(" ");
             let replace = rule.replace().trim();
-            if find.is_empty() || replace.is_empty() {
+            if find.is_empty() || (replace.is_empty() && !R::MAY_REPLACE_WITH_NOTHING) {
                 return None;
             }
             seen.insert(find.to_lowercase())
@@ -158,12 +170,19 @@ mod tests {
         }
     }
 
+    fn pronunciation(written: &str, said_as: &str) -> PronunciationRule {
+        PronunciationRule {
+            written: written.into(),
+            said_as: said_as.into(),
+        }
+    }
+
     #[test]
     fn cleaning_drops_blanks_and_repeats_and_trims() {
         let cleaned = clean(&[
             correction("  super   boys ", " Super Voice "),
             correction("", "Claude Code"),
-            correction("clawed code", "  "),
+            correction("", ""),
             correction("SUPER BOYS", "Super Toys"),
             correction("clawed code", "Claude Code"),
         ]);
@@ -174,6 +193,27 @@ mod tests {
                 correction("clawed code", "Claude Code"),
             ]
         );
+    }
+
+    #[test]
+    fn a_correction_with_nothing_written_is_kept_to_take_the_words_out() {
+        let cleaned = clean(&[
+            correction(" um ", ""),
+            correction("you  know", "   "),
+            correction("UM", "uh"),
+        ]);
+        assert_eq!(cleaned, [correction("um", ""), correction("you know", "")]);
+        assert!(check(&cleaned).is_ok());
+    }
+
+    #[test]
+    fn a_pronunciation_with_nothing_to_say_is_still_dropped() {
+        let cleaned = clean(&[
+            pronunciation("nginx", " "),
+            pronunciation("kubectl", ""),
+            pronunciation("nginx", "engine x"),
+        ]);
+        assert_eq!(cleaned, [pronunciation("nginx", "engine x")]);
     }
 
     #[test]

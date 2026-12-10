@@ -24,6 +24,19 @@ How a rule matches:
 - **Exactly as written.** `written` goes in as given, and is not matched again.
 - **Leftmost, then longest.** Where several rules match at one place, the
   longest `heard` wins.
+- **An empty `written` takes the words out.** A rule like
+  `{ "heard": "um", "written": "" }` removes a filler word. The text reads as
+  if the words were never said:
+  - One space stays between the words either side. `I um think` is
+    `I think`.
+  - No space is left before a mark. `I think um.` is `I think.`
+  - A comma that set the words off goes with them where nothing needs it: at
+    the start, after another comma, or after the end of a sentence.
+    `Um, I think` is `I think`, and `So, um, I think` is `So, I think`.
+  - A sentence of nothing but the words goes. `Right. Um. Next.` is
+    `Right. Next.`
+  - The words around keep their case, as with any rule. `Um, so we go.` is
+    `so we go.`
 
 There are no patterns or regular expressions: `heard` is the words to find.
 
@@ -48,7 +61,8 @@ Content-Type: application/json
 {
   "corrections": [
     { "heard": "super boys",  "written": "Super Voice" },
-    { "heard": "clawed code", "written": "Claude Code" }
+    { "heard": "clawed code", "written": "Claude Code" },
+    { "heard": "um",          "written": "" }
   ]
 }
 ```
@@ -57,12 +71,14 @@ Content-Type: application/json
 |---------------------------|--------|----------|----------------------------------------------------|
 | `corrections`             | array  | yes      | Every rule, in order. `[]` clears them.            |
 | `corrections[].heard`     | string | yes      | The word or phrase as the model writes it.         |
-| `corrections[].written`   | string | yes      | What is written in its place, exactly as given.    |
+| `corrections[].written`   | string | yes      | What is written in its place, exactly as given. Empty takes the words out. |
 
 Each side is trimmed and the whitespace inside `heard` collapsed to single
-spaces. A rule missing either side is dropped, and so is one whose `heard` an
-earlier rule already has, without regard to case: an editor that keeps an
-empty row for the next rule can send it as it is. At most 500 rules, each side
+spaces. A rule with an empty `heard` is dropped, and so is one whose `heard`
+an earlier rule already has, without regard to case: an editor that keeps an
+empty row for the next rule can send it as it is. A rule with an empty
+`written` is kept: it takes its words out. So an editor does not send a
+rule whose `written` is still being typed. At most 500 rules, each side
 at most 200 characters, counted after that.
 
 **Response (200):** the list as stored.
@@ -75,7 +91,8 @@ Content-Type: application/json
   "status": "success",
   "corrections": [
     { "heard": "super boys",  "written": "Super Voice" },
-    { "heard": "clawed code", "written": "Claude Code" }
+    { "heard": "clawed code", "written": "Claude Code" },
+    { "heard": "um",          "written": "" }
   ]
 }
 ```
