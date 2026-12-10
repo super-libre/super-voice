@@ -10,6 +10,9 @@
 //! reply starts, or `wait-question`, `wait-status`, `wait-transcript` or
 //! `wait-answer`; `older-daemon` answers as a daemon older than each wait's
 //! times, whose chart has only the last 50 exchanges'.
+//! `past-midnight` has the newest exchange at 00:21 today, so the older ones
+//! were yesterday; `day-before` has it at 00:21 yesterday, so the older ones
+//! show their date.
 //!
 //! Claude Code's plugin: `plugin-update` has it out of date, `updating`
 //! while Update runs, `updated` just after, its two sessions still on the
@@ -44,7 +47,13 @@ pub(super) fn fill(
     plugin_scene(assistants, scenes);
     if !scenes.contains(&"no-timings") {
         assistants.state.timings.insert(AssistantId::ClaudeCode, {
-            let mut timings = claude_code_timings();
+            let day_before = scenes.contains(&"day-before");
+            let newest = if day_before || scenes.contains(&"past-midnight") {
+                (0, 21)
+            } else {
+                (9, 42)
+            };
+            let mut timings = claude_code_timings(newest, i64::from(day_before));
             if scenes.contains(&"few-exchanges") {
                 timings.exchanges.truncate(FEW_EXCHANGES);
                 let kept: Vec<Exchange> = timings.exchanges.iter().rev().cloned().collect();
@@ -321,14 +330,13 @@ const REPLY_STARTS: [u64; 50] = [
 
 /// Claude Code's last 50 exchanges, the newest first, as the daemon answers
 /// them, the summary of the 236 it keeps, and each wait's last times among
-/// them.
-fn claude_code_timings() -> AssistantTimings {
-    // Today at 9:42 in the viewer's time zone, the newest.
+/// them. The newest is at `newest` (hour, minute), `days_back` days ago, in
+/// the viewer's time zone.
+fn claude_code_timings(newest: (u32, u32), days_back: i64) -> AssistantTimings {
     let newest = Local
         .from_local_datetime(
-            &Local::now()
-                .date_naive()
-                .and_time(NaiveTime::from_hms_opt(9, 42, 0).unwrap_or_default()),
+            &(Local::now().date_naive() - Duration::days(days_back))
+                .and_time(NaiveTime::from_hms_opt(newest.0, newest.1, 0).unwrap_or_default()),
         )
         .earliest()
         .map_or_else(Utc::now, |at| at.with_timezone(&Utc));

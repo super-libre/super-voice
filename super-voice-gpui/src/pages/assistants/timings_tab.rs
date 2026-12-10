@@ -51,6 +51,7 @@ use super::{AssistantsPage, element_id, session_words};
 use crate::effects::CorePage as _;
 use crate::pages::Page;
 use crate::ui::empty_state::EmptyState;
+use crate::ui::page_header::text_width;
 use crate::{t, t_with};
 
 /// The chart's height, wide and narrow.
@@ -269,6 +270,7 @@ impl AssistantsPage {
         &self,
         assistant: &Assistant,
         narrow: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = assistant.id.display_name();
@@ -289,7 +291,7 @@ impl AssistantsPage {
         v_flex()
             .gap_8()
             .child(self.waits_section(assistant, timings, narrow, cx))
-            .child(self.recent_section(assistant, timings, narrow, cx))
+            .child(self.recent_section(assistant, timings, narrow, window, cx))
             .into_any_element()
     }
 
@@ -370,6 +372,7 @@ impl AssistantsPage {
         assistant: &Assistant,
         timings: &AssistantTimings,
         narrow: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
@@ -404,7 +407,7 @@ impl AssistantsPage {
             .child(if narrow {
                 exchange_rows(&rows, cx).into_any_element()
             } else {
-                exchange_table(&rows, cx).into_any_element()
+                exchange_table(&rows, window, cx).into_any_element()
             })
             .child(
                 div()
@@ -934,12 +937,35 @@ fn idle_badge(id: &str, start: Start, cx: &App) -> impl IntoElement + use<> {
         .test_support()
 }
 
+/// How wide the When column is: its widest label, the heading's included,
+/// with the cell's padding, so no time runs into the icon beside it. Every
+/// row gets the same width, so the icons line up. The kit keeps a cell at
+/// least 100 px wide, which is wider than a time alone.
+fn when_width<'a>(labels: impl IntoIterator<Item = &'a str>, window: &Window) -> Pixels {
+    let padding = Size::default().table_cell_padding();
+    let widest = labels
+        .into_iter()
+        // The table's words are `text_sm`, 0.875 rem.
+        .map(|label| text_width(label, 0.875, FontWeight::NORMAL, window))
+        .fold(px(0.), Pixels::max);
+    (widest + padding.left + padding.right).ceil()
+}
+
 /// The last exchanges, as the kit's table.
-fn exchange_table(rows: &[ExchangeRow], cx: &App) -> impl IntoElement + use<> {
+fn exchange_table(rows: &[ExchangeRow], window: &Window, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let figure_head =
         |label: SharedString, width: f32| TableHead::new().w(px(width)).text_right().child(label);
+    let when_head = t("timings-when");
+    let whens: Vec<SharedString> = rows.iter().map(|row| when(&row.at)).collect();
+    let when_w = when_width(
+        whens
+            .iter()
+            .chain([&when_head])
+            .map(|label| -> &str { label }),
+        window,
+    );
     Table::new()
         .border_1()
         .border_color(theme.border)
@@ -948,7 +974,13 @@ fn exchange_table(rows: &[ExchangeRow], cx: &App) -> impl IntoElement + use<> {
         .child(
             TableHeader::new().child(
                 TableRow::new()
-                    .child(TableHead::new().w(px(96.)).child(t("timings-when")))
+                    .child(
+                        TableHead::new()
+                            .w(when_w)
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .child(when_head),
+                    )
                     .child(TableHead::new().child(t("timings-what")))
                     .child(TableHead::new().child(t("timings-session")))
                     .child(figure_head(t("timings-speech-starts"), 120.))
@@ -957,7 +989,7 @@ fn exchange_table(rows: &[ExchangeRow], cx: &App) -> impl IntoElement + use<> {
             ),
         )
         .child(
-            TableBody::new().children(rows.iter().enumerate().map(|(ix, row)| {
+            TableBody::new().children(rows.iter().zip(whens).enumerate().map(|(ix, (row, at))| {
                 let (words, icon) = kind_words(row.kind);
                 let session = session_words(&row.session);
                 let ended = matches!(
@@ -967,9 +999,11 @@ fn exchange_table(rows: &[ExchangeRow], cx: &App) -> impl IntoElement + use<> {
                 TableRow::new()
                     .child(
                         TableCell::new()
-                            .w(px(96.))
+                            .w(when_w)
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
                             .text_color(muted)
-                            .child(when(&row.at)),
+                            .child(at),
                     )
                     .child(
                         TableCell::new().child(
@@ -1050,7 +1084,14 @@ fn exchange_rows(rows: &[ExchangeRow], cx: &App) -> impl IntoElement + use<> {
                             h_flex()
                                 .gap_2()
                                 .child(div().flex_1().min_w_0().truncate().child(words))
-                                .child(div().text_xs().text_color(muted).child(when(&row.at))),
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(when(&row.at)),
+                                ),
                         )
                         .child(
                             div()
