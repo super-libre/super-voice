@@ -51,7 +51,8 @@ pub struct CorrectionRule {
     #[serde(default)]
     pub heard: String,
     /// What is written in its place, exactly as given. Empty takes the words
-    /// out of the transcript, with the space they leave.
+    /// out of the transcript, with the space they leave. Where they started a
+    /// sentence with a capital, the word now starting it gets one.
     #[cfg_attr(feature = "openapi", schema(example = "Super Voice"))]
     #[serde(default)]
     pub written: String,

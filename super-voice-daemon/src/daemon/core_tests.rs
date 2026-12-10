@@ -4307,7 +4307,7 @@ async fn a_correction_with_nothing_written_takes_its_words_out() {
             None,
         )
         .await;
-    assert_eq!(text, "ask Claude Code, about it.");
+    assert_eq!(text, "Ask Claude Code, about it.");
     assert_eq!(
         daemon.apply_corrections("I um think".to_string()).await,
         "I think"
