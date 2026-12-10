@@ -439,6 +439,23 @@ async fn settings_scope_endpoints() {
         serde_json::json!([{ "heard": "super boys", "written": "Super Voice" }])
     );
 
+    // A correction with nothing written takes its words out: it is stored.
+    let with_removal = serde_json::json!([
+        { "heard": "super boys", "written": "Super Voice" },
+        { "heard": "um", "written": "" },
+    ]);
+    let (s, body) = raw_post_json(
+        &http_socket,
+        "/settings/corrections",
+        &settings_token,
+        serde_json::json!({ "corrections": with_removal.clone() }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "POST /corrections: {body}");
+    assert_eq!(body["corrections"], with_removal);
+    let (_, body) = raw_get_json(&http_socket, "/settings/corrections", &settings_token).await;
+    assert_eq!(body["corrections"], with_removal);
+
     // --- GET /voice_commands: the defaults for the language ---
     let (s, body) = raw_get_json(&http_socket, "/settings/voice_commands", &settings_token).await;
     assert_eq!(s, StatusCode::OK, "GET /voice_commands: {body}");

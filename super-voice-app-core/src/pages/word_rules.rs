@@ -6,8 +6,9 @@
 //! Enter in the first field goes to the second; Enter in the second stores
 //! the list and opens a new row below. Leaving a field, or removing a row,
 //! stores it too, when it changed. The daemon stores the list cleaned (blank
-//! and repeated rules dropped), so a row still being typed is sent as it is
-//! and simply not kept.
+//! and repeated rules dropped). A row with nothing to replace with yet is one
+//! still being typed and is not sent; a correction the daemon already holds
+//! with nothing written (one taking a word out) is kept as it is.
 //!
 //! What the user is typing is theirs: a list read again under the editor
 //! (another app changed it, or this one's own save comes back) replaces the
@@ -362,6 +363,39 @@ mod tests {
         update(&mut state, Input::Removed(0));
         assert_eq!(state.rows.len(), 1);
         assert!(update(&mut state, Input::Removed(0)).effects.is_empty());
+    }
+
+    #[test]
+    fn a_stored_correction_with_nothing_written_is_kept_when_the_list_is_saved() {
+        let mut state = loaded(&[rule("um", ""), rule("a", "b")]);
+        assert_eq!(state.typed(), [rule("um", ""), rule("a", "b")]);
+        assert!(
+            update(&mut state, Input::Left).effects.is_empty(),
+            "nothing changed"
+        );
+        type_in(&mut state, 2, Side::Find, "c");
+        type_in(&mut state, 2, Side::Replace, "d");
+        assert_eq!(
+            update(&mut state, Input::Left).effects,
+            [Effect::Save(
+                WordList::Corrections,
+                vec![rule("um", ""), rule("a", "b"), rule("c", "d")]
+            )]
+        );
+        // A new row with nothing written yet is still being typed.
+        update(
+            &mut state,
+            Input::Submitted {
+                index: 2,
+                side: Side::Replace,
+            },
+        );
+        type_in(&mut state, 3, Side::Find, "uh");
+        assert_eq!(state.rows[3].find, "uh");
+        assert_eq!(
+            state.typed(),
+            [rule("um", ""), rule("a", "b"), rule("c", "d")]
+        );
     }
 
     #[test]

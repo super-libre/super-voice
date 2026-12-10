@@ -893,6 +893,34 @@ fn a_take_stops_after_three_seconds_of_silence_unless_set_otherwise() {
     );
 }
 
+/// A correction with nothing written, taking a word out, is a rule of its
+/// own: the file keeps it, and so does a trip through it.
+#[test]
+fn a_correction_with_nothing_written_survives_the_file() {
+    use super_voice_shared::models::word_rules::CorrectionRule;
+
+    let set = from_ron(
+        r#"(
+    audio: (theme: "classic", volume: 100),
+    transcription: (corrections: [(heard: "um", written: ""), (heard: "super boys", written: "Super Voice")]),
+)"#,
+    );
+    let corrections = vec![
+        CorrectionRule {
+            heard: "um".into(),
+            written: String::new(),
+        },
+        CorrectionRule {
+            heard: "super boys".into(),
+            written: "Super Voice".into(),
+        },
+    ];
+    assert_eq!(set.transcription.corrections, corrections);
+    let file = written(&set);
+    assert!(file.contains(r#"written: """#), "{file}");
+    assert_eq!(round_trip(&set).transcription.corrections, corrections);
+}
+
 #[test]
 fn the_word_lists_are_empty_unless_set_and_survive_the_file() {
     use super_voice_shared::models::word_rules::{CorrectionRule, PronunciationRule};

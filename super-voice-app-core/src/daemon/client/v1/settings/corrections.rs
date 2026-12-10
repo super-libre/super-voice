@@ -11,7 +11,8 @@ settings_getter!(
 );
 
 /// Store `rules`, replacing the list. Answers with the list as the daemon
-/// stored it: blank and repeated rules dropped, each side trimmed.
+/// stored it: rules with nothing heard and repeated rules dropped, each side
+/// trimmed.
 pub async fn set_corrections(rules: Vec<CorrectionRule>) -> HttpResult<Vec<CorrectionRule>> {
     let body = serde_json::json!({ "corrections": rules });
     crate::daemon::client::internal::session::with_settings_token(move |socket, token| {

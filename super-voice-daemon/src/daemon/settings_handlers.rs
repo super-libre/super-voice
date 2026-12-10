@@ -251,8 +251,9 @@ impl SuperSTTDaemon {
     }
 
     /// Store how to write the words the model keeps mishearing, replacing
-    /// the list stored. Cleaned first (blank and repeated rules dropped, each
-    /// side trimmed); a list over the limits is refused with `invalid_value`
+    /// the list stored. Cleaned first (rules with nothing heard and repeated
+    /// rules dropped, each side trimmed; one with nothing written takes its
+    /// words out, so it stays); a list over the limits is refused with `invalid_value`
     /// (HTTP 400) and changes nothing. Applies from the next transcript,
     /// previews included: [`apply_corrections`](Self::apply_corrections)
     /// reads the config each time.
