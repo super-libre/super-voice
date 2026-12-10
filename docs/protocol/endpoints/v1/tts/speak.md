@@ -28,6 +28,9 @@ before it started, answers `202` with an `utterance_id` like any other and is
 never spoken. A [stop](./speak/stop.md) overtakes every request that arrived
 before it in the same way.
 
+Speech that comes while the user records is the one exception: it is
+[held](#held-while-the-user-records), and said in order once the take ends.
+
 When the daemon unloads idle models
 ([`/settings/idle_unload`](../settings/idle_unload.md)), a request that finds the selected model unloaded loads it first
 and answers once it has: `409 model_not_loaded` then means no model is selected,
@@ -38,6 +41,31 @@ To stream text in as it is generated — an LLM reply spoken as it arrives —
 use [`GET /tts/speak/stream`](./speak/stream.md) instead. This endpoint takes
 complete text. To keep the audio rather than play it, use
 [`POST /tts/synthesize`](./synthesize.md), under its own `synthesize` scope.
+
+## Held while the user records
+
+The microphone would hear speech played while the user records. So a request
+that comes while a daemon-mic take is under way is held, not refused, and said
+once the take ends. A take is under way from its start until its text is out:
+dictation from the shortcut, [`POST /stt/transcribe`](../transcribe.md) from the
+daemon's microphone, an assistant's `listen`.
+
+1. It answers `202` with an `utterance_id` at once, as a request that started
+   does. The id is the one it plays under, on [`speaking_state`](../events.md)
+   and [`speech_progress`](../events.md), and nothing is said on those until it
+   plays.
+2. Once the take ends, held requests are said in the order they came, each
+   once the one before has played to its end. A request that comes while they
+   are still being said waits behind them.
+3. At most 8 are held. Past that, the oldest is dropped. One held for more than
+   4 minutes is dropped too.
+4. [`POST /tts/speak/stop`](./speak/stop.md) drops everything held, as well as
+   what is speaking.
+5. A take that starts stops whatever is speaking, and it stays stopped: talking
+   over speech asks it to stop. What is held stays held.
+
+A failure found once a held request is said, such as no model, gets the desktop
+notice described under [Errors](#errors). Its caller had its `202` already.
 
 ## Auth
 
@@ -125,7 +153,8 @@ Content-Type: application/json
 ```
 
 `202`, not `200`: the audio has been accepted, and the device is still playing
-it when you read this.
+it when you read this, or it is
+[held while the user records](#held-while-the-user-records).
 
 `utterance_id` is what correlates this call with the playback events, and what
 [`/tts/speak/stop`](./speak/stop.md) reports having cancelled. It is returned from
@@ -142,7 +171,6 @@ one-at-a-time — adding an id later would break every client written against it
 | 403  | `scope_denied`      | Token lacks the `speak` scope.                                                              |
 | 409  | `model_not_loaded`  | No model is loaded. Load one via [`POST /tts/pipeline/1/model`](./pipeline/model.md#post-ttspipelinestagemodel) and retry.        |
 | 409  | `voice_required`    | The selected model speaks only in a voice the user chooses — its [`voice_kinds`](../../../backend/config.md#voices) offer no preset and it declares no `default_voice` — and none is chosen. Refused before the model is loaded; succeeds once a voice is set with [`POST /tts/pipeline/{stage}/model/{model}/voice`](./pipeline/voice.md). |
-| 409  | `recording_in_progress` | A recording is capturing, and the microphone would hear the speech. Refused before the model is loaded; succeeds once the capture ends. A recording that starts stops whatever is speaking. |
 | 429  | `rate_limited`      | Too many requests; back off.                                                                |
 | 500  | —                   | The backend failed, or the output device could not be opened. `message` carries the reason.  |
 

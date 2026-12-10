@@ -395,8 +395,9 @@ impl SuperSTTDaemon {
 
         // Silence any speech before the microphone opens: dictating over the
         // voice is asking it to stop, and the take must not hear it. A request
-        // to speak still waiting for its model does not start either.
-        if let Some(id) = self.tts.stop_speaking().await {
+        // to speak still waiting for its model does not start either. What
+        // was held stays held, to be said once the take ends.
+        if let Some(id) = self.tts.cut_off_for_recording().await {
             info!("Stopped utterance {id} for the recording");
         }
 

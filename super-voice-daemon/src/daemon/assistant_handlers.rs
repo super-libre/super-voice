@@ -493,12 +493,17 @@ impl SuperSTTDaemon {
             sessions.speech_stopped(who);
             task.abort();
         }
-        let playing = sessions
-            .utterance(who)
-            .filter(|utterance| self.tts.speech.current().as_deref() == Some(utterance));
-        if playing.is_some() {
+        // Held until a recording ends counts too: it is dropped from the
+        // line, and only what plays is silenced.
+        let playing = sessions.utterance(who).filter(|utterance| {
+            self.tts.speech.current().as_deref() == Some(utterance)
+                || self.tts.held.contains(utterance)
+        });
+        if let Some(utterance) = &playing {
             sessions.speech_stopped(who);
-            let _ = self.tts.stop_speaking().await;
+            if !self.tts.held.withdraw(utterance) {
+                let _ = self.tts.stop_speaking().await;
+            }
         }
         making.is_some() || playing.is_some()
     }

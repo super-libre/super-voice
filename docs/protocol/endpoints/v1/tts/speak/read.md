@@ -24,6 +24,10 @@ shortcut that should fall silent on a second press reads `busy` on
 [`POST /tts/speak/stop`](./stop.md) when it is `true`. `voice speak --read` does
 exactly that.
 
+**Held while the user records.** The text is read at once, and said once the
+take ends, as a `POST /tts/speak` is
+([held while the user records](../speak.md#held-while-the-user-records)).
+
 On Linux the text is read through Wayland's data-control protocol
 (`ext_data_control_v1`, or `zwlr_data_control_v1`) where the compositor offers
 it. COSMIC offers both, and so do KDE Plasma and wlroots compositors.
@@ -92,7 +96,7 @@ Content-Type: application/json
 ```
 
 The same as [`POST /tts/speak`](../speak.md#response-202): the text was read,
-and the utterance is queued and playing out.
+and the utterance is queued and playing out, or held until the take ends.
 
 ## Errors
 
@@ -106,6 +110,5 @@ and the utterance is queued and playing out.
 | 409  | `secure_input`     | On a Mac: another app has secure keyboard entry on, so the selection could not be copied |
 | 409  | `model_not_loaded` | No text to speech model is loaded                                            |
 | 409  | `voice_required`   | The selected model speaks only in a voice the user chooses, and none is chosen |
-| 409  | `recording_in_progress` | A recording is capturing, and the microphone would hear the speech |
 | 429  | —                  | `rate_limited`: too many requests; back off                                  |
 | 500  | `internal`         | The text could not be read (`could_not_read: …`), or speaking failed         |

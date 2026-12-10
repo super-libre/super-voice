@@ -2512,30 +2512,35 @@ async fn a_failed_synthesis_load_says_the_stage_is_empty() {
     );
 }
 
-/// Nothing is spoken while a recording captures, whichever way the speech is
-/// asked for: the microphone would hear it. Refused before anything else is
-/// tried, so the refusal is the recording, not the missing model.
+/// Nothing is spoken while a take is under way, whichever way the speech is
+/// asked for: the microphone would hear it. A `speak` is held, before
+/// anything else is tried, and a stream is refused.
 #[tokio::test]
-async fn nothing_is_spoken_while_a_recording_captures() {
+async fn nothing_is_spoken_while_a_take_is_under_way() {
     let daemon = test_daemon().await;
     let (claim, _cancelled) = daemon.recording.reserve().expect("free");
 
     let response = daemon.handle_speak("Hello there.".to_string()).await;
-    assert_eq!(response.error_code, Some(ErrorCode::RecordingInProgress));
+    assert_eq!(response.status, "success", "{response:?}");
+    assert_eq!(
+        response.message.as_deref(),
+        Some(crate::tts::daemon::held::HELD_MESSAGE)
+    );
     assert!(
         matches!(
             daemon.begin_speech().await,
             Err(crate::tts::daemon::speech::SpeakError::RecordingInProgress)
         ),
-        "the streaming path is refused too"
+        "the streaming path is refused"
     );
 
-    // Once capture ends, speech is no longer refused for it. The test daemon
-    // has no model, so this one is refused for that instead.
+    // Still under way while its words are made, after capture ends.
     let _stopped = claim.start().expect("not cancelled");
     claim.capture_ended();
-    let response = daemon.handle_speak("Hello there.".to_string()).await;
-    assert_eq!(response.error_code, Some(ErrorCode::ModelNotLoaded));
+    assert!(matches!(
+        daemon.begin_speech().await,
+        Err(crate::tts::daemon::speech::SpeakError::RecordingInProgress)
+    ));
 }
 
 /// What a recording calls before it opens the microphone: the utterance
@@ -2547,7 +2552,10 @@ async fn stopping_speech_silences_it_and_what_is_still_waiting() {
     let waiting = daemon.speech.arrival();
     let _speaking = daemon.speech.claim_for_test("utt_playing");
 
-    assert_eq!(daemon.stop_speaking().await.as_deref(), Some("utt_playing"));
+    assert_eq!(
+        daemon.cut_off_for_recording().await.as_deref(),
+        Some("utt_playing")
+    );
     assert!(daemon.speech.current().is_none(), "the slot is free");
     assert!(
         daemon.speech.is_overruled(waiting),
@@ -2585,14 +2593,15 @@ async fn a_request_announces_itself_before_the_load() {
     }
     assert_eq!(states, [true, false], "announced, then taken back");
 
-    // Refused before the load: nothing was announced.
+    // Held for a take before the load: nothing is announced until it is
+    // said.
     let (_claim, _cancelled) = daemon.recording.reserve().expect("free");
     let response = daemon.handle_speak("Hello there.".to_string()).await;
-    assert_eq!(response.error_code, Some(ErrorCode::RecordingInProgress));
+    assert_eq!(response.status, "success", "{response:?}");
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(50), rx.recv_json())
             .await
             .is_err(),
-        "a request refused before the load says nothing"
+        "a request held for a take says nothing"
     );
 }

@@ -19,11 +19,13 @@ dispatched on the request body:
 To stop an in-flight daemon-mic capture, see
 [`POST /stt/transcribe/stop`](./transcribe/stop.md).
 
-A daemon-mic capture stops any speech before it opens the microphone, as
-[`POST /tts/speak/stop`](./tts/speak/stop.md) would: dictating over the voice asks it
-to stop, and the take must not hear it. While the capture runs, a request to
-speak is refused with `409 recording_in_progress`; once capture ends and the take
-is being transcribed, speech is allowed again.
+A daemon-mic capture stops any speech before it opens the microphone: dictating
+over the voice asks it to stop, and the take must not hear it. Unlike
+[`POST /tts/speak/stop`](./tts/speak/stop.md), it keeps what is held. While the
+take is under way, from its start until its text is out, a
+[`POST /tts/speak`](./tts/speak.md) is held and said once the take ends: see
+[held while the user records](./tts/speak.md#held-while-the-user-records). A
+[stream](./tts/speak/stream.md) is refused with `recording_in_progress`.
 
 ## Auth
 
