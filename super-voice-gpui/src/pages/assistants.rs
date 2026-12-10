@@ -1205,7 +1205,7 @@ impl AssistantsPage {
         let notice = self.plugin_update_notice(assistant, cx);
         let content: AnyElement = match self.state.tab {
             AssistantTab::Sessions => Self::sessions_tab(assistant, narrow, cx).into_any_element(),
-            AssistantTab::Timings => self.timings_tab(assistant, narrow, cx),
+            AssistantTab::Timings => self.timings_tab(assistant, narrow, window, cx),
             AssistantTab::Behavior => Card::new()
                 .child(Self::switches(assistant, cx))
                 .into_any_element(),
