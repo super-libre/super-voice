@@ -4,6 +4,9 @@
 //! model and needs no GPU or network. Built only with the `test-fixtures`
 //! feature.
 
+#[path = "mock/serve.rs"]
+mod serve;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,10 +15,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hyper_util::rt::TokioIo;
-use hyper_util::service::TowerToHyperService;
 use serde_json::{Value, json};
-use tokio::net::UnixListener;
 
 struct AppState {
     loaded: AtomicBool,
@@ -25,7 +25,6 @@ struct AppState {
 
 #[tokio::main]
 async fn main() {
-    let socket = std::env::var("SUPER_VOICE_BACKEND_SOCKET").expect("SUPER_VOICE_BACKEND_SOCKET");
     let state = Arc::new(AppState {
         loaded: AtomicBool::new(false),
         prepared: AtomicBool::new(false),
@@ -46,23 +45,7 @@ async fn main() {
         .layer(DefaultBodyLimit::disable())
         .with_state(state);
 
-    if let Some(parent) = std::path::Path::new(&socket).parent() {
-        std::fs::create_dir_all(parent).ok();
-    }
-    let _ = std::fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket).expect("bind socket");
-
-    loop {
-        let (stream, _) = listener.accept().await.expect("accept");
-        let app = app.clone();
-        tokio::spawn(async move {
-            let io = TokioIo::new(stream);
-            let svc = TowerToHyperService::new(app);
-            let _ = hyper::server::conn::http1::Builder::new()
-                .serve_connection(io, svc)
-                .await;
-        });
-    }
+    serve::serve(app).await;
 }
 
 async fn status(State(s): State<Arc<AppState>>) -> Json<Value> {

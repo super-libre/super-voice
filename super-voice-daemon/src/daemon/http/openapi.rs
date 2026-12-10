@@ -113,6 +113,10 @@ struct LocalServers;
 /// printing a directory that belongs to whoever generated the document.
 #[cfg(target_os = "linux")]
 const DEFAULT_RUNTIME_DIR: &str = "/run/user/1000";
+/// See [`DEFAULT_RUNTIME_DIR`]. Windows serves the named pipe this path
+/// names, not a socket at it, and the published document is Linux's.
+#[cfg(windows)]
+const DEFAULT_RUNTIME_DIR: &str = "C:/Users/<you>/AppData/Local";
 /// See [`DEFAULT_RUNTIME_DIR`].
 #[cfg(target_os = "macos")]
 const DEFAULT_RUNTIME_DIR: &str = "/var/folders/xx/xxxxxxxxxxxxxxxxxxxxxxxxxxxx/T";

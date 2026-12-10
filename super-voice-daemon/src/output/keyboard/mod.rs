@@ -2,6 +2,8 @@
 
 mod enigo_backend;
 mod grant;
+#[cfg(windows)]
+mod send_input;
 pub use grant::watch as watch_for_grant;
 #[cfg(target_os = "linux")]
 mod xdg_portal_backend;
@@ -134,7 +136,7 @@ impl Simulator {
         )
     }
 
-    /// Auto-detect on macOS, where the chain has one rung.
+    /// Auto-detect on macOS and Windows, where the chain has one rung.
     ///
     /// Not a degenerate case of the Linux chain. The two fallbacks there
     /// exist because a Wayland compositor may withhold the virtual-keyboard
@@ -155,10 +157,13 @@ impl Simulator {
     /// or no window server to talk to at all (an ssh session, or a
     /// `LaunchDaemon` in the system context rather than a `LaunchAgent` in the
     /// user's).
+    ///
+    /// Windows has the same one rung: enigo, through `SendInput`, which needs
+    /// no permission.
     // `allow`, not `expect`: clippy 1.98 files these under `unused_async_trait_impl`
     // and later releases under `unused_async`, so either `expect` goes unfulfilled
     // on some toolchain.
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     #[allow(
         clippy::unused_async,
         clippy::unused_async_trait_impl,
@@ -235,7 +240,7 @@ impl Simulator {
     // and later releases under `unused_async`, so either `expect` goes unfulfilled
     // on some toolchain.
     #[cfg_attr(
-        target_os = "macos",
+        not(target_os = "linux"),
         allow(
             clippy::unused_async,
             clippy::unused_async_trait_impl,
@@ -271,7 +276,7 @@ impl Simulator {
     /// The test-only capture backend panics if its buffer mutex is poisoned.
     // `allow`, not `expect`: see `backspace_n`.
     #[cfg_attr(
-        target_os = "macos",
+        not(target_os = "linux"),
         allow(
             clippy::unused_async,
             clippy::unused_async_trait_impl,
@@ -304,7 +309,7 @@ impl Simulator {
     // and later releases under `unused_async`, so either `expect` goes unfulfilled
     // on some toolchain.
     #[cfg_attr(
-        target_os = "macos",
+        not(target_os = "linux"),
         allow(
             clippy::unused_async,
             clippy::unused_async_trait_impl,

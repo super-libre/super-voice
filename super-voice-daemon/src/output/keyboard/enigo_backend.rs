@@ -36,7 +36,7 @@ impl EnigoBackend {
 
     /// Type `text` into the focused window.
     ///
-    /// The two platforms need opposite choices here.
+    /// Each platform needs its own choice here.
     ///
     /// **Linux: one key event per character, deliberately not `enigo.text()`.**
     /// When the focused application speaks the input-method protocol,
@@ -63,6 +63,14 @@ impl EnigoBackend {
     /// backspaces, not an input-method commit, and no terminal treats it as a
     /// paste.
     ///
+    /// **Windows: the key that types each character, Shift and all in one
+    /// batch.** enigo's `Key::Unicode(c)` sends the key the layout has for
+    /// `c` without Shift, so every capital was lost: "Super Voice" arrived as
+    /// "uper oice". Pressing Shift and the key in separate `SendInput` calls
+    /// let Notepad read the key after Shift was up. So each character goes
+    /// as Shift down, key down, key up, Shift up in one call, which nothing
+    /// can come between; see [`send_input`](super::send_input).
+    ///
     /// Synchronous: enigo's handle holds raw xkbcommon pointers (`!Send`) and
     /// the work blocks (per-chunk sleeps). The [`Simulator`](super::Simulator)
     /// enum runs this under `block_in_place` so the handle never crosses an
@@ -88,7 +96,9 @@ impl EnigoBackend {
                     .key(key, Direction::Click)
                     .map_err(|e| anyhow::anyhow!("Failed to type {c:?}: {e}"))?;
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
+            self.type_chunk(chunk)?;
+            #[cfg(target_os = "linux")]
             for &c in chunk {
                 self.enigo
                     .key(Key::Unicode(c), Direction::Click)
@@ -97,6 +107,29 @@ impl EnigoBackend {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
 
+        Ok(())
+    }
+
+    /// Type `chunk` on Windows, a character at a time: line breaks and tabs
+    /// as the keys themselves, every other character through
+    /// [`send_input::type_character`].
+    #[cfg(windows)]
+    fn type_chunk(&mut self, chunk: &[char]) -> Result<()> {
+        for &c in chunk {
+            match c {
+                '\n' => self
+                    .enigo
+                    .key(Key::Return, Direction::Click)
+                    .map_err(|e| anyhow::anyhow!("Failed to type {c:?}: {e}"))?,
+                '\t' => self
+                    .enigo
+                    .key(Key::Tab, Direction::Click)
+                    .map_err(|e| anyhow::anyhow!("Failed to type {c:?}: {e}"))?,
+                // The line feed after it types the line break.
+                '\r' => {}
+                c => super::send_input::type_character(c)?,
+            }
+        }
         Ok(())
     }
 

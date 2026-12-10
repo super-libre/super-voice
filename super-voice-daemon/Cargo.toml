@@ -130,6 +130,18 @@
     wl-clipboard-rs = "0.9.5"
     zbus.workspace = true
 
+# Windows dependencies.
+#
+# enigo with no features: on Windows it types through `SendInput`, which
+# needs no permission.
+[target.'cfg(windows)'.dependencies]
+    enigo.workspace = true
+    # The keyboard layout typing looks each character up in.
+    windows-sys = { version = "0.59", features = [
+        "Win32_UI_Input_KeyboardAndMouse",
+        "Win32_UI_WindowsAndMessaging",
+    ] }
+
 # macOS dependencies.
 #
 # enigo with no features: on macOS it types through CoreGraphics
@@ -169,6 +181,9 @@
     mockito = "1.7.2"
     # The daemon's own version must parse, for the index `min_client` check.
     semver = "1.0.28"
+    # The integration tests' connections to the daemon: its Unix socket, or
+    # its named pipe on Windows.
+    super-engine-client.workspace = true
     # Spawns the daemon for the integration tests, in a home of its own.
     super-engine-test-daemon.workspace = true
     tempfile = "3.27.0"

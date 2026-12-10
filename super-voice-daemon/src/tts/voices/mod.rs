@@ -438,8 +438,14 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), VoiceError> {
         .map_err(|e| VoiceError::Io(e.to_string()))
 }
 
+/// Windows has no modes: the file takes the ACL of the folder it is in, in
+/// the user's own profile, which only they and the system can open.
+#[cfg(windows)]
+fn restrict(_path: &Path, _mode: u32) {}
+
 /// Best-effort `chmod`. A library that is readable is still usable, so a
 /// failure here is not worth failing the write over — but it is worth logging.
+#[cfg(unix)]
 fn restrict(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
