@@ -207,5 +207,8 @@
     # Build the mock_backend test fixture binary (used by tests/subprocess_mock.rs).
     test-fixtures = ["hyper-util/service"]
 
+[build-dependencies]
+    winresource.workspace = true
+
 [lints]
     workspace = true
