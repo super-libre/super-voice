@@ -983,6 +983,7 @@ connection-restart-the-daemon = Restart the service
 connection-ask-again = Ask again, then allow it in the dialog that opens
 connection-not-running-title = The service isn't running
 connection-not-running-body = The service runs the models for every feature. The app keeps trying to reach it.
+connection-not-running-body-windows = The service runs the models for every feature. On Windows it doesn't start by itself yet. Start it here after you sign in.
 connection-start-the-daemon = Start the service
 connection-try-now = Or try again now
 connection-switched-off-title = The service is switched off

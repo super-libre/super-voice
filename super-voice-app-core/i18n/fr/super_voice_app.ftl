@@ -986,6 +986,7 @@ connection-restart-the-daemon = Redémarrez le service
 connection-ask-again = Redemandez, puis acceptez dans la fenêtre qui s’ouvre
 connection-not-running-title = Le service n’est pas démarré
 connection-not-running-body = Le service fait fonctionner les modèles de chaque fonction. L’application continue d’essayer de le joindre.
+connection-not-running-body-windows = Le service fait fonctionner les modèles de chaque fonction. Sous Windows, il ne démarre pas encore tout seul. Démarrez-le ici après vous être connecté.
 connection-start-the-daemon = Démarrez le service
 connection-try-now = Ou réessayez maintenant
 connection-switched-off-title = Le service est désactivé

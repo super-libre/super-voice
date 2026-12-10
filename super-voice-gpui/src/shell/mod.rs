@@ -117,6 +117,7 @@ pub const KEYS: &[&str] = &[
     "connection-ask-again",
     "connection-not-running-title",
     "connection-not-running-body",
+    "connection-not-running-body-windows",
     "connection-start-the-daemon",
     "connection-try-now",
     "connection-switched-off-title",

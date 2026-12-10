@@ -208,6 +208,22 @@ impl Connection {
             }
             #[cfg(target_os = "macos")]
             Effect::ReadDaemonBuild => log::debug!("not in the bundle: the daemon isn't its agent"),
+            // Windows: nothing else starts the daemon yet, so the app does,
+            // and says why it couldn't. The tries after carry on regardless.
+            #[cfg(windows)]
+            Effect::StartDaemon => {
+                if let Err(e) = page::start_daemon() {
+                    log::warn!("Couldn't start the daemon: {e}");
+                    self.state.status =
+                        super_voice_app_core::state::connection::DaemonStatus::Error(format!(
+                            "The service didn't start: {e}"
+                        ));
+                    self.state.failure = Some(self.state.status.clone());
+                    cx.notify();
+                }
+            }
+            #[cfg(not(windows))]
+            Effect::StartDaemon => log::debug!("only Windows starts the daemon from the app"),
             // Linux: the app doesn't restart the systemd service itself.
             #[cfg(not(target_os = "macos"))]
             Effect::RegisterAgents
