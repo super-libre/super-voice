@@ -75,7 +75,7 @@ description = "Local Whisper speech-to-text."
 | `kind`       | string | yes             | `subprocess` or `wasm` — selects the transport.                       |
 | `entrypoint` | string | yes             | Path, relative to the backend directory, to the executable (`subprocess`) or the `.wasm` component (`wasm`). |
 | `product`    | string | **yes** from `contract = "v4"` | The product the backend is built for: `super-voice`, or `super-stt`, which Super Voice continues. A manifest naming any other product is refused under every contract. Below `v4` it may be left out, and the backend is read as a Super Voice one; see [contract generations](#contract-generations). |
-| `contract`   | string | yes             | The [contract generation](#contract-generations) the backend implements: `v1`, `v2`, `v3` or `v4`. Declare the lowest generation whose fields you use. Unknown values are rejected. |
+| `contract`   | string | yes             | The [contract generation](#contract-generations) the backend implements: `v1`, `v2`, `v3`, `v4` or `v5`. Declare the lowest generation whose fields you use. Unknown values are rejected. |
 | `license`    | string | for publication | SPDX identifier of a current OSI-approved or FSF Free/Libre license (e.g. `Apache-2.0`, `MIT`, `GPL-3.0-only`), or the literal `other` for a license outside that set. Required for registry publication; optional for locally installed backends. |
 | `description`| string | yes             | One-line, human-readable summary shown in the registry/Browse listing. |
 
@@ -121,6 +121,7 @@ joins at `v4`, the first generation Super Voice ships.
 | `v2`       | [`[[models]].role`](#model-roles) and [`POST /v1/process`](./contract.md#post-v1process): transcript post-processors. [`[[models]].force_preview_support`](#models): live previews for a model that has none of its own. Also **requires** [`[backend].id`](#backend). | Super STT 0.2.4    |
 | `v3`       | No manifest field. The daemon grants a subprocess backend a [cache directory](./subprocess.md) that survives the process, and reads the [load progress](./contract.md#get-v1status) (`phase`, `step`, `progress`) of `GET /v1/status`. Declare it when a load builds GPU kernels: an older daemon rebuilds them on every load and cuts a slow one off at its flat load limit. | Super Voice 0.3.0  |
 | `v4`       | [`[[models]].prepare_files`](#models) and [`POST /v1/prepare`](./contract.md#post-v1prepare): a first load's GPU kernels are built from the model's configuration files while its weights still download. Text to speech: `role = "synthesis"`, its model keys, and [`POST /v1/synthesize`](./contract.md#post-v1synthesize) with the cloned-voice routes for models that declare them. A WASM backend may import `wasi:filesystem`, and sees a [private `/tmp`](./wasm.md#private-tmp) while its model is loaded. **Requires** [`[backend].product`](#backend). | Super Voice 0.3.0  |
+| `v5`       | A subprocess backend may serve realtime models: `[capabilities] websocket` and `[[models]] realtime`, over `GET /v1/transcribe/realtime`. | Super Voice 0.4.0  |
 
 Extending the contract does not oblige a backend to serve all of it. Which
 routes a backend must implement is decided by the models it declares, not by
@@ -149,7 +150,7 @@ side, so a build that predates a generation cannot parse a manifest declaring
 it, and says which ones it does know:
 
 ```
-unknown contract `v5`; this build knows v1, v2, v3, v4
+unknown contract `v6`; this build knows v1, v2, v3, v4, v5
 ```
 
 It is the *absence* of knowledge that refuses. That is what makes every
@@ -662,7 +663,7 @@ websocket = true
 
 | Field       | Type | Required | Notes                                                                              |
 |-------------|------|----------|------------------------------------------------------------------------------------|
-| `websocket` | bool | no       | Opt into the `super-engine:realtime/ws` import and the `super-engine:realtime/ws-server` export (see [wasm.md — Realtime](./wasm.md#realtime-websocket)). When `true`, the daemon wires those interfaces into the WASM component for every session on a realtime model. **wasm-only** — a `subprocess` backend declaring `websocket = true` is rejected at discovery. Default `false`. |
+| `websocket` | bool | no       | Opt into the `super-engine:realtime/ws` import and the `super-engine:realtime/ws-server` export (see [wasm.md — Realtime](./wasm.md#realtime-websocket)). When `true`, the daemon wires those interfaces into the WASM component for every session on a realtime model. For a `subprocess` backend, it says the backend serves `GET /v1/transcribe/realtime`; that is allowed from `contract = "v5"`, and an older contract is refused. Default `false`. |
 | `context`   | bool | no       | **Deprecated**: declare [`accepts_context`](#models) on each model instead. Read as `accepts_context = true` on every speech-to-text model of the backend, so a backend declaring it keeps its context until it moves. It goes once no published backend declares it. Default `false`. |
 | `streaming_input` | bool | no | Text to speech. **Reserved**: it would opt a backend into an incremental-text path, holding a provider's prosodic context across deltas. The daemon implements no such path yet, so a manifest setting it to `true` is refused rather than silently ignored. Default `false`. |
 
@@ -694,7 +695,7 @@ processing_interval_ms = 1000
 | `supported_devices`      | array of string | yes      | Whether the model can use an accelerator at all — which accelerator an installed build actually targets is a property of the [asset](#assets), not the model. Non-empty, drawn from `["cpu", "gpu", "none"]`. `"cuda"` and `"metal"` are accepted input spellings for `"gpu"`; the daemon normalizes them and never emits them. `"none"` is the sentinel for remote/online models and must be the only entry when present. |
 | `estimated_vram_bytes`   | integer         | no       | Conservative GPU memory estimate. Default `0`; use `0` for cloud models. |
 | `processing_interval_ms` | integer         | no       | Suggested minimum interval between streaming passes, in ms.      |
-| `realtime`               | bool            | no       | When `true`, the model is driven over the consumer-facing WebSocket endpoint (`GET /v1/stt/transcribe/realtime`) rather than batch `POST /v1/transcribe`. Requires `[capabilities] websocket = true`. Default `false`. For a synthesis model it is **reserved**: the transport works, but no session payload is defined yet. |
+| `realtime`               | bool            | no       | When `true`, the model is driven over the consumer-facing WebSocket endpoint (`GET /v1/stt/transcribe/realtime`) rather than batch `POST /v1/transcribe`. Requires `[capabilities] websocket = true`. On a `subprocess` backend (from `v5`), the model is still served by `POST /v1/transcribe` as well. Default `false`. For a synthesis model it is **reserved**: the transport works, but no session payload is defined yet. |
 | `force_preview_support`  | bool            | no       | **Speech to text only.** A `v2` field. Force live previews onto a model that has none of its own: while its microphone is open, the daemon re-transcribes a sliding window of the capture every `processing_interval_ms` and shows the result. Each pass is a full transcription the final pass repeats, and for an online model a billed request whose output is discarded, so it is off unless the manifest turns it on. Default `false`. Not consulted for a `realtime` model, which streams its own previews. See [previews](../endpoints/v1/transcribe.md#previews). |
 | `accepts_context`        | bool            | no       | **Speech to text only.** Hand this model the user's [dictation context](../endpoints/v1/context.md): an `x-voice-prompt` and an `x-voice-vocabulary` header on every `/v1` request for it (see [contract.md — Request headers](./contract.md#request-headers)). Said per model, because an upstream API may take a prompt for one of its models and not another. Declare it only on a model that reads the headers: a settings UI uses it to tell the user which models will hear a vocabulary they typed. Not transport-restricted, so a `subprocess` backend reads the headers exactly as a `wasm` one does, and not tied to a generation, like the `[capabilities] context` it replaces. Default `false`, which means neither header is sent. |
 | `max_input_chars`        | integer         | no       | **Text to speech only.** Longest `text` the model accepts in one `POST /v1/synthesize`. Absent means unbounded: the daemon sends whole utterances and never splits for length. When set, the daemon chunks on sentence boundaries to stay under it. Must be non-zero. |
@@ -1123,8 +1124,10 @@ supported_devices   = ["none"]
   spellings normalized to `gpu` — and the sentinel `none` (remote / online
   model) must be the only entry when present. A backend whose
   manifest violates any of these is skipped during discovery.
-- A `subprocess` backend that declares `[capabilities] websocket = true` is
-  rejected at discovery — realtime WebSocket support is wasm-only.
+- A `subprocess` backend that declares `[capabilities] websocket = true`, or a
+  model with `realtime = true`, must declare `contract = "v5"` or later. An
+  older contract is rejected at discovery, and the registry indexer refuses
+  such a release.
 - Any model entry with `realtime = true` in a backend whose
   `[capabilities] websocket` is `false` or absent is rejected at discovery.
 - Every model declares `role`, one of `transcription`, `post_processor` or
