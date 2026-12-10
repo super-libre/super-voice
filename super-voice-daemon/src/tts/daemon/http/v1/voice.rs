@@ -21,6 +21,7 @@
 //! backend-specific.
 
 use super::backends::json_error_msg;
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::tts::daemon::http::state::AppState;
 use crate::tts::daemon::http::wire::{ErrorEnvelope, ReasonEnvelope};
 use crate::tts::voices::VoiceError;
@@ -33,8 +34,6 @@ use super_voice_shared::tts::models::voices::{
     VoiceDeletedResponse, VoiceInfo, VoiceListResponse, VoiceModelSupport, VoiceResponse,
 };
 use utoipa::ToSchema;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 /// The five voice-library paths.
 ///
@@ -42,15 +41,15 @@ use utoipa_axum::routes;
 /// on that one route. Layering the whole group would raise the ceiling on the
 /// metadata endpoints too, and those parse small JSON objects — the global
 /// default is exactly the guard they want.
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    let upload = OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    let upload = R::new()
         .routes(routes!(create_voice))
         // The upload body is bounded here rather than by the global default:
         // the default exists to stop a runaway JSON object, and a voice
         // recording is legitimately far larger than one.
         .layer(DefaultBodyLimit::max(crate::tts::voices::MAX_UPLOAD_BYTES));
 
-    OpenApiRouter::new()
+    R::new()
         .routes(routes!(list_voices))
         .merge(upload)
         .routes(routes!(get_voice, rename_voice, delete_voice))

@@ -2,10 +2,10 @@
 //! The `OpenAPI` document for the daemon protocol.
 //!
 //! The document is generated from the router, not written beside it: every
-//! `/v1` route is registered through [`utoipa_axum::routes!`], which reads the
-//! `#[utoipa::path]` attribute on the handler it points at. A route and its
-//! documentation are therefore one declaration — adding a route without
-//! documenting it does not compile, and changing a path changes both.
+//! `/v1` route is registered through [`routes!`](super::api_router::routes),
+//! which reads the `#[utoipa::path]` attribute on the handler it points at. A
+//! route and its documentation are therefore one declaration — adding a route
+//! without documenting it does not compile, and changing a path changes both.
 //!
 //! `just openapi` writes the result to `docs/protocol/openapi.json`;
 //! `just openapi-check` fails when the committed file is stale, so a protocol

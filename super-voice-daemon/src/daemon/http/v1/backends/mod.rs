@@ -28,6 +28,7 @@ pub(crate) mod context;
 pub(crate) mod options;
 pub(crate) mod secrets;
 
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::internal::helpers::dispatch::{build_request, dispatch, narrowed};
 use crate::daemon::http::state::AppState;
 use crate::daemon::http::v1::wire::{BackendCatalog, FromDaemon};
@@ -38,8 +39,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use log::{info, warn};
 use super_voice_shared::registry::UninstallResponse;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 /// `404 unknown_backend`: no installed backend has `source`.
 pub(crate) fn unknown_backend(source: &str) -> Response {
@@ -280,8 +279,8 @@ pub(crate) async fn uninstall_backend(
 /// registered against their own guard in [`super`]. So is [`context`]: a
 /// backend's dictation context belongs to speech to text, and is served under
 /// `/stt` with the rest of that feature.
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(list_backends))
         .routes(routes!(uninstall_backend))
         .merge(options::routes())

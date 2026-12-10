@@ -9,13 +9,12 @@
 //!
 //! [`SpeechEngine::synthesize_wav`]: crate::tts::daemon::speech::SpeechEngine::synthesize_wav
 
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use super_voice_shared::tts::models::protocol::{DaemonResponse, ErrorCode};
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 use super::speak::{SpeakBody, refuse_removed_fields};
 use crate::tts::daemon::http::internal::helpers::dispatch::json_response;
@@ -97,6 +96,6 @@ pub(crate) async fn synthesize(
     }
 }
 
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(synthesize))
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new().routes(routes!(synthesize))
 }

@@ -10374,6 +10374,7 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "toml_edit 0.25.8+spec-1.1.0",
+ "tower",
  "urlencoding",
  "utoipa",
  "utoipa-axum",

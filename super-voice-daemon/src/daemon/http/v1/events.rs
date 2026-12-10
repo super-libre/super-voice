@@ -3,6 +3,7 @@
 //! publishes. The stream itself is `super_engine_daemon::events::stream`; what
 //! is Super STT's is the topic list, documented here.
 
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::state::{AppState, PeerInfo};
 use crate::daemon::http::wire::{ErrorEnvelope, ReasonEnvelope};
 use axum::extract::{Query, State};
@@ -71,6 +72,6 @@ pub(crate) async fn events(
 }
 
 /// Server-Sent Events subscription route.
-pub(crate) fn routes() -> utoipa_axum::router::OpenApiRouter<AppState> {
-    utoipa_axum::router::OpenApiRouter::new().routes(utoipa_axum::routes!(events))
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new().routes(routes!(events))
 }

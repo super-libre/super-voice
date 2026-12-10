@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::daemon::device_management::PipelineStage;
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::internal::helpers::dispatch::{
     build_request, build_transcribe_request, dispatch, json_response, narrowed,
 };
@@ -771,9 +772,9 @@ pub(crate) async fn transcribe_stop(State(s): State<AppState>) -> Response {
 }
 
 /// Client-scope transcription routes, the realtime WebSocket among them.
-pub(crate) fn routes() -> utoipa_axum::router::OpenApiRouter<AppState> {
-    utoipa_axum::router::OpenApiRouter::new()
-        .routes(utoipa_axum::routes!(transcribe))
-        .routes(utoipa_axum::routes!(transcribe_stop))
-        .routes(utoipa_axum::routes!(realtime_ws_handler))
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
+        .routes(routes!(transcribe))
+        .routes(routes!(transcribe_stop))
+        .routes(routes!(realtime_ws_handler))
 }

@@ -19,6 +19,7 @@ pub(crate) mod synthesize;
 pub(crate) mod voice;
 pub(crate) mod wire;
 
+use crate::daemon::http::api_router::ApiRouter;
 use crate::tts::daemon::http::internal::auth::{
     require_speak_scope, require_synthesize_scope, require_voices_scope,
 };
@@ -34,25 +35,25 @@ pub(crate) const TTS: &str = "/tts";
 /// The `/v1/tts` routes, grouped by the guard they share. Registering a route
 /// and documenting it is one act: every entry goes in through `routes!`, which
 /// reads the `#[utoipa::path]` attribute off the handler it names.
-struct ScopeGroups {
-    speak: OpenApiRouter<AppState>,
+struct ScopeGroups<R> {
+    speak: R,
     /// Speech handed back as a file. Its own scope, apart from `speak`: an
     /// app that may make the machine talk may not thereby take audio of the
     /// user's voice away.
-    synthesize: OpenApiRouter<AppState>,
+    synthesize: R,
     /// The synthesis stage: what model and backend fill it, and how.
-    settings: OpenApiRouter<AppState>,
+    settings: R,
     /// The cloned-voice library. Its own scope rather than part of `settings`:
     /// these are recordings of a person, and an app that manages models has no
     /// business reading them.
-    voices: OpenApiRouter<AppState>,
+    voices: R,
 }
 
 /// Every `/v1/tts` route, in its group. Paths are bare here (`/speak`); the
 /// prefix is applied once, in [`assemble`].
-fn scope_groups() -> ScopeGroups {
+fn scope_groups<R: ApiRouter<AppState>>() -> ScopeGroups<R> {
     ScopeGroups {
-        speak: speak::routes().merge(speak_stream::routes()),
+        speak: speak::routes::<R>().merge(speak_stream::routes()),
         synthesize: synthesize::routes(),
         settings: pipeline::routes(),
         voices: voice::routes(),
@@ -61,7 +62,10 @@ fn scope_groups() -> ScopeGroups {
 
 /// Apply each group's guard. Rate limiting is layered under the scope check, so
 /// an unauthenticated flood is rejected on the cheaper test first.
-fn guarded(groups: ScopeGroups, state: &AppState) -> ScopeGroups {
+fn guarded(
+    groups: ScopeGroups<Router<AppState>>,
+    state: &AppState,
+) -> ScopeGroups<Router<AppState>> {
     macro_rules! guard {
         ($group:expr, $scope:expr) => {
             $group
@@ -83,25 +87,24 @@ fn guarded(groups: ScopeGroups, state: &AppState) -> ScopeGroups {
 
 /// Merge the groups under `/v1/tts`. The live router and the generated spec both
 /// come through here, so the two cannot describe different route sets.
-fn assemble(groups: ScopeGroups) -> OpenApiRouter<AppState> {
-    let tts = OpenApiRouter::new()
+fn assemble<R: ApiRouter<AppState>>(groups: ScopeGroups<R>) -> R {
+    let tts = R::new()
         .merge(groups.speak)
         .merge(groups.synthesize)
         .merge(groups.settings)
         .merge(groups.voices);
-    OpenApiRouter::new().nest(&format!("/v1{TTS}"), tts)
+    R::new().nest(&format!("/v1{TTS}"), tts)
 }
 
 /// The live `/v1/tts` router, guards applied and state bound. The daemon's
 /// router merges it and wraps both in the origin gate.
 pub(crate) fn router(state: AppState) -> Router {
-    let (router, _spec) = assemble(guarded(scope_groups(), &state)).split_for_parts();
-    router.with_state(state)
+    assemble(guarded(scope_groups(), &state)).with_state(state)
 }
 
 /// The generated document for the same routes, to merge into the daemon's.
 pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
-    let (_router, mut spec) = assemble(scope_groups()).split_for_parts();
+    let (_router, mut spec) = assemble::<OpenApiRouter<AppState>>(scope_groups()).split_for_parts();
     // Has to happen here, not as an `ApiDoc` modifier: the paths only exist
     // once the router has been assembled.
     crate::tts::daemon::http::openapi::annotate_scopes(&mut spec);
@@ -110,7 +113,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
 
 #[cfg(test)]
 pub(crate) fn enforced_scopes() -> std::collections::BTreeMap<String, Option<Vec<&'static str>>> {
-    let groups = scope_groups();
+    let groups = scope_groups::<OpenApiRouter<AppState>>();
     let by_group = [
         (groups.speak, Some(vec!["speak"])),
         (groups.synthesize, Some(vec!["synthesize"])),

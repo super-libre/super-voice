@@ -19,6 +19,7 @@
 //! every caller that has no UI for choosing — a keyboard shortcut, the applet —
 //! actually gets.
 
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::tts::daemon::http::internal::helpers::dispatch::{build_request, dispatch, narrowed};
 use crate::tts::daemon::http::state::AppState;
 use crate::tts::daemon::http::v1::wire::{FromDaemon, ModelVoiceState, VoiceList};
@@ -27,13 +28,11 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 /// The two paths this module serves, registered together because the
 /// preference and the choices for it are one subject.
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(get_model_voice, set_model_voice, clear_model_voice))
         .routes(routes!(list_model_voices))
 }

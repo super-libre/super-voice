@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{decode_source, find_installed_backend, unknown_backend, unknown_secret};
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::state::AppState;
 use crate::daemon::http::v1::wire::{json_error_msg, ok};
 use crate::daemon::http::wire::{ErrorEnvelope, ReasonEnvelope};
@@ -8,11 +9,9 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(list_secrets))
         .routes(routes!(get_secret, set_secret, delete_secret))
 }

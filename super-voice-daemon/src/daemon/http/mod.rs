@@ -2,6 +2,7 @@
 //! HTTP server for the daemon protocol. See `server.rs` for the listener
 //! and `v1/` for the versioned endpoint tree.
 
+pub(crate) mod api_router;
 #[cfg(test)]
 mod error_envelope_contract;
 mod internal;

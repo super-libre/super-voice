@@ -18,6 +18,7 @@
 //! it belongs to, at [`super::backends::context`].
 
 use super::wire::{json_error_msg, ok};
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::internal::helpers::dispatch::dispatch_command;
 use crate::daemon::http::state::AppState;
 use crate::daemon::http::wire::{Ack, ErrorEnvelope, ReasonEnvelope};
@@ -27,11 +28,9 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use super_voice_shared::models::contexts::DictationContext;
 use utoipa::ToSchema;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(list_contexts))
         .routes(routes!(get_active_context, set_active_context))
         .routes(routes!(get_context, set_context, delete_context))

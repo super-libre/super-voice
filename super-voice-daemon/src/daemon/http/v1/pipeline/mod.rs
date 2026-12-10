@@ -22,14 +22,13 @@ pub(crate) mod language;
 pub(crate) mod model;
 pub(crate) mod stage;
 
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::internal::helpers::dispatch::{build_request, dispatch, narrowed};
 use crate::daemon::http::state::AppState;
 use crate::daemon::http::v1::wire::json_error_msg;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 use crate::daemon::http::v1::wire::{FromDaemon, PipelineReport};
 use crate::daemon::http::wire::{ErrorEnvelope, ReasonEnvelope};
@@ -173,8 +172,8 @@ pub(crate) async fn get_pipeline(State(s): State<AppState>) -> Response {
 /// `#[utoipa::path]`, which is also what the `OpenAPI` document is generated
 /// from. Handlers sharing a path are registered together, which is what makes
 /// them one path item with several methods.
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(get_pipeline))
         .routes(routes!(
             stage::get_stage,

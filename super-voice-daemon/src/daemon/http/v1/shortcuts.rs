@@ -6,6 +6,7 @@
 //!
 //! Contract: `docs/protocol/endpoints/v1/shortcuts.md`.
 
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::internal::helpers::dispatch::json_response;
 use crate::daemon::http::wire::{ErrorEnvelope, ReasonEnvelope};
 use crate::shortcuts::Error;
@@ -13,8 +14,6 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use super_voice_shared::models::shortcuts::{ShortcutId, ShortcutList, ShortcutPause};
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 use crate::daemon::http::state::AppState;
 
@@ -233,8 +232,8 @@ pub(crate) async fn resume_shortcuts(State(state): State<AppState>) -> Response 
     axum::Json(state.daemon.shortcut_pause()).into_response()
 }
 
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(list_shortcuts))
         .routes(routes!(
             get_shortcut_pause,

@@ -14,6 +14,7 @@
 //! frame protocol is written down — a WebSocket's messages are not describable
 //! in `OpenAPI`, so the published operation documents only the upgrade.
 
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -365,8 +366,8 @@ async fn send(
     sink.send(Message::Text(json.into())).await.map_err(|_| ())
 }
 
-pub(crate) fn routes() -> utoipa_axum::router::OpenApiRouter<AppState> {
-    utoipa_axum::router::OpenApiRouter::new().routes(utoipa_axum::routes!(speak_stream_handler))
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new().routes(routes!(speak_stream_handler))
 }
 
 #[cfg(test)]
