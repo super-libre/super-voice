@@ -33,6 +33,7 @@ use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::validation::get_http_socket_path;
 
 mod assistant_hook;
+mod audio_file;
 #[cfg(target_os = "macos")]
 mod hotkey;
 #[cfg(target_os = "macos")]
@@ -98,6 +99,7 @@ fn main() -> Result<()> {
         .block_on(dispatch(&matches, socket_path))
 }
 
+#[allow(clippy::too_many_lines, reason = "one arm per subcommand")]
 async fn dispatch(matches: &ArgMatches, socket_path: PathBuf) -> Result<()> {
     match matches.subcommand() {
         Some(("ping", _)) => {
@@ -169,6 +171,17 @@ async fn dispatch(matches: &ArgMatches, socket_path: PathBuf) -> Result<()> {
             .await
             .context("updates betas failed")
         }
+        Some(("transcribe", sub)) => {
+            let file = sub
+                .get_one::<PathBuf>("file")
+                .cloned()
+                .context("a file is required")?;
+            run_with_token(socket_path.clone(), |t| {
+                audio_file::transcribe(socket_path.clone(), t, &file)
+            })
+            .await
+            .context("transcribe failed")
+        }
         Some(("logout", _)) => cmd_logout(),
         Some(("assistant-hook", sub)) => {
             let assistant = assistant_of(sub)?;
@@ -188,6 +201,7 @@ async fn dispatch(matches: &ArgMatches, socket_path: PathBuf) -> Result<()> {
 
 /// The command-line interface. A function rather than inline in `main` so the
 /// tests can parse the arguments the hotkey `LaunchAgent` is installed with.
+#[allow(clippy::too_many_lines, reason = "one block per subcommand")]
 fn build_cli() -> Command {
     platform_subcommands(
         Command::new("voice")
@@ -267,6 +281,21 @@ fn build_cli() -> Command {
                    // thing that makes it talk. Set a voice with the app
                    // or `POST /tts/pipeline/{stage}/model/{model}/voice`.
         ))
+        .subcommand(
+            Command::new("transcribe")
+                .about("Transcribe a WAV file with the active model")
+                .long_about(
+                    "Transcribe a WAV file with the active model, and say how long it took. \
+                     The daemon takes about ten minutes of 16 kHz audio at a time, less at \
+                     higher rates.",
+                )
+                .arg(
+                    Arg::new("file")
+                        .help("A WAV file: any rate, any number of channels, integer or float samples")
+                        .required(true)
+                        .value_parser(value_parser!(PathBuf)),
+                ),
+        )
         .subcommand(updates_command())
         .subcommand(
             Command::new("logout")
