@@ -23,9 +23,11 @@
 //! **One utterance at a time, newest wins.** A second `/speak` cancels the
 //! first rather than queueing behind it. That is the v1 policy, not the end
 //! state: every utterance already carries an id, so a real queue with priority
-//! and ducking can be added without changing the endpoint's shape. The one
-//! exception is speech that comes while the user records: it is held, and
-//! said in order once the take ends ([`crate::tts::daemon::held`]).
+//! and ducking can be added without changing the endpoint's shape. The
+//! exceptions are held, and said in order ([`crate::tts::daemon::held`]):
+//! speech that comes while the user records, and speech an assistant's
+//! session asks for while another's plays, which waits its turn
+//! ([`Speaker`](crate::tts::daemon::held::Speaker)).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -567,6 +569,16 @@ impl SpeechEngine {
     #[must_use]
     pub fn current(&self) -> Option<String> {
         self.current.lock().as_ref().map(|(id, _)| id.clone())
+    }
+
+    /// The ids of the utterance in flight and of every request announced and
+    /// still waiting to start: the speech that plays or is on its way.
+    #[must_use]
+    pub fn in_flight(&self) -> Vec<String> {
+        let slot = self.current.lock();
+        let mut ids: Vec<String> = slot.iter().map(|(id, _)| id.clone()).collect();
+        ids.extend(self.announced.lock().values().cloned());
+        ids
     }
 
     /// Claim the in-flight slot without synthesizing anything, so a test can
@@ -1962,20 +1974,25 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
         &self,
         text: String,
     ) -> super_voice_shared::tts::models::protocol::DaemonResponse {
-        self.handle_speak_noting(text, |_| {}).await
+        self.handle_speak_noting(text, crate::tts::daemon::held::Speaker::User, |_| {})
+            .await
     }
 
-    /// [`handle_speak`](Self::handle_speak), telling `begun` the utterance's
-    /// id as soon as it starts: see [`Speech::speak_noting`].
+    /// [`handle_speak`](Self::handle_speak) for `speaker`, telling `begun`
+    /// the utterance's id as soon as it starts: see [`Speech::speak_noting`].
     ///
     /// While a take is under way the request is held, and said once the take
-    /// ends: see [`crate::tts::daemon::held`]. It answers as one that started,
-    /// and `begun` is told its id at once.
-    pub async fn handle_speak_noting(
+    /// ends; a request from an assistant's session is held too while other
+    /// speech plays: see [`crate::tts::daemon::held`]. It answers as one that
+    /// started, and `begun` is told its id at once.
+    pub(crate) async fn handle_speak_noting(
         &self,
         text: String,
+        speaker: crate::tts::daemon::held::Speaker,
         begun: impl FnOnce(&str) + Send,
     ) -> super_voice_shared::tts::models::protocol::DaemonResponse {
+        use crate::tts::daemon::held::utterance_id;
+
         // In line from the moment it arrives, before the load below.
         let ticket = self.speech.arrival();
 
@@ -1990,23 +2007,26 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
             return speech_refusal(e);
         }
         // Nothing is spoken while a take is under way: the microphone would
-        // hear it. Held, before the load, which it would only waste.
-        if self.holds_speech() {
-            return self.hold_speech(text, begun);
+        // hear it. Nor is a session's over other speech. Held, before the
+        // load, which it would only waste.
+        if let Some(until) = self.hold_for(&speaker) {
+            return self.hold_speech(utterance_id(), text, speaker, until, Some(begun));
         }
-        self.speak_now(ticket, text, None, begun).await
+        self.speak_now(ticket, text, speaker, None, begun).await
     }
 
-    /// Say `text` now, as the request holding `ticket`. `held` is the id and
-    /// the time held of a request that was held, which plays under that id.
+    /// Say `text` now, as the request holding `ticket`, asked for by
+    /// `speaker`. `held` is the id and the time held of a request that was
+    /// held, which plays under that id.
     pub(crate) async fn speak_now(
         &self,
         ticket: u64,
         text: String,
+        speaker: crate::tts::daemon::held::Speaker,
         held: Option<(String, tokio::time::Instant)>,
         begun: impl FnOnce(&str) + Send,
     ) -> super_voice_shared::tts::models::protocol::DaemonResponse {
-        use crate::tts::daemon::held::{CutOffSpeech, HELD_MESSAGE, Held, utterance_id};
+        use crate::tts::daemon::held::{CutOffSpeech, HELD_MESSAGE, Held, HeldFor, utterance_id};
         use crate::tts::output::notice::Failure;
         use super_voice_shared::tts::models::protocol::{DaemonResponse, ErrorCode};
 
@@ -2016,12 +2036,20 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
         if let Some(model) = self.voice_still_to_choose().await {
             return self.refuse_speech(SpeakError::VoiceRequired(model)).await;
         }
+        let (id, held_since) = match held {
+            Some((id, since)) => (id, Some(since)),
+            None => (utterance_id(), None),
+        };
+        // `begun` stays here until the utterance starts: one overtaken before
+        // then still has it to tell.
+        let mut begun = Some(begun);
         // Started, as far as anyone watching is concerned: what follows can
         // be seconds of loading. Held to the end, so a refusal from here on
-        // takes the announcement back.
-        let _announced = match &held {
-            Some((id, _)) => self.speech.announce_as(ticket, id.clone()),
-            None => self.speech.announce(ticket),
+        // takes the announcement back. Unless it must wait its turn.
+        let _announced = match self.take_turn(ticket, &id, &text, &speaker, held_since, &mut begun)
+        {
+            Ok(announced) => announced,
+            Err(held) => return *held,
         };
         // A model is selected and failed to load: the notice says that, not
         // "no model loaded", which would send the user to load one. The answer
@@ -2044,10 +2072,6 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
         // `speak` rather than the session API on purpose: it refuses empty,
         // oversized, and unloaded *before* claiming the utterance slot, so a
         // request that cannot be served never interrupts what is playing.
-        //
-        // `begun` stays here until the utterance starts: one overtaken before
-        // then still has it to tell.
-        let mut begun = Some(begun);
         let stops = self.held.stops();
         let result = self
             .speech
@@ -2076,19 +2100,21 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
                 if begun.is_some()
                     && self.recording.is_busy()
                     && self.held.stops() == stops
-                    && (held.is_some()
+                    && (held_since.is_some()
                         || self.held.cut_off == CutOffSpeech::ReplayAfterRecording) =>
             {
-                let (id, since) =
-                    held.unwrap_or_else(|| (utterance_id(), tokio::time::Instant::now()));
                 if let Some(begun) = begun.take() {
                     begun(&id);
                 }
-                self.hold_speech_first(Held {
-                    id: id.clone(),
-                    text,
-                    since,
-                });
+                self.hold_speech_first(
+                    Held {
+                        id: id.clone(),
+                        text,
+                        speaker,
+                        since: held_since.unwrap_or_else(tokio::time::Instant::now),
+                    },
+                    HeldFor::Recording,
+                );
                 DaemonResponse::success()
                     .with_utterance_id(id)
                     .with_message(HELD_MESSAGE.to_string())
@@ -2096,8 +2122,7 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
             // Accepted, then replaced before it started: the same answer an
             // utterance replaced while speaking gets, since its caller can do
             // nothing different about either.
-            Err(SpeakError::Superseded) => DaemonResponse::success()
-                .with_utterance_id(held.map_or_else(utterance_id, |(id, _)| id)),
+            Err(SpeakError::Superseded) => DaemonResponse::success().with_utterance_id(id),
             Err(e) => self.refuse_speech(e).await,
         }
     }

@@ -84,6 +84,33 @@ the take ends:
    has ended. One that has not started 5 seconds after the speech ends is not
    waited for.
 
+### Speech waits its turn
+
+Speech a session says of its own accord never cuts off another's. The model's
+`speak`, a reply the `turn` tool reads aloud, a `listen`'s question and
+`announce` that come while other speech plays or waits for the model are
+[held behind it](./endpoints/v1/tts/speak.md#held-behind-other-speech), in the
+same line as speech held while the user records, and said once it has played,
+first come, first said:
+
+1. `speak` answers at once that it will be said after what's playing.
+2. `stop` drops the session's own speech waiting its turn, and `status` counts
+   it as speaking.
+3. Over the session's own speech, it is said at once, as it always was. The
+   model's `speak` and `listen` and a reply already wait for the session's own
+   speech to end.
+4. Speech the user answers, a `listen`'s question or a reply read aloud that
+   needs an answer, is followed by the answer whether or not it was held: the
+   next speech of any session, its own included, waits until the take that
+   records the answer has ended, or 5 seconds after the speech ends with no
+   take. Another session's `speak` answers at once that it will be said after
+   the user answers. The session's own `speak`, `listen` and reply wait for
+   the answer before they speak, as they wait for its own speech, so `status`
+   does not count them as speaking and the plugin opens the microphone for
+   the answer meanwhile.
+5. What the user asked for is said at once and cuts off what plays: `speak`
+   with `asked`, a reply read again with `/read`, Talk's `listen`.
+
 The [voice commands](./endpoints/v1/settings/voice_commands.md) apply to its
 takes. One that ends with a keep-listening phrase ("hang on") after the user
 went silent goes on recording, and answers once with the parts joined. With a
