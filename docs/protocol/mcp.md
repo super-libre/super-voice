@@ -100,8 +100,11 @@ first come, first said:
    model's `speak` and `listen` and a reply already wait for the session's own
    speech to end.
 4. Speech the user answers, a `listen`'s question or a reply read aloud that
-   needs an answer, is followed by the answer whether or not it was held: the
-   next speech of any session, its own included, waits until the take that
+   needs an answer, is followed by the answer whether or not it was held. A
+   reply is followed by one when the user shows Talk for the assistant, and
+   the plugin's Talk records it, or with `listen_after`, the daemon itself,
+   once the reply has played. The next speech of any session, its own
+   included, waits until the take that
    records the answer has ended, or 5 seconds after the speech ends with no
    take. Another session's `speak` answers at once that it will be said after
    the user answers. The session's own `speak`, `listen` and reply wait for

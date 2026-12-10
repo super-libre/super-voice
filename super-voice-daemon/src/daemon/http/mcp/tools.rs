@@ -23,7 +23,7 @@ use super::timing::{self, CaptureWatch, SpeechTimes, model_state_now};
 use crate::assistants::context::{joined, keeps_context, session_context};
 use crate::assistants::dictation::holds_what_was_said;
 use crate::assistants::focus::Claim;
-use crate::assistants::sessions::Who;
+use crate::assistants::sessions::{Sessions, Who};
 use crate::daemon::device_management::PipelineStage;
 use crate::daemon::events::Topic;
 use crate::daemon::recording::{FindFocus, Stopped, TakeFocus, TakeSettings};
@@ -852,12 +852,14 @@ async fn read_reply(
     // before the field.
     if no_answer_needed {
         answer["no_answer_needed"] = true.into();
-    } else if read && let Some(utterance) = sessions.utterance(who) {
-        // Talk opens the microphone once the reply is read: it is followed
-        // by that take before any assistant speech after it, held or not.
+    }
+    let awaits_answer = read && !no_answer_needed && answer_follows(call, listen_after);
+    let hears_answer = awaits_answer && listen_after;
+    if awaits_answer && let Some(utterance) = sessions.utterance(who) {
+        // The reply is followed by the take that records the answer before
+        // any assistant speech after it, held or not.
         daemon.tts.expect_answer(&utterance, &session_speaker(who));
     }
-    let hears_answer = read && listen_after && !no_answer_needed && call.shows_talk;
     if call.hook == Some(Hook::Codex) {
         // Codex's Stop hook reads the answer as its own output.
         return Some(Ok(if hears_answer {
@@ -900,6 +902,20 @@ fn codex_stop_output(answer: Answer) -> String {
 /// What Codex's model is told before the words the user answered with.
 const ANSWERED_ALOUD: &str = "The user answered aloud, through Super Voice: ";
 
+/// Whether the user's answer is recorded once a reply of `call`'s, read
+/// aloud, has played: by the daemon itself, with `listen_after`, or by the
+/// plugin's Talk, which agy's and Codex's have not. Never when the user
+/// turned Talk off for the assistant.
+fn answer_follows(call: &CallContext, listen_after: bool) -> bool {
+    call.shows_talk
+        && (listen_after
+            || (call.listens
+                && !matches!(
+                    call.assistant,
+                    Some(AssistantId::Codex | AssistantId::Antigravity)
+                )))
+}
+
 /// What the user answered a spoken reply with ([`hear_answer`]).
 #[derive(Debug, PartialEq, Eq)]
 enum Answer {
@@ -931,7 +947,8 @@ async fn hear_answer(
     let sessions = &daemon.assistants.sessions;
     let mut read_again = 0;
     loop {
-        if !own_speech_ended(daemon, who, cancel).await {
+        // Not for the answer the reply awaits: this take is that answer.
+        if !own_speech_played(daemon, who, cancel).await {
             return None;
         }
         if sessions.stops(who) != stops {
@@ -970,15 +987,26 @@ async fn hear_answer(
             if let Err(e) = again.await? {
                 return Some(Answer::Unheard(e));
             }
+            // Read again, it awaits the answer as it did the first time.
+            if let Some(utterance) = sessions.utterance(who) {
+                daemon.tts.expect_answer(&utterance, &session_speaker(who));
+            }
             continue;
         }
-        // A turn of the user's, as a prompt starts one: timed from now, and
-        // what the model says of its reply is that turn's. The plugin's hook
-        // says it again before the model runs, and finds it spoken.
-        sessions.prompted(who, &words, false);
-        sessions.set_spoken(who, true);
+        answer_starts_turn(sessions, who, &words);
         return Some(Answer::Said(words));
     }
+}
+
+/// The user answered `who`'s spoken reply aloud with `words`: a turn of
+/// theirs, as a prompt starts one. Timed from now, what the model says of its
+/// reply is that turn's, and that reply is read aloud, though no plugin says
+/// a prompt came: Codex runs no prompt hook for the answer its Stop hook
+/// sends on. agy's hook says it again before the model runs, and finds it
+/// spoken.
+fn answer_starts_turn(sessions: &Sessions, who: &Who, words: &str) {
+    sessions.prompted(who, words, false);
+    sessions.set_spoken(who, true);
 }
 
 /// Why the user's answer to a spoken reply is not sent: they said nothing.
@@ -1060,11 +1088,29 @@ fn is_speaking(daemon: &SuperSTTDaemon, who: &Who) -> bool {
 /// not open the microphone for the answer while it is. `false` when the
 /// call was cancelled first.
 async fn own_speech_ended(daemon: &SuperSTTDaemon, who: &Who, cancel: &CancellationToken) -> bool {
+    wait_for_own_speech(daemon, who, true, cancel).await
+}
+
+/// Wait until `who`'s own speech has played, as [`own_speech_ended`] waits,
+/// but not for the answer to it: for the take that records that answer,
+/// which would wait for itself.
+async fn own_speech_played(daemon: &SuperSTTDaemon, who: &Who, cancel: &CancellationToken) -> bool {
+    wait_for_own_speech(daemon, who, false, cancel).await
+}
+
+/// Wait until `who`'s own speech has ended, and with `for_answer`, the
+/// answer it awaits. `false` when the call was cancelled first.
+async fn wait_for_own_speech(
+    daemon: &SuperSTTDaemon,
+    who: &Who,
+    for_answer: bool,
+    cancel: &CancellationToken,
+) -> bool {
     // Before looking, so the speech's end is never missed.
     let mut states = daemon.events.subscribe(Topic::SpeakingState);
     let mut listening = true;
     let speaker = session_speaker(who);
-    while is_speaking(daemon, who) || daemon.tts.held.answer_awaited_by(&speaker) {
+    while is_speaking(daemon, who) || (for_answer && daemon.tts.held.answer_awaited_by(&speaker)) {
         tokio::select! {
             biased;
             () = cancel.cancelled() => return false,
@@ -1739,6 +1785,156 @@ mod tests {
         };
         assert!(why.contains("speech to text model"), "{why}");
         assert!(!daemon.recording.is_busy());
+    }
+
+    /// The reply that awaits the user's answer holds other sessions' speech
+    /// until the take that records it; the daemon's own take is that answer,
+    /// and does not wait for itself: it starts as soon as the reply has
+    /// played, not once the wait for an answer gives up.
+    #[tokio::test]
+    async fn an_answer_does_not_wait_for_itself() {
+        let daemon = Arc::new(test_daemon().await);
+        let agy = agy();
+        let speaker = session_speaker(&agy.who);
+        let playing = daemon.tts.speech.claim_for_test("utt_reply");
+        daemon.tts.expect_answer("utt_reply", &speaker);
+        drop(playing);
+        assert!(daemon.tts.held.answer_awaited_by(&speaker));
+
+        let stops = daemon.assistants.sessions.stops(&agy.who);
+        let outcome = tokio::time::timeout(
+            crate::tts::daemon::held::ANSWER_STARTS_WITHIN / 2,
+            hear_answer(&daemon, &agy, "Done?", stops, &CancellationToken::new()),
+        )
+        .await
+        .expect("it records at once");
+        assert!(matches!(outcome, Some(Answer::Unheard(_))), "{outcome:?}");
+    }
+
+    /// A reply held while the user records elsewhere is read once that take
+    /// ends, and the answer is listened for only after it has been.
+    #[tokio::test]
+    async fn an_answer_waits_for_a_held_reply() {
+        let daemon = Arc::new(test_daemon().await);
+        let who = agy().who;
+        let (dictation, _cancelled) = daemon.recording.reserve().expect("free");
+        let _ = daemon.tts.hold_speech(
+            "utt_held".to_string(),
+            "Done?".to_string(),
+            session_speaker(&who),
+            HeldFor::Recording,
+            None::<fn(&str)>,
+        );
+        daemon
+            .assistants
+            .sessions
+            .spoke(&who, "utt_held".to_string());
+        let stops = daemon.assistants.sessions.stops(&who);
+        let hearing = tokio::spawn({
+            let daemon = Arc::clone(&daemon);
+            async move { hear_answer(&daemon, &agy(), "Done?", stops, &CancellationToken::new()).await }
+        });
+        tokio::time::sleep(TICK * 3).await;
+        assert!(!hearing.is_finished(), "it waits while the reply is held");
+
+        // The dictation ends: the reply is said (with no model, it fails),
+        // and then the answer is listened for.
+        drop(dictation);
+        let outcome = tokio::time::timeout(Duration::from_secs(5), hearing)
+            .await
+            .expect("it listens once the reply is out")
+            .expect("the call runs to its end");
+        assert!(matches!(outcome, Some(Answer::Unheard(_))), "{outcome:?}");
+    }
+
+    /// Who records the answer to a reply read aloud: the daemon, with
+    /// `listen_after`, for any caller; else the plugin's Talk, which agy's
+    /// and Codex's have not, and which a key that may not listen cannot
+    /// record with. Talk off, nobody does, and nothing waits for an answer.
+    #[test]
+    fn an_answer_follows_a_reply_only_when_someone_records_it() {
+        let claude = CallContext {
+            assistant: Some(AssistantId::ClaudeCode),
+            ..call()
+        };
+        assert!(answer_follows(&claude, false));
+        assert!(answer_follows(&claude, true));
+        for hooked in [agy(), codex()] {
+            assert!(!answer_follows(&hooked, false), "no Talk of its own");
+            assert!(answer_follows(&hooked, true));
+        }
+        for assistant in [claude, agy(), codex()] {
+            let no_talk = CallContext {
+                shows_talk: false,
+                ..assistant
+            };
+            assert!(!answer_follows(&no_talk, false));
+            assert!(!answer_follows(&no_talk, true));
+        }
+        let deaf = CallContext {
+            listens: false,
+            assistant: Some(AssistantId::ClaudeCode),
+            ..call()
+        };
+        assert!(!answer_follows(&deaf, false));
+    }
+
+    /// The user's answer aloud starts a turn of theirs, though no plugin
+    /// says a prompt came, as Codex's does not: the reply to it is read,
+    /// where a reply with no prompt before it is not.
+    #[tokio::test]
+    async fn the_reply_to_an_answer_aloud_is_read() {
+        let daemon = Arc::new(test_daemon().await);
+        let codex = codex();
+        let cancel = CancellationToken::new();
+        let sessions = &daemon.assistants.sessions;
+        let reply = || {
+            Tool::Turn(TurnEvent::Reply {
+                text: "Shipped.".to_string(),
+                listen_after: true,
+            })
+        };
+        sessions.set_spoken(&codex.who, true);
+        assert_eq!(
+            run(&daemon, reply(), &codex, &cancel).await,
+            Some(Ok(String::new())),
+            "no prompt came: not read, and nothing heard"
+        );
+
+        answer_starts_turn(sessions, &codex.who, "Yes, ship it.");
+        assert_eq!(sessions.spoken(&codex.who), Some(true));
+        // The test daemon has no model to read with: a reply it tries to
+        // read fails.
+        let read = run(&daemon, reply(), &codex, &cancel).await;
+        assert!(matches!(read, Some(Err(_))), "{read:?}");
+    }
+
+    /// A muted session's reply is not read, so no answer is listened for,
+    /// and nothing waits for one.
+    #[tokio::test]
+    async fn a_muted_reply_hears_no_answer() {
+        let daemon = Arc::new(test_daemon().await);
+        let agy = CallContext {
+            muted: true,
+            ..agy()
+        };
+        let sessions = &daemon.assistants.sessions;
+        sessions.prompted(&agy.who, "Ship it?", false);
+        sessions.set_spoken(&agy.who, true);
+        let reply = Tool::Turn(TurnEvent::Reply {
+            text: "Shipped.".to_string(),
+            listen_after: true,
+        });
+        let outcome = run(&daemon, reply, &agy, &CancellationToken::new()).await;
+        let Some(Ok(answer)) = outcome else {
+            panic!("expected an answer, got {outcome:?}");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap(),
+            serde_json::json!({ "read": false, "muted": true })
+        );
+        assert!(!daemon.recording.is_busy());
+        assert!(!daemon.tts.held.answer_awaited());
     }
 
     /// The answer is listened for once the reply has played to its end. A
