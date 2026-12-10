@@ -20,8 +20,8 @@ use common::TestDaemon;
 use futures_util::{SinkExt, StreamExt};
 use std::path::PathBuf;
 use std::time::Duration;
+use super_engine_client::local::connect;
 use super_voice_shared::tts::daemon::http_client;
-use tokio::net::UnixStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
@@ -54,7 +54,7 @@ async fn speak_stream_upgrades_to_a_usable_websocket() {
         .await
         .expect("mint a speak-scoped token");
 
-    let stream = UnixStream::connect(&socket)
+    let stream = connect(&socket)
         .await
         .expect("connect to the daemon socket");
 
@@ -118,7 +118,7 @@ async fn a_start_frame_naming_a_removed_field_is_refused() {
         .await
         .expect("mint a speak-scoped token");
 
-    let stream = UnixStream::connect(&socket)
+    let stream = connect(&socket)
         .await
         .expect("connect to the daemon socket");
     let mut request = "ws://tts.local/v1/tts/speak/stream"

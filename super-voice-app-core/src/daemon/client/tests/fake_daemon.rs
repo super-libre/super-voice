@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! A daemon that isn't one: an in-process HTTP/1.1 server on a Unix socket,
+//! A daemon that isn't one: an in-process HTTP/1.1 server on a Unix socket
+//! (a named pipe on Windows),
 //! so every wrapper under `v1/` can be run for real and asked what it sent.
 //!
 //! [`super::super::path_contract`] already checks that each path the client
@@ -157,24 +158,8 @@ impl FakeDaemon {
         ));
         std::fs::create_dir_all(&dir).expect("create fake daemon dir");
         let socket = dir.join("http.sock");
-        let listener = tokio::net::UnixListener::bind(&socket).expect("bind fake daemon socket");
-
         let served = Arc::new(Served::default());
-        let accept = tokio::spawn({
-            let served = Arc::clone(&served);
-            async move {
-                while let Ok((stream, _)) = listener.accept().await {
-                    let served = Arc::clone(&served);
-                    tokio::spawn(async move {
-                        let service =
-                            service_fn(move |request| handle(Arc::clone(&served), request));
-                        let _ = hyper::server::conn::http1::Builder::new()
-                            .serve_connection(TokioIo::new(stream), service)
-                            .await;
-                    });
-                }
-            }
-        });
+        let accept = tokio::spawn(accept(&socket, Arc::clone(&served)));
 
         test_socket::set(Some(socket));
         Self {
@@ -204,8 +189,12 @@ impl FakeDaemon {
 
     /// Take the socket away, leaving the client pointed at a path nothing is
     /// listening on — which is what a stopped daemon looks like from here.
-    pub fn stop_listening(&self) {
+    ///
+    /// Awaits the end of the accept task: on Windows the pipe is gone only
+    /// once the task has dropped its waiting instance.
+    pub async fn stop_listening(&mut self) {
         self.accept.abort();
+        let _ = (&mut self.accept).await;
         let _ = std::fs::remove_file(self.dir.join("http.sock"));
     }
 
@@ -225,6 +214,52 @@ impl FakeDaemon {
         );
         requests.pop().expect("one request")
     }
+}
+
+/// Serve each connection to `socket` until the task is aborted. The
+/// listener is bound before this returns, so a call made right after
+/// [`FakeDaemon::start`] finds it.
+#[cfg(unix)]
+fn accept(socket: &std::path::Path, served: Arc<Served>) -> impl Future<Output = ()> + use<> {
+    let listener = tokio::net::UnixListener::bind(socket).expect("bind fake daemon socket");
+    async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            connection(Arc::clone(&served), stream);
+        }
+    }
+}
+
+/// The same on Windows, on the named pipe `socket` names, which is where the
+/// client connects there. Each next instance is made as the last is taken.
+#[cfg(windows)]
+fn accept(socket: &std::path::Path, served: Arc<Served>) -> impl Future<Output = ()> + use<> {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    let name = super_engine_protocol::runtime::pipe_name(socket);
+    let mut next = ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&name)
+        .expect("create fake daemon pipe");
+    async move {
+        while next.connect().await.is_ok() {
+            let Ok(following) = ServerOptions::new().create(&name) else {
+                return;
+            };
+            connection(Arc::clone(&served), std::mem::replace(&mut next, following));
+        }
+    }
+}
+
+/// Answer one connection's requests on a task of its own.
+fn connection<S>(served: Arc<Served>, stream: S)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
+    tokio::spawn(async move {
+        let service = service_fn(move |request| handle(Arc::clone(&served), request));
+        let _ = hyper::server::conn::http1::Builder::new()
+            .serve_connection(TokioIo::new(stream), service)
+            .await;
+    });
 }
 
 impl Drop for FakeDaemon {

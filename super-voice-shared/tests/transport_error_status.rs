@@ -34,23 +34,48 @@ struct UninstallResponse {
 /// a fixed handful of bytes, and the daemon writes its own rejections the same
 /// way. Must be called from within a tokio runtime — `bind` registers with the
 /// reactor.
+#[cfg(unix)]
 fn serve_once(socket: &std::path::Path, status: &'static str, body: &'static str) {
     let listener = tokio::net::UnixListener::bind(socket).expect("bind test socket");
     tokio::spawn(async move {
-        let Ok((mut stream, _)) = listener.accept().await else {
+        let Ok((stream, _)) = listener.accept().await else {
             return;
         };
-        // Read the request head so the client's write completes; the body is
-        // irrelevant to what we answer.
-        let mut buf = [0u8; 2048];
-        let _ = stream.read(&mut buf).await;
-        let response = format!(
-            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = stream.write_all(response.as_bytes()).await;
-        let _ = stream.shutdown().await;
+        answer(stream, status, body).await;
     });
+}
+
+/// The same on Windows, on the named pipe `socket` names, which is where the
+/// transport connects there.
+#[cfg(windows)]
+fn serve_once(socket: &std::path::Path, status: &'static str, body: &'static str) {
+    let pipe = tokio::net::windows::named_pipe::ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(super_engine_protocol::runtime::pipe_name(socket))
+        .expect("create test pipe");
+    tokio::spawn(async move {
+        if pipe.connect().await.is_err() {
+            return;
+        }
+        answer(pipe, status, body).await;
+    });
+}
+
+/// Read the request head on `stream`, then answer with `status` and `body`.
+async fn answer<S>(mut stream: S, status: &'static str, body: &'static str)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    // Read the request head so the client's write completes; the body is
+    // irrelevant to what we answer.
+    let mut buf = [0u8; 2048];
+    let _ = stream.read(&mut buf).await;
+    let response = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.shutdown().await;
 }
 
 fn socket_path(name: &str) -> std::path::PathBuf {

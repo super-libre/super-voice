@@ -36,7 +36,10 @@ fn locate_daemon_bin() -> PathBuf {
         .parent()
         .expect("cli bin parent dir")
         .to_path_buf();
-    let candidate = dir.join("super-voice-daemon");
+    let candidate = dir.join(format!(
+        "super-voice-daemon{}",
+        std::env::consts::EXE_SUFFIX
+    ));
     assert!(
         candidate.exists(),
         "expected the daemon binary at {} — run `cargo build -p super-voice-daemon` first",

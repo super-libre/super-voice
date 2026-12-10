@@ -10284,6 +10284,7 @@ dependencies = [
  "serde",
  "serde_json",
  "super-engine-forge",
+ "super-engine-protocol",
  "super-voice-daemon",
  "super-voice-registry-types",
  "super-voice-shared",

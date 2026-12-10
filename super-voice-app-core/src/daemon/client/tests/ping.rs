@@ -52,8 +52,8 @@ async fn the_connection_test_keeps_only_the_verdict() {
 /// act on, rather than surfacing a raw `ENOENT`.
 #[tokio::test]
 async fn a_daemon_that_is_not_there_says_to_start_it() {
-    let daemon = FakeDaemon::start().await;
-    daemon.stop_listening();
+    let mut daemon = FakeDaemon::start().await;
+    daemon.stop_listening().await;
 
     let error = ping::ping_daemon()
         .await

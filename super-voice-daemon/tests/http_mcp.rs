@@ -84,7 +84,7 @@ async fn send(
         .expect("build request");
     let response = match via {
         Via::Socket(socket) => {
-            let stream = tokio::net::UnixStream::connect(socket)
+            let stream = super_engine_client::local::connect(socket)
                 .await
                 .expect("connect");
             exchange(stream, request).await
@@ -164,7 +164,9 @@ async fn start(label: &str, port: Option<u16>) -> TestDaemon {
     }
     builder
         .env("HOME", &home)
-        .without("CODEX_HOME")
+        // Named as well: Windows finds the home folder without `HOME`, and
+        // Codex's folder must be this one, never the user's.
+        .env("CODEX_HOME", home.join(".codex"))
         .env("SUPER_VOICE_TREAT_AS_OFFICIAL", "1")
         // No desktop notification reaches whoever runs the suite.
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")

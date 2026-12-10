@@ -1862,6 +1862,11 @@ target = "aarch64-apple-darwin"
 accel = "cpu"
 
 [[assets.subprocess]]
+file = "fixture-cpu-windows.tar.gz"
+target = "x86_64-pc-windows-msvc"
+accel = "cpu"
+
+[[assets.subprocess]]
 file = "fixture-vulkan.tar.gz"
 target = "x86_64-unknown-linux-gnu"
 accel = {vulkan_accel}

@@ -184,7 +184,7 @@ pub async fn subscribe(
     hyper::body::Incoming,
 ) {
     use hyper::client::conn::http1::handshake;
-    let stream = tokio::net::UnixStream::connect(sock)
+    let stream = super_engine_client::local::connect(sock)
         .await
         .expect("connect");
     let io = hyper_util::rt::TokioIo::new(stream);

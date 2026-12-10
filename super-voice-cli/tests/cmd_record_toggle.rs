@@ -40,7 +40,10 @@ const DAEMON_BIN: &str = env!("CARGO_BIN_EXE_super-voice-cli");
 fn locate_daemon_bin() -> PathBuf {
     let cli_path = PathBuf::from(DAEMON_BIN); // misnamed env var: this points to cli
     let dir = cli_path.parent().expect("cli bin parent dir");
-    let candidate = dir.join("super-voice-daemon");
+    let candidate = dir.join(format!(
+        "super-voice-daemon{}",
+        std::env::consts::EXE_SUFFIX
+    ));
     assert!(
         candidate.exists(),
         "expected the daemon binary at {} — run `cargo build -p super-voice-daemon` first",

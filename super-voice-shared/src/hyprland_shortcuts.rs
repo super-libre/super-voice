@@ -938,6 +938,8 @@ local s = [==[ a "long" string ]] with brackets ]==]
         );
     }
 
+    // Unix only: Hyprland is Linux's, and this needs a Unix link or mode.
+    #[cfg(unix)]
     #[test]
     fn a_linked_config_is_left_alone() {
         let home = tempfile::tempdir().unwrap();
@@ -957,6 +959,8 @@ local s = [==[ a "long" string ]] with brackets ]==]
         assert!(!config.ours().exists());
     }
 
+    // Unix only: Hyprland is Linux's, and this needs a Unix link or mode.
+    #[cfg(unix)]
     #[test]
     fn a_linked_folder_is_left_alone() {
         let home = tempfile::tempdir().unwrap();
@@ -968,6 +972,8 @@ local s = [==[ a "long" string ]] with brackets ]==]
         assert_eq!(config.check(), Err(Unfit::Link(home.path().join("hypr"))));
     }
 
+    // Unix only: Hyprland is Linux's, and this needs a Unix link or mode.
+    #[cfg(unix)]
     #[test]
     fn a_read_only_config_is_left_alone() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -999,6 +1005,8 @@ local s = [==[ a "long" string ]] with brackets ]==]
         assert!(!config.ours().exists());
     }
 
+    // Unix only: Hyprland is Linux's, and this needs a Unix link or mode.
+    #[cfg(unix)]
     #[test]
     fn a_config_that_loads_the_file_needs_only_the_file_written() {
         use std::os::unix::fs::PermissionsExt as _;

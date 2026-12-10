@@ -23,7 +23,10 @@ fn locate_daemon_bin() -> PathBuf {
     let candidate = PathBuf::from(CLI_BIN)
         .parent()
         .expect("cli bin parent dir")
-        .join("super-voice-daemon");
+        .join(format!(
+            "super-voice-daemon{}",
+            std::env::consts::EXE_SUFFIX
+        ));
     assert!(
         candidate.exists(),
         "expected the daemon binary at {}",

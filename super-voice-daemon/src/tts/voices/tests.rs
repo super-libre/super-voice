@@ -245,6 +245,9 @@ fn accepts_an_id_with_or_without_its_prefix() {
 }
 
 /// Reference clips are recordings of a person; they are not world-readable.
+/// Unix only: Windows has no modes, and a clip takes the ACL of the user's
+/// own profile.
+#[cfg(unix)]
 #[test]
 fn stores_clips_private_to_the_user() {
     use std::os::unix::fs::PermissionsExt;
@@ -256,7 +259,9 @@ fn stores_clips_private_to_the_user() {
 }
 
 /// A voice whose metadata never got written is a recording nobody can see, so
-/// the startup sweep removes it, and only it.
+/// the startup sweep removes it, and only it. Unix only: it makes a Unix
+/// symlink.
+#[cfg(unix)]
 #[test]
 fn a_voice_left_without_metadata_is_swept() {
     let (_guard, lib) = library();

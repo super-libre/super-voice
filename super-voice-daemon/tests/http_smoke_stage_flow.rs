@@ -38,7 +38,7 @@ use hyper::body::Bytes;
 use hyper::client::conn::http1::handshake;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tokio::net::UnixStream;
+use super_engine_client::local::connect;
 use tokio::time::sleep;
 
 const FIXTURE_SOURCE: &str = "github.com/super-stt/mock";
@@ -134,7 +134,7 @@ async fn request(
     token: &str,
     body: Option<serde_json::Value>,
 ) -> (StatusCode, serde_json::Value) {
-    let stream = UnixStream::connect(socket).await.expect("connect");
+    let stream = connect(socket).await.expect("connect");
     let io = hyper_util::rt::TokioIo::new(stream);
     let (mut sender, conn) = handshake::<_, Full<Bytes>>(io).await.expect("handshake");
     tokio::spawn(async move {

@@ -1,3 +1,8 @@
+# Windows runs each recipe with cmd.exe, so `just` needs no POSIX shell
+# there. The recipes Windows runs (`check`, `test`, `build`, `run-*`) read the
+# same to both, or have a `[windows]` form of their own.
+set windows-shell := ["cmd.exe", "/c"]
+
 app_name := 'super-voice-app'
 daemon_bin_name := 'super-voice-daemon'
 # systemd unit name (matches super-voice-daemon/systemd/super-voice.service)
@@ -25,16 +30,19 @@ old_apps := 'super-stt-app super-tts-app'
 # release installers, so install/uninstall recipes escalate with sudo
 # for the copy/remove steps. `systemctl --user` calls stay unprivileged
 # (the daemon runs as the user; only the files are root-owned).
-home_dir := env('HOME')
+home_dir := env('HOME', home_directory())
 install_prefix := '/usr/local'
 bin_dir := install_prefix / 'bin'
 # systemd *user* unit, but installed root-owned.
 systemd_unit_dir := '/usr/lib/systemd/user'
+# The user's id, for the paths below. Windows has none to ask `id` for, and
+# no POSIX shell to ask it with.
+uid := if os_family() == 'windows' { '' } else { shell('id -u') }
 # Linux runtime dir. Defaulted rather than required, so evaluating this on a
 # platform that sets no XDG_RUNTIME_DIR (macOS) does not abort the recipe that
 # happens to mention it. The daemon resolves its own socket path; this is only
 # for the install/uninstall recipes.
-run_dir := env('XDG_RUNTIME_DIR', '/run/user/' + shell('id -u')) / 'voice'
+run_dir := env('XDG_RUNTIME_DIR', '/run/user/' + uid) / 'voice'
 log_dir := home_dir / '.local' / 'share' / 'stt' / 'logs'
 desktop_dir := install_prefix / 'share' / 'applications'
 icons_dir := install_prefix / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps'
@@ -108,7 +116,7 @@ launchd_plist_src := 'super-voice-daemon' / 'launchd' / launchd_plist_file
 # launchd has no journal, so the agents write their output to files here.
 macos_log_dir := home_dir / 'Library' / 'Logs' / 'super-voice'
 # `launchctl` addresses a LaunchAgent by domain target, not by label alone.
-launchd_domain := 'gui/' + shell('id -u')
+launchd_domain := 'gui/' + uid
 launchd_target := launchd_domain + '/' + launchd_label
 
 # The global-shortcut listener (`stt hotkey`), a second LaunchAgent beside the
@@ -181,8 +189,16 @@ test-macos *args:
 # Running them needs a systemd --user session (SUPER_VOICE_TEST_SUBPROCESS=1)
 # that hosted runners lack — unlike the WASM mocks they can't run hermetically —
 # but compiling them keeps them from bit-rotting (audit 2 Tier 2 #13).
+[unix]
 build-subprocess-tests:
     RUSTFLAGS="-D warnings" cargo test -p super-voice-daemon --features test-fixtures --no-run --test subprocess_mock --test tts_subprocess_mock
+
+# The same on Windows, where cmd.exe sets no variable for one command.
+# RUSTFLAGS replaces .cargo/config.toml's flags, so it keeps the static C
+# runtime.
+[windows]
+build-subprocess-tests:
+    powershell -NoProfile -Command "$env:RUSTFLAGS = '-D warnings -C target-feature=+crt-static'; cargo test -p super-voice-daemon --features test-fixtures --no-run --test subprocess_mock --test tts_subprocess_mock; exit $LASTEXITCODE"
 
 # Check formatting without modifying files
 fmt-check:
@@ -199,6 +215,7 @@ fmt:
 # `$XDG_STATE_HOME`, and refuse to run without one: the token would otherwise
 # replace the developer's own. The daemons they start get homes of their own
 # from the test harness either way.
+[unix]
 test *args:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -206,6 +223,11 @@ test *args:
     export XDG_STATE_HOME
     trap 'rm -rf "$XDG_STATE_HOME"' EXIT
     cargo test {{ args }}
+
+# The same on Windows, through PowerShell, which every Windows has.
+[windows]
+test *args:
+    powershell -NoProfile -Command "$state = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())); $env:XDG_STATE_HOME = $state.FullName; try { cargo test {{ args }}; $code = $LASTEXITCODE } finally { Remove-Item -Recurse -Force $state }; exit $code"
 
 # Run the #[ignore]'d GUI smoke tests. These spawn real libcosmic surfaces
 # against the live compositor, so they need a desktop session and can't run in

@@ -20,8 +20,8 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::client::conn::http1::handshake;
 use std::path::PathBuf;
+use super_engine_client::local::connect;
 use super_voice_shared::daemon::http_client;
-use tokio::net::UnixStream;
 
 async fn start_daemon() -> (TestDaemon, PathBuf) {
     let daemon = common::daemon("transport").start().await;
@@ -41,7 +41,7 @@ async fn send(
     body: Option<&[u8]>,
     content_type: Option<&str>,
 ) -> (StatusCode, Vec<u8>) {
-    let stream = UnixStream::connect(sock).await.expect("connect");
+    let stream = connect(sock).await.expect("connect");
     let io = hyper_util::rt::TokioIo::new(stream);
     let (mut sender, conn) = handshake::<_, Full<Bytes>>(io).await.expect("handshake");
     tokio::spawn(async move {

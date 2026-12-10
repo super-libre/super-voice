@@ -33,8 +33,8 @@ use hyper::body::Bytes;
 use hyper::client::conn::http1::handshake;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use super_engine_client::local::connect;
 use super_voice_shared::daemon::http_client;
-use tokio::net::UnixStream;
 use tokio::time::timeout;
 
 async fn start_daemon() -> (TestDaemon, PathBuf) {
@@ -63,7 +63,7 @@ async fn open_events(
     hyper::client::conn::http1::SendRequest<Empty<Bytes>>,
     hyper::Response<hyper::body::Incoming>,
 ) {
-    let stream = UnixStream::connect(sock).await.expect("connect");
+    let stream = connect(sock).await.expect("connect");
     let io = hyper_util::rt::TokioIo::new(stream);
     let (mut sender, conn) = handshake::<_, Empty<Bytes>>(io).await.expect("handshake");
     tokio::spawn(async move {
@@ -127,7 +127,7 @@ async fn events_subscribe(
 /// POST `/v1/settings/language` with `{ "language": <tag> }` on a fresh connection and
 /// return the status. Used to trigger the daemon's `settings_changed` broadcast.
 async fn post_language(sock: &PathBuf, token: &str, tag: &str) -> StatusCode {
-    let stream = UnixStream::connect(sock).await.expect("connect");
+    let stream = connect(sock).await.expect("connect");
     let io = hyper_util::rt::TokioIo::new(stream);
     let (mut sender, conn) = handshake::<_, Full<Bytes>>(io).await.expect("handshake");
     tokio::spawn(async move {
