@@ -2,20 +2,8 @@
 //! Super Voice consent dialog — a small floating libcosmic window that the
 //! daemon spawns when an app asks to authenticate.
 //!
-//! The daemon spawns this binary with env vars carrying the request details
-//! (the names are [`contract`]'s, shared with Super TTS):
-//!
-//! - `SUPER_VOICE_AUTH_APP_NAME` — declared (untrusted) app name from the
-//!   request. Shown for a native caller, never for a web one — see [`Caller`].
-//! - `SUPER_VOICE_AUTH_SCOPES`   — space-separated scope set (e.g. `transcribe status`)
-//! - `SUPER_VOICE_AUTH_EXE_PATH` — peer `/proc/<pid>/exe` (trusted, kernel-resolved)
-//! - `SUPER_VOICE_AUTH_FLATPAK_APP_ID` — set only when the caller is inside a flatpak
-//! - `SUPER_VOICE_AUTH_WEB_ORIGIN` — set only when the caller reached the daemon
-//!   over its TCP listener, carrying the browser-reported origin. The daemon
-//!   sets this *or* `SUPER_VOICE_AUTH_EXE_PATH`, never both, and this one wins.
-//!
-//! The user clicks Allow or Deny. The dialog writes one of `allow`, `deny`,
-//! or `dismissed` to stdout (newline-terminated) and exits.
+//! What the daemon asks, and the words the dialog asks it in, are
+//! [`crate::request`]'s, which the Windows dialog shares.
 //!
 //! ## Floating-window behavior
 //!
@@ -55,6 +43,10 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use super_voice_shared::SUPER_VOICE;
 use super_voice_shared::consent::contract;
+
+use crate::request::{
+    ALLOW_LABEL, ALLOWS_HEADING, Caller, DENY_LABEL, DISMISS_AFTER, Request, TITLE, WEB_CAVEAT,
+};
 // The decision payloads written to stdout right before exit.
 use contract::{ALLOW, DENY, DISMISSED};
 
@@ -65,10 +57,6 @@ const QUESTION_ICON: &[u8] = include_bytes!("../resources/icons/phosphor/questio
 /// Floor for the autosized surface, in logical pixels. Only applies for the
 /// frames before `autosize` measures the dialog.
 const MIN_SURFACE_DIM: f32 = 1.0;
-
-/// The dialog's question, also the title of the window it gets where there
-/// is no layer-shell, for the compositor's window switcher.
-const TITLE: &str = "Allow access to Super Voice?";
 
 /// The size a window opens at, before `autosize` fits it to the dialog.
 const WINDOW_SIZE: Size = Size::new(480.0, 360.0);
@@ -154,27 +142,10 @@ const SQUARE_CORNERS: CornerRadius = CornerRadius {
 static AUTOSIZE_ID: LazyLock<cosmic::widget::Id> =
     LazyLock::new(|| cosmic::widget::Id::new("super-voice-consent-autosize"));
 
-/// The value of the request variable `name` (one of [`contract`]'s), under
-/// Super Voice's prefix.
-fn request_var(name: &str) -> Result<String, std::env::VarError> {
-    std::env::var(SUPER_VOICE.env(name))
-}
-
 /// Set the moment the user picks Allow or Deny. Used by the
 /// signal handler to skip an extra "dismissed" line if the user
 /// already decided.
 static DECIDED: AtomicBool = AtomicBool::new(false);
-
-/// How long the dialog stays up before dismissing itself.
-///
-/// Deliberately longer than the daemon's own one-minute wait, so this
-/// never truncates a decision the daemon would still have accepted —
-/// it is a backstop for a dialog that outlived whoever asked for it,
-/// not a second deadline. The daemon reaps the helper itself, but only
-/// while the request that spawned it is alive; nothing can kill a
-/// dialog whose daemon has since exited. Left to wait forever such a
-/// dialog holds an exclusive-keyboard layer surface and ~40 MB.
-const DISMISS_AFTER: std::time::Duration = std::time::Duration::from_secs(90);
 
 #[derive(Clone, Debug)]
 enum Message {
@@ -190,9 +161,7 @@ struct ConsentApp {
     surface: Surface,
     /// The overlay the dialog is drawn on, or the window, by its id.
     surface_id: SurfaceId,
-    app_name: String,
-    scopes: Vec<String>,
-    caller: Caller,
+    request: Request,
 }
 
 impl cosmic::Application for ConsentApp {
@@ -224,9 +193,7 @@ impl cosmic::Application for ConsentApp {
                 core,
                 surface: Surface::Window,
                 surface_id,
-                app_name: flags.app_name,
-                scopes: flags.scopes,
-                caller: flags.caller,
+                request: flags.request,
             };
             let task = app.set_window_title(TITLE.to_string(), surface_id);
             return (app, task);
@@ -289,9 +256,7 @@ impl cosmic::Application for ConsentApp {
                 core,
                 surface: Surface::Overlay,
                 surface_id,
-                app_name: flags.app_name,
-                scopes: flags.scopes,
-                caller: flags.caller,
+                request: flags.request,
             },
             task,
         )
@@ -350,22 +315,10 @@ impl ConsentApp {
         // background, padding, and button layout — same widget the
         // cosmic-osd polkit dialog uses.
         // What the user is being asked to approve, named the way each kind of
-        // caller is best named.
-        //
-        // A native caller is named by `app_name`, with its verified path on the
-        // line below — the name is self-reported, and the path is what the user
-        // is really approving.
-        //
-        // A web caller is named by its origin, and `app_name` is not shown at
-        // all. The origin is the only thing about a web caller that anything
-        // vouches for, and it is also what the user recognises: browsers say
-        // "example.com wants to use your microphone" for the same reason. Since
-        // a page could otherwise put a string of its own choosing in front of
-        // the user, leaving `app_name` out is also what stops a site from
-        // labelling itself something it is not.
-        let body_text = sentence(&self.caller, &self.app_name);
+        // caller is best named: see `request::sentence`.
+        let body_text = self.request.sentence();
 
-        let permission_lines = super_voice_shared::consent::permissions_for_scopes(&self.scopes);
+        let permission_lines = self.request.allows();
 
         let mut bullet_column =
             cosmic::widget::column::with_capacity(permission_lines.len()).spacing(6);
@@ -375,26 +328,15 @@ impl ConsentApp {
 
         let mut control = cosmic::widget::column::with_capacity(3).spacing(12);
 
-        // The verified identity, on its own line under the sentence. Only a
-        // native caller gets one: for a web caller the sentence already *is*
-        // the verified identity, and repeating the origin underneath would
-        // read as a second, corroborating fact when there is only one.
-        if let Caller::Native {
-            exe_path,
-            flatpak_app_id,
-        } = &self.caller
-        {
-            control = control.push(text::body(match flatpak_app_id {
-                // Name the app the user installed. Its executable path lives
-                // inside its sandbox, so it identifies nothing here.
-                Some(id) => format!("Flatpak app:  {id}"),
-                None => format!("Executable:  {exe_path}"),
-            }));
+        // The verified identity, on its own line under the sentence: see
+        // `Caller::identity_line`.
+        if let Some(line) = self.request.caller.identity_line() {
+            control = control.push(text::body(line));
         }
 
         control = control.push(
             cosmic::widget::column::with_capacity(2)
-                .push(text::heading("This will allow it to:"))
+                .push(text::heading(ALLOWS_HEADING))
                 .push(bullet_column)
                 .spacing(6),
         );
@@ -403,11 +345,8 @@ impl ConsentApp {
         // caller is named by its browser, and the user should be told that
         // before they grant anything — it is the difference between a checked
         // identity and a reported one.
-        if matches!(self.caller, Caller::Web { .. }) {
-            control = control.push(text::caption(
-                "Your browser reports which website this is. That is a weaker check \
-                 than Super Voice does for installed programs.",
-            ));
+        if matches!(self.request.caller, Caller::Web { .. }) {
+            control = control.push(text::caption(WEB_CAVEAT));
         }
 
         let dialog_widget = dialog::dialog()
@@ -426,8 +365,8 @@ impl ConsentApp {
                     .size(64),
             )
             .control(control)
-            .primary_action(button::suggested("Allow").on_press(Message::Allow))
-            .secondary_action(button::destructive("Deny").on_press(Message::Deny));
+            .primary_action(button::suggested(ALLOW_LABEL).on_press(Message::Allow))
+            .secondary_action(button::destructive(DENY_LABEL).on_press(Message::Deny));
 
         // `autosize` measures the dialog widget and resizes the surface to
         // match. Without it an overlay stays 0×0 and the dialog is
@@ -479,61 +418,6 @@ impl ConsentApp {
             }),
         )
         .discard()
-    }
-}
-
-/// A program that runs other people's code inside its own process: GNOME
-/// Shell runs every extension in `gnome-shell`. The daemon knows a caller by
-/// its executable, so for one of these it knows the host and nothing more:
-/// any of the code it runs may be asking, under any name. The dialog names
-/// the host, which it can vouch for, and not the name in the request.
-struct Host {
-    /// The executable's file name.
-    binary: &'static str,
-    /// What the user knows it as.
-    name: &'static str,
-}
-
-const HOSTS: &[Host] = &[Host {
-    binary: "gnome-shell",
-    name: "GNOME Shell",
-}];
-
-impl Caller {
-    /// The host this caller is, when it is one. A sandboxed caller never is:
-    /// its path names a file inside its sandbox.
-    fn host(&self) -> Option<&'static Host> {
-        let Caller::Native {
-            exe_path,
-            flatpak_app_id: None,
-        } = self
-        else {
-            return None;
-        };
-        // The kernel marks a binary replaced since it started, as after an
-        // upgrade, with ` (deleted)`.
-        let path = exe_path.strip_suffix(" (deleted)").unwrap_or(exe_path);
-        let name = std::path::Path::new(path).file_name()?.to_str()?;
-        HOSTS.iter().find(|host| host.binary == name)
-    }
-}
-
-/// The sentence naming who asks. A host is named for what it is, never by
-/// the name in the request, which anything it runs could send.
-fn sentence(caller: &Caller, app_name: &str) -> String {
-    if let Some(host) = caller.host() {
-        return format!("{} wants access to Super Voice.", host.name);
-    }
-    match caller {
-        Caller::Native { .. } => {
-            let name = if app_name.is_empty() {
-                "An application"
-            } else {
-                app_name
-            };
-            format!("{name} wants access to Super Voice.")
-        }
-        Caller::Web { origin } => format!("{origin} wants access to Super Voice."),
     }
 }
 
@@ -663,67 +547,11 @@ fn maybe_spawn_auto_approve_timer() {
 #[cfg(not(debug_assertions))]
 fn maybe_spawn_auto_approve_timer() {}
 
-/// Who the daemon says is asking.
-///
-/// Mirrors the daemon's own `PeerIdentity`, and for the same reason: the two
-/// kinds warrant different sentences. "Allow this program" and "allow this
-/// website" are not the same question, and the second comes with a weaker
-/// guarantee behind it — so the dialog has to know which one it is asking
-/// rather than infer it from an empty field.
-enum Caller {
-    /// A program on this machine, named by the path the kernel resolved.
-    Native {
-        exe_path: String,
-        /// Set only for a sandboxed caller. Its `exe_path` is resolved inside
-        /// its own sandbox, so showing that path would name a file the user
-        /// cannot go and look at, and one that every other flatpak could
-        /// equally present.
-        flatpak_app_id: Option<String>,
-    },
-    /// A web page, named by the origin its browser reported.
-    Web { origin: String },
-}
-
 struct AuthRequestPayload {
-    app_name: String,
-    scopes: Vec<String>,
-    caller: Caller,
+    request: Request,
     /// How the dialog reaches the screen: decided once, before the app
     /// starts, because a window needs settings an overlay doesn't.
     surface: Surface,
-}
-
-fn read_env(surface: Surface) -> AuthRequestPayload {
-    AuthRequestPayload {
-        surface,
-        app_name: request_var(contract::APP_NAME).unwrap_or_else(|_| "<unknown app>".to_string()),
-        scopes: request_var(contract::SCOPES)
-            .unwrap_or_default()
-            .split_whitespace()
-            .map(str::to_string)
-            .collect(),
-        caller: read_caller(),
-    }
-}
-
-/// Which kind of caller the daemon is asking about.
-///
-/// `SUPER_VOICE_AUTH_WEB_ORIGIN` wins when present because the daemon sets
-/// exactly one of the two — see its `ask_user_for_consent`. Reading it first
-/// means a stale `SUPER_VOICE_AUTH_EXE_PATH` inherited from the environment can
-/// never turn a website into an executable in the sentence the user reads.
-fn read_caller() -> Caller {
-    if let Ok(origin) = request_var(contract::WEB_ORIGIN)
-        && !origin.is_empty()
-    {
-        return Caller::Web { origin };
-    }
-    Caller::Native {
-        exe_path: request_var(contract::EXE_PATH).unwrap_or_else(|_| "<unknown path>".to_string()),
-        flatpak_app_id: request_var(contract::FLATPAK_APP_ID)
-            .ok()
-            .filter(|id| !id.is_empty()),
-    }
 }
 
 pub fn main() -> cosmic::iced::Result {
@@ -735,7 +563,10 @@ pub fn main() -> cosmic::iced::Result {
 
     let surface = Surface::for_layer_shell(compositor_offers_layer_shell());
     log::info!("Showing the consent dialog as {surface:?}");
-    let payload = read_env(surface);
+    let payload = AuthRequestPayload {
+        request: Request::from_env(),
+        surface,
+    };
 
     let settings = match surface {
         // `no_main_window(true)` because we use a layer-shell surface
@@ -767,59 +598,7 @@ pub fn main() -> cosmic::iced::Result {
 
 #[cfg(test)]
 mod tests {
-    use super::{Caller, Surface, offers_layer_shell, sentence};
-
-    fn native(exe_path: &str) -> Caller {
-        Caller::Native {
-            exe_path: exe_path.into(),
-            flatpak_app_id: None,
-        }
-    }
-
-    /// GNOME Shell runs every extension in one process, so the daemon can't
-    /// tell which asks, or vouch for the name it gives. The dialog names
-    /// GNOME Shell, which it can vouch for.
-    #[test]
-    fn a_gnome_shell_caller_is_named_gnome_shell() {
-        for exe in ["/usr/bin/gnome-shell", "/usr/bin/gnome-shell (deleted)"] {
-            assert_eq!(
-                sentence(&native(exe), "Super Voice for GNOME"),
-                "GNOME Shell wants access to Super Voice."
-            );
-        }
-    }
-
-    /// Every other program is named as before: by the name it gives, with
-    /// its executable under it.
-    #[test]
-    fn other_callers_keep_their_wording() {
-        for exe in [
-            "/usr/local/bin/super-voice-app",
-            "/opt/gnome-shell-tools/helper",
-        ] {
-            let caller = native(exe);
-            assert_eq!(
-                sentence(&caller, "Notes"),
-                "Notes wants access to Super Voice."
-            );
-        }
-        // A flatpak's path is inside its sandbox, so it names no host.
-        let sandboxed = Caller::Native {
-            exe_path: "/app/bin/gnome-shell".into(),
-            flatpak_app_id: Some("org.example.Shell".into()),
-        };
-        assert_eq!(
-            sentence(&sandboxed, "Shell"),
-            "Shell wants access to Super Voice."
-        );
-        let web = Caller::Web {
-            origin: "https://example.com".into(),
-        };
-        assert_eq!(
-            sentence(&web, "ignored"),
-            "https://example.com wants access to Super Voice."
-        );
-    }
+    use super::{Surface, offers_layer_shell};
 
     /// GNOME lists no layer-shell; cosmic-comp, sway and the rest do.
     #[test]

@@ -11,8 +11,8 @@
     name = "super-voice-consent"
     path = "src/main.rs"
 
-# Linux only: a libcosmic window (src/linux.rs). Elsewhere the binary is a
-# stub that fails.
+# Linux: a libcosmic window (src/linux.rs). macOS asks through osascript, so
+# there the binary is a stub that fails.
 [target.'cfg(target_os = "linux")'.dependencies]
     # Deliberately lean: no "default", so the helper skips a11y, dbus-config
     # and x11 that the app pulls in. It's a short-lived dialog.
@@ -30,8 +30,22 @@
     log.workspace = true
     super-voice-shared = { path = "../super-voice-shared" }
 
+# Windows: the system's task dialog (src/windows.rs).
+[target.'cfg(windows)'.dependencies]
+    log.workspace = true
+    super-voice-shared = { path = "../super-voice-shared" }
+    windows-sys = { version = "0.61", features = [
+        "Win32_Foundation",
+        "Win32_System_LibraryLoader",
+        "Win32_UI_Controls",
+        "Win32_UI_WindowsAndMessaging",
+    ] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
     libc.workspace = true
+
+[build-dependencies]
+    winresource.workspace = true
 
 [lints]
     workspace = true
