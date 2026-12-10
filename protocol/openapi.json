@@ -36,7 +36,7 @@
           "assistants"
         ],
         "summary": "List the AI assistants (scope: settings)",
-        "description": "The AI assistants Super Voice can connect to, `claude-code`, `codex`, `opencode` and `antigravity`, and where each stands on this computer: `not_found` when the daemon finds neither its program nor its config, `found` when it is here and Super Voice is not in its config, and `connected` when Super Voice is in its config with a key of its own. `announce_when_needed` says whether Super Voice says aloud when the assistant needs the user. Claude Code, Codex and OpenCode announce, through their plugins. `conversation_context` says whether its `listen` calls are heard with the context they bring from the conversation, on top of the user's own. `show_talk` says whether its plugin shows Talk above the prompt, for Claude Code and OpenCode, which have one. `autosend_dictated_prompts` says whether its plugin sends a prompt the user dictated into it by itself, after a countdown, for Claude Code. `sessions` are its open sessions on the MCP server, oldest first: one conversation each, with its folder when the assistant says, whether speech it started is playing or it is recording, and `plugin_version`, the version of Super Voice's plugin it runs, once its plugin says.\n\n`plugin` is Super Voice's plugin in a connected assistant: `installed_version`, the one it has, `shipped_version`, this daemon's own, which every plugin it writes carries, `update_available` when they differ, and `from_folder` when the assistant reads the plugin from a folder of the user's own, like a checkout, which is never out of date. Absent booleans are false. Claude Code, Codex and the Antigravity CLI say which plugin they have only through their own programs, so what they said is kept, and asked again in the background when the files they keep their plugins in change: `plugin` is absent until the first answer, which a later request has.\n\nAlso the keys made by hand for other MCP clients, without the keys themselves, each with its sessions, and `address`, where an MCP client reaches Super Voice.\n\nRead from the assistants' configs on every request, so an entry changed by hand shows here at once.",
+        "description": "The AI assistants Super Voice can connect to, `claude-code`, `codex`, `opencode` and `antigravity`, and where each stands on this computer: `not_found` when the daemon finds neither its program nor its config, `found` when it is here and Super Voice is not in its config, and `connected` when Super Voice is in its config with a key of its own. `announce_when_needed` says whether Super Voice says aloud when the assistant needs the user. Claude Code, Codex and OpenCode announce, through their plugins. `conversation_context` says whether its `listen` calls are heard with the context they bring from the conversation, on top of the user's own. `show_talk` says whether its plugin shows Talk above the prompt, for Claude Code and OpenCode, which have one. `autosend_dictated_prompts` says whether its plugin sends a prompt the user dictated into it by itself, after a countdown, for Claude Code. `sessions` are its open sessions on the MCP server, oldest first: one conversation each, with its folder when the assistant says, whether speech it started is playing or it is recording, and `plugin_version`, the version of Super Voice's plugin it runs, once its plugin says.\n\nEach session also says what it is doing. `speaking` is true while speech it started plays, and `utterance_id` names that speech, as `speaking_state` does. `listening` is true while one of its own `listen` calls records the user. `dictating` is true while a dictation the user started with Super Voice's shortcut records for it. `muted` is true while the user muted its speech. `accepts_messages` is true while its plugin takes messages: only those sessions may be sent one, or picked as the target. Today that is Claude Code's and OpenCode's. `speaks_aloud` on an assistant is false while the user muted all its sessions. A top-level `muted` is true while the user muted every assistant (`/settings/assistants_muted`): then every session is quiet, whatever its own `muted` and its assistant's `speaks_aloud` say. Absent is false.\n\n`focus` is the session a dictation started with the shortcut goes to now, absent when none: `by` is `claim` when the user typed in it, with `until`, when the claim stops holding, or `pin` when they picked it as the target, with `until` null.\n\n`plugin` is Super Voice's plugin in a connected assistant: `installed_version`, the one it has, `shipped_version`, this daemon's own, which every plugin it writes carries, `update_available` when they differ, and `from_folder` when the assistant reads the plugin from a folder of the user's own, like a checkout, which is never out of date. Absent booleans are false. Claude Code, Codex and the Antigravity CLI say which plugin they have only through their own programs, so what they said is kept, and asked again in the background when the files they keep their plugins in change: `plugin` is absent until the first answer, which a later request has.\n\nAlso the keys made by hand for other MCP clients, without the keys themselves, each with its sessions, and `address`, where an MCP client reaches Super Voice.\n\nRead from the assistants' configs on every request, so an entry changed by hand shows here at once.",
         "operationId": "list_assistants",
         "responses": {
           "200": {
@@ -269,6 +269,350 @@
         ]
       }
     },
+    "/v1/assistants/messages": {
+      "post": {
+        "tags": [
+          "assistants"
+        ],
+        "summary": "Send a session a message (scope: settings)",
+        "description": "Queues a prompt for a session. Super Voice cannot reach into the assistant: its plugin takes the message the next time it asks, within a few seconds, and sends it as a prompt, as if the user had typed it. When the assistant is busy, the plugin waits for its turn to end. `spoken` makes it count as said aloud, so the reply is read aloud.\n\nAnswers `202` with the message's `id` and `state: \"queued\"`. The `assistants` event topic then says where it went, by that id, in `message_state` events: `delivered` once the assistant took the prompt, `refused` when it would not, as after the user stopped it, and `expired` when no plugin took it within 10 minutes, or its session ended first.\n\nOnly a session that `accepts_messages` takes one: any other is `409 session_cannot_take_messages`. A session has at most 10 messages waiting: one more is `409 outbox_full`. Blank text is `400 text_required`. Messages are kept in memory: a restart drops those waiting.\n\nFor Super Voice's own clients alone, since it prompts an assistant as the user: any other caller is `403` with reason `not_official_client`.",
+        "operationId": "send_message",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedMessage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The text is blank (`text_required`), or the body is not a message (`invalid_value`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope (`scope_denied`), or the caller is not one of Super Voice's own clients (`auth_denied`, reason `not_official_client`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The assistant is not connected (`not_connected`), or has no such session listed (`unknown_session`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The session does not take messages (`session_cannot_take_messages`), or has as many waiting as it may (`outbox_full`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/assistants/sessions": {
+      "patch": {
+        "tags": [
+          "assistants"
+        ],
+        "summary": "Mute or unmute a session (scope: settings)",
+        "description": "Mutes or unmutes one session's speech. Muting stops its speech at once. While it is muted, the assistant's own `speak` calls say nothing and tell it to answer in writing, a `listen` with a question is refused, its replies are not read aloud, and Super Voice does not say aloud when it needs the user. What the user asks to hear still plays: Talk, a reply they ask to hear again, a speech they asked for. In memory: a session is unmuted when the daemon restarts. Answers the whole list, as `GET /assistants` does.",
+        "operationId": "change_session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Muted or unmuted. Every assistant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a session and `muted` (`invalid_value`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The assistant is not connected (`not_connected`), or has no such session listed (`unknown_session`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/assistants/target": {
+      "put": {
+        "tags": [
+          "assistants"
+        ],
+        "summary": "Pick the session dictations go to (scope: settings)",
+        "description": "Picks a session as the target: a dictation the user starts with Super Voice's shortcut goes to it, and is not typed. Super Voice types nothing, not even the space that finds the session the user is in, and the sessions' claims are set aside. The words go to the session as a spoken prompt, through its plugin, as `POST /assistants/messages` sends one, and its reply is read aloud. `focus` in the list says `by: \"pin\"` while it holds.\n\nOnly a session that `accepts_messages` may be picked: any other is `409 session_cannot_take_messages`. The target holds until it is cleared, until its session ends or leaves the list, or until the daemon restarts. Picking another replaces it. Answers the whole list, as `GET /assistants` does.\n\nFor Super Voice's own clients alone, since it sends what the user says to an assistant: any other caller is `403` with reason `not_official_client`.",
+        "operationId": "pick_target",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Picked. Every assistant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a session (`invalid_value`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope (`scope_denied`), or the caller is not one of Super Voice's own clients (`auth_denied`, reason `not_official_client`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The assistant is not connected (`not_connected`), or has no such session listed (`unknown_session`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The session does not take messages (`session_cannot_take_messages`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "assistants"
+        ],
+        "summary": "Clear the session dictations go to (scope: settings)",
+        "description": "Clears the target: a dictation started with the shortcut is typed again, and goes to the session the user is in. Clearing none changes nothing. Answers the whole list, as `GET /assistants` does.\n\nFor Super Voice's own clients alone, as picking is: any other caller is `403` with reason `not_official_client`.",
+        "operationId": "clear_target",
+        "responses": {
+          "200": {
+            "description": "Cleared. Every assistant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope (`scope_denied`), or the caller is not one of Super Voice's own clients (`auth_denied`, reason `not_official_client`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/assistants/{id}": {
       "delete": {
         "tags": [
@@ -363,7 +707,7 @@
           "assistants"
         ],
         "summary": "Change an assistant's switches (scope: settings)",
-        "description": "Sets any of the assistant's switches. `announce_when_needed`: whether Super Voice says aloud when the assistant needs the user, like Claude Code's own notices that it needs a permission or an answer. `conversation_context`: whether its `listen` calls are heard with the context they bring from the conversation. `show_talk`: whether its plugin shows Talk above the prompt, for Claude Code and OpenCode; off, the plugin shows nothing there, and the microphone does not open after a reply. `autosend_dictated_prompts`: whether Claude Code's plugin sends a prompt the user dictated into it with Super Voice's shortcut by itself, as spoken, after a 5 second countdown the user can stop by editing it; off, it waits for Enter, and still counts as spoken. Each is on until the user turns it off, and the next call reads it, in every session. Answers the whole list, as `GET /assistants` does.",
+        "description": "Sets any of the assistant's switches. `announce_when_needed`: whether Super Voice says aloud when the assistant needs the user, like Claude Code's own notices that it needs a permission or an answer. `conversation_context`: whether its `listen` calls are heard with the context they bring from the conversation. `show_talk`: whether its plugin shows Talk above the prompt, for Claude Code and OpenCode; off, the plugin shows nothing there, and the microphone does not open after a reply. `autosend_dictated_prompts`: whether Claude Code's plugin sends a prompt the user dictated into it with Super Voice's shortcut by itself, as spoken, after a 5 second countdown the user can stop by editing it; off, it waits for Enter, and still counts as spoken. `speaks_aloud`: whether its sessions speak aloud; off mutes them all, and stops their speech at once. Each is on until the user turns it off, and the next call reads it, in every session. Answers the whole list, as `GET /assistants` does.",
         "operationId": "change_assistant",
         "parameters": [
           {
@@ -2543,6 +2887,132 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RegistryError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/settings/assistants_muted": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read whether every assistant is muted (scope: settings)",
+        "description": "Answers with the current state, off by default.",
+        "operationId": "get_assistants_muted",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantsMutedState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Mute or unmute every assistant (scope: settings)",
+        "description": "When on, every session of every assistant, and of every key made by hand, stays quiet as a muted session does: `speak` says nothing, a `listen` with a question is refused, a reply is not read aloud, and nothing is announced. What the user asks to hear, like Talk or a reply read again, still plays. Turning it on stops the speech the sessions are making now. `GET /assistants` says it as a top-level `muted`, and the `assistants` topic says `assistants_changed`. Off by default.",
+        "operationId": "set_assistants_muted",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantsMutedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantsMutedState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -11983,6 +12453,10 @@
             "type": "boolean",
             "description": "Whether its plugin shows Talk above the prompt: Claude Code's and\n`OpenCode`'s, the assistants with a Talk of their own."
           },
+          "speaks_aloud": {
+            "type": "boolean",
+            "description": "Whether its sessions speak aloud: off mutes them all. What the user\nasks to hear, like Talk or a reply read again, still plays. On when\nabsent, as from a daemon before the switch, which had no mute."
+          },
           "state": {
             "$ref": "#/components/schemas/AssistantState"
           }
@@ -12019,6 +12493,47 @@
               "null"
             ],
             "description": "Whether the assistant's plugin shows Talk above its prompt: Claude\nCode's and `OpenCode`'s."
+          },
+          "speaks_aloud": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the assistant's sessions speak aloud. Off mutes them all, and\nstops their speech at once."
+          }
+        }
+      },
+      "AssistantFocus": {
+        "type": "object",
+        "description": "The session a dictation started with Super Voice's shortcut goes to.",
+        "required": [
+          "assistant",
+          "by"
+        ],
+        "properties": {
+          "assistant": {
+            "$ref": "#/components/schemas/AssistantId",
+            "description": "The session's assistant."
+          },
+          "by": {
+            "$ref": "#/components/schemas/FocusBy",
+            "description": "`claim` when the user typed in it, `pin` when they picked it."
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session's id. Absent for an assistant's one session that names\nnone.",
+            "example": "4f1c2b"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When a claim stops holding, in RFC 3339: 10 seconds after it came.\nA new claim moves it. `null` for a pin, which holds until it is\ncleared.",
+            "example": "2026-11-20T09:42:20Z"
           }
         }
       },
@@ -12078,6 +12593,21 @@
               "$ref": "#/components/schemas/CustomKey"
             },
             "description": "The keys made by hand, in the order they were made."
+          },
+          "focus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AssistantFocus",
+                "description": "The session a dictation the user starts with Super Voice's shortcut\ngoes to now. Absent when none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "The user muted every assistant: each session of each one, and of\neach key made by hand, stays quiet as a muted session does, whatever\nits own `muted` and its assistant's `speaks_aloud` say. Absent is\nfalse."
           }
         }
       },
@@ -12121,10 +12651,18 @@
           "started_at"
         ],
         "properties": {
+          "accepts_messages": {
+            "type": "boolean",
+            "description": "Its plugin takes messages now: a client may send it one, and pick it\nas the target of the user's dictations. Absent is false."
+          },
           "agents": {
             "type": "integer",
             "description": "How many agents besides the session's own, like subagents, have made\nrequests.",
             "minimum": 0
+          },
+          "dictating": {
+            "type": "boolean",
+            "description": "A dictation the user started with Super Voice's shortcut is\nrecording for it: it held the focus as the take began, or is the\ntarget. Absent is false."
           },
           "folder": {
             "type": [
@@ -12151,7 +12689,11 @@
           },
           "listening": {
             "type": "boolean",
-            "description": "It is recording the user."
+            "description": "One of its `listen` calls is recording the user."
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "The user muted its speech: it does not speak aloud until they unmute\nit. Absent is false."
           },
           "name": {
             "type": [
@@ -12177,6 +12719,14 @@
             "type": "string",
             "description": "When it was first seen, in RFC 3339.",
             "example": "2026-11-20T09:15:00Z"
+          },
+          "utterance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The utterance it is speaking, while `speaking`, as `speaking_state`\nand `speech_progress` name it. Absent otherwise.",
+            "example": "utt_7f3a"
           }
         }
       },
@@ -12217,6 +12767,36 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "AssistantsMutedBody": {
+        "type": "object",
+        "description": "Mute or unmute every assistant",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the feature is on."
+          }
+        }
+      },
+      "AssistantsMutedState": {
+        "type": "object",
+        "description": "Whether the user muted every assistant.",
+        "required": [
+          "status",
+          "assistants_muted"
+        ],
+        "properties": {
+          "assistants_muted": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "example": "success"
           }
         }
       },
@@ -13038,6 +13618,8 @@
           "shortcuts_unsupported",
           "shortcut_refused",
           "assistant_not_found",
+          "session_cannot_take_messages",
+          "outbox_full",
           "invalid_model",
           "invalid_backend",
           "cuda_unavailable",
@@ -13405,6 +13987,13 @@
             "example": "whisper-tiny"
           }
         }
+      },
+      "FocusBy": {
+        "type": "string",
+        "enum": [
+          "claim",
+          "pin"
+        ]
       },
       "Forge": {
         "type": "string",
@@ -13887,6 +14476,46 @@
           }
         }
       },
+      "MessageRequest": {
+        "type": "object",
+        "description": "The body of `POST /assistants/messages`.",
+        "required": [
+          "assistant",
+          "text"
+        ],
+        "properties": {
+          "assistant": {
+            "$ref": "#/components/schemas/AssistantId",
+            "description": "The session's assistant."
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session's id, as the list gives it. Absent for an assistant's one\nsession that names none.",
+            "example": "4f1c2b"
+          },
+          "spoken": {
+            "type": "boolean",
+            "description": "Whether it counts as said aloud, as a prompt the user dictated: the\nassistant's reply is read aloud. False when absent."
+          },
+          "text": {
+            "type": "string",
+            "description": "The prompt. Not blank.",
+            "example": "Run the tests again."
+          }
+        }
+      },
+      "MessageState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "delivered",
+          "refused",
+          "expired"
+        ]
+      },
       "ModelDevice": {
         "type": "object",
         "description": "A model's device preference, what it resolved to, and what this host can\noffer it.",
@@ -14352,6 +14981,25 @@
           "status": {
             "type": "string",
             "example": "success"
+          }
+        }
+      },
+      "QueuedMessage": {
+        "type": "object",
+        "description": "A message just queued for a session.",
+        "required": [
+          "id",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "What names the message in `message_state` events.",
+            "example": "msg_5d1e9a0c"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MessageState",
+            "description": "`queued`."
           }
         }
       },
@@ -14894,6 +15542,53 @@
           },
           "update_available": {
             "type": "boolean"
+          }
+        }
+      },
+      "SessionChange": {
+        "type": "object",
+        "description": "The body of `PATCH /assistants/sessions`.",
+        "required": [
+          "assistant",
+          "muted"
+        ],
+        "properties": {
+          "assistant": {
+            "$ref": "#/components/schemas/AssistantId",
+            "description": "The session's assistant."
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "Whether its speech is muted."
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session's id, as the list gives it. Absent for an assistant's one\nsession that names none.",
+            "example": "4f1c2b"
+          }
+        }
+      },
+      "SessionRef": {
+        "type": "object",
+        "description": "One session of an assistant, as a request names it.",
+        "required": [
+          "assistant"
+        ],
+        "properties": {
+          "assistant": {
+            "$ref": "#/components/schemas/AssistantId",
+            "description": "The session's assistant."
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session's id, as the list gives it. Absent for an assistant's one\nsession that names none.",
+            "example": "4f1c2b"
           }
         }
       },
