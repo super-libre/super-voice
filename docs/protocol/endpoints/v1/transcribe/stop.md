@@ -66,6 +66,7 @@ The `message` field carries one of:
 | `"No recording in progress"`                    | Nothing to stop right now.                                                      |
 | `"Manual stop not enabled in current mode"`     | The active stop mode is `silence_only`; manual stop is disabled.                |
 | `"Transcription in progress, please wait"`      | Capture has already ended; the model is decoding. The result will arrive on the connection that started it. |
+| `"Stop ignored: it came with the space typed to find the assistant session"` | The stop came within 500 ms of the space the take typed to find the assistant session ([`type_space_to_find_session`](../settings/type_space_to_find_session.md)): it is the shortcut seeing that Space with Super still held. The take records on. |
 
 **Errors:**
 

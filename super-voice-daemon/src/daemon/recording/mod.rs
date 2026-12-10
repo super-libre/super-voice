@@ -8,15 +8,17 @@ mod transcribe;
 
 pub(crate) use state::{Claim, RecordingState, Stopped};
 
+use crate::assistants::sessions::Who;
 use crate::daemon::events::TypingFailure;
 use crate::daemon::model_management::idle::PipelineLoad;
+use crate::daemon::take_context::{Take, TakeFor};
 use crate::daemon::types::SuperSTTDaemon;
 use crate::output::notice;
 use crate::output::typer::{NotTyped, Untyped};
 use crate::{audio::recorder::DaemonAudioRecorder, output::typer::Typer};
 use anyhow::{Context, Result};
 use chrono::Utc;
-use log::{debug, error, info, warn};
+use log::{error, info, warn};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use super_voice_shared::models::contexts::ExtraContext;
@@ -26,29 +28,36 @@ use super_voice_shared::theme::AudioTheme;
 use tokio::time::Instant;
 
 /// How a take records: what ends it, whether its previews are typed, the
-/// cues it plays, and the context it brought. Settled when the request
-/// arrives.
+/// cues it plays, and who it is for with the context it brings, or how to
+/// find them. Settled when the request arrives.
 pub struct TakeSettings {
     pub stop_mode: RecordingStopMode,
     pub preview_typing: bool,
     pub cue_theme: AudioTheme,
-    /// Context for this take alone, added to the user's.
-    pub context: Option<ExtraContext>,
+    pub(crate) focus: FindFocus,
 }
 
-/// Say in the log that a dictation brought context of its own, by its size:
-/// the words themselves may be private.
-pub(crate) fn log_extra_context(extra: Option<&ExtraContext>) {
-    if let Some(extra) = extra {
-        debug!(
-            "This dictation adds context: a {}-character prompt and {} terms",
-            extra.prompt.trim().chars().count(),
-            super_voice_shared::models::contexts::DictationContext::clean_vocabulary(
-                &extra.vocabulary
-            )
-            .len()
-        );
-    }
+/// Who a take is for, and the context it brings.
+pub(crate) struct TakeFocus {
+    /// Context for this take alone, added to the user's.
+    pub context: Option<ExtraContext>,
+    /// The assistant session the user was in when the take started, whose
+    /// prompt box its words are typed into. Only that session's plugin may
+    /// send them as spoken.
+    pub session: Option<Who>,
+    /// Who the take is for, as the log of its context says.
+    pub heard_for: TakeFor,
+}
+
+/// How a take learns its [`TakeFocus`].
+pub(crate) enum FindFocus {
+    /// Known when the request arrived. Boxed: it holds a whole session.
+    Known(Box<TakeFocus>),
+    /// Found as the microphone opens, by typing a space into the focused
+    /// window and waiting for an assistant session to claim the focus
+    /// ([`SuperSTTDaemon::session_after_nudge`]). `own` is the request's
+    /// context.
+    AfterNudge { own: Option<ExtraContext> },
 }
 
 /// Which part of a take a recorder captures: the first, or one after the
@@ -190,12 +199,17 @@ impl SuperSTTDaemon {
     }
 
     /// Type the take's final transcript, or put it on the clipboard when it
-    /// can't be typed.
-    async fn type_final_transcript(&self, typer: &mut Typer, transcript: &str) {
+    /// can't be typed. `session` is the assistant session it is meant for.
+    async fn type_final_transcript(
+        &self,
+        typer: &mut Typer,
+        transcript: &str,
+        session: Option<Who>,
+    ) {
         // An assistant's prompt that holds it was spoken. Known before the
         // typing starts, so a plugin that asks as soon as the keys stop
         // arriving finds it, however long the typer takes to return.
-        self.assistants.dictation.remember(transcript);
+        self.assistants.dictation.remember(transcript, session);
         info!("Writing transcription via {}", typer.write_method_name());
         if let Err(not_typed) = typer.process_final_text(transcript).await {
             self.recover_untyped(not_typed).await;
@@ -283,11 +297,33 @@ impl SuperSTTDaemon {
     /// microphone; tells one capturing to stop when `manual_stop` (its stop
     /// mode) allows it. It never starts a recording, whatever happened since
     /// the caller looked.
+    ///
+    /// A stop that comes just after the space the take typed to find its
+    /// session does nothing ([`OWN_SPACE_STOPS_NOTHING`]): it is the
+    /// shortcut, seeing that Space with Super still held.
+    ///
+    /// [`OWN_SPACE_STOPS_NOTHING`]: crate::assistants::focus::OWN_SPACE_STOPS_NOTHING
     pub(crate) fn stop_recording(&self, manual_stop: bool) -> DaemonResponse {
+        use crate::assistants::focus::OWN_SPACE_STOPS_NOTHING;
         const TRANSCRIBING: &str = "Transcription in progress, please wait";
+        const OWN_SPACE: &str =
+            "Stop ignored: it came with the space typed to find the assistant session";
         if self.recording.is_transcribing() {
             info!("{TRANSCRIBING}");
             return DaemonResponse::success().with_message(TRANSCRIBING.to_string());
+        }
+        if self.recording.is_capturing()
+            && let Some(ago) = self
+                .assistants
+                .focus
+                .own_space_typed_within(OWN_SPACE_STOPS_NOTHING, std::time::Instant::now())
+        {
+            info!(
+                "Stop ignored: it came {} ms after the space typed to find the assistant \
+                 session, so it is the shortcut seeing that Space with its other keys still held",
+                ago.as_millis()
+            );
+            return DaemonResponse::success().with_message(OWN_SPACE.to_string());
         }
         if !manual_stop && self.recording.is_busy() && !self.recording.is_starting() {
             info!("Second press ignored: recording in SilenceOnly mode");
@@ -326,6 +362,9 @@ impl SuperSTTDaemon {
                 "Recording already in progress. Please wait for current recording to complete.",
             );
         };
+        // A stop is this take's from here on, whatever space an earlier take
+        // typed ([`Self::stop_recording`]).
+        self.assistants.focus.take_starts();
 
         // The models load while the take captures: the user speaks during the
         // load rather than after it, and waits only for what is left of it
@@ -346,7 +385,13 @@ impl SuperSTTDaemon {
             );
         };
 
-        log_extra_context(settings.context.as_ref());
+        // Once, as the take starts: its previews, realtime session and final
+        // decode all hear the same. A take that types a space to find its
+        // session logs it once that is done.
+        if let FindFocus::Known(focus) = &settings.focus {
+            self.log_take_context(Take::Recording, focus.context.as_ref(), &focus.heard_for)
+                .await;
+        }
 
         // Silence any speech before the microphone opens: dictating over the
         // voice is asking it to stop, and the take must not hear it. A request
@@ -439,16 +484,11 @@ impl SuperSTTDaemon {
         info!("Starting direct audio recording in daemon with simplified architecture");
 
         // Phase 1: take the microphone and spawn the recorder.
-        let part = PartSettings::of(&settings);
-        let extra = settings.context.as_ref();
-        let (session, capture_started) = self.spawn_recorder(&claim, part, Part::First).await?;
-        // Announce capture once the microphone is capturing, not when the
-        // recorder is spawned: the start cue plays first, and a widget lit up
-        // during it invites speech the take never hears. A recorder that fails
-        // first drops the sender; the event still goes out, so the
-        // `recording_stopped` Phase 3 sends for the failure follows a start.
-        let _ = capture_started.await;
-        self.emit_recording_started(write_mode);
+        let (session, focus, part) = self
+            .start_capture(&claim, typer, write_mode, settings)
+            .await?;
+        let extra = focus.context.as_ref();
+        let meant_for = focus.session;
 
         // Phase 2: stream incremental transcripts while capturing.
         //
@@ -594,7 +634,7 @@ impl SuperSTTDaemon {
 
         // Phase 5: type the final transcript.
         if write_mode {
-            self.type_final_transcript(typer, &transcription_result)
+            self.type_final_transcript(typer, &transcription_result, meant_for)
                 .await;
         }
 
@@ -602,6 +642,50 @@ impl SuperSTTDaemon {
         self.finalize_recording_session(claim, &transcription_result, true, None);
 
         Ok(Ok(transcription_result))
+    }
+
+    /// Phase 1: take the microphone on `claim` and spawn the recorder, and
+    /// learn who the take is for and the context it brings. Also gives how
+    /// each part of the take records, for the parts after the first.
+    async fn start_capture(
+        &self,
+        claim: &Claim<'_>,
+        typer: &mut Typer,
+        write_mode: bool,
+        settings: TakeSettings,
+    ) -> Result<(RecordingSession, TakeFocus, PartSettings)> {
+        // A take that types a space to find its session does it meanwhile, so
+        // the microphone opens as soon as it would without: the take's context
+        // is first needed by Phase 2 (a realtime session's start, the first
+        // preview) and Phase 4 (the final decode, then post-processing), all
+        // after this. What is said while the space waits for an answer is
+        // kept in the take's buffer: a realtime session catches up on it, as
+        // on audio captured while its model loads, and the final decode has
+        // the whole take. The wait is bounded
+        // ([`crate::assistants::focus::NUDGE_ANSWER_WAIT`]).
+        let part = PartSettings::of(&settings);
+        let TakeSettings { focus, .. } = settings;
+        let capture = async {
+            let (session, capture_started) = self.spawn_recorder(claim, part, Part::First).await?;
+            // Announce capture once the microphone is capturing, not when the
+            // recorder is spawned: the start cue plays first, and a widget lit
+            // up during it invites speech the take never hears. A recorder that
+            // fails first drops the sender; the event still goes out, so the
+            // `recording_stopped` Phase 3 sends for the failure follows a
+            // start.
+            let _ = capture_started.await;
+            self.emit_recording_started(write_mode);
+            anyhow::Ok(session)
+        };
+        Ok(match focus {
+            FindFocus::Known(focus) => (capture.await?, *focus, part),
+            FindFocus::AfterNudge { own } => {
+                let (session, focus) = tokio::join!(capture, self.session_after_nudge(own, typer));
+                self.log_take_context(Take::Recording, focus.context.as_ref(), &focus.heard_for)
+                    .await;
+                (session?, focus, part)
+            }
+        })
     }
 
     /// [`transcribe_final`](Self::transcribe_final), once the transcription

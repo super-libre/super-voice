@@ -7,8 +7,9 @@ use serde_json::json;
 use super::fake_daemon::{FakeDaemon, Reply};
 use crate::daemon::client::v1::settings::{
     audio_theme, corrections, hotkey, idle_unload, language, notification_method, preview_typing,
-    pronunciations, read_method, recording_stop_mode, stop_after_silence, update_beta_optin,
-    update_check_enabled, voice_commands, volume, write_method,
+    pronunciations, read_method, recording_stop_mode, stop_after_silence,
+    type_space_to_find_session, update_beta_optin, update_check_enabled, voice_commands, volume,
+    write_method,
 };
 use crate::state::AudioTheme;
 use super_voice_shared::models::shortcuts::ShortcutId;
@@ -69,6 +70,9 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
     stop_after_silence::set_stop_after_silence(2500)
         .await
         .expect("stop after silence set");
+    type_space_to_find_session::set_type_space_to_find_session(true)
+        .await
+        .expect("type space to find session set");
 
     let sent: Vec<(String, serde_json::Value)> = daemon
         .requests()
@@ -110,6 +114,10 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
                 "/settings/stop_after_silence".to_string(),
                 json!({ "after_ms": 2500 })
             ),
+            (
+                "/settings/type_space_to_find_session".to_string(),
+                json!({ "enabled": true })
+            ),
         ]
     );
 }
@@ -120,7 +128,7 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
 #[tokio::test]
 async fn a_getter_whose_field_is_absent_falls_back_to_the_daemons_default() {
     let daemon = FakeDaemon::start().await;
-    for _ in 0..8 {
+    for _ in 0..9 {
         daemon.reply(Reply::json(&json!({ "status": "success" })));
     }
 
@@ -164,6 +172,31 @@ async fn a_getter_whose_field_is_absent_falls_back_to_the_daemons_default() {
             .expect("stop after silence"),
         3000
     );
+    assert!(
+        type_space_to_find_session::get_type_space_to_find_session()
+            .await
+            .expect("type space to find session"),
+        "typing a space to find the session is on unless the daemon says otherwise"
+    );
+}
+
+/// Whether a dictation types a space to find the session is read off its own
+/// field.
+#[tokio::test]
+async fn typing_a_space_to_find_the_session_is_read_back() {
+    let daemon = FakeDaemon::start().await;
+    daemon.reply(Reply::json(
+        &json!({ "status": "success", "type_space_to_find_session": false }),
+    ));
+
+    let on = type_space_to_find_session::get_type_space_to_find_session()
+        .await
+        .expect("type space to find session read");
+
+    let request = daemon.request();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path(), "/settings/type_space_to_find_session");
+    assert!(!on);
 }
 
 /// The silence that stops a recording is read off its own field.

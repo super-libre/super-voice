@@ -13,6 +13,7 @@ use parking_lot::Mutex;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use super_voice_shared::models::contexts::ExtraContext;
 use tokio::task::AbortHandle;
 
 /// How long a session its plugin opened may go without a request. The plugin
@@ -56,6 +57,15 @@ pub struct Who {
     pub caller: Caller,
     pub named: Named,
     pub connection: Option<String>,
+}
+
+impl Who {
+    /// Whether `other` comes from the same session: the same caller, naming
+    /// the same id.
+    #[must_use]
+    pub fn is_same_session(&self, other: &Self) -> bool {
+        self.caller == other.caller && self.named.id == other.named.id
+    }
 }
 
 /// A session as the assistants list shows it.
@@ -117,11 +127,23 @@ struct Entry {
     /// Its last [`READ_BACK`] replies, as its plugin said them, the last one
     /// first.
     replies: VecDeque<String>,
+    /// The conversation's context, as its model last kept it with
+    /// `context`.
+    context: Option<ExtraContext>,
+    /// Its model said, with `context`, that the turn under way's reply needs
+    /// no answer: the microphone does not open after it. Until the next
+    /// turn's prompt.
+    no_answer_needed: bool,
 }
 
 impl Entry {
     fn is(&self, who: &Who) -> bool {
         self.caller == who.caller && self.id == who.named.id
+    }
+
+    /// Its name, as its plugin last said it, not its folder's.
+    fn name(&self) -> Option<String> {
+        self.name.clone()
     }
 
     /// Whether it is listed at `now`: it records, or has not been quiet for
@@ -266,6 +288,13 @@ impl Sessions {
             .flatten()
     }
 
+    /// `who`'s session's own name, as its plugin last said it. `None` when
+    /// none was said: its folder does not count.
+    #[must_use]
+    pub fn name(&self, who: &Who) -> Option<String> {
+        self.read(who, Entry::name).flatten()
+    }
+
     /// `who` asked to speak, on `task`.
     pub fn asked_to_speak(&self, who: &Who, task: AbortHandle) {
         self.with(who, |entry| entry.speaking = Some(task));
@@ -333,6 +362,9 @@ impl Sessions {
             } else {
                 entry.prompt = Some(prompt.to_string());
                 entry.prompted_at = Some(Instant::now());
+                // What the model said of the last turn's reply is not this
+                // turn's.
+                entry.no_answer_needed = false;
             }
         });
         said
@@ -375,6 +407,32 @@ impl Sessions {
             entry.replies.get(back).cloned().ok_or(entry.replies.len())
         })
         .unwrap_or(Err(0))
+    }
+
+    /// `who`'s model keeps `context` as the conversation's: what the user
+    /// may say next. It takes the place of the one before; `None` clears it.
+    pub fn keep_context(&self, who: &Who, context: Option<ExtraContext>) {
+        self.with(who, |entry| entry.context = context);
+    }
+
+    /// The conversation's context, as `who`'s model last kept it.
+    #[must_use]
+    pub fn context(&self, who: &Who) -> Option<ExtraContext> {
+        self.read(who, |entry| entry.context.clone()).flatten()
+    }
+
+    /// `who`'s model says whether the turn under way's reply needs no
+    /// answer, with its last `context` call. Kept until the next turn's
+    /// prompt ([`Self::prompted`]).
+    pub fn set_no_answer_needed(&self, who: &Who, no_answer_needed: bool) {
+        self.with(who, |entry| entry.no_answer_needed = no_answer_needed);
+    }
+
+    /// Whether `who`'s model said the turn under way's reply needs no
+    /// answer.
+    #[must_use]
+    pub fn no_answer_needed(&self, who: &Who) -> bool {
+        self.read(who, |entry| entry.no_answer_needed) == Some(true)
     }
 
     /// Whether `who`'s turn under way was spoken, once its plugin has said.
@@ -451,6 +509,8 @@ impl Sessions {
                 prompt: None,
                 prompted_at: None,
                 replies: VecDeque::new(),
+                context: None,
+                no_answer_needed: false,
             });
             entries.len() - 1
         };
@@ -731,6 +791,27 @@ mod tests {
         assert!(took >= Duration::from_millis(20), "{took:?}");
         assert_eq!(sessions.answered(&one), None);
         assert_eq!(sessions.answered(&who("a", Some("s2"))), None);
+    }
+
+    /// A reply that needs no answer is the turn's alone: the next turn's
+    /// prompt opens the microphone after its reply again, and the hook that
+    /// says a turn's prompt again before each model call does not.
+    #[test]
+    fn no_answer_needed_holds_for_its_turn() {
+        let sessions = Sessions::default();
+        let one = who("a", Some("s1"));
+        assert!(!sessions.no_answer_needed(&one));
+        sessions.prompted(&one, "Ship it.", false);
+        sessions.set_no_answer_needed(&one, true);
+        assert!(sessions.no_answer_needed(&one));
+        assert!(!sessions.no_answer_needed(&who("a", Some("s2"))));
+        sessions.prompted(&one, "Ship it.", true);
+        assert!(sessions.no_answer_needed(&one), "the same turn");
+        sessions.prompted(&one, "And the docs?", false);
+        assert!(!sessions.no_answer_needed(&one), "the next turn");
+        sessions.set_no_answer_needed(&one, true);
+        sessions.set_no_answer_needed(&one, false);
+        assert!(!sessions.no_answer_needed(&one), "the last call counts");
     }
 
     /// A session's turn is spoken or typed once its plugin says, and the next

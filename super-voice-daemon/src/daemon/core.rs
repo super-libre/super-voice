@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::assistants::focus::{
+    Claim, NUDGE_ANSWER_WAIT, RELEASE_SETTLE, SHORTCUT_KEYS_UP, SHORTCUT_RELEASE_WAIT,
+};
+use crate::daemon::recording::{FindFocus, TakeFocus};
+use crate::daemon::take_context::{How, TakeFor, session_name};
+use crate::shortcuts::held::Release;
 use crate::{daemon::types::SuperSTTDaemon, output::keyboard::Simulator, output::typer::Typer};
+use std::time::Instant;
+use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::{Command, DaemonRequest, DaemonResponse, ErrorCode};
+use super_voice_shared::models::shortcuts::ShortcutId;
 use super_voice_shared::theme::AudioTheme;
 
 impl SuperSTTDaemon {
@@ -137,6 +146,12 @@ impl SuperSTTDaemon {
                 self.handle_set_update_check_enabled(enabled).await
             }
             Command::GetUpdateCheckEnabled => self.handle_get_update_check_enabled().await,
+            Command::SetTypeSpaceToFindSession { enabled } => {
+                self.handle_set_type_space_to_find_session(enabled).await
+            }
+            Command::GetTypeSpaceToFindSession => {
+                self.handle_get_type_space_to_find_session().await
+            }
             Command::SetUpdateBetaOptin { value } => self.handle_set_update_beta_optin(value).await,
             Command::GetUpdateBetaOptin => self.handle_get_update_beta_optin().await,
             Command::SetVolume { volume } => self.handle_set_volume(volume),
@@ -254,11 +269,31 @@ impl SuperSTTDaemon {
         // Same discipline: the override picks this take's cues without
         // touching the configured theme.
         let cue_theme = take_cue_theme(self.get_audio_theme(), audio_cues);
-
         let mut typer = match (simulator, unable) {
             (Some(simulator), _) => Typer::new(simulator),
             (None, Some(why)) => Typer::unable(why),
             (None, None) => Typer::without_keyboard(),
+        };
+        // A dictation typed while the user is in an assistant's session is
+        // that session's. With the setting on, the session is found by a
+        // space typed into the focused window as the microphone opens.
+        let focus = if !write_mode {
+            FindFocus::Known(Box::new(TakeFocus {
+                context,
+                session: None,
+                heard_for: TakeFor::Nobody,
+            }))
+        } else if typer.has_keyboard()
+            && self
+                .config
+                .read()
+                .await
+                .assistants
+                .type_space_to_find_session
+        {
+            FindFocus::AfterNudge { own: context }
+        } else {
+            FindFocus::Known(Box::new(self.focused_session(context).await))
         };
         let response = self
             .handle_record_internal(
@@ -268,7 +303,7 @@ impl SuperSTTDaemon {
                     stop_mode: effective_mode,
                     preview_typing,
                     cue_theme,
-                    context,
+                    focus,
                 },
                 language.as_deref(),
             )
@@ -283,6 +318,193 @@ impl SuperSTTDaemon {
         }
         response
     }
+
+    /// The assistant session the user is in as a dictation starts, as its
+    /// plugin last claimed ([`crate::assistants::focus`]), the take's
+    /// context: `own`, the request's, then what the session brings, and who
+    /// the take is for, for the log. The session brings nothing when the user
+    /// turned the conversation's context off for its assistant, and the take
+    /// is still its own. No session when no claim holds.
+    async fn focused_session(&self, own: Option<ExtraContext>) -> TakeFocus {
+        let claim = self.assistants.focus.current(Instant::now());
+        self.take_focus(
+            own,
+            claim.map(|claim| (claim, How::Dictation)),
+            TakeFor::NoSession,
+        )
+        .await
+    }
+
+    /// The assistant session the user is in, found by typing a space into
+    /// the focused window: when it is an assistant's prompt box, the key
+    /// makes its plugin claim the focus at once. Only a claim that arrives
+    /// after the space counts, so a session the user typed in a few seconds
+    /// before does not win. When none answers, one from within a second
+    /// before the space does: its plugin let the key go by
+    /// ([`Focus::just_before`]). The take's context and who it is for, as
+    /// [`Self::focused_session`] gives them.
+    ///
+    /// The space waits first until the user let go of the shortcut that
+    /// started the take ([`Self::shortcut_keys_up`]). When that takes too
+    /// long, the take types no space, and is for the session that holds the
+    /// focus ([`Self::focused_session`]).
+    ///
+    /// One backspace erases the space: as soon as a session answers it, or
+    /// when [`NUDGE_ANSWER_WAIT`] ends with no answer, so the space is not
+    /// left in a window that is no assistant's. It goes before any of the
+    /// take's words, which are typed through the same `typer` once this
+    /// returns. A take that typed no space sends no backspace.
+    ///
+    /// [`Focus::just_before`]: crate::assistants::focus::Focus::just_before
+    pub(crate) async fn session_after_nudge(
+        &self,
+        own: Option<ExtraContext>,
+        typer: &mut Typer,
+    ) -> TakeFocus {
+        let focus = &self.assistants.focus;
+        let Some(keys_up) = self.shortcut_keys_up().await else {
+            return self.focused_session(own).await;
+        };
+        let nudged = Instant::now();
+        let wait = focus.space_typed(nudged);
+        if let Err(e) = typer.press_space().await {
+            log::warn!("Could not type the space that finds the assistant session: {e:#}");
+            drop(wait);
+            return self.focused_session(own).await;
+        }
+        match keys_up {
+            KeysUp::Released(up) => log::info!(
+                "Typed a space to find the assistant session the user is in, {} ms after \
+                 the desktop said the shortcut's keys were up",
+                nudged.saturating_duration_since(up).as_millis()
+            ),
+            KeysUp::Waited => log::info!(
+                "Typed a space to find the assistant session the user is in, after the \
+                 fixed {} ms wait for the shortcut's keys: the desktop does not say when \
+                 they are up",
+                SHORTCUT_KEYS_UP.as_millis()
+            ),
+        }
+        let answer = focus.claimed_since(nudged, NUDGE_ANSWER_WAIT).await;
+        drop(wait);
+        match (typer.press_backspace().await, answer.is_some()) {
+            (Ok(()), true) => log::info!("Erased the space a session answered"),
+            (Ok(()), false) => log::info!(
+                "Erased the space: no session answered it within {} ms",
+                NUDGE_ANSWER_WAIT.as_millis()
+            ),
+            (Err(e), _) => {
+                log::warn!("Could not erase the space typed to find the assistant session: {e:#}");
+            }
+        }
+        let found = match answer {
+            Some(claim) => Some((claim, How::Nudged)),
+            None => focus
+                .just_before(nudged, Instant::now())
+                .map(|claim| (claim, How::Dictation)),
+        };
+        self.take_focus(own, found, TakeFor::NoneAnswered).await
+    }
+
+    /// Wait until the keys of the shortcut that started the take are up, so
+    /// the space typed next is not lost and does not make the shortcut
+    /// again. A take the `GlobalShortcuts` portal's shortcut started waits
+    /// for the portal to say so, then [`RELEASE_SETTLE`], up to
+    /// [`SHORTCUT_RELEASE_WAIT`] from the press: `None` when the keys were
+    /// still down then, or the desktop said the shortcut was pressed again
+    /// first, its release lost, and no space should be typed. Any other take
+    /// waits the fixed [`SHORTCUT_KEYS_UP`], since nothing tells it.
+    async fn shortcut_keys_up(&self) -> Option<KeysUp> {
+        let held = &self.shortcuts.held;
+        let Some(press) = held.take(ShortcutId::Dictate, Instant::now()) else {
+            tokio::time::sleep(SHORTCUT_KEYS_UP).await;
+            return Some(KeysUp::Waited);
+        };
+        let up = match held
+            .released_by(press, press.down() + SHORTCUT_RELEASE_WAIT)
+            .await
+        {
+            Release::Up(up) => up,
+            Release::StillDown => {
+                log::info!(
+                    "Typed no space to find the assistant session: the desktop did not say \
+                     the shortcut's keys were up within {} ms of the press, and a space typed \
+                     later could land in another window",
+                    SHORTCUT_RELEASE_WAIT.as_millis()
+                );
+                return None;
+            }
+            Release::PressedAgain => {
+                log::info!(
+                    "Typed no space to find the assistant session: the desktop said the \
+                     shortcut was pressed again before it said its keys were up"
+                );
+                return None;
+            }
+        };
+        tokio::time::sleep_until(tokio::time::Instant::from_std(up + RELEASE_SETTLE)).await;
+        Some(KeysUp::Released(up))
+    }
+
+    /// The take's context and who it is for, from `found`, the claim of the
+    /// session the user is in and how the take came to be its own: `own`,
+    /// then what the session brings, unless the user turned the
+    /// conversation's context off for its assistant. `none` says who it is
+    /// for when no session is found.
+    async fn take_focus(
+        &self,
+        own: Option<ExtraContext>,
+        found: Option<(Claim, How)>,
+        none: TakeFor,
+    ) -> TakeFocus {
+        let assistants = &self.assistants;
+        let Some((claim, how)) = found else {
+            return TakeFocus {
+                context: own,
+                session: None,
+                heard_for: none,
+            };
+        };
+        let uses_context = match claim.assistant {
+            Some(id) => self
+                .config
+                .read()
+                .await
+                .assistants
+                .uses_conversation_context(id),
+            None => true,
+        };
+        let context = if uses_context {
+            let session = crate::assistants::context::session_context(
+                &assistants.sessions,
+                &claim.who,
+                claim.assistant,
+                &claim.terms,
+            );
+            crate::assistants::context::joined(own, session)
+        } else {
+            own
+        };
+        let heard_for = TakeFor::Session {
+            how,
+            session: session_name(&assistants.sessions, &claim.who, claim.assistant),
+            uses_context,
+        };
+        TakeFocus {
+            context,
+            session: Some(claim.who),
+            heard_for,
+        }
+    }
+}
+
+/// How a take knew the keys of the shortcut that started it were up
+/// ([`SuperSTTDaemon::shortcut_keys_up`]).
+enum KeysUp {
+    /// The desktop said so, at this moment.
+    Released(Instant),
+    /// Nothing said so: the take waited [`SHORTCUT_KEYS_UP`].
+    Waited,
 }
 
 /// The theme whose cues play around one take: the configured one, unless the

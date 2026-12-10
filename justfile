@@ -247,6 +247,21 @@ test-claude-code-plugin:
     fi
     claude plugin test assistants/claude-code
 
+# Test OpenCode's plugin (assistants/opencode/*.test.ts) with `bun test`. The
+# tests stand in for OpenCode's own modules, which only OpenCode gives a
+# plugin, so they need nothing installed but Bun. Without `bun` on the PATH it
+# skips, so `just ci` still runs everywhere else; CI always installs it.
+[doc("Run OpenCode's plugin's tests (skipped without `bun` on the PATH)")]
+test-opencode-plugin:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v bun >/dev/null; then
+        echo "Skipping OpenCode's plugin's tests: bun is not on the PATH."
+        exit 0
+    fi
+    cd assistants/opencode
+    bun test
+
 # End-to-end install verification: installs a real published release, asserts
 # the complete installed tree, then uninstalls and asserts nothing is left.
 # DESTRUCTIVE — it writes to (and clears) the real /usr/local and
@@ -372,8 +387,8 @@ coverage-badge:
     cat coverage-html/coverage.json
 
 # Full local CI gate: format, lint, subprocess test build, tests, install.sh,
-# release-notes and Claude Code plugin tests, doctests, schemas
-ci: fmt-check check build-subprocess-tests test test-install test-release-notes test-claude-code-plugin doctest schema-check
+# release-notes, Claude Code and OpenCode plugin tests, doctests, schemas
+ci: fmt-check check build-subprocess-tests test test-install test-release-notes test-claude-code-plugin test-opencode-plugin doctest schema-check
 
 # The macOS counterpart to `ci`, mirroring the macOS jobs in
 # .github/workflows/ci.yml.
@@ -381,10 +396,10 @@ ci: fmt-check check build-subprocess-tests test test-install test-release-notes 
 # Same gates, with the three whole-workspace ones swapped for their
 # `-macos` variants — the libcosmic crates cannot be linted, tested or
 # doctested here. `build-subprocess-tests`, `test-install`,
-# `test-release-notes`, `test-claude-code-plugin`, `fmt-check` and
-# `schema-check` are platform-independent and run unchanged.
+# `test-release-notes`, `test-claude-code-plugin`, `test-opencode-plugin`,
+# `fmt-check` and `schema-check` are platform-independent and run unchanged.
 [doc("Full local CI gate for macOS (see `ci` for the Linux one)")]
-ci-macos: fmt-check check-macos build-subprocess-tests test-macos test-install test-release-notes test-claude-code-plugin doctest-macos schema-check
+ci-macos: fmt-check check-macos build-subprocess-tests test-macos test-install test-release-notes test-claude-code-plugin test-opencode-plugin doctest-macos schema-check
 
 # Stop a recipe that builds a Linux-only GUI component before cargo does.
 #

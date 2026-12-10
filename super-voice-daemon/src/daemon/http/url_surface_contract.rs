@@ -90,6 +90,7 @@ const URL_SURFACE: &[(&str, &str)] = &[
     ("/v1/settings/read_method", "get,post"),
     ("/v1/settings/recording_stop_mode", "get,post"),
     ("/v1/settings/stop_after_silence", "get,post"),
+    ("/v1/settings/type_space_to_find_session", "get,post"),
     ("/v1/settings/update_beta_optin", "get,post"),
     ("/v1/settings/update_check_enabled", "get,post"),
     ("/v1/settings/voice_commands", "get,post"),

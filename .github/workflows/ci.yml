@@ -292,6 +292,25 @@ jobs:
       - name: Run the plugin's tests
         run: just test-claude-code-plugin
 
+  # OpenCode's plugin's tests run under `bun test`, with OpenCode's own
+  # modules stood in for. TypeScript only, so this runs once, like the Claude
+  # Code plugin's.
+  opencode-plugin:
+    name: OpenCode plugin
+    # ONLY_CLIPPY: not on pull requests into gpui-app.
+    if: github.base_ref != 'gpui-app'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2.90.5
+        with:
+          tool: just
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Run the plugin's tests
+        run: just test-opencode-plugin
+
   # The schemas and the TOML files they check are the same on every platform
   # and toolchain, so this runs once, like Rustfmt, rather than in each test
   # job. The crate links no system libraries, so there is nothing to install.

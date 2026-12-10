@@ -157,6 +157,37 @@ impl Typer {
         self.keyboard_simulator
     }
 
+    /// Whether this typer has a keyboard to type with.
+    #[must_use]
+    pub fn has_keyboard(&self) -> bool {
+        self.keyboard_simulator.is_some()
+    }
+
+    /// Press the Space key in the focused window, outside the take's
+    /// transcript: the key itself, not a typed character, so the keyboard
+    /// swaps no keymap for it. The first half of the nudge that finds the
+    /// assistant session the user is in; [`Self::press_backspace`] is the
+    /// second.
+    ///
+    /// # Errors
+    /// When there is no keyboard, or it refuses the key.
+    pub async fn press_space(&mut self) -> anyhow::Result<()> {
+        match self.keyboard_simulator.as_mut() {
+            Some(keyboard) => keyboard.tap_space().await,
+            None => Err(anyhow::anyhow!("this recording has no keyboard")),
+        }
+    }
+
+    /// Press Backspace once in the focused window, outside the take's
+    /// transcript: it erases [`Self::press_space`]'s space, once per space,
+    /// before any of the take's words are typed.
+    ///
+    /// # Errors
+    /// When there is no keyboard, or it refuses the key.
+    pub async fn press_backspace(&mut self) -> anyhow::Result<()> {
+        self.backspace_n(1).await
+    }
+
     async fn type_text(&mut self, text: &str) -> anyhow::Result<()> {
         match self.keyboard_simulator.as_mut() {
             Some(keyboard) => keyboard.type_text(text).await,

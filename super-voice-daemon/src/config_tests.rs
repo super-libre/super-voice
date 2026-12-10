@@ -827,6 +827,57 @@ fn assistants_are_announced_until_turned_off() {
     assert_eq!(unreadable.transcription.preferred_model, "whisper-tiny");
 }
 
+/// Typing a space to find the session is on until turned off, an assistants
+/// section without it reads as on, as does a released config from before it,
+/// and it is kept once off.
+#[test]
+fn typing_a_space_to_find_the_session_is_on_until_turned_off() {
+    let mut config = DaemonConfig::default();
+    assert!(config.assistants.type_space_to_find_session);
+
+    let without = from_ron(
+        r#"(
+    audio: (theme: "classic", volume: 100),
+    transcription: (preferred_model: "whisper-tiny"),
+    assistants: (show_talk: {"codex": false}),
+)"#,
+    );
+    assert!(without.assistants.type_space_to_find_session);
+    assert!(
+        !without
+            .assistants
+            .shows_talk(super_voice_shared::models::assistants::AssistantId::Codex)
+    );
+
+    let no_section = from_ron(
+        r#"(
+    audio: (theme: "classic", volume: 100),
+    transcription: (preferred_model: "whisper-tiny"),
+)"#,
+    );
+    assert!(no_section.assistants.type_space_to_find_session);
+
+    let released = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/configs/v0.3.0/daemon.ron"),
+    )
+    .expect("read the v0.3.0 config");
+    assert!(from_ron(&released).assistants.type_space_to_find_session);
+
+    config.assistants.type_space_to_find_session = false;
+    assert!(written(&config).contains("type_space_to_find_session: false"));
+    assert!(!round_trip(&config).assistants.type_space_to_find_session);
+
+    let off = from_ron(
+        r#"(
+    audio: (theme: "classic", volume: 100),
+    transcription: (preferred_model: "whisper-tiny"),
+    assistants: (type_space_to_find_session: false),
+)"#,
+    );
+    assert!(!off.assistants.type_space_to_find_session);
+}
+
 /// Every stable release's `daemon.ron` loads with today's code, without a
 /// reset. Each one is in `tests/fixtures/configs/v<version>/`, written by that
 /// release's own daemon, and is never changed once it is added.

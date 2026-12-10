@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Settings page: what both features share. The primary language, how
 //! failures are reported, how long an unused model stays in memory, the
-//! voice commands' phrases, and on macOS whether the menu bar item shows.
+//! voice commands' phrases, whether a dictation types a space to find the
+//! assistant session the user is in, and on macOS whether the menu bar item
+//! shows.
 //!
 //! Each voice command's phrases are edited one field each, Enter for the
 //! next, as a context's words are. A list is saved when Enter is pressed,
 //! a phrase removed, or a field left, and only when it changed.
 //!
-//! The failure notices and Sleep When Idle change once the daemon has stored
-//! them, so a failed save leaves the page on the value in force. The primary
-//! language shows the pick at once, as the app always has.
+//! The failure notices, Sleep When Idle and typing a space to find the
+//! session change once the daemon has stored them, so a failed save leaves
+//! the page on the value in force. The primary language shows the pick at
+//! once, as the app always has.
 
 use super_voice_shared::models::notification_method::NotificationMethod;
 use super_voice_shared::models::voice_commands::{VoiceCommand, VoiceCommandsSettings};
 
 use crate::daemon::client::v1::settings::language;
 use crate::daemon::client::{
-    get_idle_unload, get_notification_method, get_voice_commands, set_idle_unload,
-    set_notification_method, set_voice_command,
+    get_idle_unload, get_notification_method, get_type_space_to_find_session, get_voice_commands,
+    set_idle_unload, set_notification_method, set_type_space_to_find_session, set_voice_command,
 };
 use crate::state::connection::AgentStatus;
 use crate::state::language::LanguageState;
@@ -62,6 +65,12 @@ pub enum Input {
     IdleUnloadPicked(u64),
     /// The daemon stored it, or why not.
     IdleUnloadSaved(Result<u64, String>),
+    /// The daemon said whether a dictation types a space to find the session.
+    TypeSpaceToFindSessionLoaded(bool),
+    /// The user switched it.
+    TypeSpaceToFindSessionToggled(bool),
+    /// The daemon stored it, or why not.
+    TypeSpaceToFindSessionSaved(Result<bool, String>),
     /// The daemon said what the primary language is (`None`: unset).
     PrimaryLanguageLoaded(Option<String>),
     /// It couldn't be read: why.
@@ -112,6 +121,9 @@ pub enum Effect {
     /// Read how long an unused model stays in memory:
     /// [`run_load_idle_unload`].
     ReadIdleUnload,
+    /// Read whether a dictation types a space to find the session:
+    /// [`run_load_type_space_to_find_session`].
+    ReadTypeSpaceToFindSession,
     /// Read the primary language: [`run_load_primary_language`].
     ReadPrimaryLanguage,
     /// Read the tags it can be: [`run_load_languages`].
@@ -120,6 +132,8 @@ pub enum Effect {
     SaveNotificationMethod(NotificationMethod),
     /// Store it: [`run_save_idle_unload`].
     SaveIdleUnload(u64),
+    /// Store it: [`run_save_type_space_to_find_session`].
+    SaveTypeSpaceToFindSession(bool),
     /// Store it: [`run_save_primary_language`].
     SavePrimaryLanguage(Option<String>),
     /// The primary language changed: read again what follows it, such as a
@@ -146,6 +160,7 @@ pub enum Effect {
 pub enum Notice {
     CouldNotSaveNotificationMethod(String),
     CouldNotSaveIdleUnload(String),
+    CouldNotSaveTypeSpaceToFindSession(String),
     CouldNotSaveLanguage(String),
     CouldNotSaveVoiceCommand(String),
     CouldNotLoadVoiceCommands(String),
@@ -194,6 +209,7 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
                 Effect::ReadLanguages,
                 Effect::ReadMenuBarItem,
                 Effect::ReadVoiceCommands,
+                Effect::ReadTypeSpaceToFindSession,
             ],
             ..Outcome::default()
         },
@@ -208,6 +224,7 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
                 // The voice commands' defaults follow the language.
                 "language" => vec![Effect::ReadPrimaryLanguage, Effect::ReadVoiceCommands],
                 "voice_commands" => vec![Effect::ReadVoiceCommands],
+                "type_space_to_find_session" => vec![Effect::ReadTypeSpaceToFindSession],
                 _ => Vec::new(),
             },
             ..Outcome::default()
@@ -233,6 +250,16 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
         })),
         Input::IdleUnloadPicked(after_secs) => Outcome::effect(Effect::SaveIdleUnload(after_secs)),
         Input::IdleUnloadSaved(Err(e)) => Outcome::notice(Notice::CouldNotSaveIdleUnload(e)),
+        Input::TypeSpaceToFindSessionLoaded(on) | Input::TypeSpaceToFindSessionSaved(Ok(on)) => {
+            state.type_space_to_find_session = on;
+            Outcome::cleared()
+        }
+        Input::TypeSpaceToFindSessionToggled(on) => {
+            Outcome::effect(Effect::SaveTypeSpaceToFindSession(on))
+        }
+        Input::TypeSpaceToFindSessionSaved(Err(e)) => {
+            Outcome::notice(Notice::CouldNotSaveTypeSpaceToFindSession(e))
+        }
         Input::PrimaryLanguageLoaded(tag) => {
             language.primary_language = tag;
             Outcome::default()
@@ -422,7 +449,11 @@ pub fn heard(event: &crate::events::Event) -> Option<Input> {
         .filter(|name| {
             matches!(
                 *name,
-                "notification_method" | "idle_unload" | "language" | "voice_commands"
+                "notification_method"
+                    | "idle_unload"
+                    | "language"
+                    | "voice_commands"
+                    | "type_space_to_find_session"
             )
         })
         .map(|name| Input::SettingChanged(name.to_string()))
@@ -478,6 +509,26 @@ pub async fn run_load_idle_unload() -> Input {
         log::warn!("Failed to load the idle unload setting: {e}");
         0
     }))
+}
+
+/// Read whether a dictation types a space to find the session. A daemon that
+/// can't say reads as on, its default.
+pub async fn run_load_type_space_to_find_session() -> Input {
+    Input::TypeSpaceToFindSessionLoaded(get_type_space_to_find_session().await.unwrap_or_else(
+        |e| {
+            log::warn!("Failed to load whether a dictation types a space to find the session: {e}");
+            true
+        },
+    ))
+}
+
+pub async fn run_save_type_space_to_find_session(on: bool) -> Input {
+    Input::TypeSpaceToFindSessionSaved(
+        set_type_space_to_find_session(on)
+            .await
+            .map(|()| on)
+            .map_err(|e| e.to_string()),
+    )
 }
 
 /// Read the primary language.
@@ -667,11 +718,20 @@ mod tests {
                 Effect::ReadLanguages,
                 Effect::ReadMenuBarItem,
                 Effect::ReadVoiceCommands,
+                Effect::ReadTypeSpaceToFindSession,
             ]
         );
         assert_eq!(
             run(&mut state, Input::SettingChanged("idle_unload".into())).effects,
             [Effect::ReadIdleUnload]
+        );
+        assert_eq!(
+            run(
+                &mut state,
+                Input::SettingChanged("type_space_to_find_session".into())
+            )
+            .effects,
+            [Effect::ReadTypeSpaceToFindSession]
         );
         assert_eq!(
             run(&mut state, Input::SettingChanged("language".into())).effects,
@@ -699,6 +759,36 @@ mod tests {
             run(&mut state, Input::SleepToggled(false)).effects,
             [Effect::SaveIdleUnload(0)]
         );
+    }
+
+    /// On until the daemon says otherwise; the switch moves once the
+    /// daemon has stored it, and a failed save leaves it where it was.
+    #[test]
+    fn typing_a_space_to_find_the_session_changes_once_stored() {
+        let mut state = SettingsState::default();
+        assert!(state.type_space_to_find_session);
+        run(&mut state, Input::TypeSpaceToFindSessionLoaded(false));
+        assert!(!state.type_space_to_find_session);
+        let outcome = run(&mut state, Input::TypeSpaceToFindSessionToggled(true));
+        assert_eq!(outcome.effects, [Effect::SaveTypeSpaceToFindSession(true)]);
+        assert!(!state.type_space_to_find_session);
+
+        let failed = run(
+            &mut state,
+            Input::TypeSpaceToFindSessionSaved(Err("down".into())),
+        );
+        assert_eq!(
+            failed.notice,
+            Some(Notice::CouldNotSaveTypeSpaceToFindSession("down".into()))
+        );
+        assert!(!state.type_space_to_find_session);
+
+        let saved = run(&mut state, Input::TypeSpaceToFindSessionSaved(Ok(true)));
+        assert!(saved.clear_notice);
+        assert!(state.type_space_to_find_session);
+
+        run(&mut state, Input::TypeSpaceToFindSessionLoaded(false));
+        assert!(!state.type_space_to_find_session);
     }
 
     #[test]

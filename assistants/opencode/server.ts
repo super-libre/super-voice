@@ -6,13 +6,17 @@
 // from the model; lets the model speak and listen only in a spoken turn, and
 // tells it so; reads a spoken prompt's reply aloud, and any reply again when
 // the user asks with /read; and says aloud when
-// OpenCode needs the user's permission.
+// OpenCode needs the user's permission. It tells Super Voice the user is in a
+// session when the TUI part asks, with the names and terms of the session's
+// last prompt and reply, and lets the model keep the conversation's context
+// with `context` every turn, typed or spoken, without asking. A reply the
+// model said needs no answer is read without the microphone opening after it.
 
 import { Plugin } from '@opencode/plugin'
 
 import { SuperVoice, type Target, readPluginVersion } from './mcp'
 import { type ReadInput, type SessionInput, type Status, Voice } from './rpc'
-import { talkArgs } from './terms'
+import { focusArgs, talkArgs } from './terms'
 import { MODEL_TOOL_NAMES, NOT_SPOKEN_TO, PLUGIN_TOOL_NAMES, SPOKEN_NOTE, fieldsOf, heardOf } from './voice'
 
 /** Super Voice's entry in OpenCode's config, which names its tools. */
@@ -21,6 +25,9 @@ const SERVER = 'super-voice'
 const VOICE_TOOLS: ReadonlySet<string> = new Set(MODEL_TOOL_NAMES.map(tool => `${SERVER}_${tool}`))
 /** The tools this plugin calls itself, kept from the model. */
 const PLUGIN_TOOLS = PLUGIN_TOOL_NAMES.map(tool => `${SERVER}_${tool}`)
+/** The tool the model keeps the conversation's context with, every turn,
+ * typed or spoken. */
+const CONTEXT_TOOL = `${SERVER}_context`
 
 /** Whether a stored user message was spoken: sent by Talk, or one Super Voice
  * knew as dictated. */
@@ -103,6 +110,10 @@ export default Plugin.define({
     const voice = new SuperVoice(() => target, pluginVersion)
     /** Each session's turn under way: whether it was spoken. */
     const spoken = new Map<string, boolean>()
+    /** The sessions whose last reply the model said needs no answer, with
+     * `context`, until their next prompt: the microphone stays closed after
+     * it is read, and 0 only stops it. */
+    const noAnswer = new Set<string>()
 
     /** Each session's title, as OpenCode shows it, once it has one. */
     const titles = new Map<string, string>()
@@ -148,6 +159,21 @@ export default Plugin.define({
      * reply to read. */
     const lastExchange = async (sessionID: string) =>
       (await turnsOf(sessionID)).at(-1) ?? { prompt: '', reply: '' }
+    /** Each session's last prompt and reply, as its prompts and replies come,
+     * for a focus claim: the user's keys ask for it, too often to read the
+     * whole session each time. */
+    const exchanges = new Map<string, { prompt: string; reply: string }>()
+    /** The session's last prompt and reply, read once when they are not
+     * known yet, as for a session opened before this plugin started. */
+    const knownExchange = async (sessionID: string) => {
+      const known = exchanges.get(sessionID)
+      if (known) {
+        return known
+      }
+      const read = await lastExchange(sessionID)
+      exchanges.set(sessionID, read)
+      return read
+    }
     /** The session's replies, the last one first. */
     const replies = async (sessionID: string) =>
       (await turnsOf(sessionID))
@@ -168,6 +194,12 @@ export default Plugin.define({
       // started was named before it could hear of it.
       const info = await ctx.session.get({ sessionID: event.sessionID }).catch(() => undefined)
       learnTitle(event.sessionID, (info as { title?: unknown } | undefined)?.title)
+      // The reply before it stays until this one's comes.
+      exchanges.set(event.sessionID, {
+        prompt: event.prompt.text,
+        reply: exchanges.get(event.sessionID)?.reply ?? '',
+      })
+      noAnswer.delete(event.sessionID)
       const isTalk = isSpoken(event.metadata)
       const answer = await call('turn', event.sessionID, {
         event: 'prompt',
@@ -194,14 +226,26 @@ export default Plugin.define({
     })
 
     const guarded = await ctx.tool.hook('execute.before', event => {
-      if (!VOICE_TOOLS.has(event.tool)) {
+      const isVoice = VOICE_TOOLS.has(event.tool)
+      if (!isVoice && event.tool !== CONTEXT_TOOL) {
         return
       }
-      if (spoken.get(event.sessionID) === false) {
+      // `context` is called in every turn, typed or spoken.
+      if (isVoice && spoken.get(event.sessionID) === false) {
         throw new Error(NOT_SPOKEN_TO)
       }
       // Named as this session, with its folder.
       event.input = { ...(event.input as Record<string, unknown>), session: session(event.sessionID) }
+    })
+
+    // The model keeps the conversation's context with Super Voice at the end
+    // of every turn. It only keeps text, so it runs without asking each time;
+    // a rule that refuses it still does, as OpenCode settles a refusal before
+    // this hook.
+    const allowed = await ctx.permission.hook('evaluate', event => {
+      if (event.action === CONTEXT_TOOL && event.effect === 'ask') {
+        event.effect = 'allow'
+      }
     })
 
     const rpc = await ctx.rpc.register(Voice, {
@@ -230,13 +274,19 @@ export default Plugin.define({
         await call('stop', (input as SessionInput).sessionID)
         return {}
       },
+      focus: async input => {
+        const { sessionID } = input as SessionInput
+        const { prompt, reply } = await knownExchange(sessionID)
+        await call('session', sessionID, focusArgs(prompt, reply))
+        return {}
+      },
       status: async input => {
         const { sessionID } = input as SessionInput
         const answer = await call('status', sessionID)
         const status = fieldsOf(answer)
         const answered: Status = {
           speaking: status.speaking === true,
-          conversation: spoken.get(sessionID) === true,
+          conversation: spoken.get(sessionID) === true && !noAnswer.has(sessionID),
           // Shown until Super Voice says the user turned it off.
           talk: status.talk !== false,
         }
@@ -245,12 +295,20 @@ export default Plugin.define({
     })
 
     const idle = await ctx.session.hook('experimental.idle', async event => {
+      // Read once a turn, typed or spoken, for the focus claims that follow.
+      const exchange = await lastExchange(event.sessionID)
+      exchanges.set(event.sessionID, exchange)
       if (spoken.get(event.sessionID) !== true) {
         return
       }
-      const { reply } = await lastExchange(event.sessionID)
+      const { reply } = exchange
       const answer = await call('turn', event.sessionID, { event: 'reply', text: reply })
-      if (fieldsOf(answer).read === true) {
+      const { read: isRead, no_answer_needed: noAnswerNeeded } = fieldsOf(answer)
+      // The model said with `context` that the reply needs no answer: it is
+      // read, and the microphone stays closed after it.
+      if (noAnswerNeeded === true) {
+        noAnswer.add(event.sessionID)
+      } else if (isRead === true) {
         await rpc.events.emit('replied', { sessionID: event.sessionID })
       }
     })
@@ -282,7 +340,9 @@ export default Plugin.define({
           await call('session', data.sessionID, { event: 'seen' })
         } else if (event.type === 'session.deleted') {
           spoken.delete(data.sessionID)
+          noAnswer.delete(data.sessionID)
           titles.delete(data.sessionID)
+          exchanges.delete(data.sessionID)
           await call('session', data.sessionID, { event: 'end' })
         } else {
           await call('announce', data.sessionID, { text: data.message || 'OpenCode needs your permission.' })
@@ -292,7 +352,7 @@ export default Plugin.define({
 
     return async () => {
       events.abort()
-      for (const registration of [reading, hidden, prompted, told, guarded, rpc, idle]) {
+      for (const registration of [reading, hidden, prompted, told, guarded, allowed, rpc, idle]) {
         await registration.dispose()
       }
     }

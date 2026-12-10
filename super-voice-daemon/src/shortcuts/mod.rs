@@ -26,6 +26,7 @@
 
 #[cfg(target_os = "linux")]
 mod gnome;
+pub mod held;
 pub mod hyprland;
 pub mod pause;
 #[cfg(target_os = "linux")]
@@ -85,6 +86,9 @@ pub struct Shortcuts {
     /// Whether the macOS shortcut listener is paused while a client records
     /// new keys. See [`pause`].
     pub pause: pause::Pause,
+    /// When the portal said each shortcut went down and came up. See
+    /// [`held`].
+    pub held: std::sync::Arc<held::Held>,
 }
 
 impl Shortcuts {
@@ -175,7 +179,7 @@ impl Shortcuts {
     /// portal knows it by.
     #[cfg(target_os = "linux")]
     async fn open_session(&self) -> Result<portal::Session, Error> {
-        let session = open_session().await?;
+        let session = open_session(std::sync::Arc::clone(&self.held)).await?;
         *self
             .app_id
             .lock()
@@ -669,15 +673,24 @@ impl From<portal::BindError> for Error {
 }
 
 /// A portal session on a connection of its own: the app id registered on it
-/// is the portal's first call there. Each press runs the shortcut's command.
+/// is the portal's first call there. Each press runs the shortcut's command,
+/// and `held` hears of it and of each release first, for the take it starts.
 #[cfg(target_os = "linux")]
-async fn open_session() -> Result<portal::Session, Error> {
+async fn open_session(held: std::sync::Arc<held::Held>) -> Result<portal::Session, Error> {
     let conn = async { zbus::connection::Builder::session()?.build().await }
         .await
         .map_err(|e: zbus::Error| Error::Write(e.to_string()))?;
-    portal::Session::open(conn, run)
-        .await
-        .map_err(|e| Error::Write(format!("{e:#}")))
+    let up = std::sync::Arc::clone(&held);
+    portal::Session::open(
+        conn,
+        move |id| {
+            held.pressed(id);
+            run(id);
+        },
+        move |id| up.released(id),
+    )
+    .await
+    .map_err(|e| Error::Write(format!("{e:#}")))
 }
 
 /// On GNOME, take the keys of `ids` from GNOME's input-source switching,

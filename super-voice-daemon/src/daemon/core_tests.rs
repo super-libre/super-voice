@@ -437,6 +437,37 @@ async fn set_update_check_enabled_round_trips_through_set_and_get() {
     assert!(!daemon.config.read().await.update.check_enabled);
 }
 
+/// Typing a space to find the session is on before any write, and a value
+/// round-trips through `set_type_space_to_find_session` and
+/// `get_type_space_to_find_session` into the persisted config.
+#[tokio::test]
+async fn type_space_to_find_session_is_on_and_round_trips_through_set_and_get() {
+    let daemon = test_daemon().await;
+    let default = daemon
+        .handle_command(make_request("get_type_space_to_find_session"))
+        .await;
+    assert_eq!(default.type_space_to_find_session, Some(true));
+
+    let mut set_request = make_request("set_type_space_to_find_session");
+    set_request.enabled = Some(false);
+    let set_response = daemon.handle_command(set_request).await;
+    assert_eq!(set_response.status, "success");
+    assert_eq!(set_response.type_space_to_find_session, Some(false));
+
+    let get_response = daemon
+        .handle_command(make_request("get_type_space_to_find_session"))
+        .await;
+    assert_eq!(get_response.type_space_to_find_session, Some(false));
+    assert!(
+        !daemon
+            .config
+            .read()
+            .await
+            .assistants
+            .type_space_to_find_session
+    );
+}
+
 /// `get_update_beta_optin` reflects the config default (`auto`) before any
 /// write.
 #[tokio::test]
@@ -3063,7 +3094,13 @@ async fn record_with_no_model_types_a_notice_in_write_mode() {
                 stop_mode: RecordingStopMode::ManualOnly,
                 preview_typing: false,
                 cue_theme: AudioTheme::Silent,
-                context: None,
+                focus: crate::daemon::recording::FindFocus::Known(Box::new(
+                    crate::daemon::recording::TakeFocus {
+                        context: None,
+                        session: None,
+                        heard_for: crate::daemon::take_context::TakeFor::Nobody,
+                    },
+                )),
             },
             None,
         )
@@ -3097,7 +3134,13 @@ async fn record_with_no_model_types_nothing_without_write_mode() {
                 stop_mode: RecordingStopMode::ManualOnly,
                 preview_typing: false,
                 cue_theme: AudioTheme::Silent,
-                context: None,
+                focus: crate::daemon::recording::FindFocus::Known(Box::new(
+                    crate::daemon::recording::TakeFocus {
+                        context: None,
+                        session: None,
+                        heard_for: crate::daemon::take_context::TakeFor::Nobody,
+                    },
+                )),
             },
             None,
         )
@@ -4346,4 +4389,232 @@ async fn pronunciations_are_stored_and_reach_the_speech_engine() {
     ] }));
     let refused = daemon.handle_command(refused).await;
     assert_eq!(refused.error_code, Some(ErrorCode::InvalidValue));
+}
+
+/// A Claude Code session, for the nudge's tests.
+fn nudge_session() -> crate::assistants::sessions::Who {
+    crate::assistants::sessions::Who {
+        caller: crate::assistants::calls::Caller::Key("cc".to_string()),
+        named: crate::assistants::sessions::Named {
+            id: Some("s1".to_string()),
+            ..crate::assistants::sessions::Named::default()
+        },
+        connection: None,
+    }
+}
+
+/// A space that a session answers is erased, and the take is that
+/// session's.
+#[tokio::test]
+async fn a_space_a_session_answers_is_erased() {
+    let daemon = test_daemon().await;
+    let (sim, buf) = crate::output::keyboard::Simulator::capture();
+    let mut typer = crate::output::typer::Typer::new(sim);
+    let answer = async {
+        // Once the space is typed: the keyboard settles first.
+        while buf.lock().expect("buffer").is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let _ = daemon
+            .assistants
+            .focus
+            .claim(crate::assistants::focus::Claim {
+                who: nudge_session(),
+                assistant: Some(super_voice_shared::models::assistants::AssistantId::ClaudeCode),
+                terms: Vec::new(),
+            });
+    };
+    let (found, ()) = tokio::join!(daemon.session_after_nudge(None, &mut typer), answer);
+    assert_eq!(*buf.lock().expect("buffer"), "", "the space was erased");
+    assert_eq!(found.session, Some(nudge_session()));
+    assert!(matches!(
+        found.heard_for,
+        crate::daemon::take_context::TakeFor::Session {
+            how: crate::daemon::take_context::How::Nudged,
+            ..
+        }
+    ));
+}
+
+/// A space no session answers is erased too, when the wait ends: it is not
+/// left in a window that is no assistant's. One backspace, so the user's
+/// text before it stays, and the take's words typed next follow that text.
+#[tokio::test]
+async fn a_space_no_session_answers_is_erased_when_the_wait_ends() {
+    let daemon = test_daemon().await;
+    let (sim, buf) = crate::output::keyboard::Simulator::capture();
+    buf.lock().expect("buffer").push_str("ab");
+    let mut typer = crate::output::typer::Typer::new(sim);
+    let start = Instant::now();
+    let found = daemon.session_after_nudge(None, &mut typer).await;
+    assert!(
+        start.elapsed() >= crate::assistants::focus::NUDGE_ANSWER_WAIT,
+        "erased once the wait ended: {:?}",
+        start.elapsed()
+    );
+    assert_eq!(
+        *buf.lock().expect("buffer"),
+        "ab",
+        "one backspace, for the space"
+    );
+    assert_eq!(found.session, None);
+    assert_eq!(
+        found.heard_for,
+        crate::daemon::take_context::TakeFor::NoneAnswered
+    );
+    typer.process_final_text("hello").await.expect("typed");
+    assert_eq!(
+        *buf.lock().expect("buffer"),
+        "abHello. ",
+        "the take's words come after the backspace"
+    );
+}
+
+/// When the space was typed into `buf`, from `start`, polling every 5 ms.
+async fn space_typed_after(
+    buf: &std::sync::Arc<std::sync::Mutex<String>>,
+    start: Instant,
+) -> Duration {
+    while buf.lock().expect("buffer").is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    start.elapsed()
+}
+
+/// A take the portal's shortcut started types its space once the portal
+/// says the shortcut came up, not after the fixed wait: here later than it.
+#[tokio::test]
+async fn a_portal_shortcuts_take_types_its_space_on_the_release() {
+    let daemon = test_daemon().await;
+    let held = &daemon.shortcuts.held;
+    // The desktop told a release before: it tells them.
+    held.released(ShortcutId::ReadAloud);
+    held.pressed(ShortcutId::Dictate);
+    let (sim, buf) = crate::output::keyboard::Simulator::capture();
+    let mut typer = crate::output::typer::Typer::new(sim);
+    let start = Instant::now();
+    let release_after = crate::assistants::focus::SHORTCUT_KEYS_UP + Duration::from_millis(200);
+    let release = async {
+        tokio::time::sleep(release_after).await;
+        assert!(
+            buf.lock().expect("buffer").is_empty(),
+            "no space while the shortcut is down, past the fixed wait"
+        );
+        held.released(ShortcutId::Dictate);
+        space_typed_after(&buf, start).await
+    };
+    let (found, typed) = tokio::join!(daemon.session_after_nudge(None, &mut typer), release);
+    assert!(typed >= release_after, "typed after the release: {typed:?}");
+    assert_eq!(
+        *buf.lock().expect("buffer"),
+        "",
+        "erased when the wait ended"
+    );
+    assert_eq!(
+        found.heard_for,
+        crate::daemon::take_context::TakeFor::NoneAnswered
+    );
+}
+
+/// A shortcut that was already up when the take started has its space
+/// typed at once, sooner than the fixed wait.
+#[tokio::test]
+async fn a_portal_shortcut_already_up_types_its_space_at_once() {
+    let daemon = test_daemon().await;
+    let held = &daemon.shortcuts.held;
+    held.pressed(ShortcutId::Dictate);
+    held.released(ShortcutId::Dictate);
+    let (sim, buf) = crate::output::keyboard::Simulator::capture();
+    let mut typer = crate::output::typer::Typer::new(sim);
+    let start = Instant::now();
+    let (_, typed) = tokio::join!(
+        daemon.session_after_nudge(None, &mut typer),
+        space_typed_after(&buf, start)
+    );
+    assert!(
+        typed < crate::assistants::focus::SHORTCUT_KEYS_UP,
+        "it did not wait the fixed time: {typed:?}"
+    );
+}
+
+/// A shortcut the portal never says came up types no space: the take is
+/// the session's that holds the focus, as with the setting off.
+#[tokio::test]
+async fn a_portal_shortcut_still_down_types_no_space() {
+    let daemon = test_daemon().await;
+    let held = &daemon.shortcuts.held;
+    held.released(ShortcutId::ReadAloud);
+    // Pressed almost the whole wait ago, so the test waits little.
+    held.pressed_at(
+        ShortcutId::Dictate,
+        Instant::now() - crate::assistants::focus::SHORTCUT_RELEASE_WAIT
+            + Duration::from_millis(100),
+    );
+    let _ = daemon
+        .assistants
+        .focus
+        .claim(crate::assistants::focus::Claim {
+            who: nudge_session(),
+            assistant: Some(super_voice_shared::models::assistants::AssistantId::ClaudeCode),
+            terms: Vec::new(),
+        });
+    let (sim, buf) = crate::output::keyboard::Simulator::capture();
+    let mut typer = crate::output::typer::Typer::new(sim);
+    let found = daemon.session_after_nudge(None, &mut typer).await;
+    assert_eq!(*buf.lock().expect("buffer"), "", "no space was typed");
+    assert_eq!(
+        found.session,
+        Some(nudge_session()),
+        "the focused session's"
+    );
+}
+
+/// A take no portal shortcut started waits the fixed time before its space.
+#[tokio::test]
+async fn another_take_types_its_space_after_the_fixed_wait() {
+    let daemon = test_daemon().await;
+    // A release told, but no press: the take was started another way.
+    daemon.shortcuts.held.released(ShortcutId::Dictate);
+    let (sim, buf) = crate::output::keyboard::Simulator::capture();
+    let mut typer = crate::output::typer::Typer::new(sim);
+    let start = Instant::now();
+    let (_, typed) = tokio::join!(
+        daemon.session_after_nudge(None, &mut typer),
+        space_typed_after(&buf, start)
+    );
+    assert!(
+        typed >= crate::assistants::focus::SHORTCUT_KEYS_UP,
+        "it waited the fixed time: {typed:?}"
+    );
+}
+
+/// A stop just after the take typed its space is the shortcut seeing that
+/// Space with Super still held: it does nothing, and the take records on. A
+/// stop later on stops it.
+#[tokio::test]
+async fn a_stop_just_after_the_takes_space_does_nothing() {
+    let daemon = test_daemon().await;
+    let (_claim, mut rx) = capturing(&daemon);
+    daemon.assistants.focus.take_starts();
+    drop(daemon.assistants.focus.space_typed(Instant::now()));
+
+    let response = daemon.stop_recording(true);
+
+    assert_eq!(
+        response.message.as_deref(),
+        Some("Stop ignored: it came with the space typed to find the assistant session")
+    );
+    assert!(
+        timeout(Duration::from_millis(50), rx.recv()).await.is_err(),
+        "the take was not stopped"
+    );
+
+    // The next take's own space is none yet: its stop stops it.
+    daemon.assistants.focus.take_starts();
+    let response = daemon.stop_recording(true);
+    assert_eq!(
+        response.message.as_deref(),
+        Some(DaemonResponse::RECORDING_STOP_SIGNAL_MSG)
+    );
+    assert!(rx.recv().await.is_ok());
 }

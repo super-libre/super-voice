@@ -6,9 +6,12 @@
 //! Only what a server of tools needs is here: `initialize`, `ping`,
 //! `tools/list`, `tools/call` and `notifications/cancelled`. The tools are
 //! `speak` and `listen`, and a caller is offered only the ones its key or
-//! token may use. A connected assistant's plugin also gets `stop`, `status`,
-//! `announce`, `session` and `turn`, kept from the model: see [`Plugin`].
+//! token may use. Claude Code's and `OpenCode`'s models also get `context`,
+//! which keeps the conversation's context for the user's next dictation. A
+//! connected assistant's plugin also gets `stop`, `status`, `announce`,
+//! `session` and `turn`, kept from the model: see [`Plugin`].
 
+use crate::assistants::context::keeps_context;
 use serde_json::{Value, json};
 use super_voice_shared::models::assistants::AssistantId;
 use super_voice_shared::models::contexts::ExtraContext;
@@ -47,11 +50,25 @@ acronyms and jargon a speech model would mishear. Leave out common words. Put th
 to 50. In `prompt`, say in one line what the user is about to talk about. Write the prompt and the terms \
 in the language the user speaks with you, the language of their prompts, not in English by default. \
 Names and code stay spelled as written.";
+/// When to call `context`: every turn, typed or spoken.
+const KEEP_CONTEXT: &str = "\n\nAt the end of every turn, typed or spoken, call `context` with the \
+names and terms the user may say next, and one line on what they are about to talk about. Super \
+Voice hears their next dictation with it. Each call takes the place of the last, so give the \
+project's own names in every call, its products, libraries and tools, not only this turn's. Give a \
+name that sits inside a branch, file or command name on its own too: `libcosmic` as well as \
+`bump-libcosmic`. When your reply needs no answer from the user, as when it only reports work \
+you finished, set `no_answer_needed` in that turn's call. Then the microphone does not open after \
+the reply is read aloud.";
 
-/// What the client tells its model about this server. Claude Code's model
-/// is told in full what to give `listen`; the other assistants', in a line.
+/// What the client tells its model about this server. The model of an
+/// assistant that keeps the conversation's context ([`keeps_context`]) is
+/// told in full what to give `listen`, and, when it may listen, to keep the
+/// conversation's context with `context`; the other assistants' are told
+/// what to give `listen` in a line.
 pub(crate) fn instructions(access: Access) -> String {
-    if access.is_claude_code() {
+    if access.keeps_context() && access.may_listen {
+        format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}{KEEP_SHORT}{WHAT_CONTEXT}{KEEP_CONTEXT}")
+    } else if access.keeps_context() {
         format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}{KEEP_SHORT}{WHAT_CONTEXT}")
     } else {
         format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}{GIVE_CONTEXT}{KEEP_SHORT}")
@@ -73,10 +90,11 @@ pub(crate) struct Access {
 }
 
 impl Access {
-    /// Whether it is Claude Code, whose model gets more help with the
-    /// conversation's context than the other assistants', for now.
-    fn is_claude_code(self) -> bool {
-        self.assistant == Some(AssistantId::ClaudeCode)
+    /// Whether it is an assistant that keeps the conversation's context
+    /// ([`keeps_context`]), whose model gets more help with it than the
+    /// other assistants'.
+    fn keeps_context(self) -> bool {
+        self.assistant.is_some_and(keeps_context)
     }
 }
 
@@ -129,6 +147,14 @@ pub(crate) enum Tool {
         /// typed turn does not refuse it.
         asked: bool,
     },
+    /// The model's: the conversation's context as it stands, kept for the
+    /// session's next take. `None` when it brings nothing.
+    /// `no_answer_needed` when the model says the turn's reply needs no
+    /// answer from the user: the microphone does not open after it.
+    Context {
+        context: Option<ExtraContext>,
+        no_answer_needed: bool,
+    },
     /// The plugin's: stop the session's own speech and recording.
     Stop,
     /// The plugin's: whether the session's own speech plays, and whether it
@@ -143,7 +169,7 @@ pub(crate) enum Tool {
 }
 
 /// What a plugin says of its session.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) enum SessionEvent {
     /// It started, and checks in while it is open.
     Start,
@@ -151,6 +177,9 @@ pub(crate) enum SessionEvent {
     End,
     /// It is there, from a plugin that cannot check in, like a hook's.
     Seen,
+    /// The user is in it: they just typed in its prompt box. `terms` are
+    /// the ones its plugin picked from the last prompt and reply.
+    Focus { terms: Vec<String> },
 }
 
 /// A turn of a session: the prompt that starts it, and the reply that ends
@@ -200,6 +229,7 @@ impl Tool {
         match self {
             Self::Speak { .. } => "speak",
             Self::Listen { .. } => "listen",
+            Self::Context { .. } => "context",
             Self::Stop => "stop",
             Self::Status => "status",
             Self::Announce { .. } => "announce",
@@ -322,6 +352,11 @@ impl Tool {
                     asked: args["asked"].as_bool().unwrap_or(false),
                 })
             }
+            // Its arguments are the context itself.
+            "context" if access.keeps_context() && access.may_listen => Ok(Self::Context {
+                context: listen_context(args)?,
+                no_answer_needed: args["no_answer_needed"].as_bool() == Some(true),
+            }),
             "stop" if access.plugin != Plugin::None => Ok(Self::Stop),
             "status" if access.plugin != Plugin::None => Ok(Self::Status),
             // `message` is what a hook's notification carries.
@@ -337,8 +372,11 @@ impl Tool {
                     Some("start") => Ok(Self::Session(SessionEvent::Start)),
                     Some("end") => Ok(Self::Session(SessionEvent::End)),
                     Some("seen") => Ok(Self::Session(SessionEvent::Seen)),
+                    Some("focus") => Ok(Self::Session(SessionEvent::Focus {
+                        terms: focus_terms(&args["terms"]),
+                    })),
                     _ => Err(CallError::Arguments(
-                        "`event` is \"start\", \"end\" or \"seen\"".to_string(),
+                        "`event` is \"start\", \"end\", \"seen\" or \"focus\"".to_string(),
                     )),
                 }
             }
@@ -400,6 +438,27 @@ fn listen_context(value: &Value) -> Result<Option<ExtraContext>, CallError> {
         vocabulary: fitted.vocabulary,
     };
     Ok((!context.is_empty()).then_some(context))
+}
+
+/// The `focus` event's `terms`, taken as they can be, as `listen`'s
+/// `context` is: a term that is not text is skipped, and the list is cut to
+/// a session's limit.
+fn focus_terms(value: &Value) -> Vec<String> {
+    let terms = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    let mut terms = ExtraContext {
+        prompt: String::new(),
+        vocabulary: terms,
+    }
+    .added_to(None)
+    .vocabulary;
+    terms.truncate(crate::assistants::context::MAX_TERMS);
+    terms
 }
 
 fn required_text(args: &Value, key: &str) -> Result<String, CallError> {
@@ -464,7 +523,7 @@ fn tools(access: Access) -> Vec<Value> {
         }
         properties.insert(
             "context".to_string(),
-            context_schema(access.is_claude_code()),
+            context_schema(access.keeps_context()),
         );
         tools.push(json!({
             "name": "listen",
@@ -473,6 +532,9 @@ fn tools(access: Access) -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": properties },
             "annotations": local_audio(),
         }));
+    }
+    if access.may_listen && access.keeps_context() {
+        tools.push(context_tool());
     }
     if access.plugin != Plugin::None {
         tools.extend(plugin_tools(
@@ -485,7 +547,8 @@ fn tools(access: Access) -> Vec<Value> {
 
 /// `listen`'s `context`: what the conversation tells of what the user will
 /// say. `in_full` says which words a speech model needs told, and in which
-/// language, as Claude Code's model is told.
+/// language, as the model of an assistant that keeps the conversation's
+/// context is told.
 fn context_schema(in_full: bool) -> Value {
     let (prompt, vocabulary) = if in_full {
         (
@@ -514,6 +577,59 @@ fn context_schema(in_full: bool) -> Value {
                 "items": { "type": "string" },
                 "description": vocabulary,
             },
+        },
+    })
+}
+
+/// `context`, which the model of an assistant that keeps the conversation's
+/// context calls at the end of every turn: the names and terms the user may
+/// say next, what they will talk about, and whether the reply needs an
+/// answer.
+fn context_tool() -> Value {
+    json!({
+        "name": "context",
+        "title": "Context",
+        "description": "Keep the conversation's context with Super Voice, so it hears the user's \
+            next dictation right, through Talk or Super Voice's shortcut. Call it at the end of \
+            every turn, typed or spoken. Each call takes the place of the last. In a spoken \
+            turn, the microphone opens after your reply is read aloud, so the user can answer. \
+            Set `no_answer_needed` when the reply needs no answer.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "One line on what the user is about to talk about, in the \
+                        language they speak with you.",
+                },
+                "vocabulary": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The words the user may say that a speech model would get \
+                        wrong. Names of people, products, projects, repos and branches. File, \
+                        folder, function and command names, spelled as written. Acronyms and \
+                        jargon. Not common words. In the language the user speaks with you, with \
+                        names and code spelled as written. A name inside a branch, file or \
+                        command name on its own too, as `libcosmic` for `bump-libcosmic`. The \
+                        project's own names in every call, not only this turn's. The most likely \
+                        first, up to 50.",
+                },
+                "no_answer_needed": {
+                    "type": "boolean",
+                    "description": "True when your reply this turn needs no answer from the \
+                        user, as when it only reports work you finished. The microphone then \
+                        does not open after the reply is read aloud. This turn only: leave it \
+                        out when the reply asks something or the user may want to go on.",
+                },
+            },
+        },
+        // It keeps text in the daemon's memory, and plays or records
+        // nothing.
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
         },
     })
 }
@@ -555,10 +671,15 @@ fn plugin_tools(may_speak: bool, marked: bool) -> Vec<Value> {
         json!({
             "name": "session",
             "title": "Session",
-            "description": "Say that this session started or ended, so Super Voice lists it while it is open.",
+            "description": "Say that this session started or ended, so Super Voice lists it while it is open. \
+                Or say that the user is in it, as they type in its prompt box, with the terms of its \
+                conversation: a dictation they start within 10 seconds is this session's.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "event": { "type": "string", "enum": ["start", "end", "seen"] } },
+                "properties": {
+                    "event": { "type": "string", "enum": ["start", "end", "seen", "focus"] },
+                    "terms": { "type": "array", "items": { "type": "string" } },
+                },
                 "required": ["event"],
             },
         }),
@@ -858,6 +979,127 @@ mod tests {
         assert!(!names(quiet).contains(&"announce".to_string()));
     }
 
+    /// Claude Code's and OpenCode's models get `context`, and are told to
+    /// call it every turn; Codex's, agy's and a client's with no assistant
+    /// are not offered it.
+    #[test]
+    fn claude_codes_and_opencodes_models_keep_the_conversations_context() {
+        let claude_code = Access {
+            plugin: Plugin::HidesItsTools,
+            assistant: Some(AssistantId::ClaudeCode),
+            ..both()
+        };
+        let opencode = Access {
+            plugin: Plugin::HidesItsTools,
+            assistant: Some(AssistantId::OpenCode),
+            ..both()
+        };
+        let codex = Access {
+            plugin: Plugin::ReadsTheMark,
+            assistant: Some(AssistantId::Codex),
+            ..both()
+        };
+        let agy = Access {
+            plugin: Plugin::HidesItsTools,
+            assistant: Some(AssistantId::Antigravity),
+            ..both()
+        };
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let init = json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {} });
+        let offers = |access: Access| {
+            reply(&list, access)["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "context")
+        };
+        let told = |access: Access| {
+            reply(&init, access)["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("call `context`")
+        };
+        for access in [claude_code, opencode] {
+            assert!(offers(access));
+            assert!(told(access));
+        }
+        for access in [codex, agy, both()] {
+            assert!(!offers(access));
+            assert!(!told(access));
+        }
+        let deaf = Access {
+            may_listen: false,
+            ..claude_code
+        };
+        assert!(!offers(deaf));
+        assert!(!told(deaf));
+
+        let call = |arguments: Value, access: Access| {
+            handle(
+                &json!({
+                    "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                    "params": { "name": "context", "arguments": arguments },
+                }),
+                access,
+            )
+        };
+        assert_eq!(
+            call(
+                json!({ "prompt": " The release. ", "vocabulary": ["GPUI", 3] }),
+                claude_code
+            ),
+            Handled::Call {
+                id: json!(3),
+                tool: Tool::Context {
+                    context: Some(ExtraContext {
+                        prompt: "The release.".to_string(),
+                        vocabulary: vec!["GPUI".to_string()],
+                    }),
+                    no_answer_needed: false,
+                }
+            }
+        );
+        assert_eq!(
+            call(json!({}), claude_code),
+            Handled::Call {
+                id: json!(3),
+                tool: Tool::Context {
+                    context: None,
+                    no_answer_needed: false,
+                }
+            }
+        );
+        // The reply needs no answer: said by `true` alone.
+        for (said, no_answer_needed) in [
+            (json!(true), true),
+            (json!(false), false),
+            (json!("yes"), false),
+        ] {
+            assert_eq!(
+                call(json!({ "no_answer_needed": said }), opencode),
+                Handled::Call {
+                    id: json!(3),
+                    tool: Tool::Context {
+                        context: None,
+                        no_answer_needed,
+                    }
+                }
+            );
+        }
+        let properties = reply(&list, opencode)["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "context")
+            .unwrap()["inputSchema"]["properties"]
+            .clone();
+        assert_eq!(properties["no_answer_needed"]["type"], "boolean");
+        let Handled::Reply(unknown) = call(json!({}), codex) else {
+            panic!("a reply");
+        };
+        assert_eq!(unknown["error"]["code"], INVALID_PARAMS);
+    }
+
     /// The `session` argument names the caller and is not the tool's own;
     /// `announce` takes a hook's `message` as its text.
     #[test]
@@ -903,6 +1145,26 @@ mod tests {
             Handled::Call {
                 id: json!(1),
                 tool: Tool::Session(SessionEvent::End)
+            }
+        );
+        // A focus claim's terms are taken as they can be.
+        assert_eq!(
+            call(
+                "session",
+                json!({ "event": "focus", "terms": ["agyCli", 3, " ", "GPUI"] })
+            ),
+            Handled::Call {
+                id: json!(1),
+                tool: Tool::Session(SessionEvent::Focus {
+                    terms: vec!["agyCli".to_string(), "GPUI".to_string()]
+                })
+            }
+        );
+        assert_eq!(
+            call("session", json!({ "event": "focus" })),
+            Handled::Call {
+                id: json!(1),
+                tool: Tool::Session(SessionEvent::Focus { terms: vec![] })
             }
         );
         // A hook that runs before each model call says the turn's prompt

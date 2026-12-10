@@ -335,6 +335,24 @@ impl FromDaemon for UpdateCheckEnabledState {
     }
 }
 
+/// Whether a shortcut dictation types a space to find the assistant session
+/// the user is in.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct TypeSpaceToFindSessionState {
+    #[schema(example = "success")]
+    status: &'static str,
+    type_space_to_find_session: bool,
+}
+
+impl FromDaemon for TypeSpaceToFindSessionState {
+    fn from_daemon(resp: DaemonResponse) -> Self {
+        Self {
+            status: "success",
+            type_space_to_find_session: resp.type_space_to_find_session.unwrap_or(true),
+        }
+    }
+}
+
 /// How long a model may sit unused before it is unloaded.
 #[derive(Serialize, ToSchema)]
 pub(crate) struct IdleUnloadState {

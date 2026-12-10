@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the user last dictated into a window with Super Voice's shortcut,
 //! and whether a prompt holds it: an assistant with hooks alone learns from
-//! it that a turn was spoken. There is one for the whole daemon: a dictation
-//! belongs to no session, and may have gone to any window.
+//! it that a turn was spoken. There is one for the whole daemon.
+//!
+//! A dictation belongs to the session that sends it: any session's prompt
+//! that holds it was spoken, whichever session the user seemed to be in. One
+//! started while the user was in an assistant's session ([`super::focus`]) is
+//! heard with that session's context, and is meant for it: only that
+//! session's draft, the prompt box not sent yet, may hold it, so only that
+//! session sends it by itself. Another session the words went to still counts
+//! them as spoken once the user sends them.
 
+use super::sessions::Who;
 use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
@@ -12,30 +20,68 @@ use std::time::{Duration, Instant};
 /// to any window: a prompt typed long after is the user's own.
 pub const DICTATION_FRESH: Duration = Duration::from_secs(90);
 
-/// What the user last dictated into a window, and when.
+/// What the user last dictated into a window.
 #[derive(Default)]
 pub struct Dictation {
-    last: Mutex<Option<(Vec<String>, Instant)>>,
+    last: Mutex<Option<Dictated>>,
+}
+
+/// One dictation: its words, when it was made, and the session it was meant
+/// for, if any.
+struct Dictated {
+    words: Vec<String>,
+    at: Instant,
+    session: Option<Who>,
 }
 
 impl Dictation {
-    /// The user dictated `text` into a window, as a prompt may be.
-    pub fn remember(&self, text: &str) {
-        let text = words(text);
-        if !text.is_empty() {
-            *self.last.lock() = Some((text, Instant::now()));
+    /// The user dictated `text` into a window, as a prompt may be: into
+    /// `session`'s prompt box, when they were in an assistant's session.
+    pub fn remember(&self, text: &str, session: Option<Who>) {
+        let words = words(text);
+        if !words.is_empty() {
+            *self.last.lock() = Some(Dictated {
+                words,
+                at: Instant::now(),
+                session,
+            });
         }
     }
 
-    /// Whether `prompt` holds the user's last dictation, made within
-    /// [`DICTATION_FRESH`] of `now`, as [`holds`] says: a word or two the
-    /// user corrected by hand still counts. A match uses the dictation up,
+    /// Whether `prompt`, a prompt some session sent, holds the user's last
+    /// dictation, made within [`DICTATION_FRESH`] of `now`, as [`holds`]
+    /// says: a word or two the user corrected by hand still counts. Any
+    /// session's: the words went where the user sent them from, whichever
+    /// session the dictation was meant for. A match uses the dictation up,
     /// so the next prompt is not spoken for it too.
-    pub fn matches(&self, prompt: &str, now: Instant) -> bool {
-        let prompt = words(prompt);
+    pub fn sent_in(&self, prompt: &str, now: Instant) -> bool {
+        self.matches(prompt, None, now)
+    }
+
+    /// Whether `draft`, the prompt box of `asker`'s session not sent yet,
+    /// holds the user's last dictation, as [`Self::sent_in`] says. A
+    /// dictation meant for a session is held by that session's draft alone,
+    /// so only it sends the words by itself: another session showing the
+    /// same words leaves them for the user's Enter. One meant for none may
+    /// be any session's. A match uses the dictation up.
+    pub fn drafted_in(&self, draft: &str, asker: &Who, now: Instant) -> bool {
+        self.matches(draft, Some(asker), now)
+    }
+
+    /// Whether `text` holds the last dictation, made within
+    /// [`DICTATION_FRESH`] of `now`, and, with an `asker`, was meant for its
+    /// session or for none. A match uses it up.
+    fn matches(&self, text: &str, asker: Option<&Who>, now: Instant) -> bool {
+        let text = words(text);
         let mut dictated = self.last.lock();
-        let matches = dictated.as_ref().is_some_and(|(text, at)| {
-            now.saturating_duration_since(*at) < DICTATION_FRESH && holds(&prompt, text)
+        let matches = dictated.as_ref().is_some_and(|said| {
+            now.saturating_duration_since(said.at) < DICTATION_FRESH
+                && asker.is_none_or(|asker| {
+                    said.session
+                        .as_ref()
+                        .is_none_or(|session| session.is_same_session(asker))
+                })
+                && holds(&text, &said.words)
         });
         if matches {
             *dictated = None;
@@ -135,6 +181,20 @@ fn words_in_common(a: &[String], b: &[String]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assistants::calls::Caller;
+    use crate::assistants::sessions::Named;
+
+    /// A session of one caller, by its id.
+    fn session(id: &str) -> Who {
+        Who {
+            caller: Caller::Key("k".to_string()),
+            named: Named {
+                id: Some(id.to_string()),
+                ..Named::default()
+            },
+            connection: None,
+        }
+    }
 
     /// A prompt that holds the user's fresh dictation was spoken, once; one
     /// typed, or sent long after, was not.
@@ -142,25 +202,56 @@ mod tests {
     fn a_prompt_holding_a_fresh_dictation_was_spoken() {
         let dictation = Dictation::default();
         let now = Instant::now();
-        assert!(!dictation.matches("Open the release notes.", now));
-        dictation.remember("Open the release notes");
-        assert!(dictation.matches("  open the RELEASE notes! ", now));
+        assert!(!dictation.sent_in("Open the release notes.", now));
+        dictation.remember("Open the release notes", None);
+        assert!(dictation.sent_in("  open the RELEASE notes! ", now));
         assert!(
-            !dictation.matches("Open the release notes.", now),
+            !dictation.sent_in("Open the release notes.", now),
             "used up"
         );
 
-        dictation.remember("open the notes");
-        assert!(!dictation.matches("something else", now));
-        assert!(!dictation.matches(
+        dictation.remember("open the notes", None);
+        assert!(!dictation.sent_in("something else", now));
+        assert!(!dictation.sent_in(
             "open the notes",
             now + DICTATION_FRESH + Duration::from_secs(1)
         ));
         // A minute to look it over is enough.
-        dictation.remember("open the notes");
-        assert!(dictation.matches("open the notes", now + Duration::from_secs(60)));
-        dictation.remember("   ");
-        assert!(!dictation.matches("", now));
+        dictation.remember("open the notes", None);
+        assert!(dictation.sent_in("open the notes", now + Duration::from_secs(60)));
+        dictation.remember("   ", None);
+        assert!(!dictation.sent_in("", now));
+    }
+
+    /// A dictation meant for a session is held by that session's draft
+    /// alone, and another session's draft does not use it up. One meant for
+    /// none is any session's draft.
+    #[test]
+    fn a_dictation_meant_for_a_session_is_its_draft_alone() {
+        let dictation = Dictation::default();
+        let now = Instant::now();
+        dictation.remember("Open the release notes", Some(session("a")));
+        assert!(!dictation.drafted_in("Open the release notes", &session("b"), now));
+        assert!(dictation.drafted_in("Open the release notes", &session("a"), now));
+
+        dictation.remember("Open the release notes", None);
+        assert!(dictation.drafted_in("Open the release notes", &session("b"), now));
+    }
+
+    /// A prompt sent holds the dictation whichever session sends it: the
+    /// user may have gone on to another session after the one they typed in
+    /// last, and dictated there.
+    #[test]
+    fn a_dictation_is_the_sessions_that_sends_it() {
+        let dictation = Dictation::default();
+        let now = Instant::now();
+        dictation.remember("Open the release notes", Some(session("a")));
+        assert!(!dictation.drafted_in("Open the release notes", &session("b"), now));
+        assert!(dictation.sent_in("Open the release notes", now));
+        assert!(
+            !dictation.drafted_in("Open the release notes", &session("a"), now),
+            "used up"
+        );
     }
 
     /// A dictation the user touched up by hand is still theirs: a word or
@@ -171,8 +262,8 @@ mod tests {
         let dictation = "Rename the super boys plugin folder to super voice please";
         let spoken = |prompt: &str| {
             let memory = Dictation::default();
-            memory.remember(dictation);
-            memory.matches(prompt, Instant::now())
+            memory.remember(dictation, None);
+            memory.sent_in(prompt, Instant::now())
         };
         // Ten words: two may be corrected.
         assert!(spoken(
@@ -192,8 +283,8 @@ mod tests {
         // costs its characters, not the whole clause.
         let said = |dictation: &str, prompt: &str| {
             let memory = Dictation::default();
-            memory.remember(dictation);
-            memory.matches(prompt, Instant::now())
+            memory.remember(dictation, None);
+            memory.sent_in(prompt, Instant::now())
         };
         let misheard = "把插件文件夹重命名为超级鱼音";
         assert!(said(misheard, "把插件文件夹重命名为超级语音"));
@@ -211,10 +302,10 @@ mod tests {
         // Three words or fewer: whole, or not at all. Cut down, they would
         // be a word or two the user may well have typed.
         let dictation = Dictation::default();
-        dictation.remember("Open the notes");
-        assert!(!dictation.matches("Open my notes", Instant::now()));
-        assert!(!dictation.matches("open notes", Instant::now()));
-        assert!(dictation.matches("open the notes!", Instant::now()));
+        dictation.remember("Open the notes", None);
+        assert!(!dictation.sent_in("Open my notes", Instant::now()));
+        assert!(!dictation.sent_in("open notes", Instant::now()));
+        assert!(dictation.sent_in("open the notes!", Instant::now()));
         assert!(!said("Yes please", "yes"));
         assert!(said("Yes please", "Yes, please."));
     }

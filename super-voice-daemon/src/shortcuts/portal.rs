@@ -129,7 +129,7 @@ pub struct Session {
     app_id: Option<String>,
     /// What the last `BindShortcuts` in this session answered.
     bound: std::sync::Mutex<Vec<Bound>>,
-    /// Hands each press on to the caller of [`Session::open`].
+    /// Hands each press and release on to the caller of [`Session::open`].
     presses: tokio::task::JoinHandle<()>,
 }
 
@@ -141,7 +141,9 @@ impl Drop for Session {
 
 impl Session {
     /// Open a session on `conn`, a connection of its own. Each press of a
-    /// shortcut later bound in it is handed to `pressed`.
+    /// shortcut later bound in it is handed to `pressed`, and each release
+    /// to `released`. The `Activated` GNOME repeats for keys still held is
+    /// not a press ([`Repeats`]).
     ///
     /// # Errors
     ///
@@ -149,6 +151,7 @@ impl Session {
     pub async fn open(
         conn: zbus::Connection,
         pressed: impl Fn(ShortcutId) + Send + Sync + 'static,
+        released: impl Fn(ShortcutId) + Send + Sync + 'static,
     ) -> Result<Self> {
         let app_id = register_app_id(&conn).await;
         let portal = zbus::Proxy::new(&conn, PORTAL_BUS, PORTAL_PATH, GLOBAL_SHORTCUTS_IFACE)
@@ -188,12 +191,18 @@ impl Session {
                     continue;
                 }
                 match id.parse::<ShortcutId>() {
+                    // A repeat is not handed on: to `pressed` it would be a
+                    // second press, which runs the command again and tells a
+                    // take waiting for the release that the keys went down anew.
                     Ok(id) if down => {
                         if repeats.activated(id, Instant::now()) {
                             pressed(id);
                         }
                     }
-                    Ok(id) => repeats.deactivated(id),
+                    Ok(id) => {
+                        repeats.deactivated(id);
+                        released(id);
+                    }
                     Err(e) => debug!("GlobalShortcuts portal: press or release of {e}"),
                 }
             }

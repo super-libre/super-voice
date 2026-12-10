@@ -261,6 +261,38 @@ impl Simulator {
         }
     }
 
+    /// Press the Space key once using the active backend, as the key itself
+    /// rather than a typed character, so no backend swaps a keymap for it.
+    ///
+    /// # Errors
+    /// Returns an error if the backend fails to simulate the key.
+    ///
+    /// # Panics
+    /// The test-only capture backend panics if its buffer mutex is poisoned.
+    // `allow`, not `expect`: see `backspace_n`.
+    #[cfg_attr(
+        target_os = "macos",
+        allow(
+            clippy::unused_async,
+            clippy::unused_async_trait_impl,
+            reason = "the awaiting arm is the XDG portal backend, which is Linux-only"
+        )
+    )]
+    pub async fn tap_space(&mut self) -> Result<()> {
+        match self {
+            Self::BuiltIn(b) => tokio::task::block_in_place(|| b.tap_space()),
+            #[cfg(target_os = "linux")]
+            Self::Ydotool(_) => tokio::task::block_in_place(YdotoolBackend::tap_space),
+            #[cfg(target_os = "linux")]
+            Self::XdgPortal(b) => b.tap_space().await,
+            #[cfg(test)]
+            Self::Capture(buf) => {
+                buf.lock().expect("capture buffer poisoned").push(' ');
+                Ok(())
+            }
+        }
+    }
+
     /// Backspace N characters using the active backend.
     ///
     /// # Errors

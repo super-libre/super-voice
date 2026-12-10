@@ -21,6 +21,7 @@ pub mod settings_handlers;
 pub mod shortcut_handlers;
 pub mod startup;
 pub mod status_handlers;
+pub(crate) mod take_context;
 #[cfg(test)]
 pub(crate) mod test_fixtures;
 pub mod theme_handlers;

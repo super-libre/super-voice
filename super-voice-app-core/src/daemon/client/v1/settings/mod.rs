@@ -20,6 +20,7 @@ pub mod pronunciations;
 pub mod read_method;
 pub mod recording_stop_mode;
 pub mod stop_after_silence;
+pub mod type_space_to_find_session;
 pub mod update_beta_optin;
 pub mod update_check_enabled;
 pub mod voice_commands;

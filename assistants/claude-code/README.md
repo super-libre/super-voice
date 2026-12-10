@@ -8,7 +8,9 @@ or by dictating a prompt into Claude Code with Super Voice's shortcut, and from
 then on:
 
 1. Claude's reply to what you said is read aloud. Code blocks are said as "code
-   block". The microphone opens after it, so you can answer.
+   block". The microphone opens after it, so you can answer. When the reply
+   needs no answer, as when it only reports finished work, Claude says so and
+   the microphone stays closed.
 2. Claude can use Super Voice's two tools, `speak`, and `listen` (asks you
    something aloud and hears your answer).
 
@@ -48,6 +50,18 @@ count as spoken. Turning off **Autosend dictated
 prompts** for Claude Code on Super Voice's Assistants page leaves it for your
 Enter. A prompt you send yourself within 90 seconds that holds what it typed
 counts as spoken too, even with a word or two you fixed by hand.
+
+While you type in a session's prompt box, the plugin tells Super Voice you
+are in that session. A dictation you start with the shortcut within 10
+seconds of your last key is meant for that session. Super Voice hears it with
+the session's names and terms, and only that session sends it by itself. If
+you dictated into another session or assistant instead, sending it there still
+counts it as spoken. At
+the end of every turn, typed or spoken, Claude keeps those names and terms up
+to date with Super Voice's `context` tool. It runs without asking, unless a
+permission rule of yours refuses it. Turning off **Use the conversation as
+context** for Claude Code on the Assistants page leaves the names and terms
+out.
 
 ## Requirements
 

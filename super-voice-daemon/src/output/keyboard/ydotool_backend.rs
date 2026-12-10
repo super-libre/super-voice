@@ -45,6 +45,21 @@ impl YdotoolBackend {
         Ok(())
     }
 
+    /// Press the Space key once, as the key itself (evdev keycode 57), not
+    /// a character typed through a keymap.
+    pub fn tap_space() -> Result<()> {
+        debug!("ydotool space");
+        let output = Command::new("ydotool")
+            .args(["key", "57:1", "57:0"])
+            .output()
+            .map_err(|e| anyhow::anyhow!("Failed to run ydotool key: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(anyhow::anyhow!("ydotool key failed: {stderr}"));
+        }
+        Ok(())
+    }
+
     pub fn backspace_n(n: usize) -> Result<()> {
         if n == 0 {
             return Ok(());

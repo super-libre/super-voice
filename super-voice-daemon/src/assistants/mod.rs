@@ -29,7 +29,9 @@
 pub mod calls;
 pub mod claude_code;
 pub mod configs;
+pub mod context;
 pub mod dictation;
+pub mod focus;
 pub mod plugin_versions;
 pub mod sessions;
 pub mod thread_names;
@@ -83,7 +85,7 @@ const CODEX_MARKETPLACE: &str = "super-voice";
 /// Super Voice's plugin for `OpenCode`, by each file's name in its folder:
 /// the server part, which holds the connection to Super Voice, and the TUI
 /// part, Talk.
-const OPENCODE_PLUGIN_FILES: [(&str, &str); 6] = [
+const OPENCODE_PLUGIN_FILES: [(&str, &str); 7] = [
     (
         "server.ts",
         include_str!("../../../assistants/opencode/server.ts"),
@@ -107,6 +109,10 @@ const OPENCODE_PLUGIN_FILES: [(&str, &str); 6] = [
     (
         "voice.ts",
         include_str!("../../../assistants/opencode/voice.ts"),
+    ),
+    (
+        "focus.ts",
+        include_str!("../../../assistants/opencode/focus.ts"),
     ),
 ];
 
@@ -181,9 +187,10 @@ pub enum Error {
 }
 
 /// The daemon's hold on the assistants: one change at a time, the tool calls
-/// in flight on `/v1/mcp`, the sessions they come from, what the user last
-/// dictated, which tells a prompt they said from one they typed, how long
-/// each assistant's exchanges took, and which plugin each one has.
+/// in flight on `/v1/mcp`, the sessions they come from, the session the user
+/// is in, what the user last dictated, which tells a prompt they said from
+/// one they typed, how long each assistant's exchanges took, and which plugin
+/// each one has.
 #[derive(Default)]
 pub struct Assistants {
     /// Held across a whole connect, update or disconnect, so two at once
@@ -193,6 +200,8 @@ pub struct Assistants {
     pub calls: std::sync::Arc<calls::Calls>,
     /// The sessions the calls come from.
     pub sessions: std::sync::Arc<sessions::Sessions>,
+    /// The session the user is in, as its plugin last claimed.
+    pub focus: focus::Focus,
     /// What the user last dictated into a window.
     pub dictation: dictation::Dictation,
     /// How long each assistant's exchanges took.
@@ -1134,7 +1143,7 @@ mod tests {
             .collect();
         for (name, text) in OPENCODE_PLUGIN_FILES {
             assert!(!text.is_empty(), "{name}");
-            for import in ["./mcp", "./rpc", "./terms"] {
+            for import in ["./mcp", "./rpc", "./terms", "./voice", "./focus"] {
                 if text.contains(&format!("from '{import}'")) {
                     let file = import.trim_start_matches("./");
                     assert!(

@@ -82,6 +82,10 @@ const SETTINGS_READS: &[(&str, &str)] = &[
     ("/settings/read_method", "read_method"),
     ("/settings/recording_stop_mode", "recording_stop_mode"),
     ("/settings/stop_after_silence", "stop_after_silence_ms"),
+    (
+        "/settings/type_space_to_find_session",
+        "type_space_to_find_session",
+    ),
     ("/settings/update_beta_optin", "update_beta_optin"),
     ("/settings/update_check_enabled", "update_check_enabled"),
     ("/settings/voice_commands", "voice_commands"),

@@ -9,6 +9,7 @@ use std::sync::Arc;
 const REMOTE_DESKTOP_IFACE: &str = "org.freedesktop.portal.RemoteDesktop";
 
 const XKB_KEY_BACKSPACE: i32 = 0xFF08;
+const XKB_KEY_SPACE: i32 = 0x0020;
 
 /// Types through the daemon's `RemoteDesktop` portal session
 /// ([`remote_desktop`]), which it shares with whatever else the daemon does
@@ -79,6 +80,12 @@ impl XdgPortalBackend {
             session.tap_keysym(char_to_keysym(ch)).await?;
         }
         Ok(())
+    }
+
+    /// Press the Space key once, as its own keysym, and release it even
+    /// when the press fails: see [`crate::portal::keys`].
+    pub async fn tap_space(&mut self) -> Result<()> {
+        self.session().await?.tap_keysym(XKB_KEY_SPACE).await
     }
 
     pub async fn backspace_n(&mut self, n: usize) -> Result<()> {
