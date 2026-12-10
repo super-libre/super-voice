@@ -40,7 +40,8 @@ pub(crate) struct AssistantChange {
     #[serde(default)]
     pub(crate) conversation_context: Option<bool>,
     /// Whether the assistant's plugin shows Talk above its prompt: Claude
-    /// Code's and `OpenCode`'s.
+    /// Code's and `OpenCode`'s. Codex's and agy's hear the user's answer to a
+    /// spoken reply only with it on.
     #[serde(default)]
     pub(crate) show_talk: Option<bool>,
     /// Whether the assistant's plugin sends a prompt the user dictated into
@@ -169,7 +170,8 @@ its config, and `connected` when Super Voice is in its config with a key of its 
 user. Claude Code, Codex and OpenCode announce, through their plugins. `conversation_context` says whether \
 its `listen` calls are heard with the context they bring from the conversation, on top of \
 the user's own. `show_talk` says whether its plugin shows Talk above the prompt, for Claude \
-Code and OpenCode, which have one. `autosend_dictated_prompts` says whether its plugin sends \
+Code and OpenCode, which have one, and for Codex and the Antigravity CLI, whether the \
+microphone opens after a reply is read. `autosend_dictated_prompts` says whether its plugin sends \
 a prompt the user dictated into it by itself, after a countdown, for Claude Code and OpenCode. \
 `sessions` are its open sessions on the MCP server, oldest first: one conversation each, with its \
 folder when the assistant says, whether speech it started is playing or it is recording, and \
@@ -347,7 +349,7 @@ aloud when the assistant needs the user, like Claude Code's own notices that it 
 permission or an answer. `conversation_context`: whether its `listen` calls are heard \
 with the context they bring from the conversation. `show_talk`: whether its plugin shows \
 Talk above the prompt, for Claude Code and OpenCode; off, the plugin shows nothing there, \
-and the microphone does not open after a reply. `autosend_dictated_prompts`: whether its \
+and the microphone does not open after a reply, for any assistant. `autosend_dictated_prompts`: whether its \
 plugin sends a prompt the user dictated into it with Super Voice's shortcut by itself, as \
 spoken, after a 5 second countdown the user can stop by editing it, for Claude Code and \
 OpenCode; off, it waits for Enter, and still counts as spoken. `speaks_aloud`: whether its sessions speak aloud; \

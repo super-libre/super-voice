@@ -89,7 +89,9 @@ pub struct Assistant {
     /// the conversation, on top of the user's own.
     pub conversation_context: bool,
     /// Whether its plugin shows Talk above the prompt: Claude Code's and
-    /// `OpenCode`'s, the assistants with a Talk of their own.
+    /// `OpenCode`'s, the assistants with a Talk of their own. Codex's and the
+    /// Antigravity CLI's hear the user's answer to a spoken reply only with
+    /// it on.
     pub show_talk: bool,
     /// Whether its plugin sends a prompt the user dictated into it with
     /// Super Voice's shortcut by itself, after a countdown: Claude Code's

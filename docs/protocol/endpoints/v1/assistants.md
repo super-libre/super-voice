@@ -169,8 +169,10 @@ to Talk and to a dictation the session holds the focus for; see
 turns it off.
 
 `show_talk` says whether the assistant's plugin shows Talk above its prompt.
-Only Claude Code's and OpenCode's plugins have Talk; the others keep it on and
-make nothing of it. On until the user turns it off.
+Only Claude Code's and OpenCode's plugins have Talk. Codex and the Antigravity
+CLI hear the user's answer to a spoken reply only while it is on (`turn`'s
+`listen_after` in [the MCP server](../../mcp.md#the-plugins-tools)). On until
+the user turns it off.
 
 `autosend_dictated_prompts` says whether the assistant's plugin sends a prompt
 the user dictated into it with Super Voice's shortcut by itself, after a
@@ -397,7 +399,8 @@ list.
    context they bring from the conversation.
 3. `show_talk`: whether its plugin shows Talk above the prompt, for Claude
    Code and OpenCode. Off, the plugin shows nothing there, the `0` key types a
-   `0`, and the microphone does not open after a reply is read.
+   `0`, and the microphone does not open after a reply is read, for Codex and
+   the Antigravity CLI too.
 4. `autosend_dictated_prompts`: whether Claude Code's or OpenCode's plugin
    sends a prompt the user dictated into it with Super Voice's shortcut by
    itself, as spoken, after a 5 second countdown that editing the prompt

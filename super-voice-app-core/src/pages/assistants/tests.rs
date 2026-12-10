@@ -441,9 +441,16 @@ fn each_assistant_has_its_own_switches() {
     );
     assert_eq!(
         flags(AssistantId::Codex),
-        [Flag::AnnounceWhenNeeded, Flag::ConversationContext]
+        [
+            Flag::ShowTalk,
+            Flag::AnnounceWhenNeeded,
+            Flag::ConversationContext
+        ]
     );
-    assert_eq!(flags(AssistantId::Antigravity), [Flag::ConversationContext]);
+    assert_eq!(
+        flags(AssistantId::Antigravity),
+        [Flag::ShowTalk, Flag::ConversationContext]
+    );
 }
 
 /// A session is named by its folder's last part, and shows the folder from
