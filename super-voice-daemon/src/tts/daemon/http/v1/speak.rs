@@ -13,6 +13,7 @@
 //! Text that is still being written — an LLM reply spoken as it arrives — goes
 //! to [`super::speak_stream`] instead; this pair takes complete text.
 
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::tts::daemon::http::internal::helpers::dispatch::{
     build_request, dispatch, json_response, narrowed,
 };
@@ -25,8 +26,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super_voice_shared::tts::models::protocol::{DaemonResponse, ErrorCode};
 use utoipa::ToSchema;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 /// Fields `POST /speak` used to take, and no longer does.
 ///
@@ -339,8 +338,8 @@ async fn outlive_the_request(
     })
 }
 
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(speak))
         .routes(routes!(speak_read))
         .routes(routes!(speak_stop))

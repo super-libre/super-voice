@@ -36,6 +36,7 @@ pub(crate) mod transcribe;
 pub(crate) mod update;
 pub(crate) mod wire;
 
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::internal::auth::require_transcribe_scope;
 use crate::daemon::http::openapi::ApiDoc;
 use crate::daemon::http::state::AppState;
@@ -46,9 +47,7 @@ use super_engine_daemon::auth::middleware::{
     require_secrets_scope, require_settings_scope, require_status_scope,
 };
 use super_engine_daemon::auth::routes as auth;
-use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 /// The `/v1` routes, grouped by the guard they share.
 ///
@@ -62,23 +61,23 @@ use utoipa_axum::routes;
 /// daemon. Keeping route registration free of it is what lets
 /// [`openapi`] generate the document from these same registrations without a
 /// running daemon — see `src/bin/gen_openapi.rs`.
-struct ScopeGroups {
+struct ScopeGroups<R> {
     /// Any valid token, whatever its scopes. `GET /events` lives here because
     /// its per-topic scope is enforced inside the handler, against the topics
     /// actually requested.
-    any: OpenApiRouter<AppState>,
-    status: OpenApiRouter<AppState>,
-    transcribe: OpenApiRouter<AppState>,
+    any: R,
+    status: R,
+    transcribe: R,
     /// The configuration surface: every module whose paths the `settings`
     /// scope guards, gathered by [`settings_routes`].
-    settings: OpenApiRouter<AppState>,
+    settings: R,
     /// Under the `settings` scope too, and for Super Voice's own clients
     /// alone: the routes that make an assistant's key or show one. See
     /// [`assistants`].
-    settings_official: OpenApiRouter<AppState>,
-    secrets: OpenApiRouter<AppState>,
+    settings_official: R,
+    secrets: R,
     /// Reachable without a token — it is how a caller gets one.
-    unauthenticated: OpenApiRouter<AppState>,
+    unauthenticated: R,
 }
 
 /// The prefix speech to text's own routes are served under: transcription, its
@@ -88,18 +87,18 @@ pub(crate) const STT: &str = "/stt";
 /// Every `/v1` route, in its group. Paths are bare here (`/ping`); the `/v1`
 /// prefix is applied once, in [`assemble`], and a feature's prefix where the
 /// group takes its routes.
-fn scope_groups() -> ScopeGroups {
+fn scope_groups<R: ApiRouter<AppState>>() -> ScopeGroups<R> {
     ScopeGroups {
-        any: OpenApiRouter::new()
+        any: R::new()
             .routes(routes!(ping::ping))
             .routes(routes!(auth::auth_status))
             .merge(events::routes()),
-        status: OpenApiRouter::new().routes(routes!(status::status)),
-        transcribe: OpenApiRouter::new().nest(STT, transcribe::routes()),
+        status: R::new().routes(routes!(status::status)),
+        transcribe: R::new().nest(STT, transcribe::routes()),
         settings: settings_routes(),
         settings_official: assistants::official_routes(),
         secrets: backends::secrets::routes(),
-        unauthenticated: OpenApiRouter::new().routes(routes!(auth::auth_request)),
+        unauthenticated: R::new().routes(routes!(auth::auth_request)),
     }
 }
 
@@ -112,8 +111,8 @@ fn scope_groups() -> ScopeGroups {
 /// contribute their own `routes()`. [`backends::secrets`] is deliberately not
 /// among them — those paths carry the `secrets` scope and are guarded
 /// separately in [`scope_groups`].
-fn settings_routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+fn settings_routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(gpu_info::get_gpu_info))
         .routes(routes!(update::get_update))
         .routes(routes!(update::post_check))
@@ -124,7 +123,7 @@ fn settings_routes() -> OpenApiRouter<AppState> {
         .merge(registry::routes())
         .nest(
             STT,
-            OpenApiRouter::new()
+            R::new()
                 .merge(contexts::routes())
                 .merge(backends::context::routes())
                 .merge(pipeline::routes()),
@@ -134,7 +133,10 @@ fn settings_routes() -> OpenApiRouter<AppState> {
 /// Apply each group's guard. Rate limiting is layered under the scope check on
 /// every guarded group, so an unauthenticated flood is rejected on the cheaper
 /// test first.
-fn guarded(groups: ScopeGroups, state: &AppState) -> ScopeGroups {
+fn guarded(
+    groups: ScopeGroups<Router<AppState>>,
+    state: &AppState,
+) -> ScopeGroups<Router<AppState>> {
     /// `.layer(scope).layer(rate_limit)` — the pair every guarded group takes.
     macro_rules! guard {
         ($group:expr, $scope:expr) => {
@@ -171,8 +173,8 @@ fn guarded(groups: ScopeGroups, state: &AppState) -> ScopeGroups {
 /// Merge the groups under `/v1` and attach the base document. The live router
 /// and the generated spec both come through here, so the two cannot describe
 /// different route sets.
-fn assemble(groups: ScopeGroups) -> OpenApiRouter<AppState> {
-    let v1 = OpenApiRouter::new()
+fn assemble<R: ApiRouter<AppState>>(groups: ScopeGroups<R>) -> R {
+    let v1 = R::new()
         .merge(groups.any)
         .merge(groups.status)
         .merge(groups.transcribe)
@@ -181,7 +183,7 @@ fn assemble(groups: ScopeGroups) -> OpenApiRouter<AppState> {
         .merge(groups.secrets)
         .merge(groups.unauthenticated);
 
-    OpenApiRouter::with_openapi(ApiDoc::openapi()).nest("/v1", v1)
+    R::with_openapi::<ApiDoc>().nest("/v1", v1)
 }
 
 /// The live `/v1` router, guards applied and state bound.
@@ -207,7 +209,7 @@ fn assemble(groups: ScopeGroups) -> OpenApiRouter<AppState> {
 /// two instead would drop the envelope from the router's own `404`, since a
 /// merge keeps the fallback of the router merged in.
 pub(crate) fn router(state: AppState) -> Router {
-    let (router, _spec) = assemble(guarded(scope_groups(), &state)).split_for_parts();
+    let router = assemble(guarded(scope_groups(), &state));
     let tts = crate::tts::daemon::http::v1::router(crate::tts::daemon::http::state::AppState::new(
         std::sync::Arc::new(state.daemon.tts.clone()),
         state.auth.clone(),
@@ -250,7 +252,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
 /// The document for speech to text's routes and the ones the daemon has once,
 /// before text to speech's are merged in.
 pub(super) fn stt_and_shared_openapi() -> utoipa::openapi::OpenApi {
-    let (_router, mut spec) = assemble(scope_groups()).split_for_parts();
+    let (_router, mut spec) = assemble::<OpenApiRouter<AppState>>(scope_groups()).split_for_parts();
     // Has to happen here, not as an `ApiDoc` modifier: the paths only exist
     // once the router has been assembled.
     crate::daemon::http::openapi::annotate_scopes(&mut spec);
@@ -271,7 +273,7 @@ pub(super) fn stt_and_shared_openapi() -> utoipa::openapi::OpenApi {
 /// requests the wrong scope and gets a `403` they cannot explain.
 #[cfg(test)]
 pub(super) fn enforced_scopes() -> std::collections::BTreeMap<String, Option<Vec<&'static str>>> {
-    let groups = scope_groups();
+    let groups = scope_groups::<OpenApiRouter<AppState>>();
     let by_group = [
         (groups.any, Some(vec![])),
         (groups.status, Some(vec!["status"])),

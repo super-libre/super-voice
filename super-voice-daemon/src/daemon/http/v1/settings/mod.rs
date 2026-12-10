@@ -36,9 +36,8 @@ pub(crate) mod voice_commands;
 pub(crate) mod volume;
 pub(crate) mod write_method;
 
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::state::AppState;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 /// Every `/settings` route.
 ///
@@ -46,8 +45,8 @@ use utoipa_axum::routes;
 /// `#[utoipa::path]`, which is also what the `OpenAPI` document is generated
 /// from. Handlers sharing a path are registered together, which is what makes
 /// them one path item with several methods.
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(
             audio_theme::get_audio_theme,
             audio_theme::set_audio_theme

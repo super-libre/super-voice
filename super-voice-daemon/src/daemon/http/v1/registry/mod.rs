@@ -24,13 +24,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::daemon::events::EventBus;
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::state::AppState;
 use crate::daemon::types::SuperSTTDaemon;
 use crate::stt_models::backends::DiscoveredBackend;
 use super_engine_daemon::registry::Daemon;
 use super_engine_daemon::registry::endpoints::RegistryHost;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 /// The envelope with no `message`. Every error the daemon sends here says what
 /// went wrong now; the contract tests still hold the bare shape to the
@@ -46,8 +45,8 @@ pub(crate) use super_engine_daemon::registry::endpoints::error_with_message as r
 /// No path appears here: `routes!` reads each one off the handler's own
 /// `#[utoipa::path]`, so the URL a client calls and the URL the document
 /// publishes are the same string.
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(list::list_registry_backends))
         .routes(routes!(refresh::refresh_registry))
         .routes(routes!(install::install_registry_backend))

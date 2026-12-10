@@ -19,6 +19,7 @@
 //! and the tag is what decides which page it renders on.
 
 use super::{decode_source, find_backend, unknown_backend};
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::state::AppState;
 use crate::daemon::http::v1::contexts::write;
 use crate::daemon::http::v1::wire::ok;
@@ -28,11 +29,9 @@ use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use super_voice_shared::models::contexts::DictationContext;
 use utoipa::ToSchema;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new().routes(routes!(
         get_backend_context,
         set_backend_context,
         delete_backend_context

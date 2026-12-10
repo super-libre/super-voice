@@ -15,6 +15,7 @@
 
 use crate::assistants::Error;
 use crate::daemon::assistant_handlers::AssistantSwitches;
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::internal::helpers::dispatch::json_response;
 use crate::daemon::http::state::AppState;
 use crate::daemon::http::wire::{ErrorEnvelope, ReasonEnvelope};
@@ -25,8 +26,6 @@ use super_voice_shared::models::assistant_timings::AssistantTimings;
 use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use utoipa::ToSchema;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 /// The body of `PATCH /assistants/{id}`: any of the switches.
 #[derive(Deserialize, ToSchema)]
@@ -498,8 +497,8 @@ pub(crate) async fn assistant_timings(
 }
 
 /// The routes any `settings` token reaches.
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(list_assistants))
         .routes(routes!(disconnect_assistant, change_assistant))
         .routes(routes!(assistant_timings))
@@ -508,8 +507,8 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 
 /// The routes that make a key or show one, for Super Voice's own clients
 /// alone.
-pub(crate) fn official_routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn official_routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(connect_assistant))
         .routes(routes!(update_plugin))
         .routes(routes!(create_key))

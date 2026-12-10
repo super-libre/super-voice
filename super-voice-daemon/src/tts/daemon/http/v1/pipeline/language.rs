@@ -29,6 +29,7 @@
 //! language before Load.
 
 use super::{Stage, unknown_stage};
+use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::tts::daemon::http::internal::helpers::dispatch::{build_request, dispatch, narrowed};
 use crate::tts::daemon::http::state::AppState;
 use crate::tts::daemon::http::v1::backends::{find_backend, json_error_msg};
@@ -40,14 +41,12 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 /// The two paths this module serves. Registered here rather than in
 /// [`super::routes`] only because the override and its list are one subject;
 /// the parent merges them alongside every other `/pipeline` path.
-pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
+    R::new()
         .routes(routes!(
             get_model_language,
             set_model_language,
