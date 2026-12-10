@@ -725,3 +725,130 @@ test("a spoken prompt in a muted session goes to Claude without the spoken note"
 
   expect(sent).toEqual([undefined])
 })
+
+/** A session that Super Voice holds `messages` for, dictations among them,
+ * whose prompt box holds `box` with the cursor at `cursor`: the box as the
+ * plugin leaves it, what it tells Super Voice, and what it sends Claude Code.
+ * Super Voice says it waited for the first `inbox` only, so the plugin asks
+ * once more, and calls a draft dictated. */
+function dictationsWaiting(
+  on: On,
+  messages: Record<string, unknown>[],
+  box = '',
+  cursor = box.length,
+  options: { fills?: boolean } = {},
+) {
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.cwd', () => ({ value: '/home/user/project' }))
+  on('mcp.connect', () => ({
+    value: { isConnected: true as const, server: 'plugin:super-voice:voice' },
+  }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const told: Record<string, unknown>[] = []
+  let waiting: Record<string, unknown>[] | undefined = messages
+  on('mcp.call', (_, e) => {
+    told.push({ tool: e.tool, ...e.args })
+    let answer: Record<string, unknown> = {}
+    if (e.tool === 'session' && e.args.event === 'inbox') {
+      answer = waiting === undefined ? { messages: [] } : { messages: waiting, waited: true }
+      waiting = undefined
+    } else if (e.tool === 'turn' && e.args.event === 'draft') {
+      answer = { dictated: true }
+    } else if (e.tool === 'turn' && e.args.event === 'prompt') {
+      answer = { spoken: e.args.spoken }
+    }
+    return { value: { content: [{ type: 'text' as const, text: JSON.stringify(answer) }] } }
+  })
+  const shown = { text: box, cursor }
+  on('prompt.read', () => ({ value: { ...shown } }))
+  on('prompt.fill', (_, e) => {
+    if (options.fills === false) {
+      return { isFilled: false, text: shown.text, cursor: shown.cursor }
+    }
+    if (e.mode === 'insert') {
+      shown.text = shown.text.slice(0, shown.cursor) + e.text + shown.text.slice(shown.cursor)
+      shown.cursor = e.cursor ?? shown.cursor + e.text.length
+    } else {
+      shown.text = e.text
+      shown.cursor = e.cursor ?? e.text.length
+    }
+    return { isFilled: true, text: shown.text, cursor: shown.cursor }
+  })
+  const sent: string[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+    return { text: e.text, context: e.context, origin: e.origin }
+  })
+  const delivered = () =>
+    told
+      .filter(call => call.tool === 'session' && call.event === 'delivered')
+      .map(call => ({ message: call.message, outcome: call.outcome }))
+  const drafts = () => told.filter(call => call.tool === 'turn' && call.event === 'draft')
+  return { told, shown, sent, delivered, drafts }
+}
+
+const DICTATED = { id: 'msg_1', session: 'session-1', text: 'Fix the tests.', spoken: true, dictation: true }
+
+test('a dictation goes in the box at the cursor, and waits for Enter when it may not send by itself', async ($, on) => {
+  const clock = mock.clock(on)
+  const { told, shown, sent, delivered, drafts } = dictationsWaiting(
+    on,
+    [{ ...DICTATED, autosend: false }],
+    'Look at this and that',
+    'Look at this'.length,
+  )
+
+  await $.session.start({ cwd: '/home/user/project', surface: null, isInteractive: true })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await clock.advance(10_000)
+
+  // The words typed on either side stay, spaced from it as typing would.
+  expect(shown).toEqual({
+    text: 'Look at this Fix the tests. and that',
+    cursor: 'Look at this Fix the tests.'.length,
+  })
+  expect(delivered()).toEqual([{ message: 'msg_1', outcome: 'sent' }])
+  // No countdown, and nothing sent.
+  expect(drafts()).toEqual([])
+  expect(sent).toEqual([])
+  // It waited for messages, and asked again at once when Super Voice said
+  // it had waited.
+  const asks = told.filter(call => call.tool === 'session' && call.event === 'inbox')
+  expect(asks.length).toBeGreaterThanOrEqual(2)
+  expect(asks[0]).toEqual(expect.objectContaining({ wait: true, dictations: true }))
+})
+
+test('a dictation that may send by itself counts down after what the box held, and is sent as spoken', async ($, on) => {
+  const clock = mock.clock(on)
+  const { told, shown, sent, delivered, drafts } = dictationsWaiting(
+    on,
+    [{ ...DICTATED, autosend: true }],
+    'I checked.',
+  )
+
+  await $.session.start({ cwd: '/home/user/project', surface: null, isInteractive: true })
+  await new Promise(resolve => setTimeout(resolve, 50))
+
+  expect(shown.text).toBe('I checked. Fix the tests.')
+  expect(delivered()).toEqual([{ message: 'msg_1', outcome: 'sent' }])
+  expect(drafts()).toEqual([expect.objectContaining({ text: 'I checked. Fix the tests.' })])
+  expect(sent).toEqual([])
+
+  await clock.advance(10_000)
+
+  expect(sent).toEqual(['I checked. Fix the tests.'])
+  expect(told).toContainEqual(
+    expect.objectContaining({ tool: 'turn', event: 'prompt', text: 'I checked. Fix the tests.', spoken: true }),
+  )
+})
+
+test('a dictation the box would not take is said refused, so Super Voice types it', async ($, on) => {
+  mock.clock(on)
+  const { delivered, sent } = dictationsWaiting(on, [{ ...DICTATED, autosend: true }], '', 0, { fills: false })
+
+  await $.session.start({ cwd: '/home/user/project', surface: null, isInteractive: true })
+  await new Promise(resolve => setTimeout(resolve, 50))
+
+  expect(delivered()).toEqual([{ message: 'msg_1', outcome: 'refused' }])
+  expect(sent).toEqual([])
+})

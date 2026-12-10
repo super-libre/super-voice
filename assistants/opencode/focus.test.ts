@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 // The TUI part's focus claims: when it tells Super Voice the user is in a
-// session. And which server part it asks: the one of the session's folder.
-// OpenCode's TUI modules are stood in for: only OpenCode itself gives them to
-// the plugin.
+// session. And which server part it asks: the one of the session's folder,
+// and for a dictation, the one that sent it. OpenCode's TUI modules are
+// stood in for: only OpenCode itself gives them to the plugin.
 import { EventEmitter } from 'node:events'
 
 import { afterEach, beforeEach, expect, mock, setSystemTime, test } from 'bun:test'
@@ -73,17 +73,33 @@ async function startTui() {
       asked.push({ method, input, options })
       return answer
     }
+  const listeners = new Map<string, (event: unknown) => void>()
   const voice = {
     talk: asks('talk', { noSpeech: true }),
     read: asks('read'),
     stop: asks('stop'),
     status: async () => ({ speaking: false, conversation: false, talk: true }),
     focus: asks('focus'),
-    events: { on: () => () => {} },
+    dictation: asks('dictation', { text: 'dictated words' }),
+    placed: asks('placed'),
+    events: {
+      on: (name: string, listener: (event: unknown) => void) => {
+        listeners.set(name, listener)
+        return () => listeners.delete(name)
+      },
+    },
+  }
+  const editor = {
+    plainText: 'keep this',
+    cursorOffset: 5,
+    insertText(text: string) {
+      const { plainText, cursorOffset } = editor
+      editor.plainText = plainText.slice(0, cursorOffset) + text + plainText.slice(cursorOffset)
+    },
   }
   const renderer = Object.defineProperties(new EventEmitter(), {
     keyInput: { value: new EventEmitter() },
-    currentFocusedEditor: { get: () => (state.editor ? { plainText: '' } : null) },
+    currentFocusedEditor: { get: () => (state.editor ? editor : null) },
   }) as EventEmitter & { keyInput: EventEmitter }
   const context = {
     client: { rpc: () => voice, session: { prompt: async () => ({}) } },
@@ -108,7 +124,8 @@ async function startTui() {
   const dispose = plugin.setup(context)
   const key = (name: string, sequence = name) => renderer.keyInput.emit('keypress', { name, sequence })
   const claims = () => asked.filter(ask => ask.method === 'focus').map(ask => ask.input)
-  return { state, renderer, asked, key, claims, dispose }
+  const emit = (name: string, event: unknown) => listeners.get(name)?.(event)
+  return { state, renderer, editor, asked, key, claims, emit, dispose }
 }
 
 let now = 1_000_000
@@ -197,5 +214,37 @@ test("a call about a session OpenCode knows no folder for goes to the TUI's", as
   expect(tui.asked).toEqual([
     { method: 'focus', input: { sessionID: 's1' }, options: { location: { directory: '/tui' } } },
   ])
+  tui.dispose()
+})
+
+// A dictation is held by the server part that sent its event, which may not
+// be the one of the session's folder: one asked elsewhere answered 400 or
+// nothing, and left the dictation to be typed.
+test('a dictation is taken from, and said placed to, the server part that sent it', async () => {
+  const tui = await startTui()
+  tui.emit('dictation', {
+    type: 'rpc.super-voice.dictation',
+    location: { directory: '/sent' },
+    data: { id: 'm1', sessionID: 's1' },
+  })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const at = { location: { directory: '/sent' } }
+  expect(tui.asked).toEqual([
+    { method: 'dictation', input: { id: 'm1' }, options: at },
+    { method: 'placed', input: { id: 'm1', sessionID: 's1', placed: true }, options: at },
+  ])
+  expect(tui.editor.plainText).toBe('keep dictated words this')
+  tui.dispose()
+})
+
+test("a dictation event that names no folder is taken from its session's", async () => {
+  const tui = await startTui()
+  tui.emit('dictation', { type: 'rpc.super-voice.dictation', data: { id: 'm1', sessionID: 's1' } })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(tui.asked[0]).toEqual({
+    method: 'dictation',
+    input: { id: 'm1' },
+    options: { location: { directory: '/sessions/s1' } },
+  })
   tui.dispose()
 })

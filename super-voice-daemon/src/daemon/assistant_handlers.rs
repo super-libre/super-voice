@@ -6,7 +6,7 @@
 
 use crate::assistants::calls::Caller;
 use crate::assistants::focus::FOCUS_HOLDS;
-use crate::assistants::outbox::Outbox;
+use crate::assistants::outbox::{Outbox, Outcome};
 use crate::assistants::plugin_versions::{self, Stamp};
 use crate::assistants::sessions::{Named, SessionView, Who};
 use crate::assistants::{self, Error, KEY_SCOPES, MCP_PATH, Target};
@@ -15,12 +15,21 @@ use crate::daemon::types::SuperSTTDaemon;
 use chrono::SecondsFormat;
 use log::{info, warn};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use super_engine_daemon::auth::{AssistantKey, Auth};
 use super_voice_shared::models::assistants::{
     Assistant, AssistantFocus, AssistantId, AssistantList, AssistantPlugin, AssistantSession,
     AssistantState, CustomKey, FocusBy, MessageState, NewKey, QueuedMessage, SessionRef,
 };
+
+/// How long a dictation an assistant session claimed waits for the
+/// session's plugin to put it in the prompt box, before it is typed instead.
+/// The plugin waits for it with an `inbox` call of its own, so it has it
+/// within milliseconds of the take's end, and putting it in the box and
+/// saying so takes tens more. This leaves room for a busy assistant. It is
+/// all the user waits when the plugin is gone without a word, as an
+/// assistant that quit a moment ago: nothing is lost, it comes later.
+pub const PROMPT_BOX_WAIT: Duration = Duration::from_millis(1500);
 
 /// A change to an assistant's switches: each `None` is left as it is.
 #[derive(Debug, Default, Clone, Copy)]
@@ -464,6 +473,81 @@ impl SuperSTTDaemon {
                 state: MessageState::Queued,
             });
         Ok(id)
+    }
+
+    /// Have the plugin of `who`'s session, of `assistant`, put `text`, a
+    /// dictation the session claimed, in its prompt box rather than have it
+    /// typed: whether it did. Not when the plugin does not take dictations,
+    /// as one from before Super Voice delivered them, or another
+    /// assistant's, nor when it does not say it put them there within
+    /// [`PROMPT_BOX_WAIT`]: then the dictation is taken back, to be typed.
+    pub(crate) async fn put_in_prompt_box(
+        &self,
+        who: &Who,
+        assistant: Option<AssistantId>,
+        text: &str,
+    ) -> bool {
+        let assistants = &self.assistants;
+        let session =
+            crate::daemon::take_context::session_name(&assistants.sessions, who, assistant);
+        let folder = assistants
+            .sessions
+            .listed(&who.caller, who.named.id.as_deref())
+            .and_then(|view| view.folder)
+            .or_else(|| who.named.folder.clone());
+        let takes = assistants
+            .outbox
+            .takes_dictations(who, folder.as_deref(), Instant::now());
+        let Some(assistant) = assistant.filter(|_| takes) else {
+            info!("Typing this dictation: the plugin of {session} does not take dictations");
+            return false;
+        };
+        let Ok((id, told)) =
+            assistants
+                .outbox
+                .queue_dictation(who, assistant, folder, text.to_string())
+        else {
+            info!("Typing this dictation: {session} has as many messages waiting as it may");
+            return false;
+        };
+        let queued = Instant::now();
+        match tokio::time::timeout(PROMPT_BOX_WAIT, told).await {
+            Ok(Ok(Outcome::Sent)) => {
+                info!(
+                    "Put this dictation in the prompt box of {session}, in {} ms",
+                    queued.elapsed().as_millis()
+                );
+                true
+            }
+            Ok(Ok(Outcome::Refused)) => {
+                info!(
+                    "Typing this dictation: the plugin of {session} could not put it in the prompt box"
+                );
+                false
+            }
+            Ok(Err(_)) => {
+                info!(
+                    "Typing this dictation: its message to {session} went before it was delivered"
+                );
+                false
+            }
+            Err(_) => {
+                let handed_out = assistants
+                    .outbox
+                    .withdraw(&id)
+                    .is_some_and(|message| message.taken);
+                info!(
+                    "Typing this dictation: the plugin of {session} {} within {} ms",
+                    if handed_out {
+                        "took it, and did not say it was in the prompt box"
+                    } else {
+                        "did not take it"
+                    },
+                    PROMPT_BOX_WAIT.as_millis()
+                );
+                false
+            }
+        }
     }
 
     /// Stop the speech of every session, of every assistant and every key

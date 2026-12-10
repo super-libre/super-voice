@@ -293,6 +293,7 @@ impl SuperSTTDaemon {
             FindFocus::Known(Box::new(TakeFocus {
                 context,
                 session: None,
+                assistant: None,
                 heard_for: TakeFor::Nobody,
             }))
         } else if typer.has_keyboard()
@@ -371,25 +372,32 @@ impl SuperSTTDaemon {
             .map(str::trim)
             .filter(|text| !text.is_empty());
         if let Some(text) = said {
-            let folder = self
-                .assistants
-                .sessions
-                .listed(&target.who.caller, target.who.named.id.as_deref())
-                .and_then(|session| session.folder);
-            if self
-                .queue_message(&target.who, target.assistant, folder, text, true)
-                .is_err()
-            {
-                log::warn!(
-                    "The target has as many messages waiting as it may: this dictation goes \
-                     to the clipboard instead"
-                );
-                if let Err(e) = crate::output::clipboard::copy(text.to_string()).await {
-                    log::warn!("This dictation could not be copied either: {e:#}");
-                }
-            }
+            self.send_to_target(&target, text).await;
         }
         response
+    }
+
+    /// Send `text`, a dictation for `target`, the session the user picked,
+    /// to it as a spoken prompt. When the session has as many messages
+    /// waiting as it may, it goes to the clipboard instead.
+    pub(crate) async fn send_to_target(&self, target: &crate::assistants::Target, text: &str) {
+        let folder = self
+            .assistants
+            .sessions
+            .listed(&target.who.caller, target.who.named.id.as_deref())
+            .and_then(|session| session.folder);
+        if self
+            .queue_message(&target.who, target.assistant, folder, text, true)
+            .is_err()
+        {
+            log::warn!(
+                "The target has as many messages waiting as it may: this dictation goes \
+                 to the clipboard instead"
+            );
+            if let Err(e) = crate::output::clipboard::copy(text.to_string()).await {
+                log::warn!("This dictation could not be copied either: {e:#}");
+            }
+        }
     }
 
     /// The assistant session the user is in as a dictation starts, as its
@@ -535,6 +543,7 @@ impl SuperSTTDaemon {
             return TakeFocus {
                 context: own,
                 session: None,
+                assistant: None,
                 heard_for: none,
             };
         };
@@ -566,6 +575,7 @@ impl SuperSTTDaemon {
         TakeFocus {
             context,
             session: Some(claim.who),
+            assistant: claim.assistant,
             heard_for,
         }
     }

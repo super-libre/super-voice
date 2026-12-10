@@ -78,7 +78,12 @@ fn tend(daemon: &SuperSTTDaemon, auth: &Auth) -> Live {
     if assistants.clear_target_if(|target| is_gone(&target.who)) {
         log::info!("The target of the user's dictations left the list, so none is picked now");
     }
-    for message in assistants.outbox.expire(Instant::now(), is_gone) {
+    // A dictation is no client's message: whoever queued it hears it went.
+    let expired = assistants.outbox.expire(Instant::now(), is_gone);
+    for message in expired
+        .into_iter()
+        .filter(|message| message.kind == crate::assistants::outbox::Kind::Prompt)
+    {
         log::info!("Message {} expired: no plugin sent it", message.id);
         daemon
             .events

@@ -182,8 +182,14 @@ pub(crate) enum SessionEvent {
     Focus { terms: Vec<String> },
     /// The plugin takes the messages waiting for its session, or with
     /// `all_in_folder`, for every session of its key in its folder. Asking
-    /// is what makes them take messages.
-    Inbox { all_in_folder: bool },
+    /// is what makes them take messages. With `wait`, it waits for one to
+    /// come when none is there. With `dictations`, it also takes the
+    /// dictations its sessions claimed, which it puts in the prompt box.
+    Inbox {
+        all_in_folder: bool,
+        wait: bool,
+        dictations: bool,
+    },
     /// The plugin sent message `message` as a prompt, or the assistant
     /// would not take it.
     Delivered { message: String, sent: bool },
@@ -384,6 +390,8 @@ impl Tool {
                     })),
                     Some("inbox") => Ok(Self::Session(SessionEvent::Inbox {
                         all_in_folder: args["all_in_folder"].as_bool() == Some(true),
+                        wait: args["wait"].as_bool() == Some(true),
+                        dictations: args["dictations"].as_bool() == Some(true),
                     })),
                     Some("delivered") => Ok(Self::Session(SessionEvent::Delivered {
                         message: required_text(args, "message")?,
@@ -701,7 +709,11 @@ fn plugin_tools(may_speak: bool, marked: bool) -> Vec<Value> {
                 conversation: a dictation they start within 10 seconds is this session's. Or take \
                 the messages waiting for it (`inbox`), as {\"messages\": [{\"id\", \"session\", \
                 \"text\", \"spoken\"}]}, each handed out once, and say how sending one went \
-                (`delivered`, with its `message` id and an `outcome` of sent or refused).",
+                (`delivered`, with its `message` id and an `outcome` of sent or refused). With \
+                `wait`, `inbox` waits up to 10 seconds for a message when none is there, and its \
+                answer says `\"waited\": true`. With `dictations`, it also takes what the user \
+                dictated while in the session, marked `\"dictation\": true` with whether to \
+                `autosend` it, to put in the prompt box.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -711,6 +723,8 @@ fn plugin_tools(may_speak: bool, marked: bool) -> Vec<Value> {
                     },
                     "terms": { "type": "array", "items": { "type": "string" } },
                     "all_in_folder": { "type": "boolean" },
+                    "wait": { "type": "boolean" },
+                    "dictations": { "type": "boolean" },
                     "message": { "type": "string" },
                     "outcome": { "type": "string", "enum": ["sent", "refused"] },
                 },
@@ -1212,7 +1226,23 @@ mod tests {
             Handled::Call {
                 id: json!(1),
                 tool: Tool::Session(SessionEvent::Inbox {
-                    all_in_folder: true
+                    all_in_folder: true,
+                    wait: false,
+                    dictations: false,
+                })
+            }
+        );
+        assert_eq!(
+            call(
+                "session",
+                json!({ "event": "inbox", "wait": true, "dictations": true })
+            ),
+            Handled::Call {
+                id: json!(1),
+                tool: Tool::Session(SessionEvent::Inbox {
+                    all_in_folder: false,
+                    wait: true,
+                    dictations: true,
                 })
             }
         );

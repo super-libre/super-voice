@@ -39,8 +39,9 @@ async function startServer(
   answerOf = answers
   /** The prompts the server part sent a session, as the user's. */
   const prompted: Record<string, unknown>[] = []
-  /** The events the server part sent the TUI part. */
+  /** The events the server part sent the TUI part, and what each said. */
   const emitted: string[] = []
+  const sentToTui: Array<{ name: string; data: unknown }> = []
   const hooks = new Map<string, Hook>()
   let rpc: Record<string, Handler> = {}
   const session = { reads: 0, messages }
@@ -83,7 +84,11 @@ async function startServer(
     rpc: {
       register: async (_: unknown, handlers: Record<string, Handler>) => {
         rpc = handlers
-        return { ...registered, events: { emit: async (name: string) => void emitted.push(name) } }
+        const emit = async (name: string, data: unknown) => {
+          emitted.push(name)
+          sentToTui.push({ name, data })
+        }
+        return { ...registered, events: { emit } }
       },
     },
     event: {
@@ -97,7 +102,7 @@ async function startServer(
   const dispose = await plugin.setup(ctx)
   const run = (name: string, event: Record<string, unknown>) => hooks.get(name)!(event)
   const claims = () => calls.filter(call => call.tool === 'session' && call.args.event === 'focus')
-  return { rpc: () => rpc, run, session, claims, emitted, prompted, dispose }
+  return { rpc: () => rpc, run, session, claims, emitted, sentToTui, prompted, dispose }
 }
 
 /** Let the server part's calls in flight settle. */
@@ -251,6 +256,8 @@ test("the folder's messages are taken at once, and each sent to its session as t
     args: {
       event: 'inbox',
       all_in_folder: true,
+      wait: true,
+      dictations: true,
       session: { folder: '/home/user/project', plugin_version: '0.3.1' },
     },
   })
@@ -284,5 +291,39 @@ test('a spoken prompt in a muted session carries no note for the model', async (
   const context = { messages: [message] }
   await server.run('session.context', context)
   expect(context.messages[0]).toBe(message)
+  await server.dispose()
+})
+
+test('a dictation goes to the TUI part for the prompt, not to the session as a prompt', async () => {
+  const server = await startServer(
+    [],
+    inboxHolds([{ id: 'msg_1', session: 's1', text: 'Fix the tests.', spoken: true, dictation: true, autosend: true }]),
+  )
+  await settle()
+  expect(server.prompted).toEqual([])
+  expect(server.sentToTui).toEqual([{ name: 'dictation', data: { id: 'msg_1', sessionID: 's1' } }])
+  // The first TUI part to ask takes it; any other gets nothing.
+  expect(await server.rpc().dictation({ id: 'msg_1' })).toEqual({ text: 'Fix the tests.' })
+  expect(await server.rpc().dictation({ id: 'msg_1' })).toEqual({})
+  await server.rpc().placed({ id: 'msg_1', sessionID: 's1', placed: true })
+  await server.rpc().placed({ id: 'msg_2', sessionID: 's1', placed: false })
+  expect(deliveries()).toEqual([
+    { message: 'msg_1', outcome: 'sent' },
+    { message: 'msg_2', outcome: 'refused' },
+  ])
+  await server.dispose()
+})
+
+test('the plugin asks for messages again at once when Super Voice waited for them', async () => {
+  let asked = 0
+  const server = await startServer([], (tool, args) => {
+    if (tool === 'session' && args.event === 'inbox') {
+      asked += 1
+      return asked === 1 ? { messages: [], waited: true } : { messages: [] }
+    }
+    return {}
+  })
+  await settle()
+  expect(asked).toBe(2)
   await server.dispose()
 })

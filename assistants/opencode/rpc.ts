@@ -13,6 +13,12 @@ export type ReadInput = SessionInput & { back: number }
 export type Heard = { text?: string; noSpeech?: boolean; error?: string }
 /** What a call that answers nothing on success came to: why it failed. */
 export type Outcome = { error?: string }
+/** A dictation for a session's prompt, by its id. */
+export type DictationInput = { id: string }
+/** What a dictation comes to: its words, when this TUI is the first to ask. */
+export type Dictation = { text?: string }
+/** Whether the TUI put a dictation in the session's prompt. */
+export type PlacedInput = { id: string; sessionID: string; placed: boolean }
 /** What this session's speech is doing, whether its turn under way was
  * spoken, and whether the user shows Talk. */
 export type Status = { speaking: boolean; conversation: boolean; talk: boolean }
@@ -64,6 +70,33 @@ export const Voice = Rpc.define({
      * of its last prompt and reply: a dictation they start with Super
      * Voice's shortcut now is heard with them, and is this session's. */
     focus: { input: session, output: { type: 'object', additionalProperties: false } },
+    /** Take a dictation for the prompt of the session the `dictation` event
+     * named: its words, for the first TUI that asks, and nothing for any
+     * other. */
+    dictation: {
+      input: {
+        type: 'object',
+        properties: { id: { type: 'string' } },
+        required: ['id'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: { text: { type: 'string' } },
+        additionalProperties: false,
+      },
+    },
+    /** Say whether the dictation is in the session's prompt. Super Voice
+     * types one that is not. */
+    placed: {
+      input: {
+        type: 'object',
+        properties: { id: { type: 'string' }, sessionID: { type: 'string' }, placed: { type: 'boolean' } },
+        required: ['id', 'sessionID', 'placed'],
+        additionalProperties: false,
+      },
+      output: { type: 'object', additionalProperties: false },
+    },
     /** Whether the session's speech plays, whether its turn under way was
      * spoken, and whether the user shows Talk. */
     status: {
@@ -81,6 +114,17 @@ export const Voice = Rpc.define({
     },
   },
   events: {
+    /** The user dictated into a session with Super Voice's shortcut: the TUI
+     * that shows it takes the words with `dictation` and puts them in its
+     * prompt. */
+    dictation: {
+      schema: {
+        type: 'object',
+        properties: { id: { type: 'string' }, sessionID: { type: 'string' } },
+        required: ['id', 'sessionID'],
+        additionalProperties: false,
+      },
+    },
     /** A spoken prompt's reply is being read aloud: the microphone opens
      * once it has been. */
     replied: {

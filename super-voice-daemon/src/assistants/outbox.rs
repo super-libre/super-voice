@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The messages waiting for the assistants' sessions: what a client asked to
-//! send one with `POST /v1/assistants/messages`, and the dictations that go
-//! to the session the user picked as the target.
+//! send one with `POST /v1/assistants/messages`, the dictations that go to
+//! the session the user picked as the target, and the dictations a session
+//! claimed, which its plugin puts in its prompt box.
 //!
 //! Super Voice cannot reach into an assistant. Its plugin takes the messages
 //! instead, with the `session` tool's `inbox` event, sends each as a prompt,
-//! and says how that went with its `delivered` event. Claude Code's plugin
-//! asks for its own session's on each check-in; `OpenCode`'s server part asks
-//! for every session in its folder, as it can send a prompt to any of them.
-//! A session takes messages while its plugin keeps asking
-//! ([`TAKER_FRESH`]): those are the sessions a client may send to.
+//! or puts a dictation in the prompt box, and says how that went with its
+//! `delivered` event. Claude Code's plugin asks for its own session's;
+//! `OpenCode`'s server part asks for every session in its folder, as it can
+//! send a prompt to any of them. A plugin that asks with `wait` is answered
+//! as soon as a message comes, or after [`INBOX_WAITS`] with none, and asks
+//! again at once: a message reaches it in milliseconds. A session takes
+//! messages while its plugin keeps asking ([`TAKER_FRESH`]): those are the
+//! sessions a client may send to.
 //!
 //! A message is handed out once: a plugin that took it and then went away
 //! never says, and it expires. The outbox lives in memory, so a restart
@@ -18,8 +22,10 @@
 use super::calls::Caller;
 use super::sessions::Who;
 use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use super_voice_shared::models::assistants::{AssistantId, MessageState};
+use tokio::sync::oneshot;
 
 /// How many messages may wait for one session.
 pub const OUTBOX_LIMIT: usize = 10;
@@ -29,10 +35,26 @@ pub const OUTBOX_LIMIT: usize = 10;
 pub const MESSAGE_EXPIRES: Duration = Duration::from_mins(10);
 
 /// How long a session counts as taking messages after its plugin last
-/// asked for them. Claude Code's plugin asks every 5 seconds and `OpenCode`'s
-/// every 3: this is three of the slower one's, so one slow check-in does
-/// not drop it.
+/// asked for them. A plugin that waits for them asks again at least every
+/// [`INBOX_WAITS`]; one that does not, every 5 seconds for Claude Code's and
+/// every 3 for `OpenCode`'s. This is three of the slower one's, so one slow
+/// check-in does not drop it.
 pub const TAKER_FRESH: Duration = Duration::from_secs(15);
+
+/// How long an `inbox` that asked to wait waits for a message before it
+/// answers with none. Well within [`TAKER_FRESH`], so the session takes
+/// messages all the while its plugin waits.
+pub const INBOX_WAITS: Duration = Duration::from_secs(10);
+
+/// What a message is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A prompt, which the plugin sends.
+    Prompt,
+    /// A dictation the session claimed, which the plugin puts in its prompt
+    /// box. Only a plugin that asks for dictations is handed one.
+    Dictation,
+}
 
 /// One message for a session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,10 +68,12 @@ pub struct Message {
     /// The folder its session works in, as the session last said, which a
     /// plugin that asks for a whole folder's messages finds it by.
     pub folder: Option<String>,
-    /// The prompt.
+    /// The prompt, or the words dictated.
     pub text: String,
     /// Whether it counts as said aloud: its reply is read aloud.
     pub spoken: bool,
+    /// A prompt, or a dictation for the prompt box.
+    pub kind: Kind,
     /// When it was queued.
     pub queued_at: Instant,
     /// A plugin took it, and has not said how its prompt went yet.
@@ -65,6 +89,14 @@ pub enum Asking {
     Folder { caller: Caller, folder: String },
 }
 
+/// A plugin that asked for messages: what for, whether it takes dictations
+/// too, and when it asked last.
+struct Asker {
+    asking: Asking,
+    dictations: bool,
+    at: Instant,
+}
+
 /// The outbox could not take another message for the session.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Full;
@@ -72,7 +104,7 @@ pub struct Full;
 /// How a plugin's prompt went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The assistant took the prompt.
+    /// The assistant took the prompt, or the dictation is in its prompt box.
     Sent,
     /// The assistant would not take it.
     Refused,
@@ -82,11 +114,16 @@ pub enum Outcome {
 #[derive(Default)]
 pub struct Outbox {
     messages: Mutex<Vec<Message>>,
-    askers: Mutex<Vec<(Asking, Instant)>>,
+    askers: Mutex<Vec<Asker>>,
+    /// Told how a dictation went, by its id, for [`Self::queue_dictation`].
+    settled: Mutex<HashMap<String, oneshot::Sender<Outcome>>>,
+    /// Woken by each message queued, for [`Self::take_waiting`].
+    queued: tokio::sync::Notify,
 }
 
 impl Outbox {
-    /// Queue `text` for `who`'s session, which works in `folder`: its id.
+    /// Queue `text` for `who`'s session, which works in `folder`, as a
+    /// prompt: its id.
     ///
     /// # Errors
     ///
@@ -98,6 +135,43 @@ impl Outbox {
         folder: Option<String>,
         text: String,
         spoken: bool,
+    ) -> Result<String, Full> {
+        self.push(who, assistant, folder, text, spoken, Kind::Prompt)
+    }
+
+    /// Queue `text`, a dictation `who`'s session claimed, for its plugin to
+    /// put in the prompt box: its id, and what says how that went. The
+    /// receiver fails when the message expires or its key is revoked.
+    ///
+    /// # Errors
+    ///
+    /// [`Full`] when [`OUTBOX_LIMIT`] messages wait for it already.
+    pub fn queue_dictation(
+        &self,
+        who: &Who,
+        assistant: AssistantId,
+        folder: Option<String>,
+        text: String,
+    ) -> Result<(String, oneshot::Receiver<Outcome>), Full> {
+        let (tell, told) = oneshot::channel();
+        // Listening before the message is out, so its answer is not missed.
+        let id = {
+            let mut settled = self.settled.lock();
+            let id = self.push(who, assistant, folder, text, true, Kind::Dictation)?;
+            settled.insert(id.clone(), tell);
+            id
+        };
+        Ok((id, told))
+    }
+
+    fn push(
+        &self,
+        who: &Who,
+        assistant: AssistantId,
+        folder: Option<String>,
+        text: String,
+        spoken: bool,
+        kind: Kind,
     ) -> Result<String, Full> {
         let mut messages = self.messages.lock();
         let waiting = messages
@@ -122,29 +196,66 @@ impl Outbox {
             folder,
             text,
             spoken,
+            kind,
             queued_at: Instant::now(),
             taken: false,
         });
+        drop(messages);
+        self.queued.notify_waiters();
         Ok(id)
     }
 
     /// The messages `asking` asks for that no plugin took yet, oldest
-    /// first, now taken. Its sessions take messages from now
-    /// ([`Self::accepts`]).
-    pub fn take(&self, asking: &Asking) -> Vec<Message> {
-        self.take_at(asking, Instant::now())
+    /// first, now taken: dictations too when its plugin takes them. Its
+    /// sessions take messages from now ([`Self::accepts`]).
+    pub fn take(&self, asking: &Asking, dictations: bool) -> Vec<Message> {
+        self.take_at(asking, dictations, Instant::now())
     }
 
-    fn take_at(&self, asking: &Asking, now: Instant) -> Vec<Message> {
+    /// As [`Self::take`], waiting up to `wait` for a message when none is
+    /// there: answers as soon as one comes.
+    pub async fn take_waiting(
+        &self,
+        asking: &Asking,
+        dictations: bool,
+        wait: Duration,
+    ) -> Vec<Message> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            // Listening before looking, so a message between the two wakes it.
+            let queued = self.queued.notified();
+            tokio::pin!(queued);
+            queued.as_mut().enable();
+            let taken = self.take(asking, dictations);
+            if !taken.is_empty() {
+                return taken;
+            }
+            if tokio::time::timeout_at(deadline, queued).await.is_err() {
+                // Asked again as it answers, so the session still takes
+                // messages until the plugin's next ask.
+                return self.take(asking, dictations);
+            }
+        }
+    }
+
+    fn take_at(&self, asking: &Asking, dictations: bool, now: Instant) -> Vec<Message> {
         {
             let mut askers = self.askers.lock();
-            askers.retain(|(asker, _)| asker != asking);
-            askers.push((asking.clone(), now));
+            askers.retain(|asker| asker.asking != *asking);
+            askers.push(Asker {
+                asking: asking.clone(),
+                dictations,
+                at: now,
+            });
         }
         let mut messages = self.messages.lock();
         messages
             .iter_mut()
-            .filter(|message| !message.taken && asks_for(asking, message))
+            .filter(|message| {
+                !message.taken
+                    && (dictations || message.kind == Kind::Prompt)
+                    && asks_for(asking, message)
+            })
             .map(|message| {
                 message.taken = true;
                 message.clone()
@@ -166,6 +277,10 @@ impl Outbox {
             .iter()
             .position(|message| message.id == id && message.who.caller == *caller)?;
         let message = messages.remove(index);
+        drop(messages);
+        if let Some(tell) = self.settled.lock().remove(id) {
+            let _ = tell.send(outcome);
+        }
         let state = match outcome {
             Outcome::Sent => MessageState::Delivered,
             Outcome::Refused => MessageState::Refused,
@@ -173,14 +288,37 @@ impl Outbox {
         Some((message, state))
     }
 
+    /// Take message `id` back, whether a plugin took it or not: it is not
+    /// to be delivered any more. The message, when it was still there.
+    pub fn withdraw(&self, id: &str) -> Option<Message> {
+        self.settled.lock().remove(id);
+        let mut messages = self.messages.lock();
+        let index = messages.iter().position(|message| message.id == id)?;
+        Some(messages.remove(index))
+    }
+
     /// Whether `who`'s session, working in `folder`, takes messages at
     /// `now`: its plugin asked for them within [`TAKER_FRESH`].
     #[must_use]
     pub fn accepts(&self, who: &Who, folder: Option<&str>, now: Instant) -> bool {
-        self.askers.lock().iter().any(|(asking, at)| {
-            now.saturating_duration_since(*at) < TAKER_FRESH
-                && match asking {
-                    Asking::Session(asker) => asker.is_same_session(who),
+        self.asked_for(who, folder, now, false)
+    }
+
+    /// Whether `who`'s session, working in `folder`, takes dictations for
+    /// its prompt box at `now`: its plugin asked for them within
+    /// [`TAKER_FRESH`]. A plugin from before Super Voice delivered them
+    /// never does.
+    #[must_use]
+    pub fn takes_dictations(&self, who: &Who, folder: Option<&str>, now: Instant) -> bool {
+        self.asked_for(who, folder, now, true)
+    }
+
+    fn asked_for(&self, who: &Who, folder: Option<&str>, now: Instant, dictations: bool) -> bool {
+        self.askers.lock().iter().any(|asker| {
+            now.saturating_duration_since(asker.at) < TAKER_FRESH
+                && (asker.dictations || !dictations)
+                && match &asker.asking {
+                    Asking::Session(asking) => asking.is_same_session(who),
                     Asking::Folder {
                         caller,
                         folder: asked,
@@ -201,9 +339,10 @@ impl Outbox {
             }
             keep
         });
+        self.forget_answers(&expired);
         self.askers
             .lock()
-            .retain(|(_, at)| now.saturating_duration_since(*at) < TAKER_FRESH);
+            .retain(|asker| now.saturating_duration_since(asker.at) < TAKER_FRESH);
         expired
     }
 
@@ -217,11 +356,20 @@ impl Outbox {
             }
             keep
         });
-        self.askers.lock().retain(|(asking, _)| match asking {
+        self.forget_answers(&gone);
+        self.askers.lock().retain(|asker| match &asker.asking {
             Asking::Session(who) => who.caller != *caller,
             Asking::Folder { caller: asker, .. } => asker != caller,
         });
         gone
+    }
+
+    /// No answer comes for `gone`: whoever waits for one hears so.
+    fn forget_answers(&self, gone: &[Message]) {
+        let mut settled = self.settled.lock();
+        for message in gone {
+            settled.remove(&message.id);
+        }
     }
 }
 
@@ -274,13 +422,13 @@ mod tests {
         let second = queue(&outbox, &one, "/p", "Second.");
         let other = queue(&outbox, &two, "/p", "Other.");
         let taken: Vec<String> = outbox
-            .take(&Asking::Session(one.clone()))
+            .take(&Asking::Session(one.clone()), false)
             .into_iter()
             .map(|message| message.id)
             .collect();
         assert_eq!(taken, [first, second]);
-        assert!(outbox.take(&Asking::Session(one)).is_empty(), "once");
-        let theirs = outbox.take(&Asking::Session(two));
+        assert!(outbox.take(&Asking::Session(one), false).is_empty(), "once");
+        let theirs = outbox.take(&Asking::Session(two), false);
         assert_eq!(theirs.len(), 1);
         assert_eq!(theirs[0].id, other);
     }
@@ -293,10 +441,13 @@ mod tests {
         let here = queue(&outbox, &who("k", "s1"), "/here", "Here.");
         queue(&outbox, &who("k", "s2"), "/there", "There.");
         queue(&outbox, &who("other", "s3"), "/here", "Not its key.");
-        let taken = outbox.take(&Asking::Folder {
-            caller: Caller::Key("k".into()),
-            folder: "/here".into(),
-        });
+        let taken = outbox.take(
+            &Asking::Folder {
+                caller: Caller::Key("k".into()),
+                folder: "/here".into(),
+            },
+            false,
+        );
         assert_eq!(taken.len(), 1);
         assert_eq!(taken[0].id, here);
     }
@@ -309,7 +460,7 @@ mod tests {
         let one = who("k", "s1");
         let now = Instant::now();
         assert!(!outbox.accepts(&one, Some("/p"), now));
-        outbox.take_at(&Asking::Session(one.clone()), now);
+        outbox.take_at(&Asking::Session(one.clone()), false, now);
         assert!(outbox.accepts(&one, Some("/p"), now + Duration::from_secs(5)));
         assert!(!outbox.accepts(&who("k", "s2"), Some("/p"), now));
         assert!(!outbox.accepts(&one, Some("/p"), now + TAKER_FRESH));
@@ -318,10 +469,89 @@ mod tests {
             caller: Caller::Key("k".into()),
             folder: "/p".into(),
         };
-        outbox.take_at(&folder, now);
+        outbox.take_at(&folder, false, now);
         assert!(outbox.accepts(&who("k", "s9"), Some("/p"), now));
         assert!(!outbox.accepts(&who("k", "s9"), Some("/q"), now));
         assert!(!outbox.accepts(&who("k", "s9"), None, now));
+    }
+
+    /// A dictation goes only to a plugin that asks for dictations: one that
+    /// does not still takes the session's prompts, and the session takes
+    /// dictations only while such a plugin asks.
+    #[test]
+    fn a_dictation_goes_only_to_a_plugin_that_takes_them() {
+        let outbox = Outbox::default();
+        let one = who("k", "s1");
+        let asking = Asking::Session(one.clone());
+        let now = Instant::now();
+        let (dictated, _told) = outbox
+            .queue_dictation(&one, AssistantId::ClaudeCode, None, "Hello.".into())
+            .expect("queued");
+        let prompt = queue(&outbox, &one, "/p", "Run it.");
+
+        let old = outbox.take_at(&asking, false, now);
+        assert_eq!(
+            old.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            [prompt.as_str()]
+        );
+        assert!(outbox.accepts(&one, None, now));
+        assert!(!outbox.takes_dictations(&one, None, now));
+
+        let new = outbox.take_at(&asking, true, now);
+        assert_eq!(new.len(), 1);
+        assert_eq!(
+            (new[0].id.as_str(), new[0].kind),
+            (dictated.as_str(), Kind::Dictation)
+        );
+        assert!(new[0].spoken);
+        assert!(outbox.takes_dictations(&one, None, now));
+        assert!(!outbox.takes_dictations(&one, None, now + TAKER_FRESH));
+    }
+
+    /// Whoever queued a dictation hears how it went; a withdrawn one is
+    /// gone, and its plugin's late answer finds nothing.
+    #[tokio::test]
+    async fn a_dictation_says_how_it_went() {
+        let outbox = Outbox::default();
+        let one = who("k", "s1");
+        let caller = Caller::Key("k".into());
+        let (id, told) = outbox
+            .queue_dictation(&one, AssistantId::OpenCode, None, "Hello.".into())
+            .expect("queued");
+        assert!(outbox.settle(&caller, &id, Outcome::Sent).is_some());
+        assert_eq!(told.await, Ok(Outcome::Sent));
+
+        let (id, told) = outbox
+            .queue_dictation(&one, AssistantId::OpenCode, None, "Again.".into())
+            .expect("queued");
+        assert_eq!(outbox.withdraw(&id).map(|m| m.text), Some("Again.".into()));
+        assert!(told.await.is_err(), "no answer comes");
+        assert_eq!(outbox.settle(&caller, &id, Outcome::Sent), None);
+    }
+
+    /// A plugin waiting for messages is answered as soon as one is queued,
+    /// and with none once its wait is over.
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_plugin_is_answered_when_a_message_comes() {
+        let outbox = Outbox::default();
+        let one = who("k", "s1");
+        let asking = Asking::Session(one.clone());
+        let started = tokio::time::Instant::now();
+        let (taken, ()) = tokio::join!(outbox.take_waiting(&asking, true, INBOX_WAITS), async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            queue(&outbox, &one, "/p", "Now.");
+        });
+        assert_eq!(taken.len(), 1);
+        assert_eq!(started.elapsed(), Duration::from_millis(30));
+
+        let started = tokio::time::Instant::now();
+        assert!(
+            outbox
+                .take_waiting(&asking, true, INBOX_WAITS)
+                .await
+                .is_empty()
+        );
+        assert_eq!(started.elapsed(), INBOX_WAITS);
     }
 
     /// A session has at most ten messages waiting.
@@ -381,7 +611,7 @@ mod tests {
         let two = who("k", "s2");
         queue(&outbox, &one, "/p", "Old.");
         queue(&outbox, &two, "/p", "Gone.");
-        outbox.take(&Asking::Session(one.clone()));
+        outbox.take(&Asking::Session(one.clone()), false);
         let now = Instant::now();
         let expired = outbox.expire(now, |who| who.is_same_session(&two));
         assert_eq!(expired.len(), 1);

@@ -21,6 +21,7 @@ use chrono::Utc;
 use log::{error, info, warn};
 use std::collections::VecDeque;
 use std::sync::Arc;
+use super_voice_shared::models::assistants::AssistantId;
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
@@ -42,9 +43,11 @@ pub(crate) struct TakeFocus {
     /// Context for this take alone, added to the user's.
     pub context: Option<ExtraContext>,
     /// The assistant session the user was in when the take started, whose
-    /// prompt box its words are typed into. Only that session's plugin may
-    /// send them as spoken.
+    /// prompt box its words go into: put there by its plugin, or typed. Only
+    /// that session's plugin may send them as spoken.
     pub session: Option<Who>,
+    /// The session's assistant, when its key is one the daemon made for it.
+    pub assistant: Option<AssistantId>,
     /// Who the take is for, as the log of its context says.
     pub heard_for: TakeFor,
 }
@@ -198,18 +201,31 @@ impl SuperSTTDaemon {
             .await;
     }
 
-    /// Type the take's final transcript, or put it on the clipboard when it
-    /// can't be typed. `session` is the assistant session it is meant for.
-    async fn type_final_transcript(
+    /// Write the take's final transcript where the user dictated it: in the
+    /// prompt box of `session`, the assistant session of `assistant` it is
+    /// meant for, by its plugin, when it takes dictations
+    /// ([`Self::put_in_prompt_box`]); otherwise typed, or put on the
+    /// clipboard when it can't be typed.
+    pub(crate) async fn write_final_transcript(
         &self,
         typer: &mut Typer,
         transcript: &str,
         session: Option<Who>,
+        assistant: Option<AssistantId>,
     ) {
         // An assistant's prompt that holds it was spoken. Known before the
-        // typing starts, so a plugin that asks as soon as the keys stop
-        // arriving finds it, however long the typer takes to return.
-        self.assistants.dictation.remember(transcript, session);
+        // words go anywhere, so a plugin that asks as soon as they arrive
+        // finds it, however long the typer takes to return.
+        self.assistants
+            .dictation
+            .remember(transcript, session.clone());
+        if let Some(who) = session {
+            let text = crate::output::preview::preprocess_text(transcript, false);
+            if text.trim().is_empty() || self.put_in_prompt_box(&who, assistant, &text).await {
+                typer.reset_after_recording();
+                return;
+            }
+        }
         info!("Writing transcription via {}", typer.write_method_name());
         if let Err(not_typed) = typer.process_final_text(transcript).await {
             self.recover_untyped(not_typed).await;
@@ -491,6 +507,7 @@ impl SuperSTTDaemon {
             .await?;
         let extra = focus.context.as_ref();
         let meant_for = focus.session;
+        let assistant = focus.assistant;
         // Its session shows it dictating while the microphone is open.
         let dictating = meant_for
             .clone()
@@ -639,9 +656,10 @@ impl SuperSTTDaemon {
             .post_process_final(raw_transcript, language, extra)
             .await;
 
-        // Phase 5: type the final transcript.
+        // Phase 5: write the final transcript: into the prompt box of the
+        // session it is for, or typed.
         if write_mode {
-            self.type_final_transcript(typer, &transcription_result, meant_for)
+            self.write_final_transcript(typer, &transcription_result, meant_for, assistant)
                 .await;
         }
 

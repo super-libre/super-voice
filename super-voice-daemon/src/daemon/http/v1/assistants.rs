@@ -642,8 +642,8 @@ pub(crate) async fn pick_target(
     tag = "assistants",
     summary = "Clear the session dictations go to",
     description = "\
-Clears the target: a dictation started with the shortcut is typed again, and goes to the \
-session the user is in. Clearing none changes nothing. Answers the whole list, as \
+Clears the target: a dictation started with the shortcut goes to the session the user is \
+in again, into its prompt box through its plugin, or else typed. Clearing none changes nothing. Answers the whole list, as \
 `GET /assistants` does.
 
 For Super Voice's own clients alone, as picking is: any other caller is `403` with reason \
@@ -667,7 +667,7 @@ pub(crate) async fn clear_target(State(state): State<AppState>) -> Response {
     summary = "Send a session a message",
     description = "\
 Queues a prompt for a session. Super Voice cannot reach into the assistant: its plugin takes \
-the message the next time it asks, within a few seconds, and sends it as a prompt, as if \
+the message as soon as it asks, which it does all the time, and sends it as a prompt, as if \
 the user had typed it. When the assistant is busy, the plugin waits for its turn to end. \
 `spoken` makes it count as said aloud, so the reply is read aloud.
 
