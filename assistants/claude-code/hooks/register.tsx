@@ -1068,6 +1068,16 @@ export const register: Register = on => {
     // Another plugin's prompt is neither the user's nor Talk's. Talk's own
     // never comes here: Talk tells Super Voice of it as it sends it.
     if (!isUsers) {
+      // A turn Claude Code starts without the user, as for a background
+      // task's end or a scheduled prompt, is a typed one: its reply stays
+      // silent, and no microphone opens after it. Super Voice is told, or it
+      // would take the turn for the spoken one before it. Delivered into a
+      // running turn instead, it is part of that turn, whose reply answers
+      // the user's prompt.
+      if (e.turnId === undefined && !isOwnOrigin(e.origin)) {
+        isTurnSpoken = false
+        await promptWasSpoken($, e.text, false)
+      }
       return next(e)
     }
     // Typed on the other device, as neither Talk nor Super Voice's shortcut

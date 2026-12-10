@@ -721,10 +721,12 @@ fn plugin_tools(may_speak: bool, marked: bool) -> Vec<Value> {
             "name": "turn",
             "title": "Turn",
             "description": "Say that the user sent a prompt, and whether it was spoken, or that the \
-                assistant answered it. A spoken turn's reply is read aloud. A prompt of `/read` or \
-                `$read`, with a number from 0 to 9, reads one of the last replies aloud again \
-                instead, and is answered here rather than by the assistant. A draft, the prompt \
-                box not sent yet, is answered with whether it holds what the user just dictated.",
+                assistant answered it. A spoken turn's reply is read aloud; a reply with no prompt \
+                since the last one, as to a turn the assistant started itself, is not. A prompt of \
+                `/read` or `$read`, with a number from 0 to 9, reads one of the last replies aloud \
+                again instead, and is answered here rather than by the assistant. A draft, the \
+                prompt box not sent yet, is answered with whether it holds what the user just \
+                dictated.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -628,12 +628,15 @@ impl Turn {
 }
 
 /// The reply to `call`'s turn, kept, and read aloud when the turn was
+/// spoken. Only a reply to a prompt the user sent is: one with no prompt
+/// since the last reply answers a turn the assistant started itself, as for
+/// a background task's end, and is not read, though the turn before it was
 /// spoken. Read once the session's own speech has ended, like the model's
-/// `speak`: a turn can end while the reply to the one before is still read,
-/// as when a background task's end starts one. Stopped meanwhile, it is not
-/// read. The answer says whether it is read, and `no_answer_needed` when the
-/// model said, in this turn, that the reply needs no answer: a plugin that
-/// opens the microphone after a reply it reads then leaves it closed.
+/// `speak`: a turn can end while the reply to the one before is still read.
+/// Stopped meanwhile, it is not read. The answer says whether it is read, and
+/// `no_answer_needed` when the model said, in this turn, that the reply needs
+/// no answer: a plugin that opens the microphone after a reply it reads then
+/// leaves it closed.
 async fn read_reply(
     daemon: &Arc<SuperSTTDaemon>,
     call: &CallContext,
@@ -652,7 +655,7 @@ async fn read_reply(
         spoken,
         answer_ms: answered.map(timing::ms),
     };
-    let mut read = spoken && !call.muted && !text.trim().is_empty();
+    let mut read = spoken && answered.is_some() && !call.muted && !text.trim().is_empty();
     if read {
         read = turn_to_speak(daemon, who, cancel).await?;
     }
@@ -1607,8 +1610,8 @@ mod tests {
     }
 
     /// The reply to a turn waits for the session's own speech, like the
-    /// reply to the turn before, which a background task's turn can end
-    /// while it is still read. Stopped meanwhile, it is not read.
+    /// reply to the turn before, which a quick next turn can end while it is
+    /// still read. Stopped meanwhile, it is not read.
     #[tokio::test]
     async fn a_reply_waits_for_its_own_speech() {
         let daemon = Arc::new(test_daemon().await);
@@ -1616,6 +1619,11 @@ mod tests {
         daemon.assistants.sessions.set_spoken(&mine.who, true);
         let reply = || {
             let daemon = Arc::clone(&daemon);
+            // Each reply answers a prompt of its own.
+            daemon
+                .assistants
+                .sessions
+                .prompted(&call().who, "Go on.", false);
             tokio::spawn(async move {
                 let reply = Tool::Turn(TurnEvent::Reply {
                     text: "Done.".to_string(),
@@ -1653,6 +1661,51 @@ mod tests {
             .expect("the stop ends the wait")
             .expect("the call runs to its end");
         assert_eq!(outcome, Some(Ok(r#"{"read":false}"#.to_string())));
+    }
+
+    /// Only a reply to a prompt the user sent is read aloud. A turn the
+    /// assistant starts itself, as for a background task's end, comes with
+    /// no prompt: its reply is not read, though the turn before was spoken.
+    /// A prompt said again before each model call, as agy's hook says it,
+    /// is still its spoken turn's.
+    #[tokio::test]
+    async fn a_reply_with_no_prompt_before_it_is_not_read() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let prompt = |again| {
+            Tool::Turn(TurnEvent::Prompt {
+                text: "Run the tests.".to_string(),
+                spoken: Some(true),
+                heard: None,
+                again,
+            })
+        };
+        let reply = |text: &str| {
+            Tool::Turn(TurnEvent::Reply {
+                text: text.to_string(),
+            })
+        };
+        // The test daemon has no model to read with: a reply it tries to read
+        // fails, and one it does not read answers so.
+        let not_read = Some(Ok(r#"{"read":false}"#.to_string()));
+
+        run(&daemon, prompt(false), &call(), &cancel).await;
+        let read = run(&daemon, reply("The tests pass."), &call(), &cancel).await;
+        assert!(matches!(read, Some(Err(_))), "{read:?}");
+        let unprompted = run(&daemon, reply("No response requested."), &call(), &cancel).await;
+        assert_eq!(unprompted, not_read);
+        assert_eq!(
+            daemon.assistants.sessions.reply(&call().who, 0).as_deref(),
+            Ok("No response requested."),
+            "it is kept to read again"
+        );
+
+        run(&daemon, prompt(false), &call(), &cancel).await;
+        run(&daemon, prompt(true), &call(), &cancel).await;
+        let read = run(&daemon, reply("They pass again."), &call(), &cancel).await;
+        assert!(matches!(read, Some(Err(_))), "{read:?}");
+        let unprompted = run(&daemon, reply("No response requested."), &call(), &cancel).await;
+        assert_eq!(unprompted, not_read);
     }
 
     /// A question whose `listen` was cancelled while it waited for the model
