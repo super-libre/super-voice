@@ -70,12 +70,13 @@ impl XdgPortalBackend {
     /// as text. Holding Shift ourselves does not work everywhere: COSMIC
     /// treats each keysym as a tap and releases it at once, so the Shift was
     /// gone before the letter arrived and every capital came out lowercase.
+    ///
+    /// Each press and release waits for the portal's answer, and a key is
+    /// released even when typing fails: see [`crate::portal::keys`].
     pub async fn type_text(&mut self, text: &str) -> Result<()> {
         let session = self.session().await?;
         for ch in text.chars() {
-            let keysym = char_to_keysym(ch);
-            session.notify_keysym(keysym, true).await?;
-            session.notify_keysym(keysym, false).await?;
+            session.tap_keysym(char_to_keysym(ch)).await?;
         }
         Ok(())
     }
@@ -83,8 +84,7 @@ impl XdgPortalBackend {
     pub async fn backspace_n(&mut self, n: usize) -> Result<()> {
         let session = self.session().await?;
         for _ in 0..n {
-            session.notify_keysym(XKB_KEY_BACKSPACE, true).await?;
-            session.notify_keysym(XKB_KEY_BACKSPACE, false).await?;
+            session.tap_keysym(XKB_KEY_BACKSPACE).await?;
         }
         Ok(())
     }

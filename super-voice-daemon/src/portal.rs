@@ -6,6 +6,7 @@
 //! (`shortcuts::portal`) all call through it.
 
 pub(crate) mod clipboard;
+pub(crate) mod keys;
 pub(crate) mod remote_desktop;
 
 use anyhow::{Context, Result};
