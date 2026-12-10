@@ -75,6 +75,8 @@ pub(crate) struct CallContext {
     /// Whether the user muted the session's speech, or its assistant's:
     /// only what the user asks to hear plays.
     pub(crate) muted: bool,
+    /// Whether the caller may listen: its key or token holds `transcribe`.
+    pub(crate) listens: bool,
 }
 
 /// Why `speak` and `listen` are refused in a turn the user typed.
@@ -109,6 +111,27 @@ const SAID_AFTER_THE_ANSWER: &str =
 const SPOKEN_NOTE: &str = "The user said this aloud, through Super Voice. Do the work as you \
     normally would. Only your final reply is read aloud to them: keep that reply short and \
     plain to listen to, and end it with any question you have.";
+
+/// What agy's model is told beside a spoken prompt, when agy may listen:
+/// the note, and that the microphone opens after its reply is read
+/// ([`hear_answer`]), unless it says the reply needs no answer. Told here,
+/// as agy's model is told of `context` nowhere else.
+const AGY_SPOKEN_NOTE: &str = "The user said this aloud, through Super Voice. Do the work as you \
+    normally would. Only your final reply is read aloud to them: keep that reply short and plain \
+    to listen to, and end it with any question you have. Once it is read, the microphone opens \
+    for their answer, which comes back to you as their next prompt. Before you end the turn, call \
+    Super Voice's `context` tool with the names and terms they may say in their answer, and set \
+    `no_answer_needed` when your reply needs no answer, as when it only reports work you \
+    finished. Then the microphone does not open.";
+
+/// What `call`'s assistant is told beside a prompt the user said aloud.
+fn spoken_note(call: &CallContext) -> &'static str {
+    if call.assistant == Some(AssistantId::Antigravity) && call.listens && call.shows_talk {
+        AGY_SPOKEN_NOTE
+    } else {
+        SPOKEN_NOTE
+    }
+}
 
 /// Whether `who`'s plugin said the turn under way was typed.
 fn is_typed_turn(daemon: &SuperSTTDaemon, who: &Who) -> bool {
@@ -269,10 +292,12 @@ pub(crate) async fn run(
                 read_answer(call.hook, outcome)
             } else {
                 sessions.set_spoken(who, spoken);
-                prompt_answer(call.hook, spoken, again.is_none(), call.muted)
+                prompt_answer(call, spoken, again.is_none())
             }
         })),
-        Tool::Turn(TurnEvent::Reply { text }) => read_reply(daemon, call, text, cancel).await,
+        Tool::Turn(TurnEvent::Reply { text, listen_after }) => {
+            read_reply(daemon, call, text, listen_after, cancel).await
+        }
         Tool::Turn(TurnEvent::Draft { text }) => {
             // Only the session the dictation was meant for sends it by
             // itself.
@@ -464,11 +489,11 @@ fn keep_context(
 /// The answer to a prompt's turn: for a Codex hook, the context that goes
 /// beside a spoken prompt, or nothing; for a plugin, whether it was spoken
 /// and, when the turn is `new`, that context. A plugin whose hook runs before
-/// each model call adds it to the turn once. A `muted` session's reply is not
+/// each model call adds it to the turn once. A muted session's reply is not
 /// read aloud, so it gets no note, and its plugin is told so.
-fn prompt_answer(hook: Option<Hook>, spoken: bool, new: bool, muted: bool) -> String {
-    match hook {
-        Some(Hook::Codex) if spoken && !muted => serde_json::json!({
+fn prompt_answer(call: &CallContext, spoken: bool, new: bool) -> String {
+    match call.hook {
+        Some(Hook::Codex) if spoken && !call.muted => serde_json::json!({
             "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
                 "additionalContext": SPOKEN_NOTE,
@@ -476,10 +501,10 @@ fn prompt_answer(hook: Option<Hook>, spoken: bool, new: bool, muted: bool) -> St
         })
         .to_string(),
         Some(Hook::Codex) => String::new(),
-        None if muted => serde_json::json!({ "spoken": spoken, "muted": true }).to_string(),
+        None if call.muted => serde_json::json!({ "spoken": spoken, "muted": true }).to_string(),
         None => serde_json::json!({
             "spoken": spoken,
-            "note": (spoken && new).then_some(SPOKEN_NOTE),
+            "note": (spoken && new).then(|| spoken_note(call)),
         })
         .to_string(),
     }
@@ -735,10 +760,17 @@ impl Turn {
 /// `no_answer_needed` when the model said, in this turn, that the reply needs
 /// no answer: a plugin that opens the microphone after a reply it reads then
 /// leaves it closed.
+///
+/// With `listen_after`, the user's answer once the reply has been read
+/// ([`hear_answer`]) is in the answer too: `answer`, what they said, with
+/// `note`, what the assistant is told beside it, as beside a spoken prompt;
+/// or `unheard`, why nothing was. Neither when the reply needs no answer, the
+/// user turned Talk off for the assistant, or stopped the reply.
 async fn read_reply(
     daemon: &Arc<SuperSTTDaemon>,
     call: &CallContext,
     text: String,
+    listen_after: bool,
     cancel: &CancellationToken,
 ) -> Option<Result<String, String>> {
     let who = &call.who;
@@ -757,6 +789,8 @@ async fn read_reply(
     if read {
         read = turn_to_speak(daemon, who, cancel).await?;
     }
+    // Before the reply starts, so a stop of it is never missed.
+    let stops = sessions.stops(who);
     if read {
         // Timed from the reply, so a wait for the session's own speech to
         // end counts: the user waited for it too.
@@ -768,7 +802,16 @@ async fn read_reply(
             }
             None => (None, None),
         };
-        match speak(daemon, who, session_speaker(who), text, cancel, note).await {
+        match speak(
+            daemon,
+            who,
+            session_speaker(who),
+            text.clone(),
+            cancel,
+            note,
+        )
+        .await
+        {
             Some(Ok(_)) => {}
             other => {
                 if answered.is_some() {
@@ -785,21 +828,117 @@ async fn read_reply(
     } else if answered.is_some() {
         record(daemon, call, turn.exchange(None));
     }
+    let no_answer_needed = sessions.no_answer_needed(who);
     let mut answer = serde_json::json!({ "read": read });
     if call.muted {
         answer["muted"] = true.into();
     }
     // Absent when the reply may need an answer, as from a Super Voice
     // before the field.
-    if sessions.no_answer_needed(who) {
+    if no_answer_needed {
         answer["no_answer_needed"] = true.into();
     } else if read && let Some(utterance) = sessions.utterance(who) {
         // Talk opens the microphone once the reply is read: it is followed
         // by that take before any assistant speech after it, held or not.
         daemon.tts.expect_answer(&utterance, &session_speaker(who));
     }
+    if read && listen_after && !no_answer_needed && call.shows_talk && call.hook.is_none() {
+        match hear_answer(daemon, call, &text, stops, cancel).await? {
+            Answer::Said(words) => {
+                answer["answer"] = words.into();
+                // A spoken prompt's, told again with each answer.
+                answer["note"] = spoken_note(call).into();
+            }
+            Answer::Unheard(why) => answer["unheard"] = why.into(),
+            Answer::Quiet => {}
+        }
+    }
     Some(Ok(for_caller(call, answer.to_string())))
 }
+
+/// What the user answered a spoken reply with ([`hear_answer`]).
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    /// Their words, which start a turn of theirs.
+    Said(String),
+    /// Nothing was heard, and why, for the user.
+    Unheard(String),
+    /// They stopped the reply, which asks for quiet: nothing was recorded.
+    Quiet,
+}
+
+/// What the user says once `reply`, a spoken turn's, has started to be
+/// read: recorded as Talk records, with all the session brings, once the
+/// reply has played to its end. `stops` is the session's count of stops
+/// before the reply started. Said, the words are a turn of the user's, as a
+/// spoken prompt starts one: the plugin sends them as the assistant's next
+/// prompt, whose reply is read and answered in turn. A repeat phrase ("say
+/// that again") reads the reply again and listens again instead, up to
+/// [`MAX_REPEATS`] times. `None` when the call was cancelled, as when the
+/// user interrupts the assistant.
+async fn hear_answer(
+    daemon: &Arc<SuperSTTDaemon>,
+    call: &CallContext,
+    reply: &str,
+    mut stops: u64,
+    cancel: &CancellationToken,
+) -> Option<Answer> {
+    let who = &call.who;
+    let sessions = &daemon.assistants.sessions;
+    let mut read_again = 0;
+    loop {
+        if !own_speech_ended(daemon, who, cancel).await {
+            return None;
+        }
+        if sessions.stops(who) != stops {
+            return Some(Answer::Quiet);
+        }
+        let context = take_context(None, talk_context(daemon, call, None), call.uses_context);
+        let heard_for = TakeFor::Session {
+            how: How::Talk,
+            session: session_name(sessions, who, call.assistant),
+            uses_context: call.uses_context,
+        };
+        // Recorded as Talk records: the user means to talk.
+        let words = match listen(
+            daemon,
+            call,
+            None,
+            Speaker::User,
+            context,
+            heard_for,
+            cancel,
+        )
+        .await?
+        {
+            Ok(words) if words.trim().is_empty() => {
+                return Some(Answer::Unheard(NO_ANSWER_HEARD.to_string()));
+            }
+            Ok(words) => words.trim().to_string(),
+            Err(e) => return Some(Answer::Unheard(e)),
+        };
+        if read_again < MAX_REPEATS && is_repeat(daemon, &words).await {
+            read_again += 1;
+            log::info!("The user asked to hear the reply again");
+            stops = sessions.stops(who);
+            // The user asked for it: it is read at once, as `/read` reads.
+            let again = speak(daemon, who, Speaker::User, reply.to_string(), cancel, None);
+            if let Err(e) = again.await? {
+                return Some(Answer::Unheard(e));
+            }
+            continue;
+        }
+        // A turn of the user's, as a prompt starts one: timed from now, and
+        // what the model says of its reply is that turn's. The plugin's hook
+        // says it again before the model runs, and finds it spoken.
+        sessions.prompted(who, &words, false);
+        sessions.set_spoken(who, true);
+        return Some(Answer::Said(words));
+    }
+}
+
+/// Why the user's answer to a spoken reply is not sent: they said nothing.
+const NO_ANSWER_HEARD: &str = "No speech heard.";
 
 /// Wait for `who`'s turn to speak: its own speech has ended. `false` when
 /// the user stopped that speech meanwhile, which asks for quiet, so what
@@ -1375,6 +1514,7 @@ mod tests {
             hook: None,
             drops_answered: true,
             muted: false,
+            listens: true,
         }
     }
 
@@ -1398,6 +1538,133 @@ mod tests {
         assert_eq!(asked.prompt, "The user is answering: Which one?");
         assert_eq!(take_context(None, None, true), None);
         assert_eq!(take_context(Some("Which one?"), context(), false), None);
+    }
+
+    /// agy, as its hooks call through `voice assistant-hook`.
+    fn agy() -> CallContext {
+        CallContext {
+            who: Who {
+                caller: Caller::Key("agy".to_string()),
+                named: Named {
+                    id: Some("agy-1".into()),
+                    ..Named::default()
+                },
+                connection: None,
+            },
+            assistant: Some(AssistantId::Antigravity),
+            ..call()
+        }
+    }
+
+    /// agy's model is told beside a spoken prompt that the user answers its
+    /// reply aloud, and of `context`, unless that answer is not heard: its
+    /// key may not listen, or the user turned Talk off for agy.
+    #[test]
+    fn agy_is_told_of_the_answer_it_hears() {
+        let note = |call: &CallContext| {
+            serde_json::from_str::<serde_json::Value>(&prompt_answer(call, true, true)).unwrap()
+                ["note"]
+                .clone()
+        };
+        assert_eq!(note(&agy()), AGY_SPOKEN_NOTE);
+        let deaf = CallContext {
+            listens: false,
+            ..agy()
+        };
+        let no_talk = CallContext {
+            shows_talk: false,
+            ..agy()
+        };
+        assert_eq!(note(&deaf), SPOKEN_NOTE);
+        assert_eq!(note(&no_talk), SPOKEN_NOTE);
+        assert_eq!(note(&call()), SPOKEN_NOTE, "another plugin's");
+        let typed: serde_json::Value =
+            serde_json::from_str(&prompt_answer(&agy(), false, true)).unwrap();
+        assert_eq!(typed["note"], serde_json::Value::Null);
+    }
+
+    /// The reply to a typed turn is not read, so nothing is heard after it.
+    #[tokio::test]
+    async fn no_answer_is_heard_to_a_typed_turn() {
+        let daemon = Arc::new(test_daemon().await);
+        let agy = agy();
+        daemon.assistants.sessions.set_spoken(&agy.who, false);
+        let reply = Tool::Turn(TurnEvent::Reply {
+            text: "Done.".to_string(),
+            listen_after: true,
+        });
+        let outcome = run(&daemon, reply, &agy, &CancellationToken::new()).await;
+        let Some(Ok(answer)) = outcome else {
+            panic!("expected an answer, got {outcome:?}");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap(),
+            serde_json::json!({ "read": false })
+        );
+        assert!(!daemon.recording.is_busy());
+    }
+
+    /// Once the reply has been read, the user is recorded. A take that cannot
+    /// record says why, for the user.
+    #[tokio::test]
+    async fn an_answer_that_cannot_be_recorded_says_why() {
+        let daemon = Arc::new(test_daemon().await);
+        let agy = agy();
+        let stops = daemon.assistants.sessions.stops(&agy.who);
+        let outcome = hear_answer(&daemon, &agy, "Done?", stops, &CancellationToken::new()).await;
+        let Some(Answer::Unheard(why)) = outcome else {
+            panic!("expected why nothing was heard, got {outcome:?}");
+        };
+        assert!(why.contains("speech to text model"), "{why}");
+        assert!(!daemon.recording.is_busy());
+    }
+
+    /// The answer is listened for once the reply has played to its end. A
+    /// reply the user stopped asks for quiet, and nothing records. One whose
+    /// call was cancelled answers nothing, and the reply goes on.
+    #[tokio::test]
+    async fn an_answer_waits_for_the_reply_to_end() {
+        let daemon = Arc::new(test_daemon().await);
+        let who = agy().who;
+        let hear = |cancel: CancellationToken| {
+            let daemon = Arc::clone(&daemon);
+            let stops = daemon.assistants.sessions.stops(&who);
+            tokio::spawn(async move { hear_answer(&daemon, &agy(), "Done?", stops, &cancel).await })
+        };
+        let reading = || {
+            let speech = tokio::spawn(std::future::pending::<SpeechResponse>());
+            daemon
+                .assistants
+                .sessions
+                .asked_to_speak(&who, speech.abort_handle());
+            speech
+        };
+
+        let speech = reading();
+        let hearing = hear(CancellationToken::new());
+        tokio::time::sleep(TICK * 3).await;
+        assert!(!hearing.is_finished(), "it waits while the reply plays");
+        assert_eq!(stop(&daemon, &who).await, "Stopped its speech.");
+        let outcome = tokio::time::timeout(Duration::from_secs(5), hearing)
+            .await
+            .expect("the stop ends the wait")
+            .expect("the call runs to its end");
+        assert_eq!(outcome, Some(Answer::Quiet));
+        assert!(speech.await.is_err_and(|e| e.is_cancelled()));
+        assert!(!daemon.recording.is_busy());
+
+        let speech = reading();
+        let cancel = CancellationToken::new();
+        let hearing = hear(cancel.clone());
+        tokio::time::sleep(TICK * 3).await;
+        cancel.cancel();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), hearing)
+            .await
+            .expect("the cancel ends the wait")
+            .expect("the call runs to its end");
+        assert_eq!(outcome, None);
+        assert!(!speech.is_finished(), "the reply goes on");
+        speech.abort();
     }
 
     #[tokio::test]
@@ -1841,6 +2108,7 @@ mod tests {
             tokio::spawn(async move {
                 let reply = Tool::Turn(TurnEvent::Reply {
                     text: "Done.".to_string(),
+                    listen_after: false,
                 });
                 run(&daemon, reply, &call(), &CancellationToken::new()).await
             })
@@ -1886,7 +2154,10 @@ mod tests {
         let daemon = Arc::new(test_daemon().await);
         let mine = call();
         daemon.assistants.sessions.set_spoken(&mine.who, true);
-        daemon.assistants.sessions.prompted(&mine.who, "Go on.", false);
+        daemon
+            .assistants
+            .sessions
+            .prompted(&mine.who, "Go on.", false);
         // The last reply played, and asked something.
         let playing = daemon.tts.speech.claim_for_test("utt_question");
         daemon
@@ -1899,6 +2170,7 @@ mod tests {
             async move {
                 let reply = Tool::Turn(TurnEvent::Reply {
                     text: "The next reply.".to_string(),
+                    listen_after: false,
                 });
                 run(&daemon, reply, &call(), &CancellationToken::new()).await
             }
@@ -1943,6 +2215,7 @@ mod tests {
         let reply = |text: &str| {
             Tool::Turn(TurnEvent::Reply {
                 text: text.to_string(),
+                listen_after: false,
             })
         };
         // The test daemon has no model to read with: a reply it tries to read
@@ -2064,6 +2337,7 @@ mod tests {
         );
         let reply = Tool::Turn(TurnEvent::Reply {
             text: "Here it is.".to_string(),
+            listen_after: false,
         });
         let Some(Ok(read)) = run(&daemon, reply, &muted, &cancel).await else {
             panic!("an answer");
@@ -2376,6 +2650,7 @@ mod tests {
         let reply = || {
             Tool::Turn(TurnEvent::Reply {
                 text: "Renamed the secret files.".to_string(),
+                listen_after: false,
             })
         };
         run(&daemon, prompt(false), &codex, &cancel).await;
@@ -2882,6 +3157,7 @@ mod tests {
         let reply = async || -> serde_json::Value {
             let tool = Tool::Turn(TurnEvent::Reply {
                 text: "Done.".to_string(),
+                listen_after: false,
             });
             let answer = run(&daemon, tool, &claude, &cancel).await.unwrap().unwrap();
             serde_json::from_str(&answer).unwrap()
@@ -2976,6 +3252,7 @@ mod tests {
         // A typed turn's reply is not read, and the hook hears nothing.
         let reply = Tool::Turn(TurnEvent::Reply {
             text: "Done.".to_string(),
+            listen_after: false,
         });
         assert_eq!(
             run(&daemon, reply, &hook, &cancel).await,
@@ -3039,6 +3316,7 @@ mod tests {
         for text in ["First.", "Second."] {
             let reply = Tool::Turn(TurnEvent::Reply {
                 text: text.to_string(),
+                listen_after: false,
             });
             run(&daemon, reply, &call(), &cancel).await;
         }

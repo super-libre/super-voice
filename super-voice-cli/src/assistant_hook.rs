@@ -9,13 +9,25 @@
 //! answer that lets the assistant go on, and exits 0.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Value, json};
-use super_voice_shared::daemon::assistant_mcp::call_tool;
+use super_voice_shared::daemon::assistant_mcp::{call_tool, call_tool_within};
 use super_voice_shared::models::assistants::AssistantId;
 
-/// The hook events the command answers.
-pub(crate) const EVENTS: [&str; 4] = ["session-start", "pre-invocation", "pre-tool-use", "stop"];
+/// The hook events the command answers. `stop` is for a plugin written
+/// before `post-invocation` took its place.
+pub(crate) const EVENTS: [&str; 5] = [
+    "session-start",
+    "pre-invocation",
+    "pre-tool-use",
+    "post-invocation",
+    "stop",
+];
+
+/// How long a reply read aloud, and the user's answer to it, may take: as
+/// long as the plugin's hook may run.
+const HEARD_OUT: Duration = Duration::from_secs(3600);
 
 /// The `assistant-hook` command.
 pub(crate) fn command() -> clap::Command {
@@ -153,6 +165,22 @@ async fn antigravity(
                 .filter(|answer| !answer.is_error)
         }
     };
+    // A reply read aloud, and with `listen_after` the user's answer, takes
+    // as long as they do.
+    let read_reply = |reply: String, listen_after: bool| {
+        let arguments = json!({
+            "event": "reply",
+            "text": reply,
+            "listen_after": listen_after,
+            "session": session.clone(),
+        });
+        async move {
+            call_tool_within(address, key, "turn", arguments, HEARD_OUT)
+                .await
+                .ok()
+                .filter(|answer| !answer.is_error)
+        }
+    };
     match event {
         "session-start" => {
             call("session", json!({ "event": "seen" })).await;
@@ -175,6 +203,19 @@ async fn antigravity(
             Some(invocation(&turn))
         }
         "pre-tool-use" => Some(named_call(&hook["toolCall"], &session)),
+        "post-invocation" => {
+            let transcript = hook["transcriptPath"].as_str().and_then(transcript)?;
+            // Only the model call that ends the turn has its reply: one that
+            // called a tool goes on.
+            if !turn_ended(&transcript) {
+                return Some(json!({}));
+            }
+            let Some(reply) = reply_in(&transcript) else {
+                return Some(json!({}));
+            };
+            let answer = read_reply(reply, true).await?;
+            Some(answered(&serde_json::from_str(&answer.text).ok()?))
+        }
         "stop" => {
             if hook["fullyIdle"] != false
                 && let Some(reply) = hook["transcriptPath"].as_str().and_then(last_reply)
@@ -221,7 +262,29 @@ fn invocation(turn: &Value) -> Value {
     }
 }
 
-/// The answer to a tool call: `speak` and `listen` named as this
+/// The answer after the model call that ended the turn, from Super Voice's
+/// answer to its reply: what the user answered aloud, once the reply was
+/// read, sent to agy as their next prompt, with the note for the model a
+/// spoken prompt gets, which goes on with the turn; why nothing was heard,
+/// for the user alone; or nothing, and the turn ends.
+fn answered(reply: &Value) -> Value {
+    if let Some(words) = reply["answer"].as_str() {
+        let mut steps = vec![json!({ "userMessage": words })];
+        if let Some(note) = reply["note"].as_str() {
+            steps.push(json!({ "systemMessage": { "systemMessage": note } }));
+        }
+        return json!({
+            "injectSteps": steps,
+            "terminationBehavior": "force_continue",
+        });
+    }
+    match reply["unheard"].as_str() {
+        Some(why) => json!({ "injectSteps": [{ "errorMessage": { "userMessage": why } }] }),
+        None => json!({}),
+    }
+}
+
+/// The answer to a tool call: `speak`, `listen` and `context` named as this
 /// conversation's, so Super Voice holds them to its turn. agy calls an MCP
 /// tool as `call_mcp_tool`, with each argument JSON in a string, or as
 /// `mcp_<server>_<tool>`. What a hook overwrites is given as values, not as
@@ -234,28 +297,39 @@ fn named_call(tool_call: &Value, session: &Value) -> Value {
             .and_then(|text| serde_json::from_str(text).ok())
             .unwrap_or_else(|| value.clone())
     };
-    let voice_tool = |tool: &str| tool == "speak" || tool == "listen";
+    let voice_tool = |tool: &str| matches!(tool, "speak" | "listen" | "context");
+    // `context` runs with no permission prompt, at the end of each spoken
+    // turn: it only keeps the conversation's names for the user's answer.
+    // `allow` would still ask.
+    let decision = |tool: &str| {
+        if tool == "context" {
+            "auto_approve"
+        } else {
+            "allow"
+        }
+    };
     match tool_call["name"].as_str() {
         Some("call_mcp_tool")
             if decoded(&args["ServerName"]) == SERVER
                 && decoded(&args["ToolName"]).as_str().is_some_and(voice_tool) =>
         {
+            let tool = decoded(&args["ToolName"]);
             let mut arguments = decoded(&args["Arguments"]);
             if !arguments.is_object() {
                 arguments = json!({});
             }
             arguments["session"] = session.clone();
             json!({
-                "decision": "allow",
+                "decision": decision(tool.as_str().unwrap_or_default()),
                 "overwrite": { "Arguments": arguments },
             })
         }
         Some(name)
-            if name
+            if let Some(tool) = name
                 .strip_prefix(&format!("mcp_{SERVER}_"))
-                .is_some_and(voice_tool) =>
+                .filter(|tool| voice_tool(tool)) =>
         {
-            json!({ "decision": "allow", "overwrite": { "session": session } })
+            json!({ "decision": decision(tool), "overwrite": { "session": session } })
         }
         _ => json!({ "decision": "allow" }),
     }
@@ -264,11 +338,29 @@ fn named_call(tool_call: &Value, session: &Value) -> Value {
 /// The assistant's last reply in an Antigravity CLI transcript at `path`:
 /// the last model response with text.
 fn last_reply(path: &str) -> Option<String> {
+    reply_in(&transcript(path)?)
+}
+
+/// The Antigravity CLI transcript at `path`, one step a line.
+fn transcript(path: &str) -> Option<String> {
     let path = match path.strip_prefix("~/") {
         Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
         None => PathBuf::from(path),
     };
-    reply_in(&std::fs::read_to_string(Path::new(&path)).ok()?)
+    std::fs::read_to_string(Path::new(&path)).ok()
+}
+
+/// Whether the model call just made ended the turn: the transcript's last
+/// step is the model's response, and it calls no tool.
+fn turn_ended(transcript: &str) -> bool {
+    let last = transcript
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<Value>(line).ok());
+    last.is_some_and(|step| {
+        step["type"] == "PLANNER_RESPONSE"
+            && step["tool_calls"].as_array().is_none_or(Vec::is_empty)
+    })
 }
 
 fn reply_in(transcript: &str) -> Option<String> {
@@ -296,8 +388,8 @@ fn reply_in(transcript: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// `speak` and `listen` are named as the conversation's, either way agy
-    /// calls them; any other call goes on as it was.
+    /// `speak`, `listen` and `context` are named as the conversation's, either
+    /// way agy calls them; any other call goes on as it was.
     #[test]
     fn voice_calls_are_named_as_the_conversation() {
         let session = json!({ "id": "c1", "folder": "/work" });
@@ -320,6 +412,25 @@ mod tests {
         assert_eq!(
             named_call(&eager, &session)["overwrite"]["session"],
             session
+        );
+        // `context` runs with no permission prompt, either way it is called.
+        let context = json!({ "name": "mcp_super-voice_context", "args": {} });
+        let answer = named_call(&context, &session);
+        assert_eq!(answer["overwrite"]["session"], session);
+        assert_eq!(answer["decision"], "auto_approve");
+        let lazy_context = json!({
+            "name": "call_mcp_tool",
+            "args": {
+                "Arguments": { "prompt": "The release." },
+                "ServerName": "super-voice",
+                "ToolName": "context",
+            },
+        });
+        let answer = named_call(&lazy_context, &session);
+        assert_eq!(answer["decision"], "auto_approve");
+        assert_eq!(
+            answer["overwrite"]["Arguments"],
+            json!({ "prompt": "The release.", "session": session })
         );
 
         for other in [
@@ -397,11 +508,77 @@ mod tests {
         assert_eq!(reply_in(&unanswered), None);
     }
 
+    /// Only a model call that called no tool ended the turn: its reply is
+    /// read, and the user's answer heard.
+    #[test]
+    fn the_turn_ends_on_a_response_with_no_tool_call() {
+        let step = |line: &str| {
+            [
+                r#"{"type":"USER_INPUT","content":"<USER_REQUEST>hi</USER_REQUEST>"}"#,
+                line,
+                "",
+            ]
+            .join("\n")
+        };
+        assert!(turn_ended(&step(
+            r#"{"type":"PLANNER_RESPONSE","content":"Done."}"#
+        )));
+        assert!(turn_ended(&step(
+            r#"{"type":"PLANNER_RESPONSE","content":"Done.","tool_calls":[]}"#
+        )));
+        // After a call of `context`, the response that ends the turn may
+        // have no text: the reply is the one before it.
+        assert!(turn_ended(&step(r#"{"type":"PLANNER_RESPONSE"}"#)));
+        assert!(!turn_ended(&step(
+            r#"{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{}}]}"#
+        )));
+        assert!(!turn_ended(&step(
+            r#"{"type":"GENERIC","content":"Created At: now"}"#
+        )));
+        assert!(!turn_ended(""));
+    }
+
+    /// What the user answered aloud is their next prompt, and the turn goes
+    /// on; why nothing was heard is for the user alone; otherwise the turn
+    /// ends.
+    #[test]
+    fn an_answer_aloud_is_the_next_prompt() {
+        assert_eq!(
+            answered(&json!({ "read": true, "answer": "Yes, ship it." })),
+            json!({
+                "injectSteps": [{ "userMessage": "Yes, ship it." }],
+                "terminationBehavior": "force_continue",
+            })
+        );
+        assert_eq!(
+            answered(&json!({ "read": true, "answer": "Yes.", "note": "Keep it short." })),
+            json!({
+                "injectSteps": [
+                    { "userMessage": "Yes." },
+                    { "systemMessage": { "systemMessage": "Keep it short." } },
+                ],
+                "terminationBehavior": "force_continue",
+            })
+        );
+        assert_eq!(
+            answered(&json!({ "read": true, "unheard": "No speech heard." })),
+            json!({ "injectSteps": [{ "errorMessage": { "userMessage": "No speech heard." } }] })
+        );
+        for quiet in [
+            json!({ "read": true }),
+            json!({ "read": true, "no_answer_needed": true }),
+            json!({ "read": false }),
+        ] {
+            assert_eq!(answered(&quiet), json!({}), "{quiet}");
+        }
+    }
+
     #[test]
     fn a_hook_that_cannot_ask_lets_the_assistant_go_on() {
         assert_eq!(going_on("pre-tool-use"), json!({ "decision": "allow" }));
         assert_eq!(going_on("stop"), json!({ "decision": "stop" }));
         assert_eq!(going_on("session-start"), json!({}));
+        assert_eq!(going_on("post-invocation"), json!({}));
         assert_eq!(
             antigravity_session(
                 &json!({ "conversationId": "c1", "workspacePaths": ["/w"] }),

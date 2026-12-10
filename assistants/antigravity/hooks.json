@@ -26,11 +26,11 @@
         ]
       }
     ],
-    "Stop": [
+    "PostInvocation": [
       {
         "type": "command",
-        "command": "{voice} assistant-hook antigravity stop --plugin-version {plugin_version}",
-        "timeout": 30
+        "command": "{voice} assistant-hook antigravity post-invocation --plugin-version {plugin_version}",
+        "timeout": 3600
       }
     ]
   }

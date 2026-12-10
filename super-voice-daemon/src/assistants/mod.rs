@@ -1295,13 +1295,14 @@ mod tests {
             &group["SessionStart"][0]["command"],
             &group["PreInvocation"][0]["command"],
             &group["PreToolUse"][0]["hooks"][0]["command"],
-            &group["Stop"][0]["command"],
+            &group["PostInvocation"][0]["command"],
         ];
-        for (command, event) in
-            commands
-                .iter()
-                .zip(["session-start", "pre-invocation", "pre-tool-use", "stop"])
-        {
+        for (command, event) in commands.iter().zip([
+            "session-start",
+            "pre-invocation",
+            "pre-tool-use",
+            "post-invocation",
+        ]) {
             assert_eq!(
                 command.as_str(),
                 Some(
@@ -1325,8 +1326,8 @@ mod tests {
             serde_json::from_str(&filled(ANTIGRAVITY_PLUGIN_FILES[1].1, &fills))
                 .expect("the hooks are still JSON");
         assert_eq!(
-            hooks["super-voice"]["Stop"][0]["command"],
-            format!("{voice} assistant-hook antigravity stop --plugin-version '0.3.1'")
+            hooks["super-voice"]["PostInvocation"][0]["command"],
+            format!("{voice} assistant-hook antigravity post-invocation --plugin-version '0.3.1'")
         );
         let skill = ANTIGRAVITY_PLUGIN_FILES[2].1;
         assert_eq!(filled(skill, &fills), skill, "not JSON, left as it is");
