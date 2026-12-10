@@ -24,8 +24,13 @@
 //! The logic is the core's (`pages::assistants`), which holds the page's
 //! state and the Connect and key dialogs'; this view opens and closes the
 //! kit's dialogs to match it. Sessions start, speak, listen and end on their
-//! own, so the list is read again every two seconds while the page is on
-//! screen.
+//! own, so the list is read again when the daemon's `assistants` topic says
+//! they moved on, and every two seconds while the page is on screen.
+//!
+//! Each session's row has one plain chip at a time: Talking to, while the
+//! user's voice records for it, which also takes the list's selected fill;
+//! Speaking, while it speaks; else Muted, when it does not speak aloud. An
+//! assistant's row in the list says which of its sessions the user talks to.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -54,14 +59,14 @@ use gpui_kit::{
 };
 use super_voice_app_core::pages::assistants::timings::{self, SessionLabel, SessionsSummary};
 use super_voice_app_core::pages::assistants::{
-    self as page, Ago, Effect, Flag, FollowUp, Input, MadeOn, Notice, PluginLine, TimingFact,
-    shown_folder,
+    self as page, Ago, Effect, Flag, FollowUp, Input, MadeOn, Notice, PluginLine, SessionChip,
+    TimingFact, shown_folder,
 };
 use super_voice_app_core::state::assistants::{
     AssistantTab, AssistantsState, ConnectDialog, KeyDialog, PluginUpdate, SessionFilter,
 };
 use super_voice_shared::models::assistants::{
-    Assistant, AssistantId, AssistantSession, AssistantState, CustomKey, NewKey,
+    Assistant, AssistantId, AssistantList, AssistantSession, AssistantState, CustomKey, NewKey,
 };
 
 use crate::effects::{self, CorePage, Runner, runner};
@@ -73,10 +78,11 @@ use crate::ui::empty_state::EmptyState;
 use crate::ui::key_list::{self, KeyList, KeyListState};
 use crate::ui::page_header::PageHeader;
 use crate::ui::settings_row::SettingsRow;
-use crate::ui::status::{Dot, StatusPill, UpdatePill};
+use crate::ui::status::{Chip, Dot, StatusPill, UpdatePill};
 use crate::ui::toast::{self, Toast};
 use crate::ui::width::{self, WindowSize};
 use crate::{t, t_with};
+use super_voice_app_core::events::Event;
 
 #[cfg(feature = "screenshot")]
 mod pretend;
@@ -204,6 +210,16 @@ impl PageView for AssistantsPage {
     // assistant may have been installed, or its config edited by hand.
     fn reached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Input::Reached, window, cx);
+    }
+
+    // The sessions moved on: read the list again while the page is on screen.
+    fn heard(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = page::heard(event)
+            && self.drawn.get().elapsed() <= UNSEEN
+            && !self.shared.connection.read(cx).is_down()
+        {
+            self.send(input, window, cx);
+        }
     }
 
     fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -695,6 +711,12 @@ impl AssistantsPage {
             .connected_here
             .contains(&id)
             .then(|| t_with("assistant-restart-to-use", &[("name", id.display_name())]));
+        let muted_all = self
+            .state
+            .list
+            .as_ref()
+            .is_some_and(|list| page::assistant_muted(list, assistant));
+        let talking = Self::talking_line(assistant, cx);
         let row = h_flex()
             .id(element_id("open", assistant_key(id)))
             .mx_neg_2()
@@ -723,6 +745,7 @@ impl AssistantsPage {
                                     .child(id.display_name()),
                             )
                             .child(StatusPill::new(Dot::Green, t("assistant-connected")))
+                            .when(muted_all, |line| line.child(muted_chip()))
                             .when(page::plugin_out_of_date(assistant), |line| {
                                 line.child(UpdatePill::new(t("update-available")))
                             }),
@@ -736,12 +759,34 @@ impl AssistantsPage {
                             .text_color(muted)
                             .children(facts),
                     )
+                    .children(talking)
                     .when_some(restart, |text, restart| {
                         text.child(div().text_sm().text_color(muted).child(restart))
                     }),
             )
             .child(Icon::new(IconName::ChevronRight).small().text_color(muted));
         key_list::row(row, ringed, window, cx).into_any_element()
+    }
+
+    /// The line under a connected assistant's name that names the session
+    /// the user is talking to: "Talking to Super Voice macOS". `None` when
+    /// it is none of its sessions.
+    fn talking_line(assistant: &Assistant, cx: &App) -> Option<impl IntoElement + use<>> {
+        let session = page::assistant_talking_to(assistant)?;
+        let name =
+            page::session_name(session).map_or_else(|| t("session-unnamed"), SharedString::from);
+        Some(
+            h_flex()
+                .gap_1p5()
+                .items_center()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(Icon::new(IconName::Mic).size_3p5())
+                .child(t_with(
+                    "assistant-talking-to-session",
+                    &[("session", &name)],
+                )),
+        )
     }
 
     /// An assistant not connected: what it does or that it isn't here, and
@@ -961,9 +1006,10 @@ impl AssistantsPage {
     /// The open sessions, in a bordered list: `assistant`'s, which marks a
     /// session still on an older copy of its plugin, or a key's.
     fn sessions(
+        list: &AssistantList,
         sessions: &[AssistantSession],
         assistant: Option<&Assistant>,
-        when: bool,
+        wide: bool,
         cx: &App,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -974,7 +1020,8 @@ impl AssistantsPage {
             .border_color(theme.border)
             .children(sessions.iter().enumerate().map(|(ix, session)| {
                 let old = assistant.and_then(|assistant| page::on_old_copy(session, assistant));
-                session_row(session, old, home.as_deref(), when, cx)
+                let chip = page::session_chip(list, assistant, session);
+                session_row(session, chip, old, home.as_deref(), wide, cx)
                     .when(ix > 0, |row| row.border_t_1().border_color(theme.border))
             }))
     }
@@ -998,7 +1045,7 @@ impl AssistantsPage {
         for key in &list.custom_keys {
             rows.push(Separator::horizontal().into_any_element());
             let opener = self.opener(&format!("remove-key-{}", key.id), cx);
-            rows.push(Self::key_row(key, inset, &opener, cx));
+            rows.push(Self::key_row(list, key, inset, &opener, cx));
         }
         Some(
             Card::new()
@@ -1010,6 +1057,7 @@ impl AssistantsPage {
     /// A key made by hand: its name, when it was made, Remove…, and its
     /// sessions.
     fn key_row(
+        list: &AssistantList,
         key: &CustomKey,
         inset: bool,
         opener: &FocusHandle,
@@ -1052,7 +1100,7 @@ impl AssistantsPage {
                                     &[("count", &key.sessions.len().to_string())],
                                 )),
                         )
-                        .child(Self::sessions(&key.sessions, None, true, cx)),
+                        .child(Self::sessions(list, &key.sessions, None, inset, cx)),
                 )
             })
             .into_any_element()
@@ -1106,11 +1154,17 @@ impl AssistantsPage {
         let name = id.display_name();
         let muted = cx.theme().muted_foreground;
         let out_of_date = page::plugin_out_of_date(assistant) && !self.state.updating.contains(&id);
+        let muted_all = self
+            .state
+            .list
+            .as_ref()
+            .is_some_and(|list| page::assistant_muted(list, assistant));
         let pill = || {
             h_flex()
                 .gap_2()
                 .items_center()
                 .child(StatusPill::new(Dot::Green, t("assistant-connected")))
+                .when(muted_all, |pills| pills.child(muted_chip()))
                 .when(out_of_date, |pills| {
                     pills.child(UpdatePill::new(t("update-available")))
                 })
@@ -1204,7 +1258,10 @@ impl AssistantsPage {
             .child(Tab::new().label(t("behavior")));
         let notice = self.plugin_update_notice(assistant, cx);
         let content: AnyElement = match self.state.tab {
-            AssistantTab::Sessions => Self::sessions_tab(assistant, narrow, cx).into_any_element(),
+            AssistantTab::Sessions => self.state.list.as_ref().map_or_else(
+                || div().into_any_element(),
+                |list| Self::sessions_tab(list, assistant, narrow, cx).into_any_element(),
+            ),
             AssistantTab::Timings => self.timings_tab(assistant, narrow, window, cx),
             AssistantTab::Behavior => Card::new()
                 .child(Self::switches(assistant, cx))
@@ -1263,7 +1320,12 @@ impl AssistantsPage {
     }
 
     /// The Sessions tab: the sessions open now, or that there are none.
-    fn sessions_tab(assistant: &Assistant, narrow: bool, cx: &App) -> impl IntoElement {
+    fn sessions_tab(
+        list: &AssistantList,
+        assistant: &Assistant,
+        narrow: bool,
+        cx: &App,
+    ) -> impl IntoElement {
         let name = assistant.id.display_name();
         // A session on an older copy of the plugin: how it leaves it.
         let old = assistant
@@ -1291,6 +1353,7 @@ impl AssistantsPage {
                     ))
                 } else {
                     tab.child(Self::sessions(
+                        list,
                         &assistant.sessions,
                         Some(assistant),
                         !narrow,
@@ -1318,32 +1381,22 @@ impl Render for AssistantsPage {
 }
 
 /// What a row in the list says of an assistant's sessions: "2 sessions open,
-/// 1 listening"; with one open, "1 session open, speaking".
+/// 1 speaking"; with one open, "1 session open, speaking". The session the
+/// user talks to has a line of its own.
 fn sessions_words(summary: SessionsSummary) -> SharedString {
     let mut words = vec![t_with(
         "sessions-open",
         &[("count", &summary.open.to_string())],
     )];
-    let one = summary.open == 1;
-    for (count, many, now) in [
-        (
-            summary.listening,
-            "assistant-sessions-listening",
-            "assistant-session-listening-now",
-        ),
-        (
-            summary.speaking,
-            "assistant-sessions-speaking",
-            "assistant-session-speaking-now",
-        ),
-    ] {
-        if count > 0 {
-            words.push(if one {
-                t(now)
-            } else {
-                t_with(many, &[("count", &count.to_string())])
-            });
-        }
+    if summary.speaking > 0 {
+        words.push(if summary.open == 1 {
+            t("assistant-session-speaking-now")
+        } else {
+            t_with(
+                "assistant-sessions-speaking",
+                &[("count", &summary.speaking.to_string())],
+            )
+        });
     }
     words.join(", ").into()
 }
@@ -1556,13 +1609,15 @@ fn made_key(key: &NewKey, cx: &App) -> impl IntoElement + use<> {
 }
 
 /// One open session: its name, else its folder's last part, the folder it
-/// works in, the older plugin it still runs, `old`, whether it speaks or
-/// listens, and, with `when`, when it last did.
+/// works in, the older plugin it still runs, `old`, and its `chip`: Talking
+/// to, which takes the list's selected fill, Speaking or Muted. `wide`, the
+/// chip sits on the right, then when it was last used; else under its name.
 fn session_row(
     session: &AssistantSession,
+    chip: Option<SessionChip>,
     old: Option<&str>,
     home: Option<&std::path::Path>,
-    when: bool,
+    wide: bool,
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = cx.theme();
@@ -1575,13 +1630,13 @@ fn session_row(
     if session.agents > 0 {
         about.push(t_with("session-agents", &[("count", &session.agents.to_string())]).to_string());
     }
-    let state = if session.speaking {
-        Some(StatusPill::new(Dot::Green, t("session-speaking")))
-    } else if session.listening {
-        Some(StatusPill::new(Dot::Yellow, t("session-listening")))
-    } else {
-        None
-    };
+    let talking = chip == Some(SessionChip::TalkingTo);
+    let chip = chip.map(|chip| {
+        h_flex()
+            .when(!wide, gpui_kit::Styled::pt_1p5)
+            .child(session_chip(chip))
+    });
+    let (beside, under) = if wide { (chip, None) } else { (None, chip) };
     let ago = page::used_ago_now(session.last_used_at.as_deref()).map(|ago| match ago {
         Ago::Now => t("used-now"),
         Ago::Minutes(minutes) => t_with("used-minutes-ago", &[("minutes", &minutes.to_string())]),
@@ -1593,6 +1648,7 @@ fn session_row(
         .items_center()
         .px_3()
         .py_2()
+        .when(talking, |row| row.bg(theme.list_active))
         .child(
             v_flex()
                 .flex_1()
@@ -1614,10 +1670,11 @@ fn session_row(
                                 )
                             }),
                     )
-                }),
+                })
+                .children(under),
         )
-        .children(state)
-        .when_some(ago.filter(|_| when), |row, ago| {
+        .children(beside)
+        .when_some(ago.filter(|_| wide), |row, ago| {
             row.child(
                 div()
                     .text_xs()
@@ -1625,6 +1682,21 @@ fn session_row(
                     .child(ago),
             )
         })
+}
+
+/// The chip "Muted", for a session or an assistant that does not speak
+/// aloud.
+fn muted_chip() -> Chip {
+    Chip::new(Lucide::VolumeX, t("session-muted"))
+}
+
+/// A session's chip, in words.
+fn session_chip(chip: SessionChip) -> Chip {
+    match chip {
+        SessionChip::TalkingTo => Chip::new(IconName::Mic, t("session-talking-to")),
+        SessionChip::Speaking => Chip::new(Lucide::Volume2, t("session-speaking")),
+        SessionChip::Muted => muted_chip(),
+    }
 }
 
 /// The tile an assistant's name sits beside.
@@ -1764,10 +1836,9 @@ mod tests {
             "assistant-reload-sessions-unknown",
             "assistant-restart-after-update",
             "assistant-restart-to-use",
-            "assistant-session-listening-now",
             "assistant-session-speaking-now",
-            "assistant-sessions-listening",
             "assistant-sessions-speaking",
+            "assistant-talking-to-session",
             "assistant-update-failed",
             "assistant-update-failed-description",
             "assistant-will-be-able-to",
@@ -1820,9 +1891,10 @@ mod tests {
             "remove-key-question",
             "seconds-figure",
             "session-agents",
+            "session-muted",
             "session-runs-plugin",
-            "session-listening",
             "session-speaking",
+            "session-talking-to",
             "session-unnamed",
             "sessions",
             "sessions-caption",

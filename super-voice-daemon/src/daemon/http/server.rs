@@ -89,8 +89,18 @@ pub async fn start_http_server(
         resource_manager: Arc::clone(&resource_manager),
         allowed_origins: tcp.allowed_origins,
     };
+    // The `assistants` topic's watcher reads whose each key is, which the
+    // auth state knows once it is loaded.
+    let handle = tokio::runtime::Handle::current();
+    let watcher_shutdown = shutdown_tx.subscribe();
     serve(listeners, resource_manager, shutdown_tx, move || {
         let auth = Auth::load(config);
+        crate::daemon::assistant_events::spawn(
+            &handle,
+            Arc::clone(&daemon),
+            auth.clone(),
+            watcher_shutdown,
+        );
         Ok(crate::daemon::http::v1::router(AppState::new(daemon, auth)))
     })
     .await

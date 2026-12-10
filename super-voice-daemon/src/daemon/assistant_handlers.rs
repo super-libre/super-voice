@@ -5,17 +5,21 @@
 //! [`crate::assistants`].
 
 use crate::assistants::calls::Caller;
+use crate::assistants::focus::FOCUS_HOLDS;
+use crate::assistants::outbox::Outbox;
 use crate::assistants::plugin_versions::{self, Stamp};
-use crate::assistants::sessions::SessionView;
-use crate::assistants::{self, Error, KEY_SCOPES, MCP_PATH};
+use crate::assistants::sessions::{Named, SessionView, Who};
+use crate::assistants::{self, Error, KEY_SCOPES, MCP_PATH, Target};
+use crate::daemon::events::{AssistantsEvent, SessionName};
 use crate::daemon::types::SuperSTTDaemon;
 use chrono::SecondsFormat;
 use log::{info, warn};
 use std::path::PathBuf;
+use std::time::Instant;
 use super_engine_daemon::auth::{AssistantKey, Auth};
 use super_voice_shared::models::assistants::{
-    Assistant, AssistantId, AssistantList, AssistantPlugin, AssistantSession, AssistantState,
-    CustomKey, NewKey,
+    Assistant, AssistantFocus, AssistantId, AssistantList, AssistantPlugin, AssistantSession,
+    AssistantState, CustomKey, FocusBy, MessageState, NewKey, QueuedMessage, SessionRef,
 };
 
 /// A change to an assistant's switches: each `None` is left as it is.
@@ -29,6 +33,8 @@ pub struct AssistantSwitches {
     pub show_talk: Option<bool>,
     /// Whether its plugin sends a prompt dictated into it by itself.
     pub autosend_dictated_prompts: Option<bool>,
+    /// Whether its sessions speak aloud.
+    pub speaks_aloud: Option<bool>,
 }
 
 impl AssistantSwitches {
@@ -39,7 +45,70 @@ impl AssistantSwitches {
             && self.conversation_context.is_none()
             && self.show_talk.is_none()
             && self.autosend_dictated_prompts.is_none()
+            && self.speaks_aloud.is_none()
     }
+}
+
+/// Whose a session is: an assistant's, or a key made by hand's, by its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Owner {
+    Assistant(AssistantId),
+    CustomKey(String),
+}
+
+impl Owner {
+    /// Whose `key` is.
+    fn of(key: &AssistantKey) -> Self {
+        key.name
+            .parse::<AssistantId>()
+            .map_or_else(|_| Self::CustomKey(key.id.clone()), Self::Assistant)
+    }
+
+    /// Session `id` of this owner, as the `assistants` topic names it.
+    pub(crate) fn name(&self, id: Option<String>) -> SessionName {
+        match self {
+            Self::Assistant(assistant) => SessionName {
+                assistant: Some(*assistant),
+                custom_key: None,
+                session: id,
+            },
+            Self::CustomKey(key) => SessionName {
+                assistant: None,
+                custom_key: Some(key.clone()),
+                session: id,
+            },
+        }
+    }
+}
+
+/// What the daemon holds in memory of the sessions, as the list shows it:
+/// the focus, and each session with whose it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Live {
+    pub(crate) focus: Option<AssistantFocus>,
+    pub(crate) sessions: Vec<(Owner, AssistantSession)>,
+}
+
+/// The session `view` names, as calls name theirs.
+fn who_of(view: &SessionView) -> Who {
+    Who {
+        caller: view.caller.clone(),
+        named: Named {
+            id: view.id.clone(),
+            ..Named::default()
+        },
+        connection: None,
+    }
+}
+
+/// What `listed` reads besides the session itself.
+struct ListContext<'a> {
+    /// The utterance now playing.
+    playing: Option<&'a str>,
+    /// The session a shortcut dictation records for.
+    dictating: Option<&'a Who>,
+    outbox: &'a Outbox,
+    now: Instant,
 }
 
 /// The key the daemon made for `id`, if it holds one. It names an
@@ -75,15 +144,25 @@ fn plugin_elsewhere(id: AssistantId) -> bool {
     id == AssistantId::ClaudeCode && assistants::claude_marketplace_from_env().is_some()
 }
 
-/// A session as the list shows it. `playing` is the utterance now playing.
-fn listed(session: &SessionView, playing: Option<&str>) -> AssistantSession {
+/// A session as the list shows it.
+fn listed(session: &SessionView, context: &ListContext<'_>) -> AssistantSession {
+    let who = who_of(session);
+    let speaking = session.utterance.is_some() && session.utterance.as_deref() == context.playing;
     AssistantSession {
         id: session.id.clone(),
         folder: session.folder.clone(),
         name: session.name.clone(),
         agents: session.agents,
-        speaking: session.utterance.is_some() && session.utterance.as_deref() == playing,
+        speaking,
+        utterance_id: session.utterance.clone().filter(|_| speaking),
         listening: session.listening,
+        dictating: context
+            .dictating
+            .is_some_and(|dictating| dictating.is_same_session(&who)),
+        muted: session.muted,
+        accepts_messages: context
+            .outbox
+            .accepts(&who, session.folder.as_deref(), context.now),
         started_at: session
             .started_at
             .to_rfc3339_opts(SecondsFormat::Secs, true),
@@ -128,17 +207,16 @@ impl SuperSTTDaemon {
             warn!("Could not look for the assistants: {e}");
             Vec::new()
         });
-        let sessions = self.assistants.sessions.list();
-        let playing = self.tts.speech.current();
+        let live = self.live_sessions(&keys);
         let sessions_of = |key: Option<&AssistantKey>| -> Vec<AssistantSession> {
             let Some(key) = key else {
                 return Vec::new();
             };
-            let caller = Caller::Key(key.id.clone());
-            sessions
+            let owner = Owner::of(key);
+            live.sessions
                 .iter()
-                .filter(|session| session.caller == caller)
-                .map(|session| listed(session, playing.as_deref()))
+                .filter(|(whose, _)| *whose == owner)
+                .map(|(_, session)| session.clone())
                 .collect()
         };
         let config = self.config.read().await;
@@ -152,9 +230,11 @@ impl SuperSTTDaemon {
                 conversation_context: config.assistants.uses_conversation_context(id),
                 show_talk: config.assistants.shows_talk(id),
                 autosend_dictated_prompts: config.assistants.autosends_dictated_prompts(id),
+                speaks_aloud: config.assistants.speaks_aloud(id),
                 sessions: sessions_of(key_of(&keys, id)),
             })
             .collect();
+        let muted = config.assistants.muted;
         drop(config);
         let custom_keys = keys
             .iter()
@@ -170,7 +250,257 @@ impl SuperSTTDaemon {
             assistants,
             custom_keys,
             address: self.mcp_address().await,
+            focus: live.focus,
+            muted,
         }
+    }
+
+    /// The sessions of `keys`, the keys the daemon holds, as the list shows
+    /// them, and the focus: what the `assistants` topic follows.
+    pub(crate) fn live_sessions(&self, keys: &[AssistantKey]) -> Live {
+        let assistants = &self.assistants;
+        let playing = self.tts.speech.current();
+        let dictating = assistants.dictating();
+        let context = ListContext {
+            playing: playing.as_deref(),
+            dictating: dictating.as_ref(),
+            outbox: &assistants.outbox,
+            now: Instant::now(),
+        };
+        let views = assistants.sessions.list();
+        let mut sessions = Vec::new();
+        for key in keys {
+            let caller = Caller::Key(key.id.clone());
+            let owner = Owner::of(key);
+            sessions.extend(
+                views
+                    .iter()
+                    .filter(|view| view.caller == caller)
+                    .map(|view| (owner.clone(), listed(view, &context))),
+            );
+        }
+        Live {
+            focus: self.focus_now(),
+            sessions,
+        }
+    }
+
+    /// The session a shortcut dictation goes to now: the target, or else
+    /// the session whose claim holds.
+    fn focus_now(&self) -> Option<AssistantFocus> {
+        let assistants = &self.assistants;
+        if let Some(target) = assistants.target() {
+            return Some(AssistantFocus {
+                assistant: target.assistant,
+                session: target.who.named.id,
+                by: FocusBy::Pin,
+                until: None,
+            });
+        }
+        let now = Instant::now();
+        let (claim, at) = assistants.focus.current_since(now)?;
+        let left = (at + FOCUS_HOLDS).saturating_duration_since(now);
+        let until = chrono::Utc::now() + chrono::Duration::from_std(left).unwrap_or_default();
+        Some(AssistantFocus {
+            assistant: claim.assistant?,
+            session: claim.who.named.id,
+            by: FocusBy::Claim,
+            until: Some(until.to_rfc3339_opts(SecondsFormat::Secs, true)),
+        })
+    }
+
+    /// The session `which` names, while it is listed: who it is, and how
+    /// the list shows it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotConnected`] when its assistant has no key, and
+    /// [`Error::UnknownSession`] when it has no such session listed.
+    fn find_session(&self, auth: &Auth, which: &SessionRef) -> Result<(Who, SessionView), Error> {
+        let keys = auth.assistant_keys();
+        let key = key_of(&keys, which.assistant).ok_or(Error::NotConnected)?;
+        let caller = Caller::Key(key.id.clone());
+        let view = self
+            .assistants
+            .sessions
+            .listed(&caller, which.session.as_deref())
+            .ok_or(Error::UnknownSession)?;
+        Ok((who_of(&view), view))
+    }
+
+    /// Whether `who`'s session, shown as `view`, takes messages now.
+    fn takes_messages(&self, who: &Who, view: &SessionView) -> bool {
+        self.assistants
+            .outbox
+            .accepts(who, view.folder.as_deref(), Instant::now())
+    }
+
+    /// Pick the session `which` names as the target: a dictation started
+    /// with Super Voice's shortcut goes to it as a spoken prompt, and is not
+    /// typed. It holds until cleared, until the session ends or leaves the
+    /// list, or until the daemon restarts.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::find_session`], and [`Error::CannotTakeMessages`] when
+    /// the session does not take messages now.
+    pub async fn pick_target(
+        &self,
+        auth: &Auth,
+        which: &SessionRef,
+    ) -> Result<AssistantList, Error> {
+        let (who, view) = self.find_session(auth, which)?;
+        if !self.takes_messages(&who, &view) {
+            return Err(Error::CannotTakeMessages);
+        }
+        info!(
+            "The user picked {} as the target of their dictations",
+            crate::daemon::take_context::session_name(
+                &self.assistants.sessions,
+                &who,
+                Some(which.assistant)
+            )
+        );
+        self.assistants.set_target(Some(Target {
+            who,
+            assistant: which.assistant,
+        }));
+        Ok(self.list_assistants(auth).await)
+    }
+
+    /// Clear the target: dictations go where the user types again.
+    pub async fn clear_target(&self, auth: &Auth) -> AssistantList {
+        if self.assistants.target().is_some() {
+            info!("The user cleared the target of their dictations");
+        }
+        self.assistants.set_target(None);
+        self.list_assistants(auth).await
+    }
+
+    /// Mute or unmute the session `which` names. Muting stops its speech at
+    /// once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::find_session`].
+    pub async fn mute_session(
+        &self,
+        auth: &Auth,
+        which: &SessionRef,
+        muted: bool,
+    ) -> Result<AssistantList, Error> {
+        let (who, _) = self.find_session(auth, which)?;
+        self.assistants.sessions.set_muted(&who, muted);
+        if muted && self.silence_session(&who).await {
+            info!("Stopped the speech of a session the user muted");
+        }
+        Ok(self.list_assistants(auth).await)
+    }
+
+    /// Send `text` to the session `which` names, as a prompt its plugin
+    /// sends the assistant: said aloud when `spoken`, so its reply is read
+    /// aloud.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TextRequired`] for blank text, as [`Self::find_session`],
+    /// [`Error::CannotTakeMessages`] when the session does not take
+    /// messages now, and [`Error::OutboxFull`] when it has as many waiting
+    /// as it may.
+    pub fn send_message(
+        &self,
+        auth: &Auth,
+        which: &SessionRef,
+        text: &str,
+        spoken: bool,
+    ) -> Result<QueuedMessage, Error> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(Error::TextRequired);
+        }
+        let (who, view) = self.find_session(auth, which)?;
+        if !self.takes_messages(&who, &view) {
+            return Err(Error::CannotTakeMessages);
+        }
+        let id = self.queue_message(&who, which.assistant, view.folder, text, spoken)?;
+        Ok(QueuedMessage {
+            id,
+            state: MessageState::Queued,
+        })
+    }
+
+    /// Queue `text` for `who`'s session of `assistant`, which works in
+    /// `folder`, and say so on the `assistants` topic: its id.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutboxFull`] when the session has as many waiting as it may.
+    pub(crate) fn queue_message(
+        &self,
+        who: &Who,
+        assistant: AssistantId,
+        folder: Option<String>,
+        text: &str,
+        spoken: bool,
+    ) -> Result<String, Error> {
+        let id = self
+            .assistants
+            .outbox
+            .queue(who, assistant, folder, text.to_string(), spoken)
+            .map_err(|_| Error::OutboxFull)?;
+        info!(
+            "Queued message {id} for {}{}",
+            crate::daemon::take_context::session_name(
+                &self.assistants.sessions,
+                who,
+                Some(assistant)
+            ),
+            if spoken { ", as spoken" } else { "" }
+        );
+        self.events
+            .publish_assistants(AssistantsEvent::MessageState {
+                id: id.clone(),
+                session: Owner::Assistant(assistant).name(who.named.id.clone()),
+                state: MessageState::Queued,
+            });
+        Ok(id)
+    }
+
+    /// Stop the speech of every session, of every assistant and every key
+    /// made by hand, that still plays or is on its way. How many had any.
+    pub(crate) async fn silence_every_session(&self) -> usize {
+        let mut silenced = 0;
+        let assistants = self.assistants.sessions.list();
+        for view in assistants
+            .iter()
+            .filter(|view| matches!(view.caller, Caller::Key(_)))
+        {
+            if self.silence_session(&who_of(view)).await {
+                silenced += 1;
+            }
+        }
+        silenced
+    }
+
+    /// Stop `who`'s own speech, if it still plays or is on its way. Another
+    /// session's is left alone. Whether there was any.
+    pub(crate) async fn silence_session(&self, who: &Who) -> bool {
+        let sessions = &self.assistants.sessions;
+        // Each stop is counted before the speech ends, so a speech of the
+        // session's waiting its turn sees why it ended.
+        let making = sessions.speaking(who);
+        if let Some(task) = &making {
+            sessions.speech_stopped(who);
+            task.abort();
+        }
+        let playing = sessions
+            .utterance(who)
+            .filter(|utterance| self.tts.speech.current().as_deref() == Some(utterance));
+        if playing.is_some() {
+            sessions.speech_stopped(who);
+            let _ = self.tts.stop_speaking().await;
+        }
+        making.is_some() || playing.is_some()
     }
 
     /// What the daemon last read of connected assistant `id`'s plugin, its
@@ -382,6 +712,9 @@ impl SuperSTTDaemon {
             }
             let caller = Caller::Key(key.clone());
             self.assistants.sessions.forget(&caller);
+            self.assistants.outbox.forget(&caller);
+            self.assistants
+                .clear_target_if(|target| target.who.caller == caller);
             let cancelled = self.assistants.calls.cancel_caller(&caller);
             if cancelled > 0 {
                 info!("Cancelled {cancelled} calls made with key {key}");
@@ -414,11 +747,24 @@ impl SuperSTTDaemon {
                 if let Some(on) = change.autosend_dictated_prompts {
                     c.assistants.set_autosends_dictated_prompts(id, on);
                 }
+                if let Some(on) = change.speaks_aloud {
+                    c.assistants.set_speaks_aloud(id, on);
+                }
             })
             .await;
         if let Err(e) = saved {
             warn!("{} changed but config save failed: {e}", id.display_name());
         }
+        // Muted, its sessions stop speaking at once.
+        if change.speaks_aloud == Some(false)
+            && let Some(key) = key_of(&auth.assistant_keys(), id)
+        {
+            for who in self.assistants.sessions.of(&Caller::Key(key.id.clone())) {
+                self.silence_session(&who).await;
+            }
+        }
+        self.events
+            .publish_assistants(AssistantsEvent::AssistantsChanged);
         self.list_assistants(auth).await
     }
 

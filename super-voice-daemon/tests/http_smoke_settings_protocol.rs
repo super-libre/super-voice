@@ -69,6 +69,7 @@ async fn raw_post_json(
 /// and `url_surface_contract::the_url_surface_is_exactly_this` is what makes
 /// forgetting to loud rather than silent.
 const SETTINGS_READS: &[(&str, &str)] = &[
+    ("/settings/assistants_muted", "assistants_muted"),
     ("/settings/audio_theme", "audio_theme"),
     ("/settings/audio_theme/list", "available_audio_themes"),
     ("/settings/corrections", "corrections"),

@@ -92,6 +92,7 @@ async fn call_context(
     state: &AppState,
     caller: &Caller,
     assistant: Option<AssistantId>,
+    tool: &Tool,
     params: &Value,
     headers: &HeaderMap,
 ) -> tools::CallContext {
@@ -113,20 +114,31 @@ async fn call_context(
         named,
         connection: connection.map(str::to_string),
     };
-    sessions.touch(&who);
-    // A key made by hand, and the user's own client, have no switches.
-    let (announces, uses_context, shows_talk, autosends) = match assistant {
-        Some(id) => {
-            let config = state.daemon.config.read().await;
-            (
-                config.assistants.announces_when_needed(id),
-                config.assistants.uses_conversation_context(id),
-                config.assistants.shows_talk(id),
-                config.assistants.autosends_dictated_prompts(id),
-            )
-        }
-        None => (true, true, true, true),
+    // Taking messages, or saying how one went, is not the session at work:
+    // `OpenCode`'s server asks for its whole folder's, naming no session.
+    if !matches!(
+        tool,
+        Tool::Session(SessionEvent::Inbox { .. } | SessionEvent::Delivered { .. })
+    ) {
+        sessions.touch(&who);
+    }
+    // A key made by hand, and the user's own client, have no switches of
+    // their own. Muting every assistant mutes a key made by hand too, but not
+    // the user's own client.
+    let config = state.daemon.config.read().await;
+    let all_muted = config.assistants.muted && matches!(caller, Caller::Key(_));
+    let (announces, uses_context, shows_talk, autosends, speaks_aloud) = match assistant {
+        Some(id) => (
+            config.assistants.announces_when_needed(id),
+            config.assistants.uses_conversation_context(id),
+            config.assistants.shows_talk(id),
+            config.assistants.autosends_dictated_prompts(id),
+            config.assistants.speaks_aloud(id),
+        ),
+        None => (true, true, true, true, true),
     };
+    drop(config);
+    let muted = all_muted || !speaks_aloud || sessions.is_muted(&who);
     tools::CallContext {
         who,
         assistant,
@@ -137,6 +149,7 @@ async fn call_context(
         hook: protocol::hook_of(params),
         // OpenCode's prompt hook cannot drop the prompt it is told of.
         drops_answered: assistant != Some(AssistantId::OpenCode),
+        muted,
     }
 }
 
@@ -212,7 +225,15 @@ pub(crate) async fn post(
             StatusCode::ACCEPTED.into_response()
         }
         Handled::Call { id, tool } => {
-            let call = call_context(&state, &caller, assistant, &message["params"], &headers).await;
+            let call = call_context(
+                &state,
+                &caller,
+                assistant,
+                &tool,
+                &message["params"],
+                &headers,
+            )
+            .await;
             log_call(&state, &caller, assistant, &call, &tool, &message["params"]);
             let progress = progress_token(&message["params"]);
             let form = listen_answer_of(&state.daemon.assistants.sessions, assistant, &call.who);
@@ -257,7 +278,11 @@ fn log_call(
         ),
         Tool::Status
         | Tool::Turn(TurnEvent::Draft { .. })
-        | Tool::Session(SessionEvent::Focus { .. }) => {}
+        | Tool::Session(
+            SessionEvent::Focus { .. }
+            | SessionEvent::Inbox { .. }
+            | SessionEvent::Delivered { .. },
+        ) => {}
         _ => info!(
             "MCP {} from {}, {}",
             tool.name(),

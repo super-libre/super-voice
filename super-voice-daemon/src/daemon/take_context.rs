@@ -53,6 +53,9 @@ pub(crate) enum How {
     Talk,
     /// A `listen` the model made.
     Listen,
+    /// A dictation from the shortcut while the user picked the session as
+    /// the target: its words go to it as a message, and are not typed.
+    Pinned,
 }
 
 /// What a take is: a recording, or audio a client sent.
@@ -217,6 +220,10 @@ fn take_context_log(
                 ),
                 How::Talk => format!("{subject} is Talk in {session}"),
                 How::Listen => format!("{subject} answers a listen from {session}"),
+                How::Pinned => format!(
+                    "This dictation is for {session}, the target the user picked: its words \
+                     go to it as a message, and are not typed"
+                ),
             };
             let left_out = if *uses_context {
                 ""

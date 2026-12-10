@@ -84,6 +84,8 @@ pub struct SessionView {
     pub utterance: Option<String>,
     /// Whether one of its `listen` calls is recording.
     pub listening: bool,
+    /// Whether the user muted its speech.
+    pub muted: bool,
     pub started_at: DateTime<Utc>,
     /// When it last spoke or listened. A request that only checks in, like
     /// its plugin's heartbeat, is not a use.
@@ -134,6 +136,8 @@ struct Entry {
     /// no answer: the microphone does not open after it. Until the next
     /// turn's prompt.
     no_answer_needed: bool,
+    /// The user muted its speech, until they unmute it.
+    muted: bool,
 }
 
 impl Entry {
@@ -171,6 +175,7 @@ impl Entry {
             agents: self.agents.len(),
             utterance: self.utterance.clone(),
             listening: self.recordings > 0,
+            muted: self.muted,
             started_at: self.started_at,
             last_used_at: self.used_at,
         }
@@ -192,6 +197,10 @@ pub const READ_BACK: usize = 10;
 #[derive(Default)]
 pub struct Sessions {
     entries: Mutex<Vec<Entry>>,
+    /// Told when what a list of the sessions shows may have changed: one
+    /// came, ended, started or stopped recording, or was muted. The
+    /// `assistants` topic's watcher waits on it.
+    pub changed: tokio::sync::Notify,
 }
 
 /// A recording one session's `listen` holds. Dropped when the take ends.
@@ -207,6 +216,8 @@ impl Drop for Recording {
         if let Some(entry) = entries.iter_mut().find(|entry| entry.is(&self.who)) {
             entry.recordings = entry.recordings.saturating_sub(1);
         }
+        drop(entries);
+        self.sessions.changed.notify_one();
     }
 }
 
@@ -257,11 +268,66 @@ impl Sessions {
     /// session ended, or the session goes quiet for [`OPENED_IDLE`].
     pub fn open(&self, who: &Who) {
         self.with(who, |entry| entry.opened = true);
+        self.changed.notify_one();
     }
 
     /// `who`'s plugin says the session ended.
     pub fn close(&self, who: &Who) {
         self.entries.lock().retain(|entry| !entry.is(who));
+        self.changed.notify_one();
+    }
+
+    /// The session `caller` names `id`, as the list shows it, while it is
+    /// listed.
+    #[must_use]
+    pub fn listed(&self, caller: &Caller, id: Option<&str>) -> Option<SessionView> {
+        let now = Instant::now();
+        self.entries
+            .lock()
+            .iter()
+            .find(|entry| {
+                entry.caller == *caller && entry.id.as_deref() == id && entry.is_listed(now)
+            })
+            .map(Entry::view)
+    }
+
+    /// Mute or unmute `who`'s speech. Only a session the daemon knows:
+    /// `false` when it knows none, and makes none.
+    pub fn set_muted(&self, who: &Who, muted: bool) -> bool {
+        let found = {
+            let mut entries = self.entries.lock();
+            entries
+                .iter_mut()
+                .find(|entry| entry.is(who))
+                .map(|entry| entry.muted = muted)
+                .is_some()
+        };
+        self.changed.notify_one();
+        found
+    }
+
+    /// Whether the user muted `who`'s speech.
+    #[must_use]
+    pub fn is_muted(&self, who: &Who) -> bool {
+        self.read(who, |entry| entry.muted) == Some(true)
+    }
+
+    /// Every session of `caller`, listed or not, as each names itself.
+    #[must_use]
+    pub fn of(&self, caller: &Caller) -> Vec<Who> {
+        self.entries
+            .lock()
+            .iter()
+            .filter(|entry| entry.caller == *caller)
+            .map(|entry| Who {
+                caller: entry.caller.clone(),
+                named: Named {
+                    id: entry.id.clone(),
+                    ..Named::default()
+                },
+                connection: None,
+            })
+            .collect()
     }
 
     /// `who` started `utterance`.
@@ -270,6 +336,7 @@ impl Sessions {
             entry.utterance = Some(utterance);
             entry.used_at = Some(Utc::now());
         });
+        self.changed.notify_one();
     }
 
     /// What names `who`'s session to people, as the app's Assistants page
@@ -332,6 +399,7 @@ impl Sessions {
             entry.recordings += 1;
             entry.used_at = Some(Utc::now());
         });
+        self.changed.notify_one();
         Recording {
             sessions: Arc::clone(self),
             who: who.clone(),
@@ -444,6 +512,7 @@ impl Sessions {
     /// Forget every session of `caller`, whose key was revoked.
     pub fn forget(&self, caller: &Caller) {
         self.entries.lock().retain(|entry| entry.caller != *caller);
+        self.changed.notify_one();
     }
 
     /// Forget the sessions gone quiet by `now`. A session still recording is
@@ -511,7 +580,9 @@ impl Sessions {
                 replies: VecDeque::new(),
                 context: None,
                 no_answer_needed: false,
+                muted: false,
             });
+            self.changed.notify_one();
             entries.len() - 1
         };
         let entry = &mut entries[index];

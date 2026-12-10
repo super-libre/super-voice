@@ -468,6 +468,30 @@ async fn type_space_to_find_session_is_on_and_round_trips_through_set_and_get() 
     );
 }
 
+/// Every assistant speaks before any write, and muting them all round-trips
+/// through `set_assistants_muted` and `get_assistants_muted` into the
+/// persisted config.
+#[tokio::test]
+async fn assistants_muted_is_off_and_round_trips_through_set_and_get() {
+    let daemon = test_daemon().await;
+    let default = daemon
+        .handle_command(make_request("get_assistants_muted"))
+        .await;
+    assert_eq!(default.assistants_muted, Some(false));
+
+    let mut set_request = make_request("set_assistants_muted");
+    set_request.enabled = Some(true);
+    let set_response = daemon.handle_command(set_request).await;
+    assert_eq!(set_response.status, "success");
+    assert_eq!(set_response.assistants_muted, Some(true));
+
+    let get_response = daemon
+        .handle_command(make_request("get_assistants_muted"))
+        .await;
+    assert_eq!(get_response.assistants_muted, Some(true));
+    assert!(daemon.config.read().await.assistants.muted);
+}
+
 /// `get_update_beta_optin` reflects the config default (`auto`) before any
 /// write.
 #[tokio::test]

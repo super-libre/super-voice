@@ -136,6 +136,13 @@ let runningTurnId: string | undefined
  * Code refuses a plugin's prompt until they do, so words wait for their
  * Enter. */
 let isStopHeld = false
+/** A message a client of Super Voice sent this session, as the user: a
+ * prompt to send Claude, spoken or typed. */
+type Message = { id: string; text: string; isSpoken: boolean }
+/** The messages taken from Super Voice and not sent yet, oldest first. */
+let inbox: Message[] = []
+/** A message is being sent: one at a time. */
+let isDelivering = false
 /** The background task Claude Code moved Talk's recording to, which Talk
  * stopped: its notification is kept from Claude. */
 let stoppedTask: string | undefined
@@ -281,7 +288,7 @@ async function call(
 /** What Super Voice made of a prompt: whether it was spoken, and what it did
  * instead of letting Claude answer, when the prompt asked Super Voice itself,
  * as a spoken "say that again" asks for the last reply. */
-type ToldPrompt = { isSpoken: boolean; answered?: string }
+type ToldPrompt = { isSpoken: boolean; isMuted: boolean; answered?: string }
 
 /** Tell Super Voice of the prompt the user sent, and whether it was spoken:
  * `said` when the plugin knows, true for Talk's own prompt and false for one
@@ -302,11 +309,12 @@ async function tellPrompt(
     ...(said === undefined ? {} : { spoken: said }),
     ...(heard ? { heard } : {}),
   })
-  const { spoken, answered } = fieldsOf(answer)
+  const { spoken, answered, muted } = fieldsOf(answer)
   if (typeof answered === 'string') {
-    return { isSpoken: false, answered }
+    return { isSpoken: false, isMuted: false, answered }
   }
-  return { isSpoken: said ?? spoken === true }
+  // Muted, the reply is not read aloud, so Claude is not told it will be.
+  return { isSpoken: said ?? spoken === true, isMuted: muted === true }
 }
 
 /** `tellPrompt`, for a prompt that goes to Claude whatever Super Voice
@@ -365,6 +373,7 @@ async function checkInOnce($: EngineInterface) {
   const id = await $.session.id()
   if (openedId === id) {
     await voiceStatus($)
+    await takeMessages($)
     return
   }
   // Claude Code may still be connecting to Super Voice as the session starts.
@@ -385,7 +394,80 @@ async function checkInOnce($: EngineInterface) {
   // Not yet: the next check-in tries again.
   if (!started.isError) {
     openedId = id
+    await takeMessages($)
   }
+}
+
+/** Take the messages Super Voice holds for this session, and send them.
+ * Asking is also what tells Super Voice this session takes messages. */
+async function takeMessages($: EngineInterface) {
+  const answer = await call($, 'session', { event: 'inbox' })
+  const { messages } = fieldsOf(answer)
+  if (!Array.isArray(messages)) {
+    return
+  }
+  for (const message of messages) {
+    const { id, text, spoken } = (message ?? {}) as Record<string, unknown>
+    if (typeof id === 'string' && typeof text === 'string' && text.trim()) {
+      inbox.push({ id, text, isSpoken: spoken === true })
+    }
+  }
+  await deliverNext($)
+}
+
+/** Send the next message as the user's prompt, once Claude is free: no turn
+ * running, nothing in Talk, no question waiting for its answer. Each says
+ * how it went. One Claude Code refuses, as after the user's Stop, is not
+ * sent again. */
+async function deliverNext($: EngineInterface) {
+  if (isDelivering) {
+    return
+  }
+  isDelivering = true
+  try {
+    while (
+      inbox.length > 0 &&
+      runningTurnId === undefined &&
+      phase === 'idle' &&
+      pendingAnswer === undefined
+    ) {
+      const message = inbox.shift() as Message
+      await deliver($, message)
+    }
+  } finally {
+    isDelivering = false
+  }
+}
+
+async function deliver($: EngineInterface, message: Message) {
+  readTitleAgain()
+  const told = await tellPrompt($, message.text, message.isSpoken)
+  if (told.answered !== undefined) {
+    // Super Voice answered it itself, as "say that again" reads the last
+    // reply: Claude never sees it.
+    await call($, 'session', { event: 'delivered', message: message.id, outcome: 'sent' })
+    return
+  }
+  lastPrompt = message.text
+  isTurnSpoken = message.isSpoken
+  await setArmed($, false)
+  if (message.isSpoken && !told.isMuted) {
+    await $.session
+      .append({ message: { type: 'user', content: [{ type: 'text', text: SPOKEN_NOTE }] } })
+      .catch(() => undefined)
+  }
+  const sent = await $.prompt
+    .submit({ text: message.text, asUser: true })
+    .catch(() => undefined)
+  const isSent = sent !== undefined && sent.drop === undefined
+  if (!isSent) {
+    isTurnSpoken = false
+  }
+  await call($, 'session', {
+    event: 'delivered',
+    message: message.id,
+    outcome: isSent ? 'sent' : 'refused',
+  })
 }
 
 async function setArmed($: EngineInterface, isArmed: boolean) {
@@ -726,10 +808,13 @@ async function tick($: EngineInterface) {
   isTurnSpoken = true
   await setArmed($, false)
   // Nor can the prompt carry the note a hook adds to a spoken one: Claude
-  // gets it as a row of its own, which goes out with the prompt's turn.
-  await $.session
-    .append({ message: { type: 'user', content: [{ type: 'text', text: SPOKEN_NOTE }] } })
-    .catch(() => undefined)
+  // gets it as a row of its own, which goes out with the prompt's turn. Not
+  // while the user muted the session: its reply is not read aloud.
+  if (!told.isMuted) {
+    await $.session
+      .append({ message: { type: 'user', content: [{ type: 'text', text: SPOKEN_NOTE }] } })
+      .catch(() => undefined)
+  }
   // The words are the user's own, so Claude reads them bare. Hooks and
   // permission checks still see this mod as the sender.
   const sent = await $.prompt.submit({ text: box.text, asUser: true }).catch(() => undefined)
@@ -838,6 +923,8 @@ export const register: Register = on => {
         isTurnSpoken = false
         await replied($, e.answer)
       }
+      // A message that waited for Claude to be free goes now.
+      void deliverNext($)
     }
     return next(e)
   })
@@ -1015,7 +1102,8 @@ export const register: Register = on => {
     lastPrompt = e.text
     isTurnSpoken = isSpoken
     await setArmed($, false)
-    return next(isSpoken ? { ...e, context: [...(e.context ?? []), SPOKEN_NOTE] } : e)
+    const isNoted = isSpoken && !told.isMuted
+    return next(isNoted ? { ...e, context: [...(e.context ?? []), SPOKEN_NOTE] } : e)
   })
 
   // A speaker under each block of Claude's replies reads that block aloud

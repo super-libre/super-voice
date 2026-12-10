@@ -9,6 +9,7 @@
 //! Neighbours that are about settings without being one: [`super::gpu_info`],
 //! [`super::models`], [`super::update`].
 
+pub mod assistants_muted;
 pub mod audio_theme;
 pub mod corrections;
 pub mod hotkey;

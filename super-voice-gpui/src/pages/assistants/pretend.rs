@@ -19,6 +19,11 @@
 //! old copy and a third started since, `update-failed` after Update failed
 //! (with `details` shown), and `from-folder` installed from a checkout.
 //! `codex-updated` opens Codex's page just after its update.
+//!
+//! What the sessions are doing, one at a time: `talking-to` has the user
+//! dictating to Claude Code's "Super Voice macOS" while a third session is
+//! muted; `speaking` has its second session speaking instead, with the third
+//! muted; `all-muted` has every assistant muted.
 
 use chrono::{Duration, Local, NaiveTime, TimeZone as _, Utc};
 use gpui_kit::{Context, Window};
@@ -45,6 +50,7 @@ pub(super) fn fill(
     assistants.chart_appears = false;
     assistants.state.list = Some(list());
     plugin_scene(assistants, scenes);
+    talking_scene(assistants, scenes);
     if !scenes.contains(&"no-timings") {
         assistants.state.timings.insert(AssistantId::ClaudeCode, {
             let day_before = scenes.contains(&"day-before");
@@ -201,6 +207,41 @@ fn plugin_scene(assistants: &mut AssistantsPage, scenes: &[&str]) {
     }
 }
 
+/// What the sessions are doing, as the `talking-to`, `speaking` and
+/// `all-muted` scenes have it. The user talks or listens, never both: one
+/// session talked to, or one speaking.
+fn talking_scene(assistants: &mut AssistantsPage, scenes: &[&str]) {
+    let Some(list) = assistants.state.list.as_mut() else {
+        return;
+    };
+    let talking = scenes.contains(&"talking-to");
+    let speaking = scenes.contains(&"speaking");
+    if talking || speaking {
+        let claude = &mut list.assistants[0];
+        // A dictation started with the shortcut, rather than Talk.
+        claude.sessions[0].listening = false;
+        claude.sessions[0].dictating = talking;
+        claude.sessions[1].speaking = speaking;
+        claude.sessions[1].agents = 1;
+        let mut muted = session(
+            "s3",
+            Some("Release notes"),
+            "code/release-notes",
+            0,
+            (false, false),
+            Some(25),
+        );
+        muted.muted = true;
+        muted
+            .plugin_version
+            .clone_from(&claude.sessions[0].plugin_version);
+        claude.sessions.push(muted);
+    }
+    if scenes.contains(&"all-muted") {
+        list.muted = true;
+    }
+}
+
 /// RFC 3339 for `minutes` ago.
 fn ago(minutes: i64) -> String {
     (Utc::now() - Duration::minutes(minutes)).to_rfc3339()
@@ -222,16 +263,20 @@ fn session(
         name: name.map(Into::into),
         agents,
         speaking,
+        utterance_id: None,
         listening,
+        dictating: false,
+        muted: false,
+        accepts_messages: false,
         started_at: ago(90),
         last_used_at: used.map(ago),
         plugin_version: None,
     }
 }
 
-/// The made-up list. Claude Code has two sessions, one named and
-/// listening, one named by its folder (an older plugin's); Codex has one,
-/// speaking.
+/// The made-up list. Claude Code has two sessions, one named, which the
+/// user is talking to (its Talk records them), one named by its folder (an
+/// older plugin's); Codex has one, quiet.
 fn list() -> AssistantList {
     let assistant = |id, state| Assistant {
         id,
@@ -240,6 +285,7 @@ fn list() -> AssistantList {
         conversation_context: true,
         show_talk: true,
         autosend_dictated_prompts: false,
+        speaks_aloud: true,
         sessions: Vec::new(),
         plugin: None,
     };
@@ -269,8 +315,8 @@ fn list() -> AssistantList {
         None,
         "code/voice-notes",
         0,
-        (true, false),
-        Some(0),
+        (false, false),
+        Some(4),
     )];
     AssistantList {
         assistants: vec![
@@ -286,6 +332,8 @@ fn list() -> AssistantList {
             sessions: Vec::new(),
         }],
         address: "http://127.0.0.1:7300/v1/mcp".into(),
+        focus: None,
+        muted: false,
     }
 }
 

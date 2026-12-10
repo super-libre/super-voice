@@ -23,7 +23,9 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use super_voice_shared::models::assistant_timings::AssistantTimings;
-use super_voice_shared::models::assistants::{AssistantId, AssistantList, NewKey};
+use super_voice_shared::models::assistants::{
+    AssistantId, AssistantList, NewKey, QueuedMessage, SessionRef,
+};
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use utoipa::ToSchema;
 
@@ -45,6 +47,43 @@ pub(crate) struct AssistantChange {
     /// it by itself, after a countdown: Claude Code's.
     #[serde(default)]
     pub(crate) autosend_dictated_prompts: Option<bool>,
+    /// Whether the assistant's sessions speak aloud. Off mutes them all, and
+    /// stops their speech at once.
+    #[serde(default)]
+    pub(crate) speaks_aloud: Option<bool>,
+}
+
+/// The body of `PATCH /assistants/sessions`.
+#[derive(Deserialize, ToSchema)]
+pub(crate) struct SessionChange {
+    /// The session's assistant.
+    pub(crate) assistant: AssistantId,
+    /// The session's id, as the list gives it. Absent for an assistant's one
+    /// session that names none.
+    #[serde(default)]
+    #[schema(example = "4f1c2b")]
+    pub(crate) session: Option<String>,
+    /// Whether its speech is muted.
+    pub(crate) muted: bool,
+}
+
+/// The body of `POST /assistants/messages`.
+#[derive(Deserialize, ToSchema)]
+pub(crate) struct MessageRequest {
+    /// The session's assistant.
+    pub(crate) assistant: AssistantId,
+    /// The session's id, as the list gives it. Absent for an assistant's one
+    /// session that names none.
+    #[serde(default)]
+    #[schema(example = "4f1c2b")]
+    pub(crate) session: Option<String>,
+    /// The prompt. Not blank.
+    #[schema(example = "Run the tests again.")]
+    pub(crate) text: String,
+    /// Whether it counts as said aloud, as a prompt the user dictated: the
+    /// assistant's reply is read aloud. False when absent.
+    #[serde(default)]
+    pub(crate) spoken: bool,
 }
 
 /// The body of `POST /assistants/keys`.
@@ -93,6 +132,13 @@ fn error(e: Error) -> Response {
             ErrorCode::Internal,
             &format!("could_not_save_key: {detail}"),
         ),
+        Error::UnknownSession => refusal(ErrorCode::NotFound, "unknown_session"),
+        Error::CannotTakeMessages => refusal(
+            ErrorCode::SessionCannotTakeMessages,
+            "session_cannot_take_messages",
+        ),
+        Error::OutboxFull => refusal(ErrorCode::OutboxFull, "outbox_full"),
+        Error::TextRequired => refusal(ErrorCode::InvalidValue, "text_required"),
     }
 }
 
@@ -128,6 +174,21 @@ a prompt the user dictated into it by itself, after a countdown, for Claude Code
 are its open sessions on the MCP server, oldest first: one conversation each, with its \
 folder when the assistant says, whether speech it started is playing or it is recording, and \
 `plugin_version`, the version of Super Voice's plugin it runs, once its plugin says.
+
+Each session also says what it is doing. `speaking` is true while speech it started plays, \
+and `utterance_id` names that speech, as `speaking_state` does. `listening` is true while one \
+of its own `listen` calls records the user. `dictating` is true while a dictation the user \
+started with Super Voice's shortcut records for it. `muted` is true while the user muted its \
+speech. `accepts_messages` is true while its plugin takes messages: only those sessions may \
+be sent one, or picked as the target. Today that is Claude Code's and OpenCode's. \
+`speaks_aloud` on an assistant is false while the user muted all its sessions. A top-level \
+`muted` is true while the user muted every assistant (`/settings/assistants_muted`): then \
+every session is quiet, whatever its own `muted` and its assistant's `speaks_aloud` say. \
+Absent is false.
+
+`focus` is the session a dictation started with the shortcut goes to now, absent when none: \
+`by` is `claim` when the user typed in it, with `until`, when the claim stops holding, or \
+`pin` when they picked it as the target, with `until` null.
 
 `plugin` is Super Voice's plugin in a connected assistant: `installed_version`, the one it \
 has, `shipped_version`, this daemon's own, which every plugin it writes carries, \
@@ -289,7 +350,8 @@ Talk above the prompt, for Claude Code and OpenCode; off, the plugin shows nothi
 and the microphone does not open after a reply. `autosend_dictated_prompts`: whether Claude \
 Code's plugin sends a prompt the user dictated into it with Super Voice's shortcut by \
 itself, as spoken, after a 5 second countdown the user can stop by editing it; off, it waits \
-for Enter, and still counts as spoken. Each is on until the user turns it off, \
+for Enter, and still counts as spoken. `speaks_aloud`: whether its sessions speak aloud; \
+off mutes them all, and stops their speech at once. Each is on until the user turns it off, \
 and the next call reads it, in every session. Answers the whole list, as \
 `GET /assistants` does.",
     params(("id" = AssistantId, Path, description = "`claude-code`, `codex`, `opencode` or `antigravity`.")),
@@ -317,12 +379,13 @@ pub(crate) async fn change_assistant(
         conversation_context: body.conversation_context,
         show_talk: body.show_talk,
         autosend_dictated_prompts: body.autosend_dictated_prompts,
+        speaks_aloud: body.speaks_aloud,
     };
     if change.is_empty() {
         return refusal(
             ErrorCode::InvalidValue,
-            "name `announce_when_needed`, `conversation_context`, `show_talk` or \
-             `autosend_dictated_prompts`",
+            "name `announce_when_needed`, `conversation_context`, `show_talk`, \
+             `autosend_dictated_prompts` or `speaks_aloud`",
         );
     }
     answer(Ok(state
@@ -496,6 +559,159 @@ pub(crate) async fn assistant_timings(
     axum::Json(AssistantTimings::of(&kept)).into_response()
 }
 
+#[utoipa::path(
+    patch,
+    path = "/assistants/sessions",
+    tag = "assistants",
+    summary = "Mute or unmute a session",
+    description = "\
+Mutes or unmutes one session's speech. Muting stops its speech at once. While it is muted, \
+the assistant's own `speak` calls say nothing and tell it to answer in writing, a `listen` \
+with a question is refused, its replies are not read aloud, and Super Voice does not say \
+aloud when it needs the user. What the user asks to hear still plays: Talk, a reply they \
+ask to hear again, a speech they asked for. In memory: a session is unmuted when the daemon \
+restarts. Answers the whole list, as `GET /assistants` does.",
+    request_body = SessionChange,
+    security(("session_token" = ["settings"])),
+    responses(
+        (status = 200, description = "Muted or unmuted. Every assistant.", body = AssistantList),
+        (status = 400, description = "The body is not a session and `muted` (`invalid_value`).", body = ErrorEnvelope),
+        (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
+        (status = 403, description = "The token lacks the `settings` scope.", body = ErrorEnvelope),
+        (status = 404, description = "The assistant is not connected (`not_connected`), or has no such session listed (`unknown_session`).", body = ErrorEnvelope),
+        (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
+    ),
+)]
+pub(crate) async fn change_session(
+    State(state): State<AppState>,
+    axum::Json(body): axum::Json<SessionChange>,
+) -> Response {
+    let which = SessionRef {
+        assistant: body.assistant,
+        session: body.session,
+    };
+    answer(
+        state
+            .daemon
+            .mute_session(&state.auth, &which, body.muted)
+            .await,
+    )
+}
+
+#[utoipa::path(
+    put,
+    path = "/assistants/target",
+    tag = "assistants",
+    summary = "Pick the session dictations go to",
+    description = "\
+Picks a session as the target: a dictation the user starts with Super Voice's shortcut goes \
+to it, and is not typed. Super Voice types nothing, not even the space that finds the \
+session the user is in, and the sessions' claims are set aside. The words go to the \
+session as a spoken prompt, through its plugin, as `POST /assistants/messages` sends one, \
+and its reply is read aloud. `focus` in the list says `by: \"pin\"` while it holds.
+
+Only a session that `accepts_messages` may be picked: any other is \
+`409 session_cannot_take_messages`. The target holds until it is cleared, until its \
+session ends or leaves the list, or until the daemon restarts. Picking another replaces \
+it. Answers the whole list, as `GET /assistants` does.
+
+For Super Voice's own clients alone, since it sends what the user says to an assistant: \
+any other caller is `403` with reason `not_official_client`.",
+    request_body = SessionRef,
+    security(("session_token" = ["settings"])),
+    responses(
+        (status = 200, description = "Picked. Every assistant.", body = AssistantList),
+        (status = 400, description = "The body is not a session (`invalid_value`).", body = ErrorEnvelope),
+        (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
+        (status = 403, description = "The token lacks the `settings` scope (`scope_denied`), or the caller is not one of Super Voice's own clients (`auth_denied`, reason `not_official_client`).", body = ReasonEnvelope),
+        (status = 404, description = "The assistant is not connected (`not_connected`), or has no such session listed (`unknown_session`).", body = ErrorEnvelope),
+        (status = 409, description = "The session does not take messages (`session_cannot_take_messages`).", body = ErrorEnvelope),
+        (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
+    ),
+)]
+pub(crate) async fn pick_target(
+    State(state): State<AppState>,
+    axum::Json(body): axum::Json<SessionRef>,
+) -> Response {
+    answer(state.daemon.pick_target(&state.auth, &body).await)
+}
+
+#[utoipa::path(
+    delete,
+    path = "/assistants/target",
+    tag = "assistants",
+    summary = "Clear the session dictations go to",
+    description = "\
+Clears the target: a dictation started with the shortcut is typed again, and goes to the \
+session the user is in. Clearing none changes nothing. Answers the whole list, as \
+`GET /assistants` does.
+
+For Super Voice's own clients alone, as picking is: any other caller is `403` with reason \
+`not_official_client`.",
+    security(("session_token" = ["settings"])),
+    responses(
+        (status = 200, description = "Cleared. Every assistant.", body = AssistantList),
+        (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
+        (status = 403, description = "The token lacks the `settings` scope (`scope_denied`), or the caller is not one of Super Voice's own clients (`auth_denied`, reason `not_official_client`).", body = ReasonEnvelope),
+        (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
+    ),
+)]
+pub(crate) async fn clear_target(State(state): State<AppState>) -> Response {
+    answer(Ok(state.daemon.clear_target(&state.auth).await))
+}
+
+#[utoipa::path(
+    post,
+    path = "/assistants/messages",
+    tag = "assistants",
+    summary = "Send a session a message",
+    description = "\
+Queues a prompt for a session. Super Voice cannot reach into the assistant: its plugin takes \
+the message the next time it asks, within a few seconds, and sends it as a prompt, as if \
+the user had typed it. When the assistant is busy, the plugin waits for its turn to end. \
+`spoken` makes it count as said aloud, so the reply is read aloud.
+
+Answers `202` with the message's `id` and `state: \"queued\"`. The `assistants` event \
+topic then says where it went, by that id, in `message_state` events: `delivered` once \
+the assistant took the prompt, `refused` when it would not, as after the user stopped it, \
+and `expired` when no plugin took it within 10 minutes, or its session ended first.
+
+Only a session that `accepts_messages` takes one: any other is \
+`409 session_cannot_take_messages`. A session has at most 10 messages waiting: one more is \
+`409 outbox_full`. Blank text is `400 text_required`. Messages are kept in memory: a \
+restart drops those waiting.
+
+For Super Voice's own clients alone, since it prompts an assistant as the user: any other \
+caller is `403` with reason `not_official_client`.",
+    request_body = MessageRequest,
+    security(("session_token" = ["settings"])),
+    responses(
+        (status = 202, description = "Queued.", body = QueuedMessage),
+        (status = 400, description = "The text is blank (`text_required`), or the body is not a message (`invalid_value`).", body = ErrorEnvelope),
+        (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
+        (status = 403, description = "The token lacks the `settings` scope (`scope_denied`), or the caller is not one of Super Voice's own clients (`auth_denied`, reason `not_official_client`).", body = ReasonEnvelope),
+        (status = 404, description = "The assistant is not connected (`not_connected`), or has no such session listed (`unknown_session`).", body = ErrorEnvelope),
+        (status = 409, description = "The session does not take messages (`session_cannot_take_messages`), or has as many waiting as it may (`outbox_full`).", body = ErrorEnvelope),
+        (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
+    ),
+)]
+pub(crate) async fn send_message(
+    State(state): State<AppState>,
+    axum::Json(body): axum::Json<MessageRequest>,
+) -> Response {
+    let which = SessionRef {
+        assistant: body.assistant,
+        session: body.session,
+    };
+    match state
+        .daemon
+        .send_message(&state.auth, &which, &body.text, body.spoken)
+    {
+        Ok(queued) => (axum::http::StatusCode::ACCEPTED, axum::Json(queued)).into_response(),
+        Err(e) => error(e),
+    }
+}
+
 /// The routes any `settings` token reaches.
 pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
     R::new()
@@ -503,6 +719,7 @@ pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
         .routes(routes!(disconnect_assistant, change_assistant))
         .routes(routes!(assistant_timings))
         .routes(routes!(revoke_key))
+        .routes(routes!(change_session))
 }
 
 /// The routes that make a key or show one, for Super Voice's own clients
@@ -513,6 +730,8 @@ pub(crate) fn official_routes<R: ApiRouter<AppState>>() -> R {
         .routes(routes!(update_plugin))
         .routes(routes!(create_key))
         .routes(routes!(assistant_key))
+        .routes(routes!(pick_target, clear_target))
+        .routes(routes!(send_message))
 }
 
 #[cfg(test)]

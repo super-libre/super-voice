@@ -27,12 +27,18 @@ type Handler = (input: unknown, context?: unknown) => Promise<unknown>
 
 /** The server part, set up with a stand-in for OpenCode's context. The
  * session holds `messages`; `reads` counts how often it was read. */
-async function startServer(messages: unknown[] = []) {
+async function startServer(
+  messages: unknown[] = [],
+  answers: (tool: string, args: Record<string, unknown>) => unknown = () => ({}),
+  refuses = false,
+) {
   const { default: plugin } = (await import('./server')) as unknown as {
     default: { setup: (ctx: unknown) => Promise<() => Promise<void>> }
   }
   calls.length = 0
-  answerOf = () => ({})
+  answerOf = answers
+  /** The prompts the server part sent a session, as the user's. */
+  const prompted: Record<string, unknown>[] = []
   /** The events the server part sent the TUI part. */
   const emitted: string[] = []
   const hooks = new Map<string, Hook>()
@@ -61,6 +67,13 @@ async function startServer(messages: unknown[] = []) {
     session: {
       hook: hook('session'),
       get: async () => ({ title: 'Rename agyCli' }),
+      prompt: async (input: Record<string, unknown>) => {
+        if (refuses) {
+          throw new Error('Not now.')
+        }
+        prompted.push(input)
+        return {}
+      },
       context: async () => {
         session.reads += 1
         return session.messages
@@ -84,8 +97,30 @@ async function startServer(messages: unknown[] = []) {
   const dispose = await plugin.setup(ctx)
   const run = (name: string, event: Record<string, unknown>) => hooks.get(name)!(event)
   const claims = () => calls.filter(call => call.tool === 'session' && call.args.event === 'focus')
-  return { rpc: () => rpc, run, session, claims, emitted, dispose }
+  return { rpc: () => rpc, run, session, claims, emitted, prompted, dispose }
 }
+
+/** Let the server part's calls in flight settle. */
+const settle = () => new Promise(resolve => setTimeout(resolve, 20))
+
+/** Super Voice holds `waiting` for the folder's sessions, handed out once. */
+function inboxHolds(waiting: Record<string, unknown>[]) {
+  let held = waiting
+  return (tool: string, args: Record<string, unknown>) => {
+    if (tool === 'session' && args.event === 'inbox') {
+      const messages = held
+      held = []
+      return { messages }
+    }
+    return {}
+  }
+}
+
+/** What the server part said of each message it sent. */
+const deliveries = () =>
+  calls
+    .filter(call => call.tool === 'session' && call.args.event === 'delivered')
+    .map(call => ({ message: call.args.message, outcome: call.args.outcome }))
 
 test("the focus claim carries the session and the terms of its last prompt and reply", async () => {
   const server = await startServer([
@@ -186,5 +221,55 @@ test('a spoken reply the model said needs no answer is read, and the microphone 
   expect(await conversation()).toBe(false)
   await server.run('session.prompt', { sessionID: 's1', prompt: { text: 'And lint?' }, metadata: {} })
   expect(await conversation()).toBe(true)
+  await server.dispose()
+})
+
+test("the folder's messages are taken at once, and each sent to its session as the user's prompt", async () => {
+  const server = await startServer(
+    [],
+    inboxHolds([
+      { id: 'msg_1', session: 's1', text: 'Run the tests.', spoken: true },
+      { id: 'msg_2', session: 's2', text: 'And lint.', spoken: false },
+    ]),
+  )
+  await settle()
+  expect(calls[0]).toEqual({
+    tool: 'session',
+    args: {
+      event: 'inbox',
+      all_in_folder: true,
+      session: { folder: '/home/user/project', plugin_version: '0.3.1' },
+    },
+  })
+  expect(server.prompted).toEqual([
+    { sessionID: 's1', text: 'Run the tests.', metadata: { superVoice: { spoken: true } }, delivery: 'queue' },
+    { sessionID: 's2', text: 'And lint.', delivery: 'queue' },
+  ])
+  expect(deliveries()).toEqual([
+    { message: 'msg_1', outcome: 'sent' },
+    { message: 'msg_2', outcome: 'sent' },
+  ])
+  await server.dispose()
+})
+
+test('a message OpenCode would not take is said refused', async () => {
+  const server = await startServer([], inboxHolds([{ id: 'msg_1', session: 's1', text: 'Hi.', spoken: false }]), true)
+  await settle()
+  expect(server.prompted).toEqual([])
+  expect(deliveries()).toEqual([{ message: 'msg_1', outcome: 'refused' }])
+  await server.dispose()
+})
+
+test('a spoken prompt in a muted session carries no note for the model', async () => {
+  const server = await startServer([], (tool, args) =>
+    tool === 'turn' && args.event === 'prompt' ? { spoken: true, muted: true } : {},
+  )
+  const prompt = { sessionID: 's1', prompt: { text: 'Run the tests.' }, metadata: {} as Record<string, unknown> }
+  await server.run('session.prompt', prompt)
+  expect(prompt.metadata).toEqual({ superVoice: { spoken: true, muted: true } })
+  const message = { role: 'user', content: [{ type: 'text', text: 'Run the tests.' }], metadata: prompt.metadata }
+  const context = { messages: [message] }
+  await server.run('session.context', context)
+  expect(context.messages[0]).toBe(message)
   await server.dispose()
 })

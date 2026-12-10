@@ -418,11 +418,11 @@ fn session(exchange: &Exchange) -> Option<&str> {
 }
 
 /// What a connected assistant's row in the list says of its sessions: how
-/// many are open, and how many of them listen or speak right now.
+/// many are open, and how many of them speak right now. The session the
+/// user talks to has a line of its own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SessionsSummary {
     pub open: usize,
-    pub listening: usize,
     pub speaking: usize,
 }
 
@@ -431,8 +431,11 @@ pub struct SessionsSummary {
 pub fn sessions_summary(sessions: &[AssistantSession]) -> SessionsSummary {
     SessionsSummary {
         open: sessions.len(),
-        listening: sessions.iter().filter(|s| s.listening).count(),
-        speaking: sessions.iter().filter(|s| s.speaking).count(),
+        // One state at a time: a session the user talks to is not speaking.
+        speaking: sessions
+            .iter()
+            .filter(|s| s.speaking && !super::talked_to(s))
+            .count(),
     }
 }
 

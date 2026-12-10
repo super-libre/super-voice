@@ -30,11 +30,14 @@ fn list(state: AssistantState) -> AssistantList {
             conversation_context: false,
             show_talk: false,
             autosend_dictated_prompts: false,
+            speaks_aloud: true,
             sessions: Vec::new(),
             plugin: (state == AssistantState::Connected).then(|| plugin("0.3.1", "0.3.1")),
         }],
         custom_keys: Vec::new(),
         address: "http://127.0.0.1:7300/v1/mcp".to_string(),
+        focus: None,
+        muted: false,
     }
 }
 
@@ -53,7 +56,11 @@ fn session_on(version: Option<&str>) -> AssistantSession {
         name: None,
         agents: 0,
         speaking: false,
+        utterance_id: None,
         listening: false,
+        dictating: false,
+        muted: false,
+        accepts_messages: false,
         started_at: "2026-12-07T09:00:00Z".into(),
         last_used_at: None,
         plugin_version: version.map(str::to_string),
@@ -456,7 +463,11 @@ fn a_session_shows_its_name_else_its_folder() {
         name: name.map(Into::into),
         agents: 0,
         speaking: false,
+        utterance_id: None,
         listening: false,
+        dictating: false,
+        muted: false,
+        accepts_messages: false,
         started_at: "2026-11-25T09:15:00Z".into(),
         last_used_at: None,
         plugin_version: None,
@@ -563,7 +574,11 @@ fn timings_are_read_when_the_assistant_is_used() {
         name: None,
         agents: 0,
         speaking: true,
+        utterance_id: None,
         listening: false,
+        dictating: false,
+        muted: false,
+        accepts_messages: false,
         started_at: "2026-11-25T09:15:00Z".into(),
         last_used_at: Some("2026-11-25T09:16:00Z".into()),
         plugin_version: None,
@@ -744,7 +759,11 @@ fn the_session_filter_stays_in_reach() {
         name: Some("Super Voice macOS".into()),
         agents: 0,
         speaking: false,
+        utterance_id: None,
         listening: false,
+        dictating: false,
+        muted: false,
+        accepts_messages: false,
         started_at: "2026-11-25T09:15:00Z".into(),
         last_used_at: None,
         plugin_version: None,
@@ -791,4 +810,149 @@ fn the_session_filter_stays_in_reach() {
         ),
     );
     assert_eq!(state.session_filter, SessionFilter::All);
+}
+
+/// Claude Code connected with two quiet sessions, `s1` and `s2`.
+fn two_sessions() -> AssistantList {
+    let mut list = list(AssistantState::Connected);
+    let mut second = session_on(None);
+    second.id = Some("s2".into());
+    list.assistants[0].sessions = vec![session_on(None), second];
+    list
+}
+
+/// The user talks to a session while a dictation records for it or its own
+/// `listen` records them, and only then: a focus by typing or a pick is not
+/// talking. The assistant's row names that session.
+#[test]
+fn the_user_talks_to_a_session_only_while_it_records_them() {
+    let mut list = two_sessions();
+    list.focus = Some(super_voice_shared::models::assistants::AssistantFocus {
+        assistant: AssistantId::ClaudeCode,
+        session: Some("s1".into()),
+        by: super_voice_shared::models::assistants::FocusBy::Pin,
+        until: None,
+    });
+    let assistant = &list.assistants[0];
+    assert_eq!(
+        session_chip(&list, Some(assistant), &assistant.sessions[0]),
+        None
+    );
+    assert!(assistant_talking_to(assistant).is_none());
+
+    for (dictating, listening) in [(true, false), (false, true)] {
+        let mut list = list.clone();
+        list.assistants[0].sessions[1].dictating = dictating;
+        list.assistants[0].sessions[1].listening = listening;
+        let assistant = &list.assistants[0];
+        assert_eq!(
+            session_chip(&list, Some(assistant), &assistant.sessions[1]),
+            Some(SessionChip::TalkingTo)
+        );
+        assert_eq!(
+            session_chip(&list, Some(assistant), &assistant.sessions[0]),
+            None
+        );
+        let talked = assistant_talking_to(assistant).expect("talked to");
+        assert_eq!(talked.id.as_deref(), Some("s2"));
+        // A key's session the user answers is talked to as well.
+        assert_eq!(
+            session_chip(&list, None, &assistant.sessions[1]),
+            Some(SessionChip::TalkingTo)
+        );
+    }
+}
+
+/// A session shows one chip at a time: Talking to before Speaking, and
+/// either before Muted, which is its own mute, its assistant's, or every
+/// assistant's.
+#[test]
+fn a_session_shows_one_chip_at_a_time() {
+    let mut list = two_sessions();
+    {
+        let session = &mut list.assistants[0].sessions[0];
+        session.speaking = true;
+        session.listening = true;
+        session.muted = true;
+    }
+    let chip = |list: &AssistantList| {
+        session_chip(
+            list,
+            Some(&list.assistants[0]),
+            &list.assistants[0].sessions[0],
+        )
+    };
+    assert_eq!(chip(&list), Some(SessionChip::TalkingTo));
+    list.assistants[0].sessions[0].listening = false;
+    assert_eq!(
+        chip(&list),
+        Some(SessionChip::Speaking),
+        "what the user asked to hear"
+    );
+    list.assistants[0].sessions[0].speaking = false;
+    assert_eq!(chip(&list), Some(SessionChip::Muted));
+
+    let assistant = &list.assistants[0];
+    let quiet = &assistant.sessions[1];
+    assert!(!assistant_muted(&list, assistant));
+    assert_eq!(session_chip(&list, Some(assistant), quiet), None);
+    let mut assistant_off = list.clone();
+    assistant_off.assistants[0].speaks_aloud = false;
+    assert!(assistant_muted(
+        &assistant_off,
+        &assistant_off.assistants[0]
+    ));
+    assert_eq!(
+        session_chip(&assistant_off, Some(&assistant_off.assistants[0]), quiet),
+        Some(SessionChip::Muted)
+    );
+    // A key's session has no assistant to mute.
+    assert_eq!(session_chip(&assistant_off, None, quiet), None);
+    let mut all = list.clone();
+    all.muted = true;
+    assert!(assistant_muted(&all, &all.assistants[0]));
+    assert_eq!(
+        session_chip(&all, None, quiet),
+        Some(SessionChip::Muted),
+        "a key's sessions too"
+    );
+}
+
+/// The `assistants` topic, and every assistant muted or unmuted, read the
+/// list again; anything else does not.
+#[test]
+fn the_list_is_read_again_when_the_sessions_move_on() {
+    use crate::events::{Event, parse};
+    use super_voice_shared::daemon::http_client::WidgetEvent;
+    let event = |name: &str, payload: serde_json::Value| {
+        parse(&WidgetEvent {
+            name: name.to_string(),
+            payload,
+        })
+    };
+    let moved = event(
+        "assistants",
+        serde_json::json!({ "event": "focus_changed" }),
+    )
+    .expect("heard");
+    assert!(matches!(moved, Event::Assistants));
+    assert_eq!(heard(&moved), Some(Input::Refresh));
+    let muted = event(
+        "daemon_status_changed",
+        serde_json::json!({
+            "status": "settings_changed", "setting": "assistants_muted",
+            "timestamp": "2026-12-09T09:42:00Z",
+        }),
+    )
+    .expect("heard");
+    assert_eq!(heard(&muted), Some(Input::Refresh));
+    let other = event(
+        "daemon_status_changed",
+        serde_json::json!({
+            "status": "settings_changed", "setting": "language",
+            "timestamp": "2026-12-09T09:42:00Z",
+        }),
+    )
+    .expect("heard");
+    assert_eq!(heard(&other), None);
 }

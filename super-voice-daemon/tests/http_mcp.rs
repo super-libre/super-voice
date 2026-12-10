@@ -474,6 +474,281 @@ fn said(answer: &Answer) -> String {
 /// The plugin's tools are offered to Claude Code and Codex, for the app
 /// alone; `announce` says nothing once the user turns announcing off; and a
 /// session ends when its plugin says so, or its assistant is disconnected.
+/// A session takes messages while its plugin asks for them: only then can
+/// it be picked as the target, or sent one. A message is handed out once and
+/// settled once; a muted session says so, and the pin goes when cleared.
+#[tokio::test]
+async fn a_session_is_picked_sent_a_message_and_muted() {
+    let port = free_port();
+    let daemon = start("mcp-messages", Some(port)).await;
+    let settings = token(&daemon, &["settings", "speak", "transcribe"]).await;
+    let via = Via::Tcp(port);
+    let (status, _) = daemon
+        .request(
+            Method::POST,
+            "/assistants/codex/connect",
+            Some(&settings),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = daemon
+        .request(Method::GET, "/assistants/codex/key", Some(&settings), None)
+        .await;
+    let key = body["key"].as_str().expect("key").to_string();
+    post(&via, &key, &initialize()).await;
+    let one = json!({ "id": "s1", "folder": "/home/me/app" });
+    post(
+        &via,
+        &key,
+        &call(2, "session", json!({ "event": "start", "session": one })),
+    )
+    .await;
+    let codex = |list: &Value| list["assistants"][1].clone();
+    let which = json!({ "assistant": "codex", "session": "s1" });
+
+    // Its plugin has not asked for messages: it takes none.
+    let (_, list) = daemon
+        .request(Method::GET, "/assistants", Some(&settings), None)
+        .await;
+    assert!(
+        codex(&list)["sessions"][0]
+            .get("accepts_messages")
+            .is_none(),
+        "{list}"
+    );
+    assert!(list.get("focus").is_none(), "{list}");
+    let (status, refused) = daemon
+        .request(
+            Method::PUT,
+            "/assistants/target",
+            Some(&settings),
+            Some(&which),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error_code"], "session_cannot_take_messages");
+    let message =
+        json!({ "assistant": "codex", "session": "s1", "text": "Run the tests.", "spoken": true });
+    let (status, refused) = daemon
+        .request(
+            Method::POST,
+            "/assistants/messages",
+            Some(&settings),
+            Some(&message),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+
+    // The `assistants` topic says what changes from here on.
+    let (_events, mut events) = common::subscribe(daemon.socket(), &settings, "assistants").await;
+
+    // It asks, and now takes them.
+    let inbox = json!({ "event": "inbox", "session": one });
+    let taken = post(&via, &key, &call(3, "session", inbox.clone())).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&said(&taken)).expect("JSON"),
+        json!({ "messages": [] })
+    );
+    let (status, list) = daemon
+        .request(
+            Method::PUT,
+            "/assistants/target",
+            Some(&settings),
+            Some(&which),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(codex(&list)["sessions"][0]["accepts_messages"], true);
+    assert_eq!(
+        list["focus"],
+        json!({ "assistant": "codex", "session": "s1", "by": "pin", "until": null })
+    );
+    let heard = common::read_events_until(&mut events, "focus_changed").await;
+    assert!(heard.contains(r#""by":"pin""#), "{heard}");
+
+    let (status, queued) = daemon
+        .request(
+            Method::POST,
+            "/assistants/messages",
+            Some(&settings),
+            Some(&message),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{queued}");
+    assert_eq!(queued["state"], "queued");
+    let id = queued["id"].as_str().expect("id").to_string();
+    let heard = common::read_events_until(&mut events, r#""state":"queued""#).await;
+    assert!(heard.contains(&id), "{heard}");
+    let blank = json!({ "assistant": "codex", "session": "s1", "text": "  " });
+    let (status, refused) = daemon
+        .request(
+            Method::POST,
+            "/assistants/messages",
+            Some(&settings),
+            Some(&blank),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let gone = json!({ "assistant": "codex", "session": "s9", "text": "Hi." });
+    let (status, refused) = daemon
+        .request(
+            Method::POST,
+            "/assistants/messages",
+            Some(&settings),
+            Some(&gone),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+
+    let taken = post(&via, &key, &call(4, "session", inbox.clone())).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&said(&taken)).expect("JSON"),
+        json!({ "messages": [{ "id": id, "session": "s1", "text": "Run the tests.", "spoken": true }] })
+    );
+    let taken = post(&via, &key, &call(5, "session", inbox)).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&said(&taken)).expect("JSON"),
+        json!({ "messages": [] }),
+        "handed out once"
+    );
+    let delivered =
+        json!({ "event": "delivered", "message": id, "outcome": "sent", "session": one });
+    let settled = post(&via, &key, &call(6, "session", delivered.clone())).await;
+    assert_eq!(said(&settled), "Noted.");
+    let heard = common::read_events_until(&mut events, r#""state":"delivered""#).await;
+    assert!(heard.contains(&id), "{heard}");
+    let again = post(&via, &key, &call(7, "session", delivered)).await;
+    assert!(
+        said(&again).starts_with("No such message"),
+        "{}",
+        said(&again)
+    );
+
+    // Muted, the session says so, and so does its status.
+    let mute = json!({ "assistant": "codex", "session": "s1", "muted": true });
+    let (status, list) = daemon
+        .request(
+            Method::PATCH,
+            "/assistants/sessions",
+            Some(&settings),
+            Some(&mute),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(codex(&list)["sessions"][0]["muted"], true);
+    let heard = common::read_events_until(&mut events, r#""muted":true"#).await;
+    assert!(heard.contains(r#""event":"session_state""#), "{heard}");
+    let status_now = post(&via, &key, &call(8, "status", json!({ "session": one }))).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&said(&status_now)).expect("JSON")["muted"],
+        true
+    );
+    let (status, list) = daemon
+        .request(
+            Method::PATCH,
+            "/assistants/codex",
+            Some(&settings),
+            Some(&json!({ "speaks_aloud": false })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(codex(&list)["speaks_aloud"], false);
+
+    let (status, list) = daemon
+        .request(Method::DELETE, "/assistants/target", Some(&settings), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert!(list.get("focus").is_none(), "{list}");
+}
+
+/// Muting every assistant quiets each session, though none is muted on its
+/// own: the list says so at its top, the `assistants` topic says it
+/// changed, and a session's `speak` says nothing. Unmuting gives its voice
+/// back.
+#[tokio::test]
+async fn muting_every_assistant_quiets_each_session() {
+    let port = free_port();
+    let daemon = start("mcp-all-muted", Some(port)).await;
+    let settings = token(&daemon, &["settings", "speak", "transcribe"]).await;
+    let via = Via::Tcp(port);
+    let (status, _) = daemon
+        .request(
+            Method::POST,
+            "/assistants/codex/connect",
+            Some(&settings),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = daemon
+        .request(Method::GET, "/assistants/codex/key", Some(&settings), None)
+        .await;
+    let key = body["key"].as_str().expect("key").to_string();
+    post(&via, &key, &initialize()).await;
+    let one = json!({ "id": "s1", "folder": "/home/me/app" });
+    post(
+        &via,
+        &key,
+        &call(2, "session", json!({ "event": "start", "session": one })),
+    )
+    .await;
+    let (_, list) = daemon
+        .request(Method::GET, "/assistants", Some(&settings), None)
+        .await;
+    assert!(list.get("muted").is_none(), "{list}");
+    let (_events, mut events) = common::subscribe(daemon.socket(), &settings, "assistants").await;
+
+    let (status, body) = daemon
+        .request(
+            Method::POST,
+            "/settings/assistants_muted",
+            Some(&settings),
+            Some(&json!({ "enabled": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["assistants_muted"], true);
+    common::read_events_until(&mut events, "assistants_changed").await;
+    let (_, list) = daemon
+        .request(Method::GET, "/assistants", Some(&settings), None)
+        .await;
+    assert_eq!(list["muted"], true, "{list}");
+    let session = &list["assistants"][1]["sessions"][0];
+    assert!(session.get("muted").is_none(), "its own mute: {list}");
+    let status_now = post(&via, &key, &call(3, "status", json!({ "session": one }))).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&said(&status_now)).expect("JSON")["muted"],
+        true
+    );
+    let spoken = post(
+        &via,
+        &key,
+        &call(4, "speak", json!({ "text": "Hello.", "session": one })),
+    )
+    .await;
+    assert!(said(&spoken).starts_with("Not said"), "{}", said(&spoken));
+
+    let (status, _) = daemon
+        .request(
+            Method::POST,
+            "/settings/assistants_muted",
+            Some(&settings),
+            Some(&json!({ "enabled": false })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, list) = daemon
+        .request(Method::GET, "/assistants", Some(&settings), None)
+        .await;
+    assert!(list.get("muted").is_none(), "{list}");
+    let status_now = post(&via, &key, &call(5, "status", json!({ "session": one }))).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&said(&status_now)).expect("JSON")["muted"],
+        false
+    );
+}
+
 #[tokio::test]
 async fn an_assistants_sessions_are_its_own() {
     let port = free_port();
@@ -546,7 +821,10 @@ async fn an_assistants_sessions_are_its_own() {
     let status = post(&via, &key, &call(5, "status", json!({ "session": one }))).await;
     assert_eq!(
         serde_json::from_str::<Value>(&said(&status)).expect("JSON"),
-        json!({ "speaking": false, "listening": false, "talk": true, "autosend": true })
+        json!({
+            "speaking": false, "listening": false, "talk": true, "autosend": true,
+            "muted": false,
+        })
     );
     let stopped = post(&via, &key, &call(6, "stop", json!({ "session": two }))).await;
     assert_eq!(

@@ -17,7 +17,11 @@ fn session(id: &str, name: Option<&str>) -> AssistantSession {
         name: name.map(Into::into),
         agents: 0,
         speaking: false,
+        utterance_id: None,
         listening: false,
+        dictating: false,
+        muted: false,
+        accepts_messages: false,
         started_at: "2026-12-07T08:00:00Z".into(),
         last_used_at: None,
         plugin_version: None,
@@ -366,6 +370,7 @@ fn the_filter_offers_the_sessions_with_exchanges() {
                 conversation_context: false,
                 show_talk: false,
                 autosend_dictated_prompts: false,
+                speaks_aloud: true,
                 sessions: vec![
                     session("s1", None),
                     session("s2", None),
@@ -375,6 +380,8 @@ fn the_filter_offers_the_sessions_with_exchanges() {
             }],
             custom_keys: Vec::new(),
             address: "http://127.0.0.1:7300/v1/mcp".into(),
+            focus: None,
+            muted: false,
         }),
         ..AssistantsState::default()
     };
@@ -408,19 +415,21 @@ fn the_filter_offers_the_sessions_with_exchanges() {
     );
 }
 
-/// A row in the list counts the open sessions, and those listening or
-/// speaking.
+/// A row in the list counts the open sessions, and those speaking: not one
+/// the user talks to, which shows that instead.
 #[test]
 fn the_list_sums_up_the_sessions() {
     let mut listening = session("s1", None);
     listening.listening = true;
     let mut speaking = session("s2", None);
     speaking.speaking = true;
+    let mut both = session("s3", None);
+    both.speaking = true;
+    both.dictating = true;
     assert_eq!(
-        sessions_summary(&[listening, speaking, session("s3", None)]),
+        sessions_summary(&[listening, speaking, both, session("s4", None)]),
         SessionsSummary {
-            open: 3,
-            listening: 1,
+            open: 4,
             speaking: 1
         }
     );

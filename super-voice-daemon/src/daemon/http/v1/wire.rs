@@ -353,6 +353,23 @@ impl FromDaemon for TypeSpaceToFindSessionState {
     }
 }
 
+/// Whether the user muted every assistant.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct AssistantsMutedState {
+    #[schema(example = "success")]
+    status: &'static str,
+    assistants_muted: bool,
+}
+
+impl FromDaemon for AssistantsMutedState {
+    fn from_daemon(resp: DaemonResponse) -> Self {
+        Self {
+            status: "success",
+            assistants_muted: resp.assistants_muted.unwrap_or(false),
+        }
+    }
+}
+
 /// How long a model may sit unused before it is unloaded.
 #[derive(Serialize, ToSchema)]
 pub(crate) struct IdleUnloadState {

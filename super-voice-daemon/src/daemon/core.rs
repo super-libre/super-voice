@@ -152,6 +152,10 @@ impl SuperSTTDaemon {
             Command::GetTypeSpaceToFindSession => {
                 self.handle_get_type_space_to_find_session().await
             }
+            Command::SetAssistantsMuted { enabled } => {
+                self.handle_set_assistants_muted(enabled).await
+            }
+            Command::GetAssistantsMuted => self.handle_get_assistants_muted().await,
             Command::SetUpdateBetaOptin { value } => self.handle_set_update_beta_optin(value).await,
             Command::GetUpdateBetaOptin => self.handle_get_update_beta_optin().await,
             Command::SetVolume { volume } => self.handle_set_volume(volume),
@@ -222,6 +226,14 @@ impl SuperSTTDaemon {
         // Toggle behaviour: if one is recording, stop it (if mode allows)
         if self.recording.is_busy() {
             return self.stop_recording(effective_mode.manual_stop_enabled());
+        }
+        // A dictation while the user picked a session as the target goes to
+        // it, and types nothing: no keyboard is built, and no space finds
+        // the session the user is in.
+        if write_mode && let Some(target) = self.assistants.target() {
+            return self
+                .record_for_target(target, effective_mode, language, audio_cues, context)
+                .await;
         }
         // Only a write-mode recording types: previews, the final transcript and
         // failure notices are all gated on it. Any other recording skips the
@@ -315,6 +327,67 @@ impl SuperSTTDaemon {
             && simulator.is_cacheable()
         {
             *self.simulator.write().await = Some(simulator);
+        }
+        response
+    }
+
+    /// A dictation for `target`, the session the user picked: heard with its
+    /// context as a dictation typed into it is, and its words sent to it as
+    /// a spoken prompt rather than typed. When the session has as many
+    /// messages waiting as it may, they go to the clipboard instead.
+    async fn record_for_target(
+        &self,
+        target: crate::assistants::Target,
+        stop_mode: super_voice_shared::models::recording_stop_mode::RecordingStopMode,
+        language: Option<String>,
+        audio_cues: Option<bool>,
+        context: Option<ExtraContext>,
+    ) -> DaemonResponse {
+        let claim = Claim {
+            who: target.who.clone(),
+            assistant: Some(target.assistant),
+            terms: Vec::new(),
+        };
+        let focus = self
+            .take_focus(context, Some((claim, How::Pinned)), TakeFor::NoSession)
+            .await;
+        let mut typer = Typer::without_keyboard();
+        let response = self
+            .handle_record_internal(
+                &mut typer,
+                false,
+                crate::daemon::recording::TakeSettings {
+                    stop_mode,
+                    preview_typing: false,
+                    cue_theme: take_cue_theme(self.get_audio_theme(), audio_cues),
+                    focus: FindFocus::Known(Box::new(focus)),
+                },
+                language.as_deref(),
+            )
+            .await;
+        let said = response
+            .transcription
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty());
+        if let Some(text) = said {
+            let folder = self
+                .assistants
+                .sessions
+                .listed(&target.who.caller, target.who.named.id.as_deref())
+                .and_then(|session| session.folder);
+            if self
+                .queue_message(&target.who, target.assistant, folder, text, true)
+                .is_err()
+            {
+                log::warn!(
+                    "The target has as many messages waiting as it may: this dictation goes \
+                     to the clipboard instead"
+                );
+                if let Err(e) = crate::output::clipboard::copy(text.to_string()).await {
+                    log::warn!("This dictation could not be copied either: {e:#}");
+                }
+            }
         }
         response
     }

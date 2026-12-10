@@ -472,6 +472,7 @@ impl SuperSTTDaemon {
     ///
     /// `load` is the models loading while the take captures. A failed load
     /// ends the take at once: nothing it captured could be transcribed.
+    #[allow(clippy::too_many_lines)]
     pub(crate) async fn record_and_transcribe(
         &self,
         claim: Claim<'_>,
@@ -489,6 +490,10 @@ impl SuperSTTDaemon {
             .await?;
         let extra = focus.context.as_ref();
         let meant_for = focus.session;
+        // Its session shows it dictating while the microphone is open.
+        let dictating = meant_for
+            .clone()
+            .map(|who| self.assistants.dictating_for(who));
 
         // Phase 2: stream incremental transcripts while capturing.
         //
@@ -525,6 +530,7 @@ impl SuperSTTDaemon {
         {
             Ok(data) => {
                 self.emit_mic_stopped();
+                drop(dictating);
                 data
             }
             Err(e) => {

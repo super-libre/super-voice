@@ -577,6 +577,38 @@ impl SuperSTTDaemon {
         DaemonResponse::success().with_type_space_to_find_session(enabled)
     }
 
+    /// Handle set assistants-muted command: whether every assistant's
+    /// sessions stay quiet, as a muted session does. Muting stops the speech
+    /// they are making now. Their next call reads it.
+    pub async fn handle_set_assistants_muted(&self, muted: bool) -> DaemonResponse {
+        let persist = self.set_config_field(|c| c.assistants.muted = muted).await;
+        if muted {
+            let silenced = self.silence_every_session().await;
+            if silenced > 0 {
+                info!("Stopped the speech of {silenced} assistant sessions");
+            }
+        }
+        self.publish_shared_setting_changed("assistants_muted");
+        self.events
+            .publish_assistants(crate::daemon::events::AssistantsEvent::AssistantsChanged);
+        let message = format!(
+            "Every assistant {}",
+            if muted { "muted" } else { "unmuted" }
+        );
+        info!("{message}");
+        Self::settings_saved(
+            DaemonResponse::success().with_assistants_muted(muted),
+            message,
+            persist,
+        )
+    }
+
+    /// Handle get assistants-muted command
+    pub async fn handle_get_assistants_muted(&self) -> DaemonResponse {
+        let muted = self.config.read().await.assistants.muted;
+        DaemonResponse::success().with_assistants_muted(muted)
+    }
+
     /// Handle set idle-unload command: `after_secs` is how long a model may
     /// sit unused before it is unloaded, and `0` keeps models loaded.
     ///

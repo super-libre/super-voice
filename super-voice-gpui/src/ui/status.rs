@@ -156,3 +156,44 @@ impl RenderOnce for StatusPill {
             .child(self.label)
     }
 }
+
+/// A plain chip: an icon and its words on a neutral pill, with no dot. What
+/// something is doing, like a session speaking, rather than how it stands.
+///
+/// `Chip::new(Lucide::Volume2, t("session-speaking"))`
+#[derive(IntoElement)]
+pub struct Chip {
+    icon: Icon,
+    label: SharedString,
+}
+
+impl Chip {
+    #[must_use]
+    pub fn new(icon: impl Into<Icon>, label: impl Into<SharedString>) -> Self {
+        Self {
+            icon: icon.into(),
+            label: label.into(),
+        }
+    }
+}
+
+impl RenderOnce for Chip {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        h_flex()
+            .flex_shrink_0()
+            .gap_1p5()
+            .items_center()
+            .h(px(20.))
+            .px_2()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .text_xs()
+            .text_color(theme.foreground)
+            .whitespace_nowrap()
+            .child(self.icon.size_3().text_color(theme.muted_foreground))
+            .child(self.label)
+    }
+}

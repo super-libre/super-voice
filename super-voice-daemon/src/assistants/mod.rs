@@ -32,6 +32,7 @@ pub mod configs;
 pub mod context;
 pub mod dictation;
 pub mod focus;
+pub mod outbox;
 pub mod plugin_versions;
 pub mod sessions;
 pub mod thread_names;
@@ -184,6 +185,14 @@ pub enum Error {
     Plugin(String),
     /// The secrets file could not be written.
     Key(String),
+    /// The assistant has no session listed by that id.
+    UnknownSession,
+    /// The session does not take messages now.
+    CannotTakeMessages,
+    /// The session has as many messages waiting as it may.
+    OutboxFull,
+    /// A message needs text.
+    TextRequired,
 }
 
 /// The daemon's hold on the assistants: one change at a time, the tool calls
@@ -208,6 +217,34 @@ pub struct Assistants {
     pub timings: std::sync::Arc<timings::Timings>,
     /// Which version of Super Voice's plugin each assistant has.
     pub plugin_versions: std::sync::Arc<plugin_versions::PluginVersions>,
+    /// The messages waiting for the sessions.
+    pub outbox: outbox::Outbox,
+    /// The session the user picked as the target of their dictations, if
+    /// any. In memory: a restart clears it.
+    target: parking_lot::Mutex<Option<Target>>,
+    /// The session a shortcut dictation is recording for, while it records.
+    dictating: parking_lot::Mutex<Option<sessions::Who>>,
+}
+
+/// The session the user picked: a dictation started with Super Voice's
+/// shortcut goes to it as a message, and is not typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// The session: its caller and its id.
+    pub who: sessions::Who,
+    /// Its assistant.
+    pub assistant: AssistantId,
+}
+
+/// A shortcut dictation recording for a session, until it is dropped.
+#[must_use = "dropping it says the dictation stopped recording"]
+pub struct Dictating<'a>(&'a Assistants);
+
+impl Drop for Dictating<'_> {
+    fn drop(&mut self) {
+        *self.0.dictating.lock() = None;
+        self.0.sessions.changed.notify_one();
+    }
 }
 
 impl Assistants {
@@ -223,6 +260,46 @@ impl Assistants {
     /// Held across a whole change.
     pub async fn changing(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.changing.lock().await
+    }
+
+    /// The session the user picked as the target, while one is picked.
+    #[must_use]
+    pub fn target(&self) -> Option<Target> {
+        self.target.lock().clone()
+    }
+
+    /// Pick `target` as the session dictations go to, or none.
+    pub fn set_target(&self, target: Option<Target>) {
+        *self.target.lock() = target;
+        self.sessions.changed.notify_one();
+    }
+
+    /// Clear the target when `gone` says its session is gone. Whether it
+    /// did.
+    pub fn clear_target_if(&self, gone: impl FnOnce(&Target) -> bool) -> bool {
+        let mut target = self.target.lock();
+        let cleared = target.as_ref().is_some_and(gone);
+        if cleared {
+            *target = None;
+        }
+        drop(target);
+        if cleared {
+            self.sessions.changed.notify_one();
+        }
+        cleared
+    }
+
+    /// A shortcut dictation records for `who`, until the guard is dropped.
+    pub fn dictating_for(&self, who: sessions::Who) -> Dictating<'_> {
+        *self.dictating.lock() = Some(who);
+        self.sessions.changed.notify_one();
+        Dictating(self)
+    }
+
+    /// The session a shortcut dictation records for, while it records.
+    #[must_use]
+    pub fn dictating(&self) -> Option<sessions::Who> {
+        self.dictating.lock().clone()
     }
 }
 

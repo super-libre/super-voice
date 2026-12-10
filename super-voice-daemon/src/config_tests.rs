@@ -801,6 +801,15 @@ fn assistants_are_announced_until_turned_off() {
         .set_autosends_dictated_prompts(ClaudeCode, true);
     assert!(config.assistants.autosend_dictated_prompts.is_empty());
 
+    // An assistant speaks aloud until muted, kept the same way.
+    assert!(config.assistants.speaks_aloud(Codex));
+    config.assistants.set_speaks_aloud(Codex, false);
+    let back = round_trip(&config);
+    assert!(!back.assistants.speaks_aloud(Codex));
+    assert!(back.assistants.speaks_aloud(ClaudeCode));
+    config.assistants.set_speaks_aloud(Codex, true);
+    assert!(config.assistants.speaks_aloud.is_empty());
+
     let newer = from_ron(
         r#"(
     audio: (theme: "classic", volume: 100),
@@ -876,6 +885,34 @@ fn typing_a_space_to_find_the_session_is_on_until_turned_off() {
 )"#,
     );
     assert!(!off.assistants.type_space_to_find_session);
+}
+
+/// Every assistant speaks until the user mutes them all: a config without
+/// the switch, as a released one, reads as not muted, and a muted one is kept.
+#[test]
+fn assistants_are_not_muted_until_the_user_mutes_them() {
+    let mut config = DaemonConfig::default();
+    assert!(!config.assistants.muted);
+
+    let released = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/configs/v0.3.0/daemon.ron"),
+    )
+    .expect("read the v0.3.0 config");
+    assert!(!from_ron(&released).assistants.muted);
+
+    config.assistants.muted = true;
+    assert!(written(&config).contains("muted: true"));
+    assert!(round_trip(&config).assistants.muted);
+
+    let muted = from_ron(
+        r#"(
+    audio: (theme: "classic", volume: 100),
+    transcription: (preferred_model: "whisper-tiny"),
+    assistants: (muted: true),
+)"#,
+    );
+    assert!(muted.assistants.muted);
 }
 
 /// Every stable release's `daemon.ron` loads with today's code, without a

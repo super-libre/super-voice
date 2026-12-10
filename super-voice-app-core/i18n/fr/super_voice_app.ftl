@@ -765,9 +765,7 @@ assistant-connected = Connecté
 assistant-replies-start-in = Les réponses démarrent en
 assistant-answers-in = Répond en
 seconds-figure = { $seconds } s
-assistant-sessions-listening = { $count } à l’écoute
 assistant-sessions-speaking = { $count } en train de parler
-assistant-session-listening-now = à l’écoute
 assistant-session-speaking-now = en train de parler
 open-assistant = Ouvrir { $name }
 timings = Temps
@@ -856,7 +854,9 @@ disconnect-assistant-description = Retire de { $name } le plugin et la clé de S
 use-conversation-as-context = Utiliser la conversation comme contexte
 session-unnamed = Session
 session-speaking = Parle
-session-listening = Écoute
+session-talking-to = Vous lui parlez
+session-muted = Son coupé
+assistant-talking-to-session = Vous parlez à { $session }
 session-agents = { $count ->
         [one] { $count } agent
        *[other] { $count } agents

@@ -85,6 +85,9 @@ than at its next request.
   `not_official_client`, whatever scopes it holds. An assistant must not be
   able to make itself another key, and neither must any other program the user
   once let in.
+- So are the routes that prompt an assistant as the user:
+  `PUT /assistants/target`, `DELETE /assistants/target` and
+  `POST /assistants/messages`.
 
 ## `GET /assistants`
 
@@ -100,25 +103,27 @@ Authorization: Bearer …64hex…
 {
   "assistants": [
     {
-      "id": "claude-code", "state": "connected", "announce_when_needed": false, "conversation_context": true, "show_talk": true, "autosend_dictated_prompts": true,
+      "id": "claude-code", "state": "connected", "announce_when_needed": false, "conversation_context": true, "show_talk": true, "autosend_dictated_prompts": true, "speaks_aloud": true,
       "sessions": [
         {
           "id": "4f1c…", "folder": "/home/me/super-voice", "name": "Super Voice macOS", "agents": 0,
-          "speaking": true, "listening": false,
+          "speaking": true, "utterance_id": "utt_7f3a", "listening": false, "accepts_messages": true,
           "started_at": "2026-11-20T09:15:00Z", "last_used_at": "2026-11-20T09:42:10Z",
           "plugin_version": "0.3.0"
         }
       ],
       "plugin": { "installed_version": "0.3.0", "shipped_version": "0.3.1", "update_available": true }
     },
-    { "id": "codex",       "state": "found",     "announce_when_needed": true, "conversation_context": false, "show_talk": true, "autosend_dictated_prompts": true, "sessions": [] },
-    { "id": "opencode",    "state": "not_found", "announce_when_needed": true, "conversation_context": true, "show_talk": false, "autosend_dictated_prompts": true, "sessions": [] },
-    { "id": "antigravity", "state": "not_found", "announce_when_needed": true, "conversation_context": true, "show_talk": true, "autosend_dictated_prompts": true, "sessions": [] }
+    { "id": "codex",       "state": "found",     "announce_when_needed": true, "conversation_context": false, "show_talk": true, "autosend_dictated_prompts": true, "speaks_aloud": true, "sessions": [] },
+    { "id": "opencode",    "state": "not_found", "announce_when_needed": true, "conversation_context": true, "show_talk": false, "autosend_dictated_prompts": true, "speaks_aloud": true, "sessions": [] },
+    { "id": "antigravity", "state": "not_found", "announce_when_needed": true, "conversation_context": true, "show_talk": true, "autosend_dictated_prompts": true, "speaks_aloud": true, "sessions": [] }
   ],
   "custom_keys": [
     { "id": "0f3c9a1e", "name": "My editor", "created_at": "2026-11-19T20:15:00Z", "sessions": [] }
   ],
-  "address": "http://127.0.0.1:7300/v1/mcp"
+  "address": "http://127.0.0.1:7300/v1/mcp",
+  "muted": true,
+  "focus": { "assistant": "claude-code", "session": "4f1c…", "by": "claim", "until": "2026-11-20T09:42:20Z" }
 }
 ```
 
@@ -187,6 +192,78 @@ folder's last part;
 `speaking` is whether speech it started is playing. `last_used_at` is when it
 last spoke or listened, absent until it does: a call that only checks in, like
 its plugin's heartbeat, is not a use.
+
+Each session also says what it is doing now. Each flag is absent while false:
+
+| Field              | Meaning |
+|--------------------|---------|
+| `utterance_id`     | The speech it is playing, while `speaking`, as `speaking_state` and `speech_progress` name it. |
+| `listening`        | One of its own `listen` calls is recording the user, its Talk among them. Always present. |
+| `dictating`        | A dictation the user started with Super Voice's shortcut is recording for it: it held the focus as the take began, or it is the target. |
+| `muted`            | The user muted its speech ([`PATCH /assistants/sessions`](#patch-assistantssessions)). |
+| `accepts_messages` | Its plugin takes messages now: a client may [send it one](#post-assistantsmessages), or [pick it](#put-assistantstarget) as the target. |
+
+`speaks_aloud` on an assistant is false while the user muted all its sessions.
+On until the user turns it off.
+
+`muted` at the top of the list is true while the user muted every assistant
+([`/settings/assistants_muted`](./settings/assistants_muted.md)): then every
+session, of every assistant and every key made by hand, is quiet, whatever its
+own `muted` and its assistant's `speaks_aloud` say. Absent is false.
+
+`focus` is the session a dictation started with Super Voice's shortcut goes to
+now, absent when none:
+
+| Field       | Meaning |
+|-------------|---------|
+| `assistant` | The session's assistant. |
+| `session`   | The session's id, absent for an assistant's one session that names none. |
+| `by`        | `claim` when the user typed in its prompt box, and its plugin said so. `pin` when the user picked it as the target. |
+| `until`     | When a claim stops holding, in RFC 3339: 10 seconds after it came, unless a new claim moves it. `null` for a pin, which holds until it is cleared. |
+
+The [`assistants` event topic](./events.md#assistants) says when any of this
+changes.
+
+## Messages
+
+A client can send a session a prompt, as if the user had typed it. Super Voice
+cannot reach into an assistant, so it holds the message until the session's
+plugin takes it, and the plugin sends it. A session whose plugin asked for its
+messages within the last 15 seconds `accepts_messages`. Only those sessions can
+be sent a message, or picked as the target.
+
+| `id`          | Takes messages | How |
+|---------------|----------------|-----|
+| `claude-code` | Yes | The plugin asks at each check-in, every 5 seconds. It sends each message once Claude is free: no turn running, no Talk under way, no question waiting. A spoken one gets the note that the reply is read aloud. |
+| `opencode`    | Yes | The plugin's server part asks for its folder's sessions every 3 seconds, and queues each message behind the turn under way. |
+| `codex`       | No  | Its plugin is hooks alone, which run only on Codex's own events. A hook can add a prompt only as it blocks a turn's end, which would not reach an idle session. |
+| `antigravity` | No  | Its hooks have no way to send a prompt. |
+
+A key made by hand has no plugin, so its sessions never take messages.
+
+A message is handed to the plugin once. The plugin says how it went: `delivered`
+when the assistant took the prompt, `refused` when it would not, as after the
+user stopped it. One no plugin took within 10 minutes, or whose session ended
+first, `expired`. A session has at most 10 messages waiting. Messages are kept
+in memory: a restart drops them.
+
+## The target
+
+The user can pick a session as the target. While it holds, a dictation started
+with Super Voice's shortcut goes to that session, and is not typed:
+
+1. Super Voice types nothing: not the space that finds the session the user is
+   in, and none of the words.
+2. The sessions' claims are set aside.
+3. The take is heard with the target's context, as a dictation typed into it
+   would be.
+4. Its words go to the session as a spoken message, and the reply is read
+   aloud. When the session has 10 messages waiting already, the words go to the
+   clipboard.
+
+The target holds until it is cleared, until its session ends or leaves the
+list, or until the daemon restarts. Without one, a dictation goes where the
+user types, as before.
 
 ## `POST /assistants/{id}/connect`
 
@@ -322,6 +399,9 @@ list.
    after a 5 second countdown that editing the prompt stops. The countdown
    shows above the prompt even with Talk hidden. Off, the prompt waits for
    Enter, and still counts as spoken.
+5. `speaks_aloud`: whether its sessions speak aloud. Off mutes every one of
+   them, as [muting a session](#patch-assistantssessions) does, and stops
+   their speech at once.
 
 ```json
 { "announce_when_needed": false, "conversation_context": true, "show_talk": false }
@@ -333,6 +413,92 @@ list.
 |------|-----------------|-------------------------------------------------|
 | 400  | `invalid_value` | The body names no switch, or one is not a boolean |
 | 404  | `not_found`     | No assistant has that id (`unknown_assistant`)  |
+
+## `PATCH /assistants/sessions`
+
+Mute or unmute one session's speech. Muting stops its speech at once. Answers
+the whole list.
+
+```json
+{ "assistant": "claude-code", "session": "4f1c…", "muted": true }
+```
+
+While a session is muted, or its assistant's `speaks_aloud` is off, or the
+user muted every assistant
+([`/settings/assistants_muted`](./settings/assistants_muted.md)):
+
+1. The model's `speak` says nothing. It answers "Not said: the user muted
+   speech for this session. Answer in writing." This is not an error.
+2. A `listen` with a question is refused, and asks the model to ask in
+   writing. A `listen` with no question still records.
+3. A reply to a spoken prompt is not read aloud: `turn` `reply` answers
+   `{"read": false, "muted": true}`.
+4. `announce` says nothing.
+5. A spoken prompt gets no note that its reply is read aloud: `turn` `prompt`
+   answers `muted: true` and no `note`.
+6. What the user asks to hear still plays: Talk, a reply read again with 🔊 or
+   `/read`, any `speak` with `asked: true`.
+
+`status` says `muted`. A session is unmuted when the daemon restarts.
+
+**Errors:**
+
+| HTTP | `error_code`    | Meaning |
+|------|-----------------|---------|
+| 400  | `invalid_value` | The body is not a session and `muted` |
+| 404  | `not_found`     | The assistant is not connected (`not_connected`), or has no such session listed (`unknown_session`) |
+
+## `PUT /assistants/target`
+
+Pick a session as [the target](#the-target). Picking another replaces it.
+Answers the whole list, whose `focus` then says `by: "pin"`.
+
+```json
+{ "assistant": "claude-code", "session": "4f1c…" }
+```
+
+**Errors:**
+
+| HTTP | `error_code`                   | Meaning |
+|------|--------------------------------|---------|
+| 403  | `auth_denied`                  | Not one of Super Voice's own clients (reason `not_official_client`) |
+| 404  | `not_found`                    | The assistant is not connected (`not_connected`), or has no such session listed (`unknown_session`) |
+| 409  | `session_cannot_take_messages` | The session does not take messages |
+
+## `DELETE /assistants/target`
+
+Clear the target: a dictation is typed where the user types again. Clearing
+none changes nothing. Answers the whole list.
+
+## `POST /assistants/messages`
+
+Send a session a prompt, as the user. See [Messages](#messages).
+
+```json
+{ "assistant": "claude-code", "session": "4f1c…", "text": "Run the tests again.", "spoken": true }
+```
+
+`spoken` makes it count as said aloud, so the reply is read aloud. False when
+absent.
+
+**Response (202):**
+
+```json
+{ "id": "msg_5d1e9a0c2b47", "state": "queued" }
+```
+
+The [`assistants` event topic](./events.md#assistants) then says where it went,
+by `id`, in `message_state` events.
+
+**Errors:**
+
+| HTTP | `error_code`                   | Meaning |
+|------|--------------------------------|---------|
+| 400  | `invalid_value`                | The text is blank (`text_required`), or the body is not a message |
+| 403  | `auth_denied`                  | Not one of Super Voice's own clients (reason `not_official_client`) |
+| 404  | `not_found`                    | The assistant is not connected (`not_connected`), or has no such session listed (`unknown_session`) |
+| 409  | `session_cannot_take_messages` | The session does not take messages |
+| 409  | `outbox_full`                  | The session has 10 messages waiting already |
 
 ## `POST /assistants/keys`
 

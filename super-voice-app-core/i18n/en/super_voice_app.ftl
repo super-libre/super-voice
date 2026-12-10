@@ -765,9 +765,7 @@ assistant-connected = Connected
 assistant-replies-start-in = Replies start in
 assistant-answers-in = Answers in
 seconds-figure = { $seconds } s
-assistant-sessions-listening = { $count } listening
 assistant-sessions-speaking = { $count } speaking
-assistant-session-listening-now = listening
 assistant-session-speaking-now = speaking
 open-assistant = Open { $name }
 timings = Timings
@@ -853,7 +851,9 @@ disconnect-assistant-description = Removes Super Voice's plugin and key from { $
 use-conversation-as-context = Use the conversation as context
 session-unnamed = Session
 session-speaking = Speaking
-session-listening = Listening
+session-talking-to = Talking to
+session-muted = Muted
+assistant-talking-to-session = Talking to { $session }
 session-agents = { $count ->
         [one] { $count } agent
        *[other] { $count } agents
