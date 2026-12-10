@@ -4547,6 +4547,132 @@
         ]
       }
     },
+    "/v1/settings/type_space_to_find_session": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read whether a dictation types a space to find the assistant session (scope: settings)",
+        "description": "Answers with the current state, on by default. Off finds the session from the user's last key in an assistant's prompt box alone.",
+        "operationId": "get_type_space_to_find_session",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeSpaceToFindSessionState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Turn typing a space to find the assistant session on or off (scope: settings)",
+        "description": "When on, a dictation started with Super Voice's shortcut types a space into the focused window as the microphone opens. The assistant session whose prompt box has the focus claims the dictation on that key, so it is heard with that session's context and sent there, and the space is erased. When no session claims it within a second, the space is erased then. Recording does not wait for it. Selected text is replaced by the space, and in a window that is not a text field Space may act, such as scrolling a page. On by default.",
+        "operationId": "set_type_space_to_find_session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TypeSpaceToFindSessionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeSpaceToFindSessionState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/settings/update_beta_optin": {
       "get": {
         "tags": [
@@ -8372,7 +8498,7 @@
           "transcribe"
         ],
         "summary": "Stop the in-flight microphone recording (scope: transcribe)",
-        "description": "Ends a recording started by `POST /stt/transcribe`. Idempotent: stopping when nothing is recording succeeds with `No recording in progress`.\n\n`message` says what happened — `Recording stop signal sent`, `Manual stop not enabled in current mode`, or `Transcription in progress, please wait`. The transcript itself does not come back here; it arrives on the `final_stt` event topic, or on the stream if the recording was started with `wait: true`.",
+        "description": "Ends a recording started by `POST /stt/transcribe`. Idempotent: stopping when nothing is recording succeeds with `No recording in progress`.\n\n`message` says what happened — `Recording stop signal sent`, `Manual stop not enabled in current mode`, `Transcription in progress, please wait`, or `Stop ignored: it came with the space typed to find the assistant session`. The transcript itself does not come back here; it arrives on the `final_stt` event topic, or on the stream if the recording was started with `wait: true`.",
         "operationId": "stt_transcribe_stop",
         "responses": {
           "200": {
@@ -16129,6 +16255,36 @@
         "enum": [
           "synthesis"
         ]
+      },
+      "TypeSpaceToFindSessionBody": {
+        "type": "object",
+        "description": "Turn typing a space to find the assistant session on or off",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the feature is on."
+          }
+        }
+      },
+      "TypeSpaceToFindSessionState": {
+        "type": "object",
+        "description": "Whether a shortcut dictation types a space to find the assistant session\nthe user is in.",
+        "required": [
+          "status",
+          "type_space_to_find_session"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "success"
+          },
+          "type_space_to_find_session": {
+            "type": "boolean"
+          }
+        }
       },
       "UninstallResponse": {
         "type": "object",
