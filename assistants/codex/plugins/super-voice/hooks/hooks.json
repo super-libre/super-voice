@@ -1,5 +1,5 @@
 {
-  "description": "Super Voice: list the conversation, tell a dictated prompt from a typed one, read a dictated prompt's answer aloud, and say aloud when Codex needs your permission.",
+  "description": "Super Voice: list the conversation, tell a dictated prompt from a typed one, read a dictated prompt's answer aloud and hear yours, and say aloud when Codex needs your permission.",
   "hooks": {
     "SessionStart": [
       {
@@ -44,9 +44,11 @@
             "input": {
               "event": "reply",
               "text": "${last_assistant_message}",
+              "listen_after": true,
               "hook": "codex",
               "session": { "id": "${session_id}", "folder": "${cwd}", "plugin_version": "{plugin_version}" }
-            }
+            },
+            "timeout": 3600
           }
         ]
       }

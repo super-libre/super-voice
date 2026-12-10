@@ -124,12 +124,27 @@ const AGY_SPOKEN_NOTE: &str = "The user said this aloud, through Super Voice. Do
     `no_answer_needed` when your reply needs no answer, as when it only reports work you \
     finished. Then the microphone does not open.";
 
+/// What Codex's model is told beside a spoken prompt, when Codex may
+/// listen: agy's note, with where `context` is. Codex shows its model only
+/// the start of the server's instructions, and defers the server's tools
+/// behind a search, so this is where it learns of `context`.
+const CODEX_SPOKEN_NOTE: &str = "The user said this aloud, through Super Voice. Do the work as \
+    you normally would. Only your final reply is read aloud to them: keep that reply short and \
+    plain to listen to, and end it with any question you have. Once it is read, the microphone \
+    opens for their answer, which comes back to you. Before you end the turn, call Super Voice's \
+    `context` tool (`mcp__super_voice`) with the names and terms they may say in their answer, \
+    and set `no_answer_needed` when your reply needs no answer, as when it only reports work you \
+    finished. Then the microphone does not open.";
+
 /// What `call`'s assistant is told beside a prompt the user said aloud.
 fn spoken_note(call: &CallContext) -> &'static str {
-    if call.assistant == Some(AssistantId::Antigravity) && call.listens && call.shows_talk {
-        AGY_SPOKEN_NOTE
-    } else {
-        SPOKEN_NOTE
+    if !(call.listens && call.shows_talk) {
+        return SPOKEN_NOTE;
+    }
+    match call.assistant {
+        Some(AssistantId::Antigravity) => AGY_SPOKEN_NOTE,
+        Some(AssistantId::Codex) => CODEX_SPOKEN_NOTE,
+        _ => SPOKEN_NOTE,
     }
 }
 
@@ -496,7 +511,7 @@ fn prompt_answer(call: &CallContext, spoken: bool, new: bool) -> String {
         Some(Hook::Codex) if spoken && !call.muted => serde_json::json!({
             "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
-                "additionalContext": SPOKEN_NOTE,
+                "additionalContext": spoken_note(call),
             },
         })
         .to_string(),
@@ -842,7 +857,16 @@ async fn read_reply(
         // by that take before any assistant speech after it, held or not.
         daemon.tts.expect_answer(&utterance, &session_speaker(who));
     }
-    if read && listen_after && !no_answer_needed && call.shows_talk && call.hook.is_none() {
+    let hears_answer = read && listen_after && !no_answer_needed && call.shows_talk;
+    if call.hook == Some(Hook::Codex) {
+        // Codex's Stop hook reads the answer as its own output.
+        return Some(Ok(if hears_answer {
+            codex_stop_output(hear_answer(daemon, call, &text, stops, cancel).await?)
+        } else {
+            String::new()
+        }));
+    }
+    if hears_answer && call.hook.is_none() {
         match hear_answer(daemon, call, &text, stops, cancel).await? {
             Answer::Said(words) => {
                 answer["answer"] = words.into();
@@ -855,6 +879,26 @@ async fn read_reply(
     }
     Some(Ok(for_caller(call, answer.to_string())))
 }
+
+/// What the user answered is, for Codex's Stop hook: said, a block of the
+/// stop, whose reason Codex sends its model as the turn's next prompt, so
+/// the turn goes on, and its reply is read and answered in turn; not heard,
+/// a message for the user; quiet, nothing. Codex ends the turn on either of
+/// the last two.
+fn codex_stop_output(answer: Answer) -> String {
+    match answer {
+        Answer::Said(words) => serde_json::json!({
+            "decision": "block",
+            "reason": format!("{ANSWERED_ALOUD}{words}"),
+        })
+        .to_string(),
+        Answer::Unheard(why) => serde_json::json!({ "systemMessage": why }).to_string(),
+        Answer::Quiet => String::new(),
+    }
+}
+
+/// What Codex's model is told before the words the user answered with.
+const ANSWERED_ALOUD: &str = "The user answered aloud, through Super Voice: ";
 
 /// What the user answered a spoken reply with ([`hear_answer`]).
 #[derive(Debug, PartialEq, Eq)]
@@ -1601,6 +1645,84 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&answer).unwrap(),
             serde_json::json!({ "read": false })
         );
+        assert!(!daemon.recording.is_busy());
+    }
+
+    /// Codex, as its hooks call.
+    fn codex() -> CallContext {
+        CallContext {
+            who: Who {
+                caller: Caller::Key("codex".to_string()),
+                named: Named {
+                    id: Some("codex-1".into()),
+                    ..Named::default()
+                },
+                connection: None,
+            },
+            assistant: Some(AssistantId::Codex),
+            hook: Some(Hook::Codex),
+            ..call()
+        }
+    }
+
+    /// Codex's model is told beside a spoken prompt, in its hook's output,
+    /// that the user answers its reply aloud, and where `context` is, unless
+    /// that answer is not heard.
+    #[test]
+    fn codex_is_told_of_the_answer_it_hears() {
+        let note = |call: &CallContext| {
+            serde_json::from_str::<serde_json::Value>(&prompt_answer(call, true, true)).unwrap()
+                ["hookSpecificOutput"]["additionalContext"]
+                .clone()
+        };
+        assert_eq!(note(&codex()), CODEX_SPOKEN_NOTE);
+        let deaf = CallContext {
+            listens: false,
+            ..codex()
+        };
+        let no_talk = CallContext {
+            shows_talk: false,
+            ..codex()
+        };
+        assert_eq!(note(&deaf), SPOKEN_NOTE);
+        assert_eq!(note(&no_talk), SPOKEN_NOTE);
+        assert_eq!(prompt_answer(&codex(), false, true), "");
+    }
+
+    /// Codex's Stop hook reads the answer as its own output: the user's words
+    /// go on with the turn as its next prompt; nothing heard tells the user
+    /// why; a reply the user stopped ends the turn quietly.
+    #[test]
+    fn codex_goes_on_with_the_turn_on_an_answer() {
+        let output =
+            |answer| serde_json::from_str::<serde_json::Value>(&codex_stop_output(answer)).unwrap();
+        assert_eq!(
+            output(Answer::Said("Yes, ship it.".to_string())),
+            serde_json::json!({
+                "decision": "block",
+                "reason": "The user answered aloud, through Super Voice: Yes, ship it.",
+            })
+        );
+        assert_eq!(
+            output(Answer::Unheard(NO_ANSWER_HEARD.to_string())),
+            serde_json::json!({ "systemMessage": "No speech heard." })
+        );
+        assert_eq!(codex_stop_output(Answer::Quiet), "");
+    }
+
+    /// Codex's hook hears nothing after the reply to a typed turn, which is
+    /// not read, and the turn ends.
+    #[tokio::test]
+    async fn codex_hears_no_answer_to_a_typed_turn() {
+        let daemon = Arc::new(test_daemon().await);
+        let codex = codex();
+        daemon.assistants.sessions.set_spoken(&codex.who, false);
+        let reply = Tool::Turn(TurnEvent::Reply {
+            text: "Done.".to_string(),
+            listen_after: true,
+        });
+        let outcome = run(&daemon, reply, &codex, &CancellationToken::new()).await;
+        assert_eq!(outcome, Some(Ok(String::new())));
         assert!(!daemon.recording.is_busy());
     }
 
@@ -3034,7 +3156,7 @@ mod tests {
         let answer = run(&daemon, sent, &codex, &cancel).await.unwrap().unwrap();
         let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
         assert_eq!(
-            answer["hookSpecificOutput"]["additionalContext"], SPOKEN_NOTE,
+            answer["hookSpecificOutput"]["additionalContext"], CODEX_SPOKEN_NOTE,
             "{answer}"
         );
         assert_eq!(daemon.assistants.sessions.spoken(&codex.who), Some(true));

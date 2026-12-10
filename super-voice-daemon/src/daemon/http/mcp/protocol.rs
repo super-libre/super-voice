@@ -8,7 +8,7 @@
 //! `speak` and `listen`, and a caller is offered only the ones its key or
 //! token may use. Claude Code's and `OpenCode`'s models also get `context`,
 //! which keeps the conversation's context for the user's next dictation, and
-//! agy's, for the user's answer after a spoken reply. A
+//! agy's and Codex's, for the user's answer after a spoken reply. A
 //! connected assistant's plugin also gets `stop`, `status`, `announce`,
 //! `session` and `turn`, kept from the model: see [`Plugin`].
 
@@ -99,11 +99,15 @@ impl Access {
     }
 
     /// Whether its model gets `context`: an assistant that keeps the
-    /// conversation's context, or agy, whose user answers a spoken reply
-    /// aloud ([`TurnEvent::Reply`]), when it may listen.
+    /// conversation's context, or agy or Codex, whose user answers a spoken
+    /// reply aloud ([`TurnEvent::Reply`]), when it may listen.
     fn offers_context(self) -> bool {
         self.may_listen
-            && (self.keeps_context() || self.assistant == Some(AssistantId::Antigravity))
+            && (self.keeps_context()
+                || matches!(
+                    self.assistant,
+                    Some(AssistantId::Antigravity | AssistantId::Codex)
+                ))
     }
 }
 
@@ -221,10 +225,11 @@ pub(crate) enum TurnEvent {
         again: bool,
     },
     /// The assistant answered with `text`, kept to read again, and read
-    /// aloud when the turn was spoken. `listen_after`, from agy's hook, when
-    /// the caller may listen: the user is recorded once the reply has been
-    /// read, and what they say is in the answer, for the plugin to send as
-    /// the assistant's next prompt.
+    /// aloud when the turn was spoken. `listen_after`, from agy's or Codex's
+    /// hook, when the caller may listen: the user is recorded once the reply
+    /// has been read, and what they say is in the answer, for the plugin to
+    /// send as the assistant's next prompt, or for Codex's Stop hook, the
+    /// block that goes on with the turn.
     Reply { text: String, listen_after: bool },
     /// The prompt box holds `text`, not sent yet: whether it holds what the
     /// user just dictated with Super Voice's shortcut, which a plugin sends
@@ -630,8 +635,8 @@ fn context_schema(in_full: bool) -> Value {
 }
 
 /// `context`, which the model of an assistant that keeps the conversation's
-/// context (`every_turn`) calls at the end of every turn, and agy's at the
-/// end of a spoken one: the names and terms the user may say next, what they
+/// context (`every_turn`) calls at the end of every turn, and agy's and
+/// Codex's at the end of a spoken one: the names and terms the user may say next, what they
 /// will talk about, and whether the reply needs an answer.
 fn context_tool(every_turn: bool) -> Value {
     let description = if every_turn {
@@ -1056,9 +1061,10 @@ mod tests {
     }
 
     /// Claude Code's and OpenCode's models get `context`, and are told to
-    /// call it every turn. agy's gets it for its spoken turns, and is told
-    /// with each spoken prompt rather than in the instructions. Codex's and a
-    /// client's with no assistant are not offered it.
+    /// call it every turn. agy's and Codex's get it for their spoken turns,
+    /// and are told with each spoken prompt rather than in the instructions,
+    /// which Codex cuts short. A client's with no assistant is not offered
+    /// it.
     #[test]
     fn claude_codes_and_opencodes_models_keep_the_conversations_context() {
         let claude_code = Access {
@@ -1100,13 +1106,13 @@ mod tests {
             assert!(offers(access));
             assert!(told(access));
         }
-        for access in [codex, both()] {
-            assert!(!offers(access));
+        assert!(!offers(both()));
+        assert!(!told(both()));
+        for access in [agy, codex] {
+            assert!(offers(access));
             assert!(!told(access));
         }
-        assert!(offers(agy));
-        assert!(!told(agy));
-        for access in [claude_code, agy] {
+        for access in [claude_code, agy, codex] {
             let deaf = Access {
                 may_listen: false,
                 ..access
@@ -1127,6 +1133,7 @@ mod tests {
         };
         assert!(description(claude_code).contains("every turn, typed or spoken"));
         assert!(description(agy).contains("every turn the user spoke"));
+        assert!(description(codex).contains("every turn the user spoke"));
 
         let call = |arguments: Value, access: Access| {
             handle(
@@ -1198,7 +1205,17 @@ mod tests {
                 }
             }
         );
-        let Handled::Reply(unknown) = call(json!({}), codex) else {
+        assert_eq!(
+            call(json!({ "no_answer_needed": true }), codex),
+            Handled::Call {
+                id: json!(3),
+                tool: Tool::Context {
+                    context: None,
+                    no_answer_needed: true,
+                }
+            }
+        );
+        let Handled::Reply(unknown) = call(json!({}), both()) else {
             panic!("a reply");
         };
         assert_eq!(unknown["error"]["code"], INVALID_PARAMS);
