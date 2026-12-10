@@ -18,7 +18,11 @@
 // dictation they start with Super Voice's shortcut is heard with its context,
 // and only that session sends it as spoken. Its words come to this part,
 // which puts them in that session's prompt at the cursor, wherever the user
-// clicked since, for their Enter.
+// clicked since. Unless the user turned that off on the Assistants page, the
+// row then counts down, and the prompt is sent as spoken, as OpenCode's Enter
+// sends it, unless the user presses a key or changes the prompt first. Off,
+// the words wait for their Enter. So does a dictation Super Voice typed into
+// the prompt, once its keys stop.
 //
 // OpenCode runs a server part for each folder it has open, often in one
 // background service for every TUI, so each call names the folder of the
@@ -29,9 +33,10 @@
 import { Plugin } from '@opencode/plugin/tui'
 import { Show, createSignal } from 'solid-js'
 
+import { Autosend, type Prompt } from './autosend'
 import { spacedAt } from './dictation'
 import { FocusClaims, type Key, isSpace } from './focus'
-import { type Dictation, type Heard, type Outcome, type Status, Voice } from './rpc'
+import { type Dictation, type Drafted, type Heard, type Outcome, type Status, Voice } from './rpc'
 
 /** How often the row asks Super Voice what this session's speech is doing
  * while something goes on: speech, Talk, a spoken conversation, or a reply
@@ -63,6 +68,12 @@ export default Plugin.define({
     const [conversation, setConversation] = createSignal(false)
     /** Whether the user shows Talk, as Super Voice last said. */
     const [shown, setShown] = createSignal(true)
+    /** Whether the user lets a prompt dictated into a session send by
+     * itself, as Super Voice last said. */
+    let autosends = true
+    /** The seconds left before a dictated prompt is sent, while it counts
+     * down. */
+    const [secondsLeft, setSecondsLeft] = createSignal<number | undefined>()
     /** The session whose reply is being read, to listen once it has been. */
     let armed: { sessionID: string; since: number; heard: boolean } | undefined
 
@@ -83,6 +94,36 @@ export default Plugin.define({
     /** A call about `sessionID`, to the server part of its folder. */
     const about = (sessionID: string) => callAt(folderOf(sessionID))
 
+    // Sending a dictated prompt by itself, after a countdown.
+    /** The editor a session's prompt is in, while it has the keys. */
+    const promptEditor = () => {
+      const editor = context.renderer.currentFocusedEditor
+      return currentSession() && editor && isInPrompt() ? editor : undefined
+    }
+    const autosend = new Autosend({
+      prompt: (): Prompt | undefined => {
+        const sessionID = currentSession()
+        const editor = promptEditor()
+        return sessionID && editor ? { sessionID, text: editor.plainText, cursor: editor.cursorOffset } : undefined
+      },
+      autosends: () => autosends,
+      isFree: () => phase() === 'idle',
+      draft: async ({ sessionID, text }) =>
+        (await voice.draft({ sessionID, text }, about(sessionID))) as Drafted,
+      // The prompt's own submit is what OpenCode's Enter runs: it sends the
+      // whole prompt as it stands, and empties it.
+      submit: () => {
+        const editor = promptEditor() as { submit?: () => boolean } | undefined
+        if (typeof editor?.submit === 'function') {
+          editor.submit()
+        } else {
+          context.ui.toast.show({ message: 'Press Enter to send what you said.', variant: 'info' })
+        }
+      },
+      clear: () => promptEditor()?.setText(''),
+      show: setSecondsLeft,
+    })
+
     // Telling Super Voice the user is in the session they type in.
     const claims = new FocusClaims()
     const claimFocus = (atOnce: boolean) => {
@@ -94,20 +135,26 @@ export default Plugin.define({
     const isInPrompt = () =>
       context.renderer.currentFocusedEditor != null && PROMPT_MODES.has(context.keymap.mode.current())
     const onKey = (key: Key) => {
-      if (isInPrompt()) {
+      const inPrompt = isInPrompt()
+      if (inPrompt) {
         claimFocus(isSpace(key))
       }
+      autosend.pressed(inPrompt && currentSession() !== undefined)
     }
     const onPaste = () => {
-      if (isInPrompt()) {
+      const inPrompt = isInPrompt()
+      if (inPrompt) {
         claimFocus(false)
       }
+      autosend.pressed(inPrompt && currentSession() !== undefined)
     }
     // The user came back to this terminal: what they dictate next is likely
     // for the session it shows.
     const onTerminalFocus = () => claimFocus(true)
-    context.renderer.keyInput.on('keypress', onKey)
-    context.renderer.keyInput.on('paste', onPaste)
+    // Ahead of OpenCode's own handlers, which stop the keys they take, as
+    // Enter, Backspace and the arrows: each key is seen, and none stopped.
+    context.renderer.keyInput.prependListener('keypress', onKey)
+    context.renderer.keyInput.prependListener('paste', onPaste)
     context.renderer.on('focus', onTerminalFocus)
 
     const talk = async (sessionID: string) => {
@@ -210,6 +257,10 @@ export default Plugin.define({
     }))
 
     const label = () => {
+      const left = secondsLeft()
+      if (left !== undefined) {
+        return `Sending in ${left} s. Press Enter to send now, or edit to stop.`
+      }
       if (phase() === 'listening') {
         return 'Listening. 0: Stop listening'
       }
@@ -222,10 +273,12 @@ export default Plugin.define({
       return '0: Talk'
     }
 
+    // A dictated prompt's countdown shows with Talk turned off too, as it
+    // sends the prompt by itself.
     const row = context.ui.slot({
       append: 'session.composer.top',
       render: () => (
-        <Show when={shown()}>
+        <Show when={shown() || secondsLeft() !== undefined}>
           <text fg={context.theme.text.muted}>{label()}</text>
         </Show>
       ),
@@ -235,12 +288,15 @@ export default Plugin.define({
     // cursor, the words on either side kept. One for a session it does not
     // show, or while a dialog has the keys, is left for another TUI, or for
     // Super Voice to type. It is asked for, and said placed, at the server
-    // part that holds it, the one that sent the event.
+    // part that holds it, the one that sent the event. Then it counts down
+    // and is sent, unless the user turned that off.
     const placeDictation = async (id: string, sessionID: string, location?: Location) => {
       if (sessionID !== currentSession() || !isInPrompt()) {
         return
       }
-      const { text } = (await voice.dictation({ id }, callAt(location)).catch(() => ({}))) as Dictation
+      const { text, autosend: sends } = (await voice
+        .dictation({ id }, callAt(location))
+        .catch(() => ({}))) as Dictation
       if (!text) {
         return
       }
@@ -253,6 +309,9 @@ export default Plugin.define({
         placed = true
       }
       await voice.placed({ id, sessionID, placed }, callAt(location)).catch(() => {})
+      if (placed && sends !== false) {
+        await autosend.offer()
+      }
     }
     const stopDictation = voice.events.on('dictation', event => {
       const { id, sessionID } = event.data as { id: string; sessionID: string }
@@ -292,10 +351,16 @@ export default Plugin.define({
       await voice
         .status({ sessionID }, about(sessionID))
         .then(status => {
-          const { speaking: isSpeaking, conversation: isConversation, talk: isShown } = status as Status
+          const {
+            speaking: isSpeaking,
+            conversation: isConversation,
+            talk: isShown,
+            autosend: sendsItself,
+          } = status as Status
           setSpeaking(isSpeaking)
           setConversation(isConversation)
           setShown(isShown)
+          autosends = sendsItself !== false
           if (!isShown) {
             armed = undefined
           }
@@ -319,6 +384,7 @@ export default Plugin.define({
     return () => {
       isClosed = true
       clearTimeout(pollTimer)
+      autosend.close()
       context.renderer.keyInput.off('keypress', onKey)
       context.renderer.keyInput.off('paste', onPaste)
       context.renderer.off('focus', onTerminalFocus)

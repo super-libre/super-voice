@@ -919,6 +919,67 @@ async fn an_assistants_sessions_are_its_own() {
     assert_eq!(sessions(&list), json!([]), "disconnecting forgets them");
 }
 
+/// OpenCode's plugin is told whether the user lets a prompt dictated into
+/// it send by itself, from OpenCode's own switch, which Claude Code's leaves
+/// alone.
+#[tokio::test]
+async fn opencode_is_told_whether_a_dictated_prompt_sends_by_itself() {
+    let port = free_port();
+    let daemon = start("mcp-opencode-autosend", Some(port)).await;
+    std::fs::create_dir_all(daemon.home().config.join("opencode")).expect("OpenCode has run");
+    let settings = token(&daemon, &["settings"]).await;
+    let via = Via::Tcp(port);
+    let (status, _) = daemon
+        .request(
+            Method::POST,
+            "/assistants/opencode/connect",
+            Some(&settings),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = daemon
+        .request(
+            Method::GET,
+            "/assistants/opencode/key",
+            Some(&settings),
+            None,
+        )
+        .await;
+    let key = body["key"].as_str().expect("key").to_string();
+    post(&via, &key, &initialize()).await;
+
+    let session = json!({ "id": "ses_1", "folder": "/home/me/app" });
+    let mut id = 1;
+    let mut autosends = async || {
+        id += 1;
+        let status = post(
+            &via,
+            &key,
+            &call(id, "status", json!({ "session": session })),
+        )
+        .await;
+        serde_json::from_str::<Value>(&said(&status)).expect("JSON")["autosend"].clone()
+    };
+    let set = async |assistant: &str, on: bool| {
+        let (status, _) = daemon
+            .request(
+                Method::PATCH,
+                &format!("/assistants/{assistant}"),
+                Some(&settings),
+                Some(&json!({ "autosend_dictated_prompts": on })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    };
+    assert_eq!(autosends().await, true, "on until the user turns it off");
+    set("opencode", false).await;
+    assert_eq!(autosends().await, false);
+    set("opencode", true).await;
+    set("claude-code", false).await;
+    assert_eq!(autosends().await, true, "Claude Code's switch is its own");
+}
+
 /// An assistant's turns are timed, and `GET /assistants/{id}/timings`
 /// answers them with their summary. Only the times are kept: what the user
 /// and the assistant said is in neither the answer nor the file.

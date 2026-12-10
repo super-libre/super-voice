@@ -303,7 +303,7 @@ test('a dictation goes to the TUI part for the prompt, not to the session as a p
   expect(server.prompted).toEqual([])
   expect(server.sentToTui).toEqual([{ name: 'dictation', data: { id: 'msg_1', sessionID: 's1' } }])
   // The first TUI part to ask takes it; any other gets nothing.
-  expect(await server.rpc().dictation({ id: 'msg_1' })).toEqual({ text: 'Fix the tests.' })
+  expect(await server.rpc().dictation({ id: 'msg_1' })).toEqual({ text: 'Fix the tests.', autosend: true })
   expect(await server.rpc().dictation({ id: 'msg_1' })).toEqual({})
   await server.rpc().placed({ id: 'msg_1', sessionID: 's1', placed: true })
   await server.rpc().placed({ id: 'msg_2', sessionID: 's1', placed: false })
@@ -325,5 +325,67 @@ test('the plugin asks for messages again at once when Super Voice waited for the
   })
   await settle()
   expect(asked).toBe(2)
+  await server.dispose()
+})
+
+test('a dictation the user does not let send by itself says so to the TUI part', async () => {
+  const server = await startServer(
+    [],
+    inboxHolds([{ id: 'msg_1', session: 's1', text: 'Fix the tests.', spoken: true, dictation: true, autosend: false }]),
+  )
+  await settle()
+  expect(await server.rpc().dictation({ id: 'msg_1' })).toEqual({ text: 'Fix the tests.', autosend: false })
+  await server.dispose()
+})
+
+test('the status says whether a dictated prompt sends by itself, on until Super Voice says it is off', async () => {
+  let autosend: boolean | undefined
+  const server = await startServer([], tool =>
+    tool === 'status' ? { speaking: false, talk: true, ...(autosend === undefined ? {} : { autosend }) } : {},
+  )
+  const sends = async () => ((await server.rpc().status({ sessionID: 's1' })) as { autosend: boolean }).autosend
+  expect(await sends()).toBe(true)
+  autosend = false
+  expect(await sends()).toBe(false)
+  await server.dispose()
+})
+
+test("a draft that holds the dictation makes the session's next prompt spoken when it holds those words", async () => {
+  const server = await startServer([], (tool, args) =>
+    tool === 'turn' && args.event === 'draft' ? { dictated: args.text === 'Fix the tests.' } : {},
+  )
+  const turns = () => calls.filter(call => call.tool === 'turn').map(call => call.args)
+  expect(await server.rpc().draft({ sessionID: 's1', text: 'Fix the tests.' })).toEqual({ dictated: true })
+  expect(turns().at(-1)).toEqual({
+    event: 'draft',
+    text: 'Fix the tests.',
+    session: { id: 's1', folder: '/home/user/project', plugin_version: '0.3.1' },
+  })
+  // The match used the dictation up: the prompt says what the draft held.
+  await server.run('session.prompt', { sessionID: 's1', prompt: { text: 'Fix the tests.' }, metadata: {} })
+  expect(turns().at(-1)).toMatchObject({ event: 'prompt', text: 'Fix the tests.', heard: 'Fix the tests.' })
+  // Once.
+  await server.run('session.prompt', { sessionID: 's1', prompt: { text: 'Fix the tests.' }, metadata: {} })
+  expect(turns().at(-1)!.heard).toBeUndefined()
+
+  // A draft that does not hold it changes nothing.
+  expect(await server.rpc().draft({ sessionID: 's1', text: 'Something typed.' })).toEqual({ dictated: false })
+  await server.run('session.prompt', { sessionID: 's1', prompt: { text: 'Something typed.' }, metadata: {} })
+  expect(turns().at(-1)!.heard).toBeUndefined()
+  await server.dispose()
+})
+
+test('a dictation that asked Super Voice itself is no prompt to send', async () => {
+  const server = await startServer([], (tool, args) =>
+    tool === 'turn' && args.event === 'draft' ? { dictated: true, answered: 'Read it again.', failed: false } : {},
+  )
+  expect(await server.rpc().draft({ sessionID: 's1', text: 'Say that again.' })).toEqual({
+    dictated: true,
+    answered: 'Read it again.',
+  })
+  await server.run('session.prompt', { sessionID: 's1', prompt: { text: 'Say that again.' }, metadata: {} })
+  const prompt = calls.filter(call => call.tool === 'turn').at(-1)!.args
+  expect(prompt.event).toBe('prompt')
+  expect(prompt.heard).toBeUndefined()
   await server.dispose()
 })

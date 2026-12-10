@@ -175,8 +175,9 @@ make nothing of it. On until the user turns it off.
 `autosend_dictated_prompts` says whether the assistant's plugin sends a prompt
 the user dictated into it with Super Voice's shortcut by itself, after a
 countdown. Off, the dictation is put in the prompt box with no countdown, and
-waits for Enter. Only Claude Code's plugin can read and send its prompt box;
-the others keep it on and make nothing of it. On until the user turns it off.
+waits for Enter. Only Claude Code's and OpenCode's plugins can read and send
+their prompt box; the others keep it on and make nothing of it. On until the
+user turns it off.
 
 `sessions` are the assistant's, or the key's, open sessions, oldest first: one
 conversation each, as [the MCP server tells them apart](../../mcp.md#sessions).
@@ -397,11 +398,11 @@ list.
 3. `show_talk`: whether its plugin shows Talk above the prompt, for Claude
    Code and OpenCode. Off, the plugin shows nothing there, the `0` key types a
    `0`, and the microphone does not open after a reply is read.
-4. `autosend_dictated_prompts`: whether Claude Code's plugin sends a prompt the
-   user dictated into it with Super Voice's shortcut by itself, as spoken,
-   after a 5 second countdown that editing the prompt stops. The countdown
-   shows above the prompt even with Talk hidden. Off, the prompt waits for
-   Enter, and still counts as spoken.
+4. `autosend_dictated_prompts`: whether Claude Code's or OpenCode's plugin
+   sends a prompt the user dictated into it with Super Voice's shortcut by
+   itself, as spoken, after a 5 second countdown that editing the prompt
+   stops. The countdown shows above the prompt even with Talk hidden. Off,
+   the prompt waits for Enter, and still counts as spoken.
 5. `speaks_aloud`: whether its sessions speak aloud. Off mutes every one of
    them, as [muting a session](#patch-assistantssessions) does, and stops
    their speech at once.

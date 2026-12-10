@@ -3,24 +3,12 @@
 // The TUI part's focus claims: when it tells Super Voice the user is in a
 // session. And which server part it asks: the one of the session's folder,
 // and for a dictation, the one that sent it. OpenCode's TUI modules are
-// stood in for: only OpenCode itself gives them to the plugin.
-import { EventEmitter } from 'node:events'
-
-import { afterEach, beforeEach, expect, mock, setSystemTime, test } from 'bun:test'
+// stood in for (`tui.stand-in.ts`): only OpenCode itself gives them to the
+// plugin.
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test'
 
 import { FOCUS_EVERY_MS, FocusClaims, isSpace } from './focus'
-
-mock.module('@opencode/plugin/tui', () => ({ Plugin: { define: (plugin: unknown) => plugin } }))
-mock.module('@opencode/plugin/rpc', () => ({ Rpc: { define: (rpc: unknown) => rpc } }))
-mock.module('solid-js', () => ({
-  Show: () => null,
-  createSignal: <T,>(value: T) => {
-    let current = value
-    return [() => current, (next: T) => (current = next)]
-  },
-}))
-mock.module('react/jsx-dev-runtime', () => ({ jsxDEV: () => null, Fragment: 'fragment' }))
-mock.module('react/jsx-runtime', () => ({ jsx: () => null, jsxs: () => null, Fragment: 'fragment' }))
+import { startTui } from './tui.stand-in'
 
 test('a key tells Super Voice once a second at most, a space at once', () => {
   const claims = new FocusClaims()
@@ -50,83 +38,6 @@ test('a space is a space typed, not a shortcut with one', () => {
   expect(isSpace({ name: 'space', sequence: '\x00', ctrl: true })).toBe(false)
   expect(isSpace({ name: 'space', sequence: '\x1b ', meta: true })).toBe(false)
 })
-
-/** The TUI part, set up with a stand-in for OpenCode's context: `route` is
- * the screen shown, `mode` the keymap's, `editor` whether an editor has the
- * focus. What it asks the server part, and where, is kept in `asked`. Each
- * session in `folders` works in its folder there; OpenCode knows none for
- * the others. The TUI was started in `/tui`. */
-async function startTui() {
-  const { default: plugin } = (await import('./tui')) as unknown as {
-    default: { setup: (context: unknown) => () => void }
-  }
-  const asked: Array<{ method: string; input: unknown; options: unknown }> = []
-  const state = {
-    route: { type: 'session', sessionID: 's1' } as { type: string; sessionID?: string },
-    mode: 'base',
-    editor: true as boolean,
-    folders: { s1: '/sessions/s1' } as Record<string, string>,
-  }
-  const asks =
-    (method: string, answer: unknown = {}) =>
-    async (input: unknown, options?: unknown) => {
-      asked.push({ method, input, options })
-      return answer
-    }
-  const listeners = new Map<string, (event: unknown) => void>()
-  const voice = {
-    talk: asks('talk', { noSpeech: true }),
-    read: asks('read'),
-    stop: asks('stop'),
-    status: async () => ({ speaking: false, conversation: false, talk: true }),
-    focus: asks('focus'),
-    dictation: asks('dictation', { text: 'dictated words' }),
-    placed: asks('placed'),
-    events: {
-      on: (name: string, listener: (event: unknown) => void) => {
-        listeners.set(name, listener)
-        return () => listeners.delete(name)
-      },
-    },
-  }
-  const editor = {
-    plainText: 'keep this',
-    cursorOffset: 5,
-    insertText(text: string) {
-      const { plainText, cursorOffset } = editor
-      editor.plainText = plainText.slice(0, cursorOffset) + text + plainText.slice(cursorOffset)
-    },
-  }
-  const renderer = Object.defineProperties(new EventEmitter(), {
-    keyInput: { value: new EventEmitter() },
-    currentFocusedEditor: { get: () => (state.editor ? editor : null) },
-  }) as EventEmitter & { keyInput: EventEmitter }
-  const context = {
-    client: { rpc: () => voice, session: { prompt: async () => ({}) } },
-    renderer,
-    keymap: { layer: () => {}, mode: { current: () => state.mode } },
-    ui: {
-      router: { current: () => state.route },
-      slot: () => () => {},
-      toast: { show: () => {} },
-    },
-    theme: { text: { muted: 'grey' } },
-    data: {
-      session: {
-        get: (sessionID: string) => {
-          const directory = state.folders[sessionID]
-          return { id: sessionID, ...(directory ? { location: { directory } } : {}) }
-        },
-      },
-      location: { default: () => ({ directory: '/tui' }) },
-    },
-  }
-  const dispose = plugin.setup(context)
-  const key = (name: string, sequence = name) => renderer.keyInput.emit('keypress', { name, sequence })
-  const claims = () => asked.filter(ask => ask.method === 'focus').map(ask => ask.input)
-  const emit = (name: string, event: unknown) => listeners.get(name)?.(event)
-  return { state, renderer, editor, asked, key, claims, emit, dispose }
-}
 
 let now = 1_000_000
 const advance = (ms: number) => setSystemTime(new Date((now += ms)))
@@ -222,6 +133,7 @@ test("a call about a session OpenCode knows no folder for goes to the TUI's", as
 // nothing, and left the dictation to be typed.
 test('a dictation is taken from, and said placed to, the server part that sent it', async () => {
   const tui = await startTui()
+  tui.state.dictation = { text: 'dictated words', autosend: false }
   tui.emit('dictation', {
     type: 'rpc.super-voice.dictation',
     location: { directory: '/sent' },

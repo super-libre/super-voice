@@ -193,11 +193,10 @@ the session's prompt box:
    are spaced from the words on either side, and what the user had typed
    stays.
 3. The plugin says so with `delivered`, `sent` when the box took them.
-4. With the assistant's `autosend_dictated_prompts` on, Claude Code's plugin
-   counts down and sends the box, as for a dictation typed into it. Off, the
-   words wait for the user's Enter, with no countdown. OpenCode's plugin
-   always leaves them for Enter, as it does a dictation typed into its
-   prompt.
+4. With the assistant's `autosend_dictated_prompts` on, Claude Code's and
+   OpenCode's plugins ask with a `draft` turn whether the box holds the
+   dictation, then count down and send the box, as for a dictation typed
+   into it. Off, the words wait for the user's Enter, with no countdown.
 5. The words still count as dictated. The `draft` and `prompt` turns that
    hold them are told so, as for words typed in.
 

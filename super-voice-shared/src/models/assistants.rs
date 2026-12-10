@@ -92,7 +92,8 @@ pub struct Assistant {
     /// `OpenCode`'s, the assistants with a Talk of their own.
     pub show_talk: bool,
     /// Whether its plugin sends a prompt the user dictated into it with
-    /// Super Voice's shortcut by itself, after a countdown: Claude Code's.
+    /// Super Voice's shortcut by itself, after a countdown: Claude Code's
+    /// and `OpenCode`'s.
     pub autosend_dictated_prompts: bool,
     /// Whether its sessions speak aloud: off mutes them all. What the user
     /// asks to hear, like Talk or a reply read again, still plays. On when

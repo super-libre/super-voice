@@ -431,6 +431,15 @@ fn each_assistant_has_its_own_switches() {
         ]
     );
     assert_eq!(
+        flags(AssistantId::OpenCode),
+        [
+            Flag::ShowTalk,
+            Flag::AutosendDictatedPrompts,
+            Flag::AnnounceWhenNeeded,
+            Flag::ConversationContext
+        ]
+    );
+    assert_eq!(
         flags(AssistantId::Codex),
         [Flag::AnnounceWhenNeeded, Flag::ConversationContext]
     );

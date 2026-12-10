@@ -280,10 +280,11 @@ pub struct AssistantsConfig {
         deserialize_with = "super_voice_shared::utils::serde_helpers::deserialize_or_default"
     )]
     pub show_talk: BTreeMap<String, bool>,
-    /// Whether Claude Code's plugin sends a prompt the user dictated into it
-    /// with Super Voice's shortcut by itself, after a countdown, by its wire
-    /// id. Kept as [`announce_when_needed`](Self::announce_when_needed) is:
-    /// only a `false`.
+    /// Whether an assistant's plugin, Claude Code's or `OpenCode`'s, sends a
+    /// prompt the user dictated into it with Super Voice's shortcut by
+    /// itself, after a countdown, by its wire id. Kept as
+    /// [`announce_when_needed`](Self::announce_when_needed) is: only a
+    /// `false`.
     #[serde(
         default,
         deserialize_with = "super_voice_shared::utils::serde_helpers::deserialize_or_default"

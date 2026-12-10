@@ -14,13 +14,24 @@
 // It takes the messages Super Voice holds for the sessions in its folder as
 // they come, and sends each as the user's prompt, queued behind the turn under
 // way. A dictation the user made while in one of its sessions comes the same
-// way, and goes to the TUI part, which puts it in that session's prompt. A
-// session the user muted gets no note that its reply is read aloud.
+// way, and goes to the TUI part, which puts it in that session's prompt. When
+// the TUI part finds the prompt holds a dictation, to send it by itself, the
+// session's next prompt is spoken when it holds those words, edited a little
+// or not. A session the user muted gets no note that its reply is read aloud.
 
 import { Plugin } from '@opencode/plugin'
 
 import { SuperVoice, type Target, readPluginVersion } from './mcp'
-import { type DictationInput, type PlacedInput, type ReadInput, type SessionInput, type Status, Voice } from './rpc'
+import {
+  type DictationInput,
+  type DraftInput,
+  type Drafted,
+  type PlacedInput,
+  type ReadInput,
+  type SessionInput,
+  type Status,
+  Voice,
+} from './rpc'
 import { focusArgs, talkArgs } from './terms'
 import { MODEL_TOOL_NAMES, NOT_SPOKEN_TO, PLUGIN_TOOL_NAMES, SPOKEN_NOTE, fieldsOf, heardOf } from './voice'
 
@@ -138,6 +149,12 @@ export default Plugin.define({
      * `context`, until their next prompt: the microphone stays closed after
      * it is read, and 0 only stops it. */
     const noAnswer = new Set<string>()
+    /** What each session's prompt held when Super Voice said it holds what
+     * the user just dictated, until the session's next prompt: that prompt
+     * is spoken when it holds these words, sent by the TUI part's countdown
+     * or by the user's Enter, a word or two fixed by hand. The match used
+     * the dictation up, so Super Voice can't tell it by itself any more. */
+    const drafted = new Map<string, string>()
 
     /** Each session's title, as OpenCode shows it, once it has one. */
     const titles = new Map<string, string>()
@@ -225,10 +242,12 @@ export default Plugin.define({
       })
       noAnswer.delete(event.sessionID)
       const isTalk = isSpoken(event.metadata)
+      const heard = drafted.get(event.sessionID)
+      drafted.delete(event.sessionID)
       const answer = await call('turn', event.sessionID, {
         event: 'prompt',
         text: event.prompt.text,
-        ...(isTalk ? { spoken: true } : {}),
+        ...(isTalk ? { spoken: true } : heard !== undefined ? { heard } : {}),
       })
       const fields = fieldsOf(answer)
       const isPromptSpoken = isTalk || fields.spoken === true
@@ -279,8 +298,9 @@ export default Plugin.define({
       }
     })
 
-    /** The dictations for a session's prompt, by id, until a TUI takes one. */
-    const dictations = new Map<string, { sessionID: string; text: string }>()
+    /** The dictations for a session's prompt, by id, until a TUI takes one,
+     * and whether the user lets each send by itself. */
+    const dictations = new Map<string, { sessionID: string; text: string; autosend: boolean }>()
     const rpc = await ctx.rpc.register(Voice, {
       talk: async (input, context) => {
         const { sessionID } = input as SessionInput
@@ -319,7 +339,21 @@ export default Plugin.define({
         const { id } = input as DictationInput
         const waiting = dictations.get(id)
         dictations.delete(id)
-        return waiting ? { text: waiting.text } : {}
+        return waiting ? { text: waiting.text, autosend: waiting.autosend } : {}
+      },
+      draft: async input => {
+        const { sessionID, text } = input as DraftInput
+        const answer = await call('turn', sessionID, { event: 'draft', text })
+        const { dictated, answered } = fieldsOf(answer)
+        const said: Drafted = { dictated: dictated === true }
+        if (said.dictated && typeof answered === 'string') {
+          // The dictation asked Super Voice itself, as "say that again"
+          // does: it is no prompt.
+          said.answered = answered
+        } else if (said.dictated) {
+          drafted.set(sessionID, text)
+        }
+        return said
       },
       placed: async input => {
         const { id, sessionID, placed } = input as PlacedInput
@@ -335,6 +369,9 @@ export default Plugin.define({
           conversation: spoken.get(sessionID) === true && !noAnswer.has(sessionID),
           // Shown until Super Voice says the user turned it off.
           talk: status.talk !== false,
+          // On until Super Voice says the user turned it off, as Claude
+          // Code's plugin takes it.
+          autosend: status.autosend !== false,
         }
         return answered
       },
@@ -402,13 +439,14 @@ export default Plugin.define({
           text,
           spoken: isSpokenMessage,
           dictation,
+          autosend,
         } = (message ?? {}) as Record<string, unknown>
         if (typeof id !== 'string' || typeof sessionID !== 'string' || typeof text !== 'string') {
           continue
         }
         if (dictation === true) {
           // For the TUI part that shows the session, to put in its prompt.
-          dictations.set(id, { sessionID, text })
+          dictations.set(id, { sessionID, text, autosend: autosend !== false })
           setTimeout(() => dictations.delete(id), DICTATION_KEPT_MS)
           void rpc.events.emit('dictation', { id, sessionID })
         } else {
@@ -463,6 +501,7 @@ export default Plugin.define({
         } else if (event.type === 'session.deleted') {
           spoken.delete(data.sessionID)
           noAnswer.delete(data.sessionID)
+          drafted.delete(data.sessionID)
           titles.delete(data.sessionID)
           exchanges.delete(data.sessionID)
           await call('session', data.sessionID, { event: 'end' })

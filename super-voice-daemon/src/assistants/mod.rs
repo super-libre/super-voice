@@ -86,7 +86,7 @@ const CODEX_MARKETPLACE: &str = "super-voice";
 /// Super Voice's plugin for `OpenCode`, by each file's name in its folder:
 /// the server part, which holds the connection to Super Voice, and the TUI
 /// part, Talk.
-const OPENCODE_PLUGIN_FILES: [(&str, &str); 8] = [
+const OPENCODE_PLUGIN_FILES: [(&str, &str); 9] = [
     (
         "server.ts",
         include_str!("../../../assistants/opencode/server.ts"),
@@ -122,6 +122,10 @@ const OPENCODE_PLUGIN_FILES: [(&str, &str); 8] = [
     (
         "dictation.ts",
         include_str!("../../../assistants/opencode/dictation.ts"),
+    ),
+    (
+        "autosend.ts",
+        include_str!("../../../assistants/opencode/autosend.ts"),
     ),
 ];
 
@@ -1235,6 +1239,7 @@ mod tests {
                 "./voice",
                 "./focus",
                 "./dictation",
+                "./autosend",
             ] {
                 if text.contains(&format!("from '{import}'")) {
                     let file = import.trim_start_matches("./");
