@@ -416,6 +416,15 @@ impl GlobalShortcuts {
         timestamp: u64,
         options: HashMap<&str, Value<'_>>,
     ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn deactivated(
+        emitter: &SignalEmitter<'_>,
+        session_handle: ObjectPath<'_>,
+        shortcut_id: &str,
+        timestamp: u64,
+        options: HashMap<&str, Value<'_>>,
+    ) -> zbus::Result<()>;
 }
 
 struct FakeSession {
@@ -1474,5 +1483,67 @@ async fn a_press_on_the_session_is_handed_on() {
         id,
         ShortcutId::ReadAloud,
         "the other session's press is not ours"
+    );
+}
+
+/// A shortcut held is one press, though GNOME says `Activated` again for
+/// each key repeat until the keys come up. A press after it came up is a
+/// press again.
+#[tokio::test]
+async fn a_held_shortcut_is_one_press() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(home.path());
+    let (portal, calls) = fake_portal(&bus).await;
+
+    let (pressed, mut presses) = tokio::sync::mpsc::unbounded_channel();
+    let session = Session::open(bus.connect().await, move |id| {
+        let _ = pressed.send(id);
+    })
+    .await
+    .expect("open");
+    session.bind(&[ShortcutId::Dictate]).await.expect("bind");
+    let ours = calls.lock().unwrap().sessions[0].clone();
+    let ours = ObjectPath::try_from(ours.as_str()).unwrap();
+    let emitter = SignalEmitter::new(&portal, PORTAL_PATH).expect("emitter");
+    let activated = async |at: u64| {
+        GlobalShortcuts::activated(&emitter, ours.clone(), "dictate", at, HashMap::new())
+            .await
+            .expect("emit");
+    };
+    let deactivated = async |at: u64| {
+        GlobalShortcuts::deactivated(&emitter, ours.clone(), "dictate", at, HashMap::new())
+            .await
+            .expect("emit");
+    };
+
+    // Held: the press, GNOME's repeat delay, then a repeat every 30 ms.
+    activated(0).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for at in (500..1000).step_by(30) {
+        activated(at).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    deactivated(1000).await;
+    // Then a tap.
+    activated(1500).await;
+    deactivated(1600).await;
+
+    let mut got = Vec::new();
+    for _ in 0..2 {
+        let id = tokio::time::timeout(Duration::from_secs(5), presses.recv())
+            .await
+            .expect("a press arrives")
+            .expect("the channel is open");
+        got.push(id);
+    }
+    // The tap's press came after every repeat, so none is still on its way.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    while let Ok(id) = presses.try_recv() {
+        got.push(id);
+    }
+    assert_eq!(
+        got,
+        [ShortcutId::Dictate, ShortcutId::Dictate],
+        "the hold, then the tap"
     );
 }

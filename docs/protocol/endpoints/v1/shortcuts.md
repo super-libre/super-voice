@@ -108,6 +108,11 @@ unit the daemon runs in, and the daemon logs a warning naming that id.
    Input-source switching keeps its other keys, such as the keyboard's own
    switch key. Only keys the daemon took are given back: ones the user freed
    stay free.
+6. A shortcut held down runs its command once. GNOME tells a press again for
+   each key repeat while the keys are held, and the daemon does not count
+   those as presses. A press counts again once the desktop says the keys came
+   up. Should that word be lost, a press counts again once 2.5 seconds pass
+   with no press told.
 
 ### On Hyprland
 
