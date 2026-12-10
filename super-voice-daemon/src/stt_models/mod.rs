@@ -15,8 +15,6 @@ pub mod download;
 pub mod model_definition;
 pub use model_definition::ModelDefinition;
 pub mod subprocess;
-// `SubprocessBackend::realtime_session` is the caller still to come.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod subprocess_realtime;
 pub mod transcribe;
 pub mod v1;

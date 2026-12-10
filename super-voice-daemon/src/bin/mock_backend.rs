@@ -3,6 +3,11 @@
 //! contract over `SUPER_VOICE_BACKEND_SOCKET` with canned responses — loads no
 //! model and needs no GPU or network. Built only with the `test-fixtures`
 //! feature.
+//!
+//! `GET /v1/transcribe/realtime` is a WebSocket session: it counts the samples
+//! it is sent, previews after each binary frame, and answers `stop` with a
+//! `done` naming the count, the sample rate and the model (`x-voice-model`).
+//! The model `mock-realtime-fails` refuses the session at `start`.
 
 #[path = "mock/serve.rs"]
 mod serve;
@@ -10,6 +15,7 @@ mod serve;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
@@ -43,6 +49,7 @@ async fn main() {
         .route("/v1/prepare", post(prepare))
         .route("/v1/transcribe", post(transcribe))
         .route("/v1/process", post(process))
+        .route("/v1/transcribe/realtime", get(realtime))
         .route(
             "/v1/cancel",
             post(|| async { Json(json!({ "status": "success", "message": "Cancelled" })) }),
@@ -251,4 +258,86 @@ async fn process(
         StatusCode::OK,
         Json(json!({ "status": "success", "text": format!("processed: {text}{echoed}") })),
     )
+}
+
+/// The model a test opens a realtime session on to have the backend refuse it.
+const REALTIME_FAILS: &str = "mock-realtime-fails";
+
+/// `GET /v1/transcribe/realtime`: upgrade to a WebSocket, if the model is
+/// loaded, and serve one session.
+async fn realtime(
+    State(s): State<Arc<AppState>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> impl IntoResponse {
+    let loaded = s.loaded.load(Ordering::SeqCst);
+    let model = headers
+        .get("x-voice-model")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    ws.on_upgrade(move |socket| realtime_session(socket, loaded, model))
+}
+
+async fn realtime_session(mut socket: WebSocket, loaded: bool, model: String) {
+    if !loaded {
+        send_error(&mut socket, "not_ready").await;
+        return;
+    }
+    let mut rate = 16000u64;
+    let mut samples = 0usize;
+    while let Some(Ok(message)) = socket.recv().await {
+        match message {
+            Message::Text(text) => {
+                let Ok(frame) = serde_json::from_str::<Value>(text.as_str()) else {
+                    continue;
+                };
+                match frame.get("type").and_then(Value::as_str) {
+                    Some("start") => {
+                        if model == REALTIME_FAILS {
+                            send_error(&mut socket, "mock refused the session").await;
+                            return;
+                        }
+                        rate = frame
+                            .get("sample_rate")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(rate);
+                    }
+                    Some("stop") => {
+                        let done = json!({
+                            "type": "done",
+                            "transcription": format!(
+                                "mock realtime: {samples} samples at {rate} Hz, model {model}"
+                            ),
+                        });
+                        let _ = socket.send(Message::Text(done.to_string().into())).await;
+                        let _ = socket.send(Message::Close(None)).await;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            Message::Binary(bytes) => {
+                samples += bytes.len() / 2;
+                let preview =
+                    json!({ "type": "preview", "text": format!("heard {samples} samples") });
+                if socket
+                    .send(Message::Text(preview.to_string().into()))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            Message::Close(_) => return,
+            _ => {}
+        }
+    }
+}
+
+/// Send an `error` frame and close.
+async fn send_error(socket: &mut WebSocket, message: &str) {
+    let frame = json!({ "type": "error", "message": message });
+    let _ = socket.send(Message::Text(frame.to_string().into())).await;
+    let _ = socket.send(Message::Close(None)).await;
 }

@@ -50,7 +50,8 @@ pub async fn serve(app: Router) {
     }
 }
 
-/// Answer one connection's requests on a task of its own.
+/// Answer one connection's requests on a task of its own. A request may
+/// upgrade, as a realtime session does.
 fn connection<S>(app: Router, stream: S)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
@@ -58,6 +59,7 @@ where
     tokio::spawn(async move {
         let _ = hyper::server::conn::http1::Builder::new()
             .serve_connection(TokioIo::new(stream), TowerToHyperService::new(app))
+            .with_upgrades()
             .await;
     });
 }

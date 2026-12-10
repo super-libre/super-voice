@@ -24,9 +24,12 @@ use super_voice_shared::utils::audio::{ResampleQuality, resample};
 use crate::backend_headers::{self, Feature};
 use crate::stt_models::backends::manifest::{FileSpec, Manifest};
 use crate::stt_models::download::DownloadItem;
+use crate::stt_models::subprocess_realtime::{STOP_IDLE_TIMEOUT, relay};
 use crate::stt_models::transcribe::{
     ModelInfo, ModelInfoData, ModelState, Transcribe, dictation_context,
 };
+use futures::StreamExt as _;
+use super_engine_daemon::realtime::ConsumerStreamTransport;
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
 
 const SAMPLE_RATE: u32 = 16000;
@@ -182,12 +185,20 @@ impl SubprocessBackend {
         self
     }
 
-    /// The headers a model request carries: the JSON body, which model it is
-    /// for, and a dictation's own context when it brought one. The engine
-    /// sends a header the request names in place of the instance's, so that
-    /// context replaces the user's for this request alone.
+    /// The headers a model request carries: the JSON body, then
+    /// [`Self::session_headers`].
     fn model_headers(&self, extra: Option<&ExtraContext>) -> Vec<(String, String)> {
         let mut headers = json_headers();
+        headers.extend(self.session_headers(extra));
+        headers
+    }
+
+    /// Which model a request is for, and a dictation's own context when it
+    /// brought one. The engine sends a header the request names in place of the
+    /// instance's, so that context replaces the user's for this request alone.
+    /// No content type: a realtime session has no body.
+    fn session_headers(&self, extra: Option<&ExtraContext>) -> Vec<(String, String)> {
+        let mut headers = Vec::new();
         backend_headers::push(
             &mut headers,
             Feature::SpeechToText,
@@ -280,6 +291,27 @@ impl Transcribe for SubprocessBackend {
             .request("POST", "/v1/process", &self.model_headers(extra), body)
             .await?;
         crate::stt_models::v1::parse_process_response(status, &resp)
+    }
+
+    /// Run one consumer realtime session: a WebSocket to the backend's
+    /// `/v1/transcribe/realtime`, relayed to the client. The headers are read
+    /// once, at session start, so a context edited mid-take applies to the next
+    /// session.
+    ///
+    /// # Errors
+    /// Returns an error if the backend cannot be dialed, or if the session ends
+    /// any way but the backend's `done`.
+    async fn realtime_session(
+        &self,
+        transport: ConsumerStreamTransport,
+        extra: Option<&ExtraContext>,
+    ) -> Result<()> {
+        let socket = self
+            .backend
+            .websocket("/v1/transcribe/realtime", &self.session_headers(extra))
+            .await?;
+        let (to_backend, from_backend) = socket.split();
+        relay(to_backend, from_backend, transport, STOP_IDLE_TIMEOUT).await
     }
 }
 
