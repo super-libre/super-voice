@@ -50,10 +50,7 @@
     # OpenCode's `opencode.jsonc`, edited in place with its comments and
     # trailing commas kept.
     jsonc-parser = { version = "0.34.0", features = ["cst"] }
-    hyper-util = {
-        version = "0.1",
-        features = ["http1", "server", "server-auto", "tokio"]
-    }
+    hyper-util = { version = "0.1", features = ["http1", "server", "tokio"] }
     libc.workspace = true
     log.workspace = true
     parking_lot.workspace = true
