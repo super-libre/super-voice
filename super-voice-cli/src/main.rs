@@ -38,6 +38,9 @@ mod audio_file;
 mod hotkey;
 #[cfg(target_os = "macos")]
 mod service;
+#[cfg(windows)]
+#[path = "service_windows.rs"]
+mod service;
 
 const APP_ID: AppId = super_voice_shared::daemon::session::app_id("super-voice-cli");
 const APP_NAME: &str = "Super Voice CLI";
@@ -89,8 +92,9 @@ fn main() -> Result<()> {
         }
         return hotkey::run(socket_path, binding);
     }
-    // Talks to launchd rather than the daemon, and needs no runtime.
-    #[cfg(target_os = "macos")]
+    // Talks to launchd, or Task Scheduler, rather than the daemon, and needs
+    // no runtime.
+    #[cfg(any(target_os = "macos", windows))]
     if let Some(("service", sub)) = matches.subcommand() {
         return service::run(sub);
     }
@@ -373,10 +377,17 @@ fn platform_subcommands(cli: Command) -> Command {
         .subcommand(service::command())
 }
 
+/// On Windows the daemon binds the shortcuts itself, and a sign-in task runs
+/// it.
+#[cfg(windows)]
+fn platform_subcommands(cli: Command) -> Command {
+    cli.subcommand(service::command())
+}
+
 /// Nothing to add on Linux: the desktop environment binds the shortcuts there
 /// and runs `voice record --write` and `voice speak --read` itself, and
 /// systemd runs the daemon.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn platform_subcommands(cli: Command) -> Command {
     cli
 }
