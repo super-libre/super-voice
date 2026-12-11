@@ -76,6 +76,9 @@ export default Plugin.define({
     const [secondsLeft, setSecondsLeft] = createSignal<number | undefined>()
     /** The session whose reply is being read, to listen once it has been. */
     let armed: { sessionID: string; since: number; heard: boolean } | undefined
+    /** When each session's last reply read aloud began, as `status` last
+     * said: one it says that differs is a new reply. */
+    const seenReplies = new Map<string, number>()
 
     const currentSession = (): string | undefined => {
       const route = context.ui.router.current() as { type?: string; sessionID?: string }
@@ -321,8 +324,9 @@ export default Plugin.define({
 
     const stopReplied = voice.events.on('replied', event => {
       const sessionID = (event.data as { sessionID: string }).sessionID
-      // Nothing records without the row to say so.
-      if (sessionID === currentSession() && shown()) {
+      // Nothing records without the row to say so. `status` may have told of
+      // this reply first.
+      if (sessionID === currentSession() && shown() && armed?.sessionID !== sessionID) {
         armed = { sessionID, since: Date.now(), heard: false }
         pollIn(0)
       }
@@ -356,11 +360,23 @@ export default Plugin.define({
             conversation: isConversation,
             talk: isShown,
             autosend: sendsItself,
+            replied,
           } = status as Status
           setSpeaking(isSpeaking)
           setConversation(isConversation)
           setShown(isShown)
           autosends = sendsItself !== false
+          // A reply read aloud since the last look, though no `replied` event
+          // came: a TUI gets no events at all once OpenCode's background
+          // service restarts under it. Its reading had started by then, so
+          // once nothing plays, it has been read. One read a while ago, as
+          // before the TUI started, is left alone.
+          if (typeof replied === 'number' && seenReplies.get(sessionID) !== replied) {
+            seenReplies.set(sessionID, replied)
+            if (isShown && armed?.sessionID !== sessionID && Date.now() - replied < START_WAIT_MS) {
+              armed = { sessionID, since: replied, heard: true }
+            }
+          }
           if (!isShown) {
             armed = undefined
           }

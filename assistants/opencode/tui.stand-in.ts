@@ -43,10 +43,11 @@ mock.module('react/jsx-runtime', () => ({ jsx: element, jsxs: element, Fragment:
 /** The TUI part, set up with a stand-in for OpenCode's context: `route` is
  * the screen shown, `mode` the keymap's, `editor` whether an editor has the
  * focus, `talk` whether the user shows Talk, `autosend` whether Super Voice says a dictated prompt sends by
- * itself. What it asks the server part, and where, is kept in `asked`, and
- * `drafted` is what Super Voice answers a draft. Each session in `folders`
- * works in its folder there; OpenCode knows none for the others. The TUI was
- * started in `/tui`. `sent` holds each
+ * itself, `speaking` whether the session's speech plays, and `replied` when
+ * its last reply began to be read aloud. What it asks the server part, and
+ * where, is kept in `asked`, and `drafted` is what Super Voice answers a
+ * draft. Each session in `folders` works in its folder there; OpenCode knows
+ * none for the others. The TUI was started in `/tui`. `sent` holds each
  * prompt the editor sent, as OpenCode's Enter sends it. */
 export async function startTui() {
   const { default: plugin } = (await import('./tui')) as unknown as {
@@ -59,6 +60,8 @@ export async function startTui() {
     editor: true as boolean,
     talk: true,
     autosend: true as boolean | undefined,
+    speaking: false,
+    replied: undefined as number | undefined,
     dictation: { text: 'dictated words', autosend: true } as Record<string, unknown>,
     drafted: { dictated: true } as Record<string, unknown>,
     folders: { s1: '/sessions/s1' } as Record<string, string>,
@@ -75,10 +78,11 @@ export async function startTui() {
     read: asks('read'),
     stop: asks('stop'),
     status: async () => ({
-      speaking: false,
+      speaking: state.speaking,
       conversation: false,
       talk: state.talk,
       ...(state.autosend === undefined ? {} : { autosend: state.autosend }),
+      ...(state.replied === undefined ? {} : { replied: state.replied }),
     }),
     focus: asks('focus'),
     dictation: asks('dictation', () => state.dictation),

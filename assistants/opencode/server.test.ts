@@ -242,6 +242,45 @@ test('a spoken reply the model said needs no answer is read, and the microphone 
   await server.dispose()
 })
 
+test('status says when a spoken reply began to be read, until the next prompt, for a TUI the replied event misses', async () => {
+  const server = await startServer([
+    { role: 'user', content: [{ type: 'text', text: 'Hi.' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Hi there.' }] },
+  ])
+  let noAnswerNeeded = false
+  answerOf = (tool, args) => {
+    if (tool === 'turn' && args.event === 'prompt') {
+      return { spoken: true }
+    }
+    if (tool === 'turn' && args.event === 'reply') {
+      return noAnswerNeeded ? { read: true, no_answer_needed: true } : { read: true }
+    }
+    return {}
+  }
+  const replied = async (sessionID = 's1') =>
+    ((await server.rpc().status({ sessionID })) as { replied?: number }).replied
+  const prompt = () => server.run('session.prompt', { sessionID: 's1', prompt: { text: 'Hi.' }, metadata: {} })
+  const idle = () => server.run('session.experimental.idle', { sessionID: 's1', background: [] })
+
+  await prompt()
+  expect(await replied()).toBeUndefined()
+  const before = Date.now()
+  await idle()
+  const at = await replied()
+  expect(at).toBeGreaterThanOrEqual(before)
+  expect(at).toBeLessThanOrEqual(Date.now())
+  // Another session's is its own.
+  expect(await replied('s2')).toBeUndefined()
+
+  await prompt()
+  expect(await replied()).toBeUndefined()
+  // A reply that needs no answer opens no microphone, so it is not told.
+  noAnswerNeeded = true
+  await idle()
+  expect(await replied()).toBeUndefined()
+  await server.dispose()
+})
+
 test("the folder's messages are taken at once, and each sent to its session as the user's prompt", async () => {
   const server = await startServer(
     [],
