@@ -670,6 +670,24 @@ package-macos-installer out:
     fi
     echo "✓ Packaged and notarized {{ out }}"
 
+# Build the Windows release's programs and gather them in `dist`: the daemon,
+# the app, the consent helper and the CLI, as `voice.exe`, the command's own
+# name. The installer goes beside it as
+# super-voice-install-x86_64-pc-windows-msvc.exe, which install.ps1 and the
+# app's Update button run. The release workflows sign them here (not decided
+# yet), then run `package-windows`.
+[windows]
+stage-windows:
+    cargo build --release --target x86_64-pc-windows-msvc --bin super-voice-daemon --bin super-voice-cli --bin super-voice-consent --bin super-voice-app --bin super-voice-install
+    powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }; $built = Join-Path $target 'x86_64-pc-windows-msvc\release'; if (Test-Path dist) { Remove-Item -Recurse -Force dist }; New-Item -ItemType Directory dist | Out-Null; foreach ($name in 'super-voice-daemon', 'super-voice-consent', 'super-voice-app') { Copy-Item (Join-Path $built ($name + '.exe')) dist }; Copy-Item (Join-Path $built 'super-voice-cli.exe') dist\voice.exe; Copy-Item (Join-Path $built 'super-voice-install.exe') super-voice-install-x86_64-pc-windows-msvc.exe"
+
+# Pack `dist` into the Windows release's tarball,
+# super-voice-x86_64-pc-windows-msvc<suffix>.tar.gz, with Windows' own tar.
+# Usage: just package-windows -beta
+[windows]
+package-windows suffix='':
+    %SystemRoot%\System32\tar.exe -czf super-voice-x86_64-pc-windows-msvc{{ suffix }}.tar.gz -C dist .
+
 # Put the macOS app icon at `out`. The .icns is prebuilt and checked in:
 # brand/icon/macos/tools/build.py makes it from the master SVG, already on
 # Apple's 1024 grid, with simplified art at 16 and 32 px. AppKit's own SVG
