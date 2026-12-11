@@ -9,6 +9,12 @@ use anyhow::Result;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // The sign-in task's supervisor on Windows, which runs this program again
+    // as the daemon, and again when it exits (see `supervise`).
+    #[cfg(windows)]
+    if super_voice_daemon::supervise::requested() {
+        std::process::exit(super_voice_daemon::supervise::run());
+    }
     // Started by the daemon itself to ask macOS whether it may record: answer
     // and exit, before anything a serving daemon does (see `self_check`).
     if let Some(code) = super_voice_daemon::input::microphone::answer_check() {

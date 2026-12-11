@@ -24,6 +24,7 @@ pub mod self_update;
 pub mod services;
 pub mod shortcuts;
 pub mod stt_models;
+pub mod supervise;
 pub mod tts;
 pub mod word_rules;
 

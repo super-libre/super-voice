@@ -17,7 +17,7 @@ pub fn command() -> Command {
         .subcommand_required(true)
         .subcommand(Command::new("register").about(
             "Register the task for the daemon beside this CLI, which starts it now, \
-                 at every sign-in, and again within a minute if it stops",
+                 at every sign-in, and again a second after it stops",
         ))
         .subcommand(Command::new("unregister").about("Remove the task, which stops the daemon"))
         .subcommand(

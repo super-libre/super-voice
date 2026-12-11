@@ -8,11 +8,14 @@
 //! runs while the user is signed in, at normal priority (a task's default
 //! is below normal), and never more than one at a time.
 //!
-//! Task Scheduler's own "restart on failure" restarts a task that failed to
-//! start, never one whose program exited or was ended: a crashed daemon
-//! would stay down. So besides starting at sign-in, the task starts once a
-//! minute; while the daemon runs, those starts do nothing. A daemon that
-//! crashes is running again within a minute.
+//! It runs the daemon's program as its supervisor (`--supervise`, see
+//! `super_voice_daemon::supervise`), which runs the daemon and starts it
+//! again a second after it exits, as systemd does on Linux. Task
+//! Scheduler's own "restart on failure" restarts a task that failed to
+//! start, never one whose program exited or was ended, so besides starting
+//! at sign-in the task starts once a minute: while the supervisor runs,
+//! those starts do nothing, and a supervisor that was ended is back within
+//! a minute.
 //!
 //! The installer registers it with `voice service register`, and the
 //! uninstaller removes it with `voice service unregister`.
@@ -225,6 +228,7 @@ fn definition(daemon: &Path, user: &str, start_boundary: &str) -> String {
   <Actions Context="Author">
     <Exec>
       <Command>"{daemon}"</Command>
+      <Arguments>--supervise</Arguments>
       <WorkingDirectory>{folder}</WorkingDirectory>
     </Exec>
   </Actions>
@@ -298,6 +302,7 @@ mod tests {
             r"<WorkingDirectory>C:\Users\ana\AppData\Local\Programs\super-voice</WorkingDirectory>"
         ));
         assert!(xml.contains(r"<UserId>PC\ana</UserId>"));
+        assert!(xml.contains("<Arguments>--supervise</Arguments>"));
         assert!(xml.contains("<LogonTrigger>"));
         assert!(xml.contains("<Interval>PT1M</Interval>"));
         assert!(xml.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
