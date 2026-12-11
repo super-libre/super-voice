@@ -103,13 +103,17 @@ const OPENCODE_PLUGIN_FILES: [(&str, &str); 7] = [
         "mcp.ts",
         include_str!("../../../assistants/opencode/mcp.ts"),
     ),
+    // opencode's terms.ts and voice.ts are symlinks to Claude Code's. A
+    // checkout without symlinks, as Git makes on Windows by default, holds
+    // their target's path instead: built in from there, the plugin would be
+    // that path. So they are built in from Claude Code's own files.
     (
         "terms.ts",
-        include_str!("../../../assistants/opencode/terms.ts"),
+        include_str!("../../../assistants/claude-code/hooks/terms.ts"),
     ),
     (
         "voice.ts",
-        include_str!("../../../assistants/opencode/voice.ts"),
+        include_str!("../../../assistants/claude-code/hooks/voice.ts"),
     ),
     (
         "focus.ts",
