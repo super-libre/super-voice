@@ -993,6 +993,7 @@ connection-try-now = Ou réessayez maintenant
 connection-switched-off-title = Le service est désactivé
 connection-not-registered-title = Le service n’est pas inscrit
 socket = Socket
+pipe = Canal
 copy-command = Copier la commande
 
 # The About page

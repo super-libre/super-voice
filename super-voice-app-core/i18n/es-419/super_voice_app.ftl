@@ -990,6 +990,7 @@ connection-try-now = O vuelve a intentarlo ahora
 connection-switched-off-title = El servicio está desactivado
 connection-not-registered-title = El servicio no está registrado
 socket = Socket
+pipe = Canalización
 copy-command = Copiar el comando
 
 # The About page

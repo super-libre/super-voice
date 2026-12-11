@@ -990,6 +990,7 @@ connection-try-now = Or try again now
 connection-switched-off-title = The service is switched off
 connection-not-registered-title = The service isn't registered
 socket = Socket
+pipe = Pipe
 copy-command = Copy the command
 
 # The About page

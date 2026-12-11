@@ -2,7 +2,7 @@
 //! The Connection page: what the content area shows in place of a page that
 //! needs the daemon while the daemon can't be reached, or refused the app.
 //! It says what happened, what fixes it (the core's `connection::fix`), and
-//! the status and socket, for a report.
+//! the status and the socket, or pipe, for a report.
 //!
 //! The pages that work without the daemon (Shortcuts, Settings, Updates,
 //! About) stay open in the sidebar.
@@ -17,7 +17,9 @@ use gpui_kit::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
-use super_voice_app_core::pages::connection::{Fix, Input, socket_path, unreachable_status_key};
+use super_voice_app_core::pages::connection::{
+    ADDRESS_LABEL, Fix, Input, socket_path, unreachable_status_key,
+};
 use super_voice_app_core::state::connection::DaemonStatus;
 
 use super::Shell;
@@ -64,7 +66,7 @@ pub fn render(
                     .columns(1)
                     .label_width(px(if narrow { 72. } else { 120. }))
                     .item(t("status"), status, 1)
-                    .item(t("socket"), socket, 1),
+                    .item(t(ADDRESS_LABEL), socket, 1),
             )
             .into_any_element(),
     );

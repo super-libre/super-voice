@@ -131,6 +131,7 @@ pub const KEYS: &[&str] = &[
     "retry-authorization",
     "status",
     "socket",
+    "pipe",
     "copy",
     "copy-command",
     "finish-setup",

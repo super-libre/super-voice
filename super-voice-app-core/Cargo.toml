@@ -35,6 +35,9 @@
     super-voice-shared = { path = "../super-voice-shared" }
     # The self-updater downloads the installer with the engine's HTTP client.
     super-engine-forge.workspace = true
+    # The name of the named pipe the app reaches the daemon on, on Windows,
+    # which the Connection page shows.
+    super-engine-protocol.workspace = true
     tokio.workspace = true
     # The menu bar's settings file, in the format the applet keeps its own in.
     ron = "0.12.0"
@@ -53,8 +56,6 @@
     http-body-util = "0.1"
     hyper = { version = "1", features = ["http1", "server"] }
     hyper-util = { version = "0.1", features = ["tokio"] }
-    # The name of the named pipe the fake daemon serves on Windows.
-    super-engine-protocol.workspace = true
     # The path and response-key contract tests check the client against the
     # OpenAPI document the daemon builds from its router. Taken from the crate
     # rather than a file so the tests need nothing generated first.

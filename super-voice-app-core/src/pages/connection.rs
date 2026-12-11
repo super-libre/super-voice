@@ -372,12 +372,25 @@ pub fn builds_differ(app: &str, daemon: Option<&str>) -> bool {
     !app.is_empty() && daemon != Some(app)
 }
 
-/// The socket the app reaches the daemon on, as the page shows it.
+/// What the app reaches the daemon on, as the page shows it: the socket's
+/// path, or on Windows the named pipe the engine names after that path
+/// (`\\.\pipe\...`), since nothing there listens on the path itself.
 #[must_use]
 pub fn socket_path() -> String {
-    super_voice_shared::validation::get_http_socket_path()
-        .to_string_lossy()
-        .into_owned()
+    address_of(&super_voice_shared::validation::get_http_socket_path())
+}
+
+/// The catalog key of the row that shows [`socket_path`]: Socket, or Pipe
+/// on Windows.
+pub const ADDRESS_LABEL: &str = if cfg!(windows) { "pipe" } else { "socket" };
+
+/// What the app reaches the daemon on, given the socket's `path`.
+fn address_of(path: &std::path::Path) -> String {
+    if cfg!(windows) {
+        super_engine_protocol::runtime::pipe_name(path)
+    } else {
+        path.to_string_lossy().into_owned()
+    }
 }
 
 /// Register each of the bundle's agents that has never been registered,
@@ -797,6 +810,23 @@ pub fn forget_session() {
 
 #[cfg(test)]
 mod tests {
+    /// The page shows what the app connects to: the socket, or on Windows
+    /// the pipe named after it.
+    #[test]
+    fn the_address_is_the_socket_or_the_pipe() {
+        let path = std::path::Path::new(r"C:\Users\ana\AppData\Local\voice\super-voice-http.sock");
+        if cfg!(windows) {
+            assert_eq!(
+                super::address_of(path),
+                r"\\.\pipe\c__users_ana_appdata_local_voice_super-voice-http.sock"
+            );
+            assert_eq!(super::ADDRESS_LABEL, "pipe");
+        } else {
+            assert_eq!(super::address_of(path), path.to_string_lossy());
+            assert_eq!(super::ADDRESS_LABEL, "socket");
+        }
+    }
+
     /// The Status line says the service isn't running, or doesn't answer,
     /// in the app's words, never the client's.
     #[test]
