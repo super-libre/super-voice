@@ -298,8 +298,8 @@ impl Transcribe for SubprocessBackend {
         crate::stt_models::v1::parse_process_response(status, &resp)
     }
 
-    /// Run one consumer realtime session: a WebSocket to the backend's
-    /// `/v1/transcribe/realtime`, relayed to the client. The headers are read
+    /// Run one realtime session: a WebSocket to the backend's
+    /// `/v1/transcribe/realtime`, relayed to the recording loop. The headers are read
     /// once, at session start, so a context edited mid-take applies to the next
     /// session.
     ///

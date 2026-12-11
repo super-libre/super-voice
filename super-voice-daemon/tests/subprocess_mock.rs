@@ -705,11 +705,12 @@ async fn a_realtime_session_against_mock() {
         .await
         .expect("spawn + load mock backend");
 
-    let chunk = vec![0u8; 4800 * 2];
+    // What the recording loop sends: 16 kHz, 100 ms a frame.
+    let chunk = vec![0u8; 1600 * 2];
     let (result, seen) = run_realtime(
         &backend,
         vec![
-            text(serde_json::json!({"type": "start", "sample_rate": 48000, "language": "en"})),
+            text(serde_json::json!({"type": "start", "sample_rate": 16000, "language": "en"})),
             WsFrame::Binary(chunk.clone()),
             WsFrame::Binary(chunk.clone()),
             WsFrame::Binary(chunk),
