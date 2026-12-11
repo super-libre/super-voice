@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Removing the duplicate directories `dedup_sources` identified, and
-//! repointing the active backend at the winner when it named one of them.
+//! Removing the duplicate directories `dedup_sources` identified, with what
+//! their sandboxes kept, and repointing the active backend at the winner when
+//! it named one of them.
 //!
 //! The removal itself is `super_engine_daemon::registry::reconcile`; the
 //! features' selected backends live in Super Voice's config, so repointing
@@ -33,6 +34,7 @@ pub async fn reconcile(
         }
         let done = reconcile_dirs::<super_voice_registry_types::Voice>(&dirs, &w.dir).await;
         reclaimed += done.reclaimed;
+        crate::stt_models::subprocess::remove_sandboxes(&done.removed);
         repoint_active_backend(daemon, &done.removed, &w.dir).await;
     }
     reclaimed

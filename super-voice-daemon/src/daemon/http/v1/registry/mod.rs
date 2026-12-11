@@ -80,9 +80,11 @@ impl RegistryHost for SuperSTTDaemon {
         SuperSTTDaemon::backends_dir(self).await
     }
 
-    /// Each feature's selected backend is repointed. Renaming keeps the model
-    /// selection, since it is the same backend in a new directory.
+    /// What the removed folders' sandboxes kept goes, and each feature's
+    /// selected backend is repointed. Renaming keeps the model selection,
+    /// since it is the same backend in a new directory.
     async fn backend_dirs_replaced(&self, removed: &[PathBuf], winner: &Path) {
+        crate::stt_models::subprocess::remove_sandboxes(removed);
         crate::registry::reconcile::repoint_active_backend(self, removed, winner).await;
     }
 

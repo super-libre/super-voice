@@ -288,3 +288,20 @@ impl Transcribe for SubprocessBackend {
 pub async fn cleanup_orphan_units() {
     engine::cleanup_orphans(&super_voice_shared::SUPER_VOICE).await;
 }
+
+/// Remove what the sandboxes of the backends that were in `dirs` keep, once
+/// those folders are gone: on Windows, each one's `AppContainer` profile. See
+/// [`super_engine_daemon::subprocess::remove_sandbox`].
+///
+/// A profile that cannot be removed is logged and left: the backend is gone
+/// either way, and a later install of it into the same folder reuses it.
+pub fn remove_sandboxes(dirs: &[std::path::PathBuf]) {
+    for name in dirs
+        .iter()
+        .filter_map(|dir| dir.file_name().and_then(|n| n.to_str()))
+    {
+        if let Err(e) = engine::remove_sandbox(&super_voice_shared::SUPER_VOICE, name) {
+            log::warn!("Failed to remove the sandbox of backend {name}: {e}");
+        }
+    }
+}
