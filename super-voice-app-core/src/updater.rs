@@ -133,6 +133,10 @@ async fn drive(asset: &InstallerAsset, target_tag: &str, tx: &mut Tx) -> Result<
 
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.args(installer_args(target_tag));
+    // The installer is a console program: on Windows it would open a console
+    // window of its own.
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -180,8 +184,18 @@ async fn drive(asset: &InstallerAsset, target_tag: &str, tx: &mut Tx) -> Result<
     Ok(())
 }
 
+/// Whether `e` says the installer's file is busy for now: Linux's "Text file
+/// busy", or, on Windows, a sharing violation while something, an antivirus
+/// scanning the new file say, has it open.
+fn busy(e: &std::io::Error) -> bool {
+    /// `ERROR_SHARING_VIOLATION`.
+    const SHARING_VIOLATION: i32 = 32;
+    e.kind() == std::io::ErrorKind::ExecutableFileBusy
+        || (cfg!(windows) && e.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
 /// Spawn `cmd`, trying again for a while when the kernel answers "Text file
-/// busy" (`ETXTBSY`).
+/// busy" (`ETXTBSY`), or Windows that the file is in use.
 ///
 /// Linux refuses to run a file while any process has it open for writing.
 /// The installer was written by this process, and the app has other threads
@@ -197,7 +211,7 @@ async fn spawn_when_not_busy(
     let mut delay = BUSY_FIRST_DELAY;
     for _ in 0..BUSY_RETRIES {
         match cmd.spawn() {
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+            Err(e) if busy(&e) => {
                 log::debug!("installer busy, trying again in {delay:?}: {e}");
                 tokio::time::sleep(delay).await;
                 delay *= 2;

@@ -63,11 +63,11 @@ pub fn named_channel(args: &[String], from_install_sh: Option<&str>) -> Option<C
 }
 
 /// Whether this run installs anything: not the escalated step that places
-/// files as root, and not a dry run.
+/// files as root, not a dry run, and not Windows' uninstall.
 #[must_use]
 pub fn installs(args: &[String]) -> bool {
     !args.iter().any(|arg| {
-        ["--root-phase", "--dry-run"]
+        ["--root-phase", "--dry-run", "--uninstall"]
             .iter()
             .any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))
     })
@@ -260,7 +260,11 @@ impl std::fmt::Display for CliError {
 
 /// Run the CLI at `cli` with `args`, and what it printed on stdout.
 fn run_cli(cli: &Path, args: &[&str]) -> Result<String, CliError> {
-    let mut child = Command::new(cli)
+    let mut command = Command::new(cli);
+    // No console window on Windows when the app runs the update.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    let mut child = command
         .args(args)
         // On a Mac it would send its output to its log file.
         .env_remove("SUPER_VOICE_LOG_FILE")
@@ -330,6 +334,7 @@ mod tests {
         assert!(!installs(&args(&["--root-phase", "/tmp/m.json"])));
         assert!(!installs(&args(&["--root-phase=/tmp/m.json"])));
         assert!(!installs(&args(&["--beta", "--dry-run"])));
+        assert!(!installs(&args(&["--uninstall"])));
     }
 
     #[test]
