@@ -142,20 +142,6 @@ fn steps(fix: Fix, connection: &Entity<Connection>, narrow: bool, cx: &App) -> V
                 cx,
             ));
         }
-        Fix::Launch => {
-            body.push(
-                EmptyState::new(Lucide::ServerOff, t("connection-not-running-title"))
-                    .description(t("connection-not-running-body-windows"))
-                    .action(
-                        Button::new("start-daemon")
-                            .primary()
-                            .icon(IconName::Play)
-                            .label(t("connection-start-the-daemon"))
-                            .on_click(send(Input::StartDaemon)),
-                    )
-                    .into_any_element(),
-            );
-        }
         Fix::TurnOn => {
             body.push(
                 EmptyState::new(Lucide::ServerOff, t("connection-switched-off-title"))

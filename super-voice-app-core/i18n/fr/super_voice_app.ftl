@@ -988,7 +988,6 @@ connection-not-running-title = Le service n’est pas démarré
 connection-status-not-running = Le service n'est pas lancé.
 connection-status-no-answer = Le service ne répond pas.
 connection-not-running-body = Le service fait fonctionner les modèles de chaque fonction. L’application continue d’essayer de le joindre.
-connection-not-running-body-windows = Le service fait fonctionner les modèles de chaque fonction. Sous Windows, il ne démarre pas encore tout seul. Démarrez-le ici après vous être connecté.
 connection-start-the-daemon = Démarrez le service
 connection-try-now = Ou réessayez maintenant
 connection-switched-off-title = Le service est désactivé

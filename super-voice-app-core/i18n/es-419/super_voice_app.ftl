@@ -985,7 +985,6 @@ connection-not-running-title = El servicio no está en ejecución
 connection-status-not-running = El servicio no se está ejecutando.
 connection-status-no-answer = El servicio no responde.
 connection-not-running-body = El servicio ejecuta los modelos de todas las funciones. La app sigue intentando conectarse.
-connection-not-running-body-windows = El servicio ejecuta los modelos de todas las funciones. En Windows todavía no se inicia solo. Inícialo aquí después de iniciar sesión.
 connection-start-the-daemon = Inicia el servicio
 connection-try-now = O vuelve a intentarlo ahora
 connection-switched-off-title = El servicio está desactivado

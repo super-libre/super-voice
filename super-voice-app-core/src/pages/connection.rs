@@ -40,8 +40,6 @@ pub enum Input {
     Register,
     /// Open Login Items was pressed.
     OpenLoginItems,
-    /// Start the service was pressed (Windows).
-    StartDaemon,
     /// The daemon said which commit it was built from: `None` when it
     /// doesn't know, or is older than the field.
     DaemonBuild(Option<String>),
@@ -72,9 +70,6 @@ pub enum Effect {
     /// the menu bar item's ([`restart_agents`]): they run a build other than
     /// the app's.
     RestartAgents,
-    /// Start the daemon beside the app ([`start_daemon`]). Windows only: the
-    /// other platforms' service managers start it.
-    StartDaemon,
 }
 
 /// What an input came to.
@@ -212,15 +207,6 @@ fn decide(state: &mut ConnectionState, input: Input) -> Outcome {
         }
         Input::Register => Outcome::effects(vec![Effect::RegisterAgents]),
         Input::OpenLoginItems => Outcome::effects(vec![Effect::OpenLoginItems]),
-        // Ping once it has had a moment to open its pipe. The tries after a
-        // failure carry on as before if it takes longer.
-        Input::StartDaemon => {
-            state.status = DaemonStatus::Connecting;
-            Outcome::effects(vec![
-                Effect::StartDaemon,
-                Effect::RetryAfter(DAEMON_START_WAIT),
-            ])
-        }
     }
 }
 
@@ -277,17 +263,11 @@ pub fn unreachable_status_key(text: &str) -> Option<&'static str> {
     }
 }
 
-/// How long after starting the daemon the app first tries to reach it.
-const DAEMON_START_WAIT: Duration = Duration::from_secs(1);
-
 /// What the page offers to fix the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fix {
     /// The daemon isn't running: the command that starts it, to copy.
     Start { command: String },
-    /// The daemon isn't running, and the app starts it: Start the service.
-    /// Windows, where nothing else starts it yet.
-    Launch,
     /// The daemon's agent is switched off in Login Items: Open Login Items.
     TurnOn,
     /// The daemon's agent is not registered: Register.
@@ -302,8 +282,7 @@ pub enum Fix {
 ///
 /// The app and the daemon install together, so a daemon that doesn't answer
 /// is one that isn't running. On macOS launchd runs it only while its agent
-/// is registered and switched on, which a command fixes neither of. On
-/// Windows the app starts it itself.
+/// is registered and switched on, which a command fixes neither of.
 #[must_use]
 pub fn fix(state: &ConnectionState) -> Option<Fix> {
     // While it tries again, the fix is still the failure's.
@@ -315,7 +294,6 @@ pub fn fix(state: &ConnectionState) -> Option<Fix> {
         DaemonStatus::Disconnected | DaemonStatus::Error(_) => Some(match state.agent {
             Some(AgentStatus::RequiresApproval) => Fix::TurnOn,
             Some(AgentStatus::NotRegistered) => Fix::Register,
-            _ if cfg!(windows) => Fix::Launch,
             _ => Fix::Start {
                 command: start_command(),
             },
@@ -338,9 +316,13 @@ pub fn start_command() -> String {
     {
         format!("launchctl kickstart {}", launchd_target())
     }
+    // Its sign-in task (`super_voice_shared::sign_in_task`).
     #[cfg(windows)]
     {
-        format!("Start-Process \"{}\"", daemon_exe().display())
+        format!(
+            "schtasks /Run /TN \"{}\"",
+            super_voice_shared::sign_in_task::NAME
+        )
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -357,62 +339,17 @@ pub fn restart_command() -> String {
     {
         format!("launchctl kickstart -k {}", launchd_target())
     }
-    // PowerShell, the shell Windows Terminal opens.
+    // Ending the task ends the daemon it started. PowerShell, the shell
+    // Windows Terminal opens, runs both.
     #[cfg(windows)]
     {
-        format!(
-            "Stop-Process -Name {DAEMON_NAME}; Start-Process \"{}\"",
-            daemon_exe().display()
-        )
+        let task = super_voice_shared::sign_in_task::NAME;
+        format!("schtasks /End /TN \"{task}\"; schtasks /Run /TN \"{task}\"")
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         "systemctl --user restart super-voice".to_string()
     }
-}
-
-/// The daemon's executable's name, without `.exe`.
-#[cfg(windows)]
-const DAEMON_NAME: &str = "super-voice-daemon";
-
-/// The daemon's executable: beside the app's, where the two are installed
-/// together. Just its name when the app's own folder can't be read.
-#[cfg(windows)]
-fn daemon_exe() -> std::path::PathBuf {
-    let name = format!("{DAEMON_NAME}{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.join(&name)))
-        .unwrap_or_else(|| name.into())
-}
-
-/// Start the daemon beside the app, with no console window, outside the
-/// app's job if it is in one, so it keeps running after the app is closed.
-///
-/// # Errors
-/// When it cannot be started: it is missing, say.
-#[cfg(windows)]
-pub fn start_daemon() -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt as _;
-    /// `CREATE_NO_WINDOW`.
-    const NO_WINDOW: u32 = 0x0800_0000;
-    /// `DETACHED_PROCESS`: not attached to the app's console, if it has one.
-    const DETACHED: u32 = 0x0000_0008;
-    /// `CREATE_BREAKAWAY_FROM_JOB`. A job that does not allow it refuses the
-    /// start, which is tried again without it.
-    const BREAKAWAY: u32 = 0x0100_0000;
-    let exe = daemon_exe();
-    let start = |flags: u32| {
-        std::process::Command::new(&exe)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .creation_flags(flags)
-            .spawn()
-    };
-    let child = start(NO_WINDOW | DETACHED | BREAKAWAY).or_else(|_| start(NO_WINDOW | DETACHED))?;
-    log::info!("Started the daemon {} (pid {})", exe.display(), child.id());
-    Ok(())
 }
 
 /// The daemon agent's domain target. Matches the label in
@@ -1230,26 +1167,6 @@ mod tests {
         assert!(matches!(state.status, DaemonStatus::Error(_)));
     }
 
-    /// On Windows the app starts the daemon itself, then tries it a moment
-    /// later.
-    #[test]
-    fn start_the_service_starts_it_then_tries_it() {
-        let mut state = ConnectionState::default();
-        assert_eq!(
-            update(&mut state, Input::StartDaemon).effects,
-            vec![Effect::StartDaemon, Effect::RetryAfter(DAEMON_START_WAIT)]
-        );
-        assert_eq!(state.status, DaemonStatus::Connecting);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn on_windows_the_fix_is_to_start_it_here() {
-        let state = ConnectionState::default();
-        assert_eq!(fix(&state), Some(Fix::Launch));
-    }
-
-    #[cfg(not(windows))]
     #[test]
     fn the_fix_follows_the_status_and_the_agent() {
         let mut state = ConnectionState::default();
