@@ -106,7 +106,6 @@ const URL_SURFACE: &[(&str, &str)] = &[
     ("/v1/shortcuts/{id}", "delete,post"),
     ("/v1/status", "get"),
     ("/v1/stt/transcribe", "post"),
-    ("/v1/stt/transcribe/realtime", "get"),
     ("/v1/stt/transcribe/stop", "post"),
     ("/v1/tts/pipeline", "get"),
     ("/v1/tts/pipeline/{stage}", "delete,get,post"),

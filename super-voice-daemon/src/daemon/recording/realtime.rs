@@ -95,8 +95,8 @@ impl SuperSTTDaemon {
         // holding one can wait forever behind a queued writer.
         let language = self.resolve_active_language(request_language).await;
 
-        // Held for the session's lifetime, exactly as the consumer WebSocket
-        // path holds it: the model must not be swapped mid-stream.
+        // Held for the session's lifetime: the model must not be swapped
+        // mid-stream.
         let guard = self.model.read().await;
         let loaded = guard.as_ref()?;
         if !loaded.definition.realtime {
@@ -752,6 +752,99 @@ mod tests {
             assert!(
                 model_kept_after_failed_session(false).await,
                 "a running model was reloaded"
+            );
+        }
+    }
+
+    /// A take streamed through a real WASM realtime component, the way a
+    /// Deepgram or Mistral model runs: the daemon records, feeds the session,
+    /// publishes the component's `preview` as a live preview, and takes its
+    /// `done` as the transcript. Clients see the take only through the
+    /// daemon's events; none of them sends it audio.
+    ///
+    /// Needs the mock component (`just build-mock-wasm-realtime-backend`);
+    /// without it the test skips, as `tests/wasm_mock_realtime.rs` does.
+    mod wasm_component {
+        use super::start_language::finished_take;
+        use crate::daemon::events::Topic;
+        use crate::daemon::types::{LoadedModel, put_model, test_daemon};
+        use crate::stt_models::ModelDefinition;
+        use crate::stt_models::wasm::WasmBackend;
+        use std::path::PathBuf;
+        use std::time::Duration;
+        use super_voice_registry_types::manifest::{Device, ModelRole, VoiceModel};
+
+        const SOURCE: &str = "github.com/super-stt/mock-realtime";
+        const MODEL: &str = "mock-realtime-1";
+        /// Pinned in the fixture component (`MOCK_REALTIME_TRANSCRIPTION`).
+        const MOCK_TRANSCRIPT: &str = "mock realtime transcription";
+
+        fn mock_component() -> Option<PathBuf> {
+            let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "tests/fixtures/mock-wasm-realtime-backend/target/wasm32-wasip2/release/mock_wasm_realtime_backend.wasm",
+            );
+            p.exists().then_some(p)
+        }
+
+        fn mock_model(component: &std::path::Path) -> LoadedModel {
+            let backend =
+                WasmBackend::new_realtime(component, Vec::new(), MODEL.to_string(), Vec::new())
+                    .expect("load mock realtime component")
+                    .with_realtime();
+            LoadedModel {
+                definition: ModelDefinition {
+                    name: MODEL.to_string(),
+                    source: SOURCE.to_string(),
+                    is_multilingual: false,
+                    primary_language: "en".to_string(),
+                    supported_languages: vec!["en".to_string()],
+                    estimated_vram_bytes: 0,
+                    processing_interval: Duration::from_secs(1),
+                    supported_devices: vec![Device::Cpu],
+                    realtime: true,
+                    product: VoiceModel::new(ModelRole::Transcription),
+                    provider: None,
+                },
+                instance: Box::new(backend),
+            }
+        }
+
+        #[tokio::test]
+        async fn a_take_streams_its_previews_and_its_transcript() {
+            let Some(component) = mock_component() else {
+                eprintln!(
+                    "skipping: mock realtime component not built (run `just build-mock-wasm-realtime-backend`)"
+                );
+                return;
+            };
+            let daemon = test_daemon().await;
+            put_model(&daemon.model, mock_model(&component)).await;
+            let mut partials = daemon.events.subscribe(Topic::PartialStt);
+
+            // 100 ms the recorder captured, already at the session's 16 kHz.
+            let session = finished_take().await;
+            session.preview_buffer.lock().extend([0.0_f32; 1600]);
+            let (sim, _screen) = crate::output::keyboard::Simulator::capture();
+            let mut typer = crate::output::typer::Typer::new(sim);
+
+            let transcript = tokio::time::timeout(
+                Duration::from_secs(30),
+                daemon.run_realtime_stream_loop(&session, &mut typer, false, None, None),
+            )
+            .await
+            .expect("the take ended");
+            assert_eq!(transcript.as_deref(), Some(MOCK_TRANSCRIPT));
+
+            let (_, partial) = tokio::time::timeout(Duration::from_secs(5), partials.recv_json())
+                .await
+                .expect("a live preview was published")
+                .expect("a live preview");
+            assert_eq!(partial["source"], "stream", "{partial}");
+            assert!(
+                partial["text"]
+                    .as_str()
+                    .is_some_and(|t| t.to_lowercase().contains(MOCK_TRANSCRIPT)),
+                "{partial}"
             );
         }
     }
