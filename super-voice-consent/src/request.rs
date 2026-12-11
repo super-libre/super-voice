@@ -21,7 +21,9 @@
 use super_voice_shared::SUPER_VOICE;
 use super_voice_shared::consent::contract;
 
-/// The dialog's question.
+/// The dialog's question. Windows names the program in its own (see
+/// `windows::question`).
+#[cfg(target_os = "linux")]
 pub const TITLE: &str = "Allow access to Super Voice?";
 
 /// The heading over what the grant would allow.
@@ -71,6 +73,12 @@ pub enum Caller {
 
 /// One request for a token, as the daemon describes it.
 pub struct Request {
+    /// The name the app gives itself. Windows does not show it: see
+    /// `windows`.
+    #[cfg_attr(
+        windows,
+        allow(dead_code, reason = "the Windows dialog names the file")
+    )]
     pub app_name: String,
     pub scopes: Vec<String>,
     pub caller: Caller,
@@ -92,6 +100,7 @@ impl Request {
     }
 
     /// The sentence naming who asks.
+    #[cfg(target_os = "linux")]
     pub fn sentence(&self) -> String {
         sentence(&self.caller, &self.app_name)
     }
@@ -133,6 +142,7 @@ fn read_caller() -> Caller {
 /// its executable, so for one of these it knows the host and nothing more:
 /// any of the code it runs may be asking, under any name. The dialog names
 /// the host, which it can vouch for, and not the name in the request.
+#[cfg(target_os = "linux")]
 struct Host {
     /// The executable's file name.
     binary: &'static str,
@@ -140,6 +150,7 @@ struct Host {
     name: &'static str,
 }
 
+#[cfg(target_os = "linux")]
 const HOSTS: &[Host] = &[Host {
     binary: "gnome-shell",
     name: "GNOME Shell",
@@ -148,6 +159,7 @@ const HOSTS: &[Host] = &[Host {
 impl Caller {
     /// The host this caller is, when it is one. A sandboxed caller never is:
     /// its path names a file inside its sandbox.
+    #[cfg(target_os = "linux")]
     fn host(&self) -> Option<&'static Host> {
         let Caller::Native {
             exe_path,
@@ -198,6 +210,7 @@ impl Caller {
 /// otherwise put a string of its own choosing in front of the user, leaving
 /// `app_name` out is also what stops a site from labelling itself something
 /// it is not.
+#[cfg(target_os = "linux")]
 pub fn sentence(caller: &Caller, app_name: &str) -> String {
     if let Some(host) = caller.host() {
         return format!("{} wants access to Super Voice.", host.name);
@@ -215,7 +228,7 @@ pub fn sentence(caller: &Caller, app_name: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::{Caller, sentence};
 

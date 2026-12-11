@@ -3,9 +3,14 @@
 //! (`TaskDialogIndirect`), the system's own, which the daemon spawns when an
 //! app asks for a token.
 //!
-//! It asks what the Linux dialog asks, in the same words
-//! ([`crate::request`]): who is asking, the program it is, what the grant
+//! It asks what the Linux dialog asks, in the same words where it can
+//! ([`crate::request`]): the program asking, where it is, what the grant
 //! would allow, and Allow or Deny. The answer goes to stdout as on Linux.
+//!
+//! The program is named by its file name, which Windows vouches for, and
+//! never by the name it gives in its request or keeps in its version
+//! resource, which any program can set to anything: "Super Voice CLI" from
+//! a stranger's copy would read as Super Voice's own.
 //!
 //! Deny is the default button, so an Enter meant for another window never
 //! grants access. Closing the dialog, or Escape, is `dismissed`: the user
@@ -29,7 +34,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::request::{
-    ALLOW_LABEL, ALLOWS_HEADING, Caller, DENY_LABEL, DISMISS_AFTER, Request, TITLE, WEB_CAVEAT,
+    ALLOW_LABEL, ALLOWS_HEADING, Caller, DENY_LABEL, DISMISS_AFTER, Request, WEB_CAVEAT,
 };
 
 /// The title bar's text: who is asking the question.
@@ -67,15 +72,30 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// The dialog's body: who is asking, the program it is, and what the grant
-/// would allow.
-fn content(request: &Request) -> String {
-    let mut content = request.sentence();
-    if let Some(line) = request.caller.identity_line() {
-        content.push_str("\n\n");
-        content.push_str(&line);
+/// Who asks, as the question names it: a program by its file name, a web
+/// page by the origin its browser reported.
+fn caller_name(caller: &Caller) -> String {
+    match caller {
+        Caller::Native { exe_path, .. } => std::path::Path::new(exe_path).file_name().map_or_else(
+            || exe_path.clone(),
+            |name| name.to_string_lossy().into_owned(),
+        ),
+        Caller::Web { origin } => origin.clone(),
     }
-    content.push_str("\n\n");
+}
+
+/// The dialog's question, naming who asks.
+fn question(request: &Request) -> String {
+    format!("Allow {} to use Super Voice?", caller_name(&request.caller))
+}
+
+/// The dialog's body: where the program is, and what the grant would allow.
+fn content(request: &Request) -> String {
+    let mut content = String::new();
+    if let Some(line) = request.caller.identity_line() {
+        content.push_str(&line);
+        content.push_str("\n\n");
+    }
     content.push_str(ALLOWS_HEADING);
     for line in request.allows() {
         content.push_str("\n• ");
@@ -107,7 +127,7 @@ unsafe extern "system" fn on_event(
 /// Show the dialog and return the user's answer.
 fn ask(request: &Request) -> &'static str {
     let window_title = wide(WINDOW_TITLE);
-    let instruction = wide(TITLE);
+    let instruction = wide(&question(request));
     let content = wide(&content(request));
     let footer = wide(WEB_CAVEAT);
     let allow = wide(ALLOW_LABEL);
@@ -211,28 +231,45 @@ pub fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::content;
+    use super::{content, question};
     use crate::request::{Caller, Request};
 
-    /// The body says who asks, which program it is, and what it would be
-    /// allowed, a bullet a line.
+    /// The question names the program by its file name, whatever name it
+    /// gives; the body says where it is and what it would be allowed, a
+    /// bullet a line.
     #[test]
-    fn the_body_names_the_program_and_what_it_may_do() {
+    fn the_program_is_named_by_its_file_name() {
         let request = Request {
-            app_name: "Notes".into(),
+            app_name: "Super Voice CLI".into(),
             scopes: vec!["speak".into()],
             caller: Caller::Native {
                 exe_path: r"C:\Users\ana\Notes\notes.exe".into(),
                 flatpak_app_id: None,
             },
         };
+        assert_eq!(question(&request), "Allow notes.exe to use Super Voice?");
         assert_eq!(
             content(&request),
-            "Notes wants access to Super Voice.\n\n\
-             Executable:  C:\\Users\\ana\\Notes\\notes.exe\n\n\
+            "Executable:  C:\\Users\\ana\\Notes\\notes.exe\n\n\
              This will allow it to:\n\
              • Play synthesized speech through your speakers\n\
              • Interrupt or stop speech this or another app started"
+        );
+    }
+
+    /// A web page is named by its origin.
+    #[test]
+    fn a_web_page_is_named_by_its_origin() {
+        let request = Request {
+            app_name: "Notes".into(),
+            scopes: vec![],
+            caller: Caller::Web {
+                origin: "https://example.com".into(),
+            },
+        };
+        assert_eq!(
+            question(&request),
+            "Allow https://example.com to use Super Voice?"
         );
     }
 }
