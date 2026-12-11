@@ -17,7 +17,7 @@ use gpui_kit::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
-use super_voice_app_core::pages::connection::{Fix, Input, socket_path};
+use super_voice_app_core::pages::connection::{Fix, Input, socket_path, unreachable_status_key};
 use super_voice_app_core::state::connection::DaemonStatus;
 
 use super::Shell;
@@ -42,7 +42,10 @@ pub fn render(
     let failure = model.failure().cloned();
     let mut body = fix.map_or_else(Vec::new, |fix| steps(fix, connection, narrow, cx));
     let status: SharedString = match &failure {
-        Some(DaemonStatus::Blocked(reason) | DaemonStatus::Error(reason)) => reason.clone().into(),
+        Some(DaemonStatus::Error(reason)) => {
+            unreachable_status_key(reason).map_or_else(|| reason.clone().into(), t)
+        }
+        Some(DaemonStatus::Blocked(reason)) => reason.clone().into(),
         _ => t("daemon-connecting"),
     };
     let socket = div()

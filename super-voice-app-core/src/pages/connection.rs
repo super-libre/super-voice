@@ -261,6 +261,22 @@ pub fn says_unreachable(text: &str) -> bool {
     UNREACHABLE.iter().any(|words| text.contains(words))
 }
 
+/// The catalog key for the Connection page's Status line when `text`, a
+/// failure's words, says the service could not be reached: that it isn't
+/// running, or that it does not answer. `None` for any other failure, whose
+/// words are shown as they are. The client's own words name the daemon and
+/// its listener, which the app never does.
+#[must_use]
+pub fn unreachable_status_key(text: &str) -> Option<&'static str> {
+    if text.contains("Daemon HTTP listener not running") {
+        Some("connection-status-not-running")
+    } else if says_unreachable(text) {
+        Some("connection-status-no-answer")
+    } else {
+        None
+    }
+}
+
 /// How long after starting the daemon the app first tries to reach it.
 const DAEMON_START_WAIT: Duration = Duration::from_secs(1);
 
@@ -844,6 +860,26 @@ pub fn forget_session() {
 
 #[cfg(test)]
 mod tests {
+    /// The Status line says the service isn't running, or doesn't answer,
+    /// in the app's words, never the client's.
+    #[test]
+    fn an_unreachable_service_is_said_in_the_apps_words() {
+        use super::unreachable_status_key as key;
+        assert_eq!(
+            key("Daemon HTTP listener not running. Start the daemon first."),
+            Some("connection-status-not-running")
+        );
+        assert_eq!(
+            key("Request failed: connection closed before message completed"),
+            Some("connection-status-no-answer")
+        );
+        assert_eq!(
+            key("HTTP handshake failed: x"),
+            Some("connection-status-no-answer")
+        );
+        assert_eq!(key("The service refused this app."), None);
+    }
+
     /// A switch that can't be kept leaves the item as it is, so the switch
     /// (read back from the file) and the item still agree.
     #[test]
