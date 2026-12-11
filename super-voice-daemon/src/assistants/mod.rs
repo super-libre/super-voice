@@ -231,6 +231,8 @@ pub struct Assistants {
     pub plugin_versions: std::sync::Arc<plugin_versions::PluginVersions>,
     /// The messages waiting for the sessions.
     pub outbox: outbox::Outbox,
+    /// The context each key made by hand last kept.
+    pub key_contexts: context::KeyContexts,
     /// The session the user picked as the target of their dictations, if
     /// any. In memory: a restart clears it.
     target: parking_lot::Mutex<Option<Target>>,

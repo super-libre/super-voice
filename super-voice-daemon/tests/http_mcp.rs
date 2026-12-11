@@ -416,6 +416,8 @@ async fn an_assistant_gets_in_over_tcp_with_its_key_alone() {
         ]
     );
     // A key made by hand is for a client with no plugin of Super Voice's.
+    // Its model gets `context`, for its own `listen` and the user's next
+    // dictation.
     let (status, made) = daemon
         .request(
             Method::POST,
@@ -428,7 +430,7 @@ async fn an_assistant_gets_in_over_tcp_with_its_key_alone() {
     let by_hand = made["key"].as_str().expect("key").to_string();
     assert_eq!(
         tool_names(&post(&via, &by_hand, &list).await),
-        ["speak", "listen"]
+        ["speak", "listen", "context"]
     );
 
     let page = send(

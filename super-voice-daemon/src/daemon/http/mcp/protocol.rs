@@ -7,8 +7,9 @@
 //! `tools/list`, `tools/call` and `notifications/cancelled`. The tools are
 //! `speak` and `listen`, and a caller is offered only the ones its key or
 //! token may use. Claude Code's and `OpenCode`'s models also get `context`,
-//! which keeps the conversation's context for the user's next dictation, and
-//! agy's and Codex's, for the user's answer after a spoken reply. A
+//! which keeps the conversation's context for the user's next dictation,
+//! agy's and Codex's, for the user's answer after a spoken reply, and a key
+//! made by hand's, for its own `listen` and a dictation no session claims. A
 //! connected assistant's plugin also gets `stop`, `status`, `announce`,
 //! `session` and `turn`, kept from the model: see [`Plugin`].
 
@@ -60,17 +61,25 @@ name that sits inside a branch, file or command name on its own too: `libcosmic`
 `bump-libcosmic`. When your reply needs no answer from the user, as when it only reports work \
 you finished, set `no_answer_needed` in that turn's call. Then the microphone does not open after \
 the reply is read aloud.";
+/// When the model of a key made by hand calls `context`: every turn, for its
+/// own `listen` and the user's next dictation.
+const KEEP_KEY_CONTEXT: &str = " At the end of every turn, call `context` with the names and \
+terms the user may say next, and one line on what they are about to talk about. Super Voice \
+hears your `listen` calls and their next dictation with it.";
 
 /// What the client tells its model about this server. The model of an
 /// assistant that keeps the conversation's context ([`keeps_context`]) is
 /// told in full what to give `listen`, and, when it may listen, to keep the
 /// conversation's context with `context`; the other assistants' are told
-/// what to give `listen` in a line.
+/// what to give `listen` in a line, and a key made by hand's, when it may
+/// listen, to call `context` every turn.
 pub(crate) fn instructions(access: Access) -> String {
     if access.keeps_context() && access.may_listen {
         format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}{KEEP_SHORT}{WHAT_CONTEXT}{KEEP_CONTEXT}")
     } else if access.keeps_context() {
         format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}{KEEP_SHORT}{WHAT_CONTEXT}")
+    } else if access.made_by_hand && access.may_listen {
+        format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}{GIVE_CONTEXT}{KEEP_KEY_CONTEXT}{KEEP_SHORT}")
     } else {
         format!("{ABOUT}{WHEN_SPOKEN_TO}{HOW_TO_ASK}{GIVE_CONTEXT}{KEEP_SHORT}")
     }
@@ -88,6 +97,9 @@ pub(crate) struct Access {
     pub(crate) plugin: Plugin,
     /// The assistant it is, when its key is one the daemon made for it.
     pub(crate) assistant: Option<AssistantId>,
+    /// Its key was made by hand, for an MCP client that is no assistant of
+    /// Super Voice's.
+    pub(crate) made_by_hand: bool,
 }
 
 impl Access {
@@ -99,11 +111,13 @@ impl Access {
     }
 
     /// Whether its model gets `context`: an assistant that keeps the
-    /// conversation's context, or agy or Codex, whose user answers a spoken
-    /// reply aloud ([`TurnEvent::Reply`]), when it may listen.
+    /// conversation's context, agy or Codex, whose user answers a spoken
+    /// reply aloud ([`TurnEvent::Reply`]), or a key made by hand, when it
+    /// may listen.
     fn offers_context(self) -> bool {
         self.may_listen
             && (self.keeps_context()
+                || self.made_by_hand
                 || matches!(
                     self.assistant,
                     Some(AssistantId::Antigravity | AssistantId::Codex)
@@ -382,10 +396,13 @@ impl Tool {
                     asked: args["asked"].as_bool().unwrap_or(false),
                 })
             }
-            // Its arguments are the context itself.
+            // Its arguments are the context itself. Nothing opens the
+            // microphone after a reply for a key made by hand: it is not
+            // offered `no_answer_needed`.
             "context" if access.offers_context() => Ok(Self::Context {
                 context: listen_context(args)?,
-                no_answer_needed: args["no_answer_needed"].as_bool() == Some(true),
+                no_answer_needed: !access.made_by_hand
+                    && args["no_answer_needed"].as_bool() == Some(true),
             }),
             "stop" if access.plugin != Plugin::None => Ok(Self::Stop),
             "status" if access.plugin != Plugin::None => Ok(Self::Status),
@@ -587,7 +604,7 @@ fn tools(access: Access) -> Vec<Value> {
         }));
     }
     if access.offers_context() {
-        tools.push(context_tool(access.keeps_context()));
+        tools.push(context_tool(access));
     }
     if access.plugin != Plugin::None {
         tools.extend(plugin_tools(
@@ -635,23 +652,28 @@ fn context_schema(in_full: bool) -> Value {
 }
 
 /// `context`, which the model of an assistant that keeps the conversation's
-/// context (`every_turn`) calls at the end of every turn, and agy's and
-/// Codex's at the end of a spoken one: the names and terms the user may say next, what they
-/// will talk about, and whether the reply needs an answer.
-fn context_tool(every_turn: bool) -> Value {
-    let description = if every_turn {
+/// context, and of a key made by hand, calls at the end of every turn, and
+/// agy's and Codex's at the end of a spoken one: the names and terms the
+/// user may say next, what they will talk about, and, but for a key made by
+/// hand, whether the reply needs an answer.
+fn context_tool(access: Access) -> Value {
+    let description = if access.keeps_context() {
         "Keep the conversation's context with Super Voice, so it hears the user's next \
          dictation right, through Talk or Super Voice's shortcut. Call it at the end of every \
          turn, typed or spoken. Each call takes the place of the last. In a spoken turn, the \
          microphone opens after your reply is read aloud, so the user can answer. Set \
          `no_answer_needed` when the reply needs no answer."
+    } else if access.made_by_hand {
+        "Keep the conversation's context with Super Voice, so it hears the user right: in \
+         your `listen` calls, and in their next dictation with Super Voice's shortcut. Call it \
+         at the end of every turn. Each call takes the place of the last."
     } else {
         "Keep the conversation's context with Super Voice, so it hears the user's answer \
          right. Call it at the end of every turn the user spoke: the microphone opens after \
          your reply is read aloud, so the user can answer. Each call takes the place of the \
          last. Set `no_answer_needed` when the reply needs no answer."
     };
-    json!({
+    let mut tool = json!({
         "name": "context",
         "title": "Context",
         "description": description,
@@ -692,7 +714,13 @@ fn context_tool(every_turn: bool) -> Value {
             "idempotentHint": true,
             "openWorldHint": false,
         },
-    })
+    });
+    if access.made_by_hand
+        && let Some(properties) = tool["inputSchema"]["properties"].as_object_mut()
+    {
+        properties.remove("no_answer_needed");
+    }
+    tool
 }
 
 /// What `speak` and `listen` do, as MCP's tool annotations say it: they play
@@ -922,6 +950,7 @@ mod tests {
             may_listen: true,
             plugin: Plugin::None,
             assistant: None,
+            made_by_hand: false,
         }
     }
 
@@ -1219,6 +1248,74 @@ mod tests {
             panic!("a reply");
         };
         assert_eq!(unknown["error"]["code"], INVALID_PARAMS);
+    }
+
+    /// A key made by hand gets `context` when it may listen, and is told to
+    /// call it every turn. Nothing opens the microphone after its replies, so
+    /// it gets no `no_answer_needed`, and one sent is ignored.
+    #[test]
+    fn a_key_made_by_hand_keeps_the_conversations_context() {
+        let by_hand = Access {
+            made_by_hand: true,
+            ..both()
+        };
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let tools = reply(&list, by_hand)["result"]["tools"].clone();
+        let names: Vec<&str> = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["speak", "listen", "context"]);
+        let context = &tools[2];
+        assert!(
+            context["description"]
+                .as_str()
+                .unwrap()
+                .contains("your `listen` calls")
+        );
+        let properties = context["inputSchema"]["properties"].as_object().unwrap();
+        assert!(properties.contains_key("vocabulary"));
+        assert!(!properties.contains_key("no_answer_needed"));
+
+        let init = json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {} });
+        let told = reply(&init, by_hand)["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(told.contains("call `context`"), "{told}");
+        assert!(!told.contains("no_answer_needed"), "{told}");
+
+        let call = json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {
+                "name": "context",
+                "arguments": { "vocabulary": ["GPUI"], "no_answer_needed": true },
+            },
+        });
+        assert_eq!(
+            handle(&call, by_hand),
+            Handled::Call {
+                id: json!(3),
+                tool: Tool::Context {
+                    context: Some(ExtraContext {
+                        prompt: String::new(),
+                        vocabulary: vec!["GPUI".to_string()],
+                    }),
+                    no_answer_needed: false,
+                }
+            }
+        );
+
+        let deaf = Access {
+            may_listen: false,
+            ..by_hand
+        };
+        let names = reply(&list, deaf)["result"]["tools"].clone();
+        assert_eq!(names.as_array().unwrap().len(), 1, "{names}");
+        let told = reply(&init, deaf)["result"]["instructions"].clone();
+        assert!(!told.as_str().unwrap().contains("call `context`"));
     }
 
     /// The `session` argument names the caller and is not the tool's own;

@@ -531,7 +531,8 @@ impl SuperSTTDaemon {
     /// session the user is in and how the take came to be its own: `own`,
     /// then what the session brings, unless the user turned the
     /// conversation's context off for its assistant. `none` says who it is
-    /// for when no session is found.
+    /// for when no session is found: then `own` is joined by what the keys
+    /// made by hand kept, which have no session to claim a take.
     async fn take_focus(
         &self,
         own: Option<ExtraContext>,
@@ -541,7 +542,7 @@ impl SuperSTTDaemon {
         let assistants = &self.assistants;
         let Some((claim, how)) = found else {
             return TakeFocus {
-                context: own,
+                context: crate::assistants::context::joined(own, assistants.key_contexts.all()),
                 session: None,
                 assistant: None,
                 heard_for: none,

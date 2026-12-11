@@ -20,6 +20,7 @@
 
 use super::protocol::{Hook, SessionEvent, Tool, TurnEvent};
 use super::timing::{self, CaptureWatch, SpeechTimes, model_state_now};
+use crate::assistants::calls::Caller;
 use crate::assistants::context::{joined, keeps_context, session_context};
 use crate::assistants::dictation::holds_what_was_said;
 use crate::assistants::focus::Claim;
@@ -216,14 +217,7 @@ pub(crate) async fn run(
             if !asked && !own_speech_ended(daemon, who, cancel).await {
                 return None;
             }
-            // Talk's take in an assistant that keeps the conversation's
-            // context is heard with all the session brings, its own terms
-            // among them.
-            let context = if asked && call.assistant.is_some_and(keeps_context) {
-                talk_context(daemon, call, context)
-            } else {
-                context
-            };
+            let context = heard_with(daemon, call, context, asked);
             let extra = take_context(question.as_deref(), context, call.uses_context);
             let heard_for = TakeFor::Session {
                 how: if asked { How::Talk } else { How::Listen },
@@ -483,13 +477,19 @@ fn delivered(daemon: &SuperSTTDaemon, call: &CallContext, id: &str, sent: bool) 
 /// what to answer. Not kept when the user turned the conversation's context
 /// off for the assistant, and the one kept before is let go. Whether the
 /// turn's reply needs no answer is kept either way: it is about the
-/// microphone, not the context.
+/// microphone, not the context. A key made by hand has no session: its
+/// context is the key's, for its `listen` takes and a dictation no session
+/// claims.
 fn keep_context(
     daemon: &SuperSTTDaemon,
     call: &CallContext,
     context: Option<ExtraContext>,
     no_answer_needed: bool,
 ) -> String {
+    if let Some(key) = hand_made_key(call) {
+        daemon.assistants.key_contexts.keep(key, context);
+        return "Kept.".to_string();
+    }
     let sessions = &daemon.assistants.sessions;
     sessions.set_no_answer_needed(&call.who, no_answer_needed);
     if call.uses_context {
@@ -1214,6 +1214,34 @@ enum Asked {
     Done,
     Failed(String),
     Cancelled,
+}
+
+/// The key `call` was made with, when it was made by hand: a key that is no
+/// assistant's.
+fn hand_made_key(call: &CallContext) -> Option<&str> {
+    match (&call.who.caller, call.assistant) {
+        (Caller::Key(key), None) => Some(key),
+        _ => None,
+    }
+}
+
+/// What a `listen` take is heard with, from `own`, the context the call
+/// brings. Talk's take in an assistant that keeps the conversation's context
+/// is heard with all the session brings, its own terms among them. A key made
+/// by hand's is heard with `own`, then the context its model last kept.
+fn heard_with(
+    daemon: &SuperSTTDaemon,
+    call: &CallContext,
+    own: Option<ExtraContext>,
+    asked: bool,
+) -> Option<ExtraContext> {
+    if asked && call.assistant.is_some_and(keeps_context) {
+        talk_context(daemon, call, own)
+    } else if let Some(key) = hand_made_key(call) {
+        joined(own, daemon.assistants.key_contexts.of(key))
+    } else {
+        own
+    }
 }
 
 /// What Talk's take is heard with, from `talk`, the context Talk sent: all
@@ -3451,6 +3479,44 @@ mod tests {
         run(&daemon, kept, &opencode, &cancel).await;
         let heard = talk_context(&daemon, &opencode, None).expect("a context");
         assert_eq!(heard.vocabulary, ["gpui-kit", "GPUI", "OpenCode"]);
+    }
+
+    /// A key made by hand has no session: its model's `context` is the
+    /// key's, and its `listen` is heard with what the call brings, then
+    /// with it. Another key's is not.
+    #[tokio::test]
+    async fn a_key_made_by_hand_listens_with_its_context() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let kept = Tool::Context {
+            context: Some(ExtraContext {
+                prompt: "The release.".to_string(),
+                vocabulary: vec!["GPUI".to_string(), "Deepgram".to_string()],
+            }),
+            no_answer_needed: false,
+        };
+        assert_eq!(
+            run(&daemon, kept, &call(), &cancel).await,
+            Some(Ok("Kept.".to_string()))
+        );
+        assert_eq!(daemon.assistants.sessions.context(&call().who), None);
+
+        let own = Some(ExtraContext {
+            prompt: "Which branch?".to_string(),
+            vocabulary: vec!["gpui".to_string(), "main".to_string()],
+        });
+        let heard = heard_with(&daemon, &call(), own.clone(), false).expect("a context");
+        assert_eq!(heard.prompt, "Which branch?\nThe release.");
+        assert_eq!(heard.vocabulary, ["gpui", "main", "Deepgram"]);
+
+        let other = CallContext {
+            who: Who {
+                caller: Caller::Key("other".to_string()),
+                ..call().who
+            },
+            ..call()
+        };
+        assert_eq!(heard_with(&daemon, &other, own.clone(), false), own);
     }
 
     /// The model says, with `context`, that its reply needs no answer: the

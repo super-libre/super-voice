@@ -53,7 +53,7 @@ Each assistant is rate-limited by its key, apart from every other client.
 |----------|----------------------------------------------------------------------------------------------------|----------------|
 | `speak`  | Says `text` aloud, in the voice the user chose. Returns once the speech is queued and playing. Waits first for the session's own speech to finish playing, and isn't said if that speech is stopped while it waits. | `speak`        |
 | `listen` | Records the user until they stop talking, and returns what they said. With a `question`, asks it aloud first, and starts recording once it has finished playing. With a `context`, hears them with it. Waits first for the session's own speech to finish playing, so it never cuts off what the assistant just said. | `transcribe`, and `speak` for a question |
-| `context` | Claude Code's, OpenCode's, the Antigravity CLI's and Codex's alone. Keeps `{"prompt", "vocabulary"}` as the conversation's context, for the session's next take. `no_answer_needed: true` says the turn's reply needs no answer, so the microphone does not open after it. Answers `Kept.`, or why not. See [The session's context](#the-sessions-context). | `transcribe` |
+| `context` | Claude Code's, OpenCode's, the Antigravity CLI's, Codex's and a key made by hand's. Keeps `{"prompt", "vocabulary"}` as the conversation's context, for the session's next take, or a key made by hand's own. `no_answer_needed: true` says the turn's reply needs no answer, so the microphone does not open after it. A key made by hand doesn't get it. Answers `Kept.`, or why not. See [The session's context](#the-sessions-context). | `transcribe` |
 
 `tools/list` lists only the tools the caller's key or token may use, and a tool
 call names only one of those: any other is the JSON-RPC error `-32602`. A key
@@ -157,6 +157,20 @@ may listen, for the user's answer to a spoken reply
 call it at the end of every turn the user spoke, and their models are told so
 beside each spoken prompt, not in the instructions: Codex shows its model only
 the start of them.
+
+A key made by hand gets `context` too, when it may listen, and its model is
+told to call it at the end of every turn. Its client has no session, so the
+daemon keeps the latest one for the key, in memory, until the key is revoked.
+It is used in two places:
+
+1. The key's own `listen` calls. Each is heard with the `context` it brings,
+   then the one the key kept.
+2. A dictation with Super Voice's shortcut that no session holds the focus
+   for. It is heard with its own context, then what every key made by hand
+   kept, newest first, each term once, case ignored.
+
+It takes no `no_answer_needed`: no plugin opens the microphone after its
+replies.
 
 The call also takes `no_answer_needed`, a boolean. The model sets it when its
 reply needs no answer from the user, as when it only reports finished work.
@@ -405,7 +419,10 @@ written answer, even one that asks it to speak. Claude Code's and OpenCode's
 models are also told to call `context` at the end of every turn, typed or
 spoken, and to set `no_answer_needed` when the reply needs no answer. The
 Antigravity CLI's and Codex's models are told the same of their spoken turns
-in the note beside each spoken prompt, when their key may listen.
+in the note beside each spoken prompt, when their key may listen. The model of
+a key made by hand that may listen is told to call `context` at the end of
+every turn, and that Super Voice hears its `listen` calls and the user's next
+dictation with it.
 
 Claude Code's and OpenCode's models are also told in full what to give
 `listen` as its `context`, and `listen`'s schema says the same:

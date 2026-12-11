@@ -198,6 +198,7 @@ pub(crate) async fn post(
             None => Plugin::None,
         },
         assistant,
+        made_by_hand: assistant.is_none() && matches!(caller, Caller::Key(_)),
     };
     match protocol::handle(&message, access) {
         Handled::Reply(reply)

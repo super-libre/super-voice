@@ -4783,6 +4783,43 @@ async fn an_unclaimed_dictation_is_typed() {
     );
 }
 
+/// A dictation no session claims is heard with its own context, then what
+/// the keys made by hand kept with `context`. One a session claims is heard
+/// with that session's instead.
+#[tokio::test]
+async fn an_unclaimed_dictation_is_heard_with_the_keys_made_by_hand() {
+    let daemon = test_daemon().await;
+    let context = |prompt: &str, terms: &[&str]| ExtraContext {
+        prompt: prompt.to_string(),
+        vocabulary: terms.iter().map(ToString::to_string).collect(),
+    };
+    daemon.assistants.key_contexts.keep(
+        "by-hand",
+        Some(context("The release.", &["GPUI", "Deepgram"])),
+    );
+
+    let own = Some(context("Notes.", &["gpui"]));
+    let found = daemon.focused_session(own.clone()).await;
+    assert_eq!(found.session, None);
+    assert_eq!(
+        found.context,
+        Some(context("Notes.\nThe release.", &["gpui", "Deepgram"]))
+    );
+
+    let _ = daemon
+        .assistants
+        .focus
+        .claim(crate::assistants::focus::Claim {
+            who: nudge_session(),
+            assistant: Some(AssistantId::ClaudeCode),
+            terms: Vec::new(),
+        });
+    let found = daemon.focused_session(own).await;
+    assert_eq!(found.session, Some(nudge_session()));
+    let terms = found.context.expect("a context").vocabulary;
+    assert!(!terms.contains(&"Deepgram".to_string()), "{terms:?}");
+}
+
 /// A dictation for the session the user picked is sent to it as a spoken
 /// prompt, not put in its prompt box.
 #[tokio::test]
