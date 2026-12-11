@@ -244,9 +244,11 @@ fn rejects_an_implausible_output_sample_rate() {
 /// The clients that skip the consent dialog are exactly the workspace's apps,
 /// CLIs and indicators: each binary whose name ends in `-app` or `-cli`,
 /// whichever crate builds it (the app's crate is super-voice-gpui, its binary
-/// super-voice-app), and each binary of a crate in `indicators/`. One left
-/// out would show its user a dialog meant for strangers; one named that is
-/// not ours would be trusted for its name alone.
+/// super-voice-app), and each binary of a crate in `indicators/`, plus the
+/// CLI under the command's own name (`voice`), which is what Windows
+/// installs it as. One left out would show its user a dialog meant for
+/// strangers; one named that is not ours would be trusted for its name
+/// alone.
 #[test]
 fn the_first_party_clients_are_the_workspaces_apps_and_clis() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -262,6 +264,7 @@ fn the_first_party_clients_are_the_workspaces_apps_and_clis() {
         .into_iter()
         .filter(|name| name.ends_with("-app") || name.ends_with("-cli"))
         .chain(binaries_in(&root.join("indicators")))
+        .chain([SUPER_VOICE.short_name.to_string()])
         .collect();
     ours.sort();
     let mut named: Vec<&str> = SUPER_VOICE.clients.to_vec();
