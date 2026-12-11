@@ -3,6 +3,16 @@
 # same to both, or have a `[windows]` form of their own.
 set windows-shell := ["cmd.exe", "/c"]
 
+# Windows: the C runtime is linked into each program (/MT, not /MD), so Super
+# Voice runs on a machine without the Visual C++ Redistributable. The cc crate
+# reads the same target feature, so the C it builds for a -sys crate links the
+# static runtime too. Set for the Windows targets only, as Cargo's own
+# variables for them, so it applies to nothing else. CI and the release
+# workflows set the same. A RUSTFLAGS variable replaces these, so a recipe
+# that sets one names the feature again (see build-subprocess-tests).
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS := "-C target-feature=+crt-static"
+export CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS := "-C target-feature=+crt-static"
+
 app_name := 'super-voice-app'
 daemon_bin_name := 'super-voice-daemon'
 # systemd unit name (matches super-voice-daemon/systemd/super-voice.service)
@@ -194,8 +204,8 @@ build-subprocess-tests:
     RUSTFLAGS="-D warnings" cargo test -p super-voice-daemon --features test-fixtures --no-run --test subprocess_mock --test tts_subprocess_mock
 
 # The same on Windows, where cmd.exe sets no variable for one command.
-# RUSTFLAGS replaces .cargo/config.toml's flags, so it keeps the static C
-# runtime.
+# RUSTFLAGS replaces the static C runtime's flags above, so it names them
+# again.
 [windows]
 build-subprocess-tests:
     powershell -NoProfile -Command "$env:RUSTFLAGS = '-D warnings -C target-feature=+crt-static'; cargo test -p super-voice-daemon --features test-fixtures --no-run --test subprocess_mock --test tts_subprocess_mock; exit $LASTEXITCODE"

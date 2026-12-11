@@ -259,6 +259,10 @@ jobs:
     # ONLY_CLIPPY: not on pull requests into gpui-app.
     if: github.base_ref != 'gpui-app'
     runs-on: windows-latest
+    # The static C runtime, as the justfile sets it: a step that runs cargo
+    # itself builds the same.
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     strategy:
       fail-fast: false
       # The same toolchains as the Linux test job, for the same reasons.
@@ -311,6 +315,9 @@ jobs:
   windows-clippy:
     name: Windows Clippy
     runs-on: windows-latest
+    # As in the Windows test job.
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
 
