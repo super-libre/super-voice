@@ -152,8 +152,9 @@ export default Plugin.define({
     /** When each session's last reply began to be read aloud, while the
      * microphone is to open after it, until the session's next prompt. The
      * TUI part asks for it with `status`, and opens the microphone once it has
-     * been read: the `replied` event alone is lost when OpenCode's background
-     * service restarts under a TUI, which then hears no event from it again. */
+     * been read: a `replied` event sent while OpenCode's background service
+     * restarts under a TUI is lost, as the TUI hears no events until it
+     * subscribes again. */
     const replied = new Map<string, number>()
     /** What each session's prompt held when Super Voice said it holds what
      * the user just dictated, until the session's next prompt: that prompt

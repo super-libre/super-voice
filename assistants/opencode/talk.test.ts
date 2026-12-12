@@ -2,12 +2,13 @@
 //
 // The TUI part opens the microphone once a spoken prompt's reply has been
 // read aloud: when the `replied` event says the reply is read, or when
-// `status` says so, for a TUI that gets no events from the server part, as
-// after OpenCode's background service restarted under it. OpenCode's TUI
+// `status` says so, for a TUI that missed the event, as one sent while
+// OpenCode's background service restarted under it. OpenCode's TUI
 // modules are stood in for (`tui.stand-in.ts`), and so are the clock and its
 // timers.
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 
+import { RESUBSCRIBE_MAX_MS } from './events'
 import { startTui } from './tui.stand-in'
 
 beforeEach(() => jest.useFakeTimers())
@@ -101,6 +102,20 @@ test('with no replied event, a reply that was read before the first look opens t
   const tui = await started()
   tui.state.replied = Date.now()
   await advance(QUIET_POLL_MS)
+  expect(talks(tui)).toHaveLength(1)
+  tui.dispose()
+})
+
+test("after OpenCode's background service restarted, the replied event alone opens the microphone", async () => {
+  const tui = await started()
+  tui.restart()
+  await advance(RESUBSCRIBE_MAX_MS)
+  // Status tells of no reply: only the event does.
+  tui.state.speaking = true
+  tui.emit('replied', { type: 'rpc.super-voice.replied', data: { sessionID: 's1' } })
+  await advance(POLL_MS)
+  tui.state.speaking = false
+  await advance(POLL_MS)
   expect(talks(tui)).toHaveLength(1)
   tui.dispose()
 })

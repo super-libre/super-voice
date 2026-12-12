@@ -134,8 +134,8 @@ export const Voice = Rpc.define({
      * spoken, whether the user shows Talk, whether they let a prompt
      * dictated into it send by itself, and when its last reply began to be
      * read aloud, in milliseconds since the epoch, while the microphone is to
-     * open after it: the `replied` event says so too, but a TUI gets no
-     * events at all once OpenCode's background service restarts under it. */
+     * open after it: the `replied` event says so too, but one sent while
+     * OpenCode's background service restarts under a TUI never reaches it. */
     status: {
       input: session,
       output: {

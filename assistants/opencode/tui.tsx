@@ -35,6 +35,7 @@ import { Show, createSignal } from 'solid-js'
 
 import { Autosend, type Prompt } from './autosend'
 import { spacedAt } from './dictation'
+import { keepListening } from './events'
 import { FocusClaims, type Key, isSpace } from './focus'
 import { type Dictation, type Drafted, type Heard, type Outcome, type Status, Voice } from './rpc'
 
@@ -316,21 +317,29 @@ export default Plugin.define({
         await autosend.offer()
       }
     }
-    const stopDictation = voice.events.on('dictation', event => {
-      const { id, sessionID } = event.data as { id: string; sessionID: string }
-      const sent = (event as { location?: Location }).location
-      void placeDictation(id, sessionID, sent?.directory ? sent : folderOf(sessionID))
-    })
+    // Heard again after OpenCode's background service restarts under this
+    // TUI, which ends the stream OpenCode's own `events.on` hears.
+    const stopDictation = keepListening(
+      signal => voice.events.subscribe('dictation', { signal }),
+      event => {
+        const { id, sessionID } = event.data as { id: string; sessionID: string }
+        const sent = (event as { location?: Location }).location
+        void placeDictation(id, sessionID, sent?.directory ? sent : folderOf(sessionID))
+      },
+    )
 
-    const stopReplied = voice.events.on('replied', event => {
-      const sessionID = (event.data as { sessionID: string }).sessionID
-      // Nothing records without the row to say so. `status` may have told of
-      // this reply first.
-      if (sessionID === currentSession() && shown() && armed?.sessionID !== sessionID) {
-        armed = { sessionID, since: Date.now(), heard: false }
-        pollIn(0)
-      }
-    })
+    const stopReplied = keepListening(
+      signal => voice.events.subscribe('replied', { signal }),
+      event => {
+        const sessionID = (event.data as { sessionID: string }).sessionID
+        // Nothing records without the row to say so. `status` may have told
+        // of this reply first.
+        if (sessionID === currentSession() && shown() && armed?.sessionID !== sessionID) {
+          armed = { sessionID, since: Date.now(), heard: false }
+          pollIn(0)
+        }
+      },
+    )
 
     // What this session's speech is doing, for the row, and to listen once a
     // reply has been read: asked often while something goes on.
@@ -367,10 +376,11 @@ export default Plugin.define({
           setShown(isShown)
           autosends = sendsItself !== false
           // A reply read aloud since the last look, though no `replied` event
-          // came: a TUI gets no events at all once OpenCode's background
-          // service restarts under it. Its reading had started by then, so
-          // once nothing plays, it has been read. One read a while ago, as
-          // before the TUI started, is left alone.
+          // came: one sent while OpenCode's background service restarted
+          // under this TUI, before it heard events again, is lost. Its
+          // reading had started by then, so once nothing plays, it has been
+          // read. One read a while ago, as before the TUI started, is left
+          // alone.
           if (typeof replied === 'number' && seenReplies.get(sessionID) !== replied) {
             seenReplies.set(sessionID, replied)
             if (isShown && armed?.sessionID !== sessionID && Date.now() - replied < START_WAIT_MS) {
