@@ -17,6 +17,11 @@
 // focus on a session, tell Super Voice the user is in that session, so a
 // dictation they start with Super Voice's shortcut is heard with its context,
 // and only that session sends it as spoken.
+//
+// OpenCode runs a server part for each folder it has open, often in one
+// background service for every TUI, so each call names the folder of the
+// session it is about: one that names none goes to the folder the service
+// was started in, whose server part knows nothing of this session.
 
 import { Plugin } from '@opencode/plugin/tui'
 import { Show, createSignal } from 'solid-js'
@@ -42,6 +47,8 @@ const PROMPT_MODES: ReadonlySet<string> = new Set(['base', 'autocomplete'])
 const READ_USAGE = '/read reads the last reply aloud; /read 1 the one before it, up to 9. /read again stops it.'
 
 type Phase = 'idle' | 'listening' | 'sending'
+/** Where OpenCode runs a call: the server part of a folder. */
+type Location = { directory?: string }
 
 export default Plugin.define({
   id: 'super-voice.tui',
@@ -60,13 +67,24 @@ export default Plugin.define({
       return route.type === 'session' ? route.sessionID : undefined
     }
     const promptIsEmpty = () => !(context.renderer.currentFocusedEditor?.plainText ?? '').trim()
+    /** A call to the server part of `location`'s folder, or of the folder
+     * this TUI was started in when it names none. */
+    const callAt = (location?: Location): { location?: { directory: string } } => {
+      const directory = location?.directory ?? (context.data.location.default() as Location | undefined)?.directory
+      return directory ? { location: { directory } } : {}
+    }
+    /** The folder `sessionID` works in, as OpenCode knows it. */
+    const folderOf = (sessionID: string) =>
+      (context.data.session.get(sessionID) as { location?: Location } | undefined)?.location
+    /** A call about `sessionID`, to the server part of its folder. */
+    const about = (sessionID: string) => callAt(folderOf(sessionID))
 
     // Telling Super Voice the user is in the session they type in.
     const claims = new FocusClaims()
     const claimFocus = (atOnce: boolean) => {
       const sessionID = currentSession()
       if (sessionID && claims.due(sessionID, Date.now(), atOnce)) {
-        void voice.focus({ sessionID }).catch(() => {})
+        void voice.focus({ sessionID }, about(sessionID)).catch(() => {})
       }
     }
     const isInPrompt = () =>
@@ -94,7 +112,9 @@ export default Plugin.define({
       }
       armed = undefined
       setPhase('listening')
-      const heard = await voice.talk({ sessionID }).catch(() => ({ error: 'Super Voice is not reachable.' }))
+      const heard = await voice
+        .talk({ sessionID }, about(sessionID))
+        .catch(() => ({ error: 'Super Voice is not reachable.' }))
       const { text, noSpeech, error } = heard as Heard
       const words = (text ?? '').trim()
       if (error || noSpeech || !words) {
@@ -116,12 +136,12 @@ export default Plugin.define({
         return false
       }
       if (phase() === 'listening') {
-        void voice.stop({ sessionID })
+        void voice.stop({ sessionID }, about(sessionID))
         return
       }
       if (speaking()) {
         armed = undefined
-        void voice.stop({ sessionID }).then(() => {
+        void voice.stop({ sessionID }, about(sessionID)).then(() => {
           if (conversation()) {
             void talk(sessionID)
           }
@@ -144,7 +164,7 @@ export default Plugin.define({
       const given = (input ?? '').trim()
       if (!given && speaking()) {
         setSpeaking(false)
-        await voice.stop({ sessionID }).catch(() => {})
+        await voice.stop({ sessionID }, about(sessionID)).catch(() => {})
         return
       }
       if (given && !/^[0-9]$/.test(given)) {
@@ -154,7 +174,7 @@ export default Plugin.define({
       // Hearing a reply again is not a turn to answer.
       armed = undefined
       const answer = await voice
-        .read({ sessionID, back: Number(given || '0') })
+        .read({ sessionID, back: Number(given || '0') }, about(sessionID))
         .catch(() => ({ error: 'Super Voice is not reachable.' }))
       const { error } = answer as Outcome
       if (error) {
@@ -237,7 +257,7 @@ export default Plugin.define({
         return
       }
       await voice
-        .status({ sessionID })
+        .status({ sessionID }, about(sessionID))
         .then(status => {
           const { speaking: isSpeaking, conversation: isConversation, talk: isShown } = status as Status
           setSpeaking(isSpeaking)

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 // The TUI part's focus claims: when it tells Super Voice the user is in a
-// session. OpenCode's TUI modules are stood in for: only OpenCode itself
-// gives them to the plugin.
+// session. And which server part it asks: the one of the session's folder.
+// OpenCode's TUI modules are stood in for: only OpenCode itself gives them to
+// the plugin.
 import { EventEmitter } from 'node:events'
 
 import { afterEach, beforeEach, expect, mock, setSystemTime, test } from 'bun:test'
@@ -52,21 +53,24 @@ test('a space is a space typed, not a shortcut with one', () => {
 
 /** The TUI part, set up with a stand-in for OpenCode's context: `route` is
  * the screen shown, `mode` the keymap's, `editor` whether an editor has the
- * focus. What it asks the server part is kept in `asked`. */
+ * focus. What it asks the server part, and where, is kept in `asked`. Each
+ * session in `folders` works in its folder there; OpenCode knows none for
+ * the others. The TUI was started in `/tui`. */
 async function startTui() {
   const { default: plugin } = (await import('./tui')) as unknown as {
     default: { setup: (context: unknown) => () => void }
   }
-  const asked: Array<{ method: string; input: unknown }> = []
+  const asked: Array<{ method: string; input: unknown; options: unknown }> = []
   const state = {
     route: { type: 'session', sessionID: 's1' } as { type: string; sessionID?: string },
     mode: 'base',
     editor: true as boolean,
+    folders: { s1: '/sessions/s1' } as Record<string, string>,
   }
   const asks =
     (method: string, answer: unknown = {}) =>
-    async (input: unknown) => {
-      asked.push({ method, input })
+    async (input: unknown, options?: unknown) => {
+      asked.push({ method, input, options })
       return answer
     }
   const voice = {
@@ -91,11 +95,20 @@ async function startTui() {
       toast: { show: () => {} },
     },
     theme: { text: { muted: 'grey' } },
+    data: {
+      session: {
+        get: (sessionID: string) => {
+          const directory = state.folders[sessionID]
+          return { id: sessionID, ...(directory ? { location: { directory } } : {}) }
+        },
+      },
+      location: { default: () => ({ directory: '/tui' }) },
+    },
   }
   const dispose = plugin.setup(context)
   const key = (name: string, sequence = name) => renderer.keyInput.emit('keypress', { name, sequence })
   const claims = () => asked.filter(ask => ask.method === 'focus').map(ask => ask.input)
-  return { state, renderer, key, claims, dispose }
+  return { state, renderer, asked, key, claims, dispose }
 }
 
 let now = 1_000_000
@@ -161,4 +174,28 @@ test('once the TUI part is gone, a key tells Super Voice nothing', async () => {
   tui.key('a')
   tui.renderer.emit('focus')
   expect(tui.claims()).toEqual([])
+})
+
+// OpenCode's background service runs a server part for every folder open in
+// any TUI. A call that names no folder goes to the one the service was
+// started in, the home folder, whose server part knows nothing of the
+// session: the first call there was answered 400, and the rest without the
+// session's conversation or terms.
+test("a call about a session goes to the server part of the session's folder", async () => {
+  const tui = await startTui()
+  tui.key('a')
+  expect(tui.asked).toEqual([
+    { method: 'focus', input: { sessionID: 's1' }, options: { location: { directory: '/sessions/s1' } } },
+  ])
+  tui.dispose()
+})
+
+test("a call about a session OpenCode knows no folder for goes to the TUI's", async () => {
+  const tui = await startTui()
+  tui.state.folders = {}
+  tui.key('a')
+  expect(tui.asked).toEqual([
+    { method: 'focus', input: { sessionID: 's1' }, options: { location: { directory: '/tui' } } },
+  ])
+  tui.dispose()
 })
