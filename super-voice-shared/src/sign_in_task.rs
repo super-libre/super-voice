@@ -50,7 +50,7 @@ pub enum Status {
 /// When Task Scheduler refuses the task, or does not start it.
 pub fn register(daemon: &Path) -> Result<()> {
     if status() == Status::Running {
-        let _ = schtasks(&["/End", "/TN", NAME]);
+        end_and_wait();
     }
     let user = user()?;
     let xml = definition(daemon, &user, &start_boundary());
@@ -101,6 +101,31 @@ pub fn start() -> Result<()> {
 /// When the task is not registered.
 pub fn end() -> Result<()> {
     must(&schtasks(&["/End", "/TN", NAME])?, "end the sign-in task")
+}
+
+/// End the daemon the task started and start it again, as `systemctl
+/// restart` does.
+///
+/// # Errors
+/// When the task is not registered, or Task Scheduler does not start it.
+pub fn restart() -> Result<()> {
+    end_and_wait();
+    start()
+}
+
+/// How long [`end_and_wait`] waits for Task Scheduler to see the task's
+/// program gone.
+const END_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// End the task's program, and wait until Task Scheduler no longer counts
+/// it as running: `/End` returns before that, and a `/Run` then is ignored,
+/// since the task runs one at a time.
+fn end_and_wait() {
+    let _ = schtasks(&["/End", "/TN", NAME]);
+    let deadline = std::time::Instant::now() + END_WAIT;
+    while status() == Status::Running && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
 
 /// What Task Scheduler says about the task now.

@@ -339,12 +339,12 @@ pub fn restart_command() -> String {
     {
         format!("launchctl kickstart -k {}", launchd_target())
     }
-    // Ending the task ends the daemon it started. PowerShell, the shell
-    // Windows Terminal opens, runs both.
+    // Ends the daemon the sign-in task started, waits for Task Scheduler to
+    // see it gone, and runs the task again: a `/Run` straight after `/End` is
+    // ignored while the task still counts as running.
     #[cfg(windows)]
     {
-        let task = super_voice_shared::sign_in_task::NAME;
-        format!("schtasks /End /TN \"{task}\"; schtasks /Run /TN \"{task}\"")
+        "voice service restart".to_string()
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {

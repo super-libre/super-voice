@@ -19,6 +19,9 @@ pub fn command() -> Command {
             "Register the task for the daemon beside this CLI, which starts it now, \
                  at every sign-in, and again a second after it stops",
         ))
+        .subcommand(
+            Command::new("restart").about("End the daemon the task started and start it again"),
+        )
         .subcommand(Command::new("unregister").about("Remove the task, which stops the daemon"))
         .subcommand(
             Command::new("status").about("Print whether the task is registered and running"),
@@ -33,6 +36,15 @@ pub fn run(sub: &ArgMatches) -> Result<()> {
         Some("register") => {
             let daemon = daemon()?;
             sign_in_task::register(&daemon)?;
+            println!(
+                "{}: {}",
+                sign_in_task::NAME,
+                describe(sign_in_task::status())
+            );
+            Ok(())
+        }
+        Some("restart") => {
+            sign_in_task::restart()?;
             println!(
                 "{}: {}",
                 sign_in_task::NAME,
