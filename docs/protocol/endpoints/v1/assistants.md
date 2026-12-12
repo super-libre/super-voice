@@ -174,8 +174,9 @@ make nothing of it. On until the user turns it off.
 
 `autosend_dictated_prompts` says whether the assistant's plugin sends a prompt
 the user dictated into it with Super Voice's shortcut by itself, after a
-countdown. Only Claude Code's plugin can read and send its prompt box; the
-others keep it on and make nothing of it. On until the user turns it off.
+countdown. Off, the dictation is put in the prompt box with no countdown, and
+waits for Enter. Only Claude Code's plugin can read and send its prompt box;
+the others keep it on and make nothing of it. On until the user turns it off.
 
 `sessions` are the assistant's, or the key's, open sessions, oldest first: one
 conversation each, as [the MCP server tells them apart](../../mcp.md#sessions).
@@ -234,8 +235,8 @@ be sent a message, or picked as the target.
 
 | `id`          | Takes messages | How |
 |---------------|----------------|-----|
-| `claude-code` | Yes | The plugin asks at each check-in, every 5 seconds. It sends each message once Claude is free: no turn running, no Talk under way, no question waiting. A spoken one gets the note that the reply is read aloud. |
-| `opencode`    | Yes | The plugin's server part asks for its folder's sessions every 3 seconds, and queues each message behind the turn under way. |
+| `claude-code` | Yes | The plugin waits for its session's messages, asking again as soon as Super Voice answers, so each arrives within milliseconds. It sends each message once Claude is free: no turn running, no Talk under way, no question waiting. A spoken one gets the note that the reply is read aloud. |
+| `opencode`    | Yes | The plugin's server part waits for its folder's sessions' messages the same way, and queues each message behind the turn under way. |
 | `codex`       | No  | Its plugin is hooks alone, which run only on Codex's own events. A hook can add a prompt only as it blocks a turn's end, which would not reach an idle session. |
 | `antigravity` | No  | Its hooks have no way to send a prompt. |
 
@@ -262,8 +263,10 @@ with Super Voice's shortcut goes to that session, and is not typed:
    clipboard.
 
 The target holds until it is cleared, until its session ends or leaves the
-list, or until the daemon restarts. Without one, a dictation goes where the
-user types, as before.
+list, or until the daemon restarts. Without one, a dictation goes to the
+session that claimed it, into its prompt box for the user's Enter, or else
+where the user types, as before (see
+[a dictation goes to its session's prompt box](../../mcp.md#a-dictation-goes-to-its-sessions-prompt-box)).
 
 ## `POST /assistants/{id}/connect`
 
@@ -467,7 +470,7 @@ Answers the whole list, whose `focus` then says `by: "pin"`.
 
 ## `DELETE /assistants/target`
 
-Clear the target: a dictation is typed where the user types again. Clearing
+Clear the target: a dictation goes where the user types again. Clearing
 none changes nothing. Answers the whole list.
 
 ## `POST /assistants/messages`

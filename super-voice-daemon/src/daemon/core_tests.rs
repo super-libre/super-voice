@@ -3,6 +3,7 @@ use super::*;
 use crate::daemon::recording::Stopped;
 use crate::daemon::types::test_daemon;
 use super_engine_daemon::stage::StageExt;
+use super_voice_shared::models::assistants::AssistantId;
 use super_voice_shared::models::protocol::ErrorCode;
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
 use super_voice_shared::models::shortcuts::ShortcutId;
@@ -3122,6 +3123,7 @@ async fn record_with_no_model_types_a_notice_in_write_mode() {
                     crate::daemon::recording::TakeFocus {
                         context: None,
                         session: None,
+                        assistant: None,
                         heard_for: crate::daemon::take_context::TakeFor::Nobody,
                     },
                 )),
@@ -3162,6 +3164,7 @@ async fn record_with_no_model_types_nothing_without_write_mode() {
                     crate::daemon::recording::TakeFocus {
                         context: None,
                         session: None,
+                        assistant: None,
                         heard_for: crate::daemon::take_context::TakeFor::Nobody,
                     },
                 )),
@@ -4641,4 +4644,163 @@ async fn a_stop_just_after_the_takes_space_does_nothing() {
         Some(DaemonResponse::RECORDING_STOP_SIGNAL_MSG)
     );
     assert!(rx.recv().await.is_ok());
+}
+
+/// The assistant session a dictation is meant for, as its plugin names it.
+fn dictating_into() -> crate::assistants::sessions::Who {
+    crate::assistants::sessions::Who {
+        caller: crate::assistants::calls::Caller::Key("k".to_string()),
+        named: crate::assistants::sessions::Named {
+            id: Some("s1".to_string()),
+            ..Default::default()
+        },
+        connection: None,
+    }
+}
+
+/// A dictation the user's assistant session claimed goes to its plugin,
+/// which puts it in the prompt box, and nothing is typed. Its words still
+/// count as dictated: the session's draft that holds them, with what the
+/// user had typed before, is the dictation's.
+#[tokio::test]
+async fn a_claimed_dictation_goes_into_the_prompt_box_and_is_not_typed() {
+    use crate::assistants::outbox::{Asking, INBOX_WAITS, Outcome};
+    let daemon = test_daemon().await;
+    let (sim, buf) = crate::output::keyboard::Simulator::capture();
+    let mut typer = crate::output::typer::Typer::new(sim);
+    let who = dictating_into();
+    let outbox = &daemon.assistants.outbox;
+    let plugin = async {
+        let taken = outbox
+            .take_waiting(&Asking::Session(who.clone()), true, INBOX_WAITS)
+            .await;
+        let message = taken.first().expect("a dictation").clone();
+        outbox.settle(&who.caller, &message.id, Outcome::Sent);
+        message
+    };
+    let write = daemon.write_final_transcript(
+        &mut typer,
+        "fix the tests",
+        Some(who.clone()),
+        Some(AssistantId::ClaudeCode),
+    );
+
+    let (message, ()) = tokio::join!(plugin, write);
+
+    assert_eq!(message.text, "Fix the tests.");
+    assert_eq!(message.kind, crate::assistants::outbox::Kind::Dictation);
+    assert_eq!(*buf.lock().unwrap(), "", "nothing typed");
+    assert!(
+        daemon.assistants.dictation.drafted_in(
+            "I checked. Fix the tests.",
+            &who,
+            std::time::Instant::now()
+        ),
+        "the draft holds the dictation"
+    );
+}
+
+/// A claimed dictation whose plugin does not say it put it in the prompt
+/// box in time is taken back and typed, so nothing is lost.
+#[tokio::test(start_paused = true)]
+async fn a_claimed_dictation_is_typed_when_its_plugin_does_not_answer() {
+    use crate::assistants::outbox::Asking;
+    use crate::daemon::assistant_handlers::PROMPT_BOX_WAIT;
+    let daemon = test_daemon().await;
+    let (sim, buf) = crate::output::keyboard::Simulator::capture();
+    let mut typer = crate::output::typer::Typer::new(sim);
+    let who = dictating_into();
+    let asking = Asking::Session(who.clone());
+    let outbox = &daemon.assistants.outbox;
+    // Its plugin asked for dictations, and then went quiet.
+    assert!(outbox.take(&asking, true).is_empty());
+    let started = tokio::time::Instant::now();
+
+    daemon
+        .write_final_transcript(
+            &mut typer,
+            "fix the tests",
+            Some(who),
+            Some(AssistantId::ClaudeCode),
+        )
+        .await;
+
+    assert_eq!(started.elapsed(), PROMPT_BOX_WAIT);
+    assert_eq!(*buf.lock().unwrap(), "Fix the tests. ");
+    assert!(outbox.take(&asking, true).is_empty(), "taken back");
+}
+
+/// A claimed dictation for a session whose plugin takes no dictations, as
+/// one from before Super Voice delivered them, is typed at once.
+#[tokio::test(start_paused = true)]
+async fn a_dictation_for_a_plugin_that_takes_none_is_typed_at_once() {
+    use crate::assistants::outbox::Asking;
+    let daemon = test_daemon().await;
+    let (sim, buf) = crate::output::keyboard::Simulator::capture();
+    let mut typer = crate::output::typer::Typer::new(sim);
+    let who = dictating_into();
+    let asking = Asking::Session(who.clone());
+    assert!(daemon.assistants.outbox.take(&asking, false).is_empty());
+    let started = tokio::time::Instant::now();
+
+    daemon
+        .write_final_transcript(
+            &mut typer,
+            "fix the tests",
+            Some(who),
+            Some(AssistantId::ClaudeCode),
+        )
+        .await;
+
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    assert_eq!(*buf.lock().unwrap(), "Fix the tests. ");
+    assert!(daemon.assistants.outbox.take(&asking, true).is_empty());
+}
+
+/// A dictation no session claimed is typed, and a prompt that holds it is
+/// spoken, whichever session sends it.
+#[tokio::test]
+async fn an_unclaimed_dictation_is_typed() {
+    use crate::assistants::outbox::Asking;
+    let daemon = test_daemon().await;
+    let (sim, buf) = crate::output::keyboard::Simulator::capture();
+    let mut typer = crate::output::typer::Typer::new(sim);
+    let who = dictating_into();
+    let asking = Asking::Session(who);
+    assert!(daemon.assistants.outbox.take(&asking, true).is_empty());
+
+    daemon
+        .write_final_transcript(&mut typer, "fix the tests", None, None)
+        .await;
+
+    assert_eq!(*buf.lock().unwrap(), "Fix the tests. ");
+    assert!(daemon.assistants.outbox.take(&asking, true).is_empty());
+    assert!(
+        daemon
+            .assistants
+            .dictation
+            .sent_in("Fix the tests.", std::time::Instant::now())
+    );
+}
+
+/// A dictation for the session the user picked is sent to it as a spoken
+/// prompt, not put in its prompt box.
+#[tokio::test]
+async fn a_dictation_for_the_target_is_sent_as_a_spoken_prompt() {
+    use crate::assistants::outbox::{Asking, Kind};
+    let daemon = test_daemon().await;
+    let who = dictating_into();
+    let target = crate::assistants::Target {
+        who: who.clone(),
+        assistant: AssistantId::ClaudeCode,
+    };
+
+    daemon.send_to_target(&target, "Run the tests.").await;
+
+    let taken = daemon.assistants.outbox.take(&Asking::Session(who), true);
+    assert_eq!(taken.len(), 1);
+    assert_eq!(
+        (taken[0].text.as_str(), taken[0].kind, taken[0].spoken),
+        ("Run the tests.", Kind::Prompt, true)
+    );
 }

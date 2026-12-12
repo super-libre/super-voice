@@ -9,7 +9,10 @@ the user clicked into without typing has not claimed the focus, and one they
 typed in a few seconds before still holds it. With this on, the session whose
 prompt box has the focus claims the dictation on the space, so the dictation
 is heard with that session's context and sent from there by itself (see
-[`session`'s `focus`](../../../mcp.md#the-plugins-tools)). The space is typed
+[`session`'s `focus`](../../../mcp.md#the-plugins-tools)). Its words then go
+to the session's prompt box through its plugin, not typed where the focus is
+when the take ends (see
+[a dictation goes to its session's prompt box](../../../mcp.md#a-dictation-goes-to-its-sessions-prompt-box)). The space is typed
 once the user has let go of the shortcut's keys: a space typed while Space is
 still down is dropped, and one typed while Super is still down makes the
 shortcut again. When the shortcut is the daemon's own through the
@@ -26,7 +29,7 @@ is typed as the Space key itself, not a character. The daemon waits up to 1
 second from the space for a claim. When one comes, it erases the space with a
 backspace at once. When none comes, it erases the space when the second ends.
 Either way it sends one backspace, before any of the dictation's words are
-typed. When no space is typed, no backspace is sent. Recording does not wait:
+typed or go to the prompt box. When no space is typed, no backspace is sent. Recording does not wait:
 the microphone opens at once.
 
 A stop that comes within 500 ms of the space does nothing, and says so

@@ -16,18 +16,22 @@
 // A key in a session's prompt, and OpenCode's terminal coming back into
 // focus on a session, tell Super Voice the user is in that session, so a
 // dictation they start with Super Voice's shortcut is heard with its context,
-// and only that session sends it as spoken.
+// and only that session sends it as spoken. Its words come to this part,
+// which puts them in that session's prompt at the cursor, wherever the user
+// clicked since, for their Enter.
 //
 // OpenCode runs a server part for each folder it has open, often in one
 // background service for every TUI, so each call names the folder of the
-// session it is about: one that names none goes to the folder the service
-// was started in, whose server part knows nothing of this session.
+// session it is about, and a dictation is taken from the folder that sent
+// it: a call that names none goes to the folder the service was started in,
+// whose server part knows nothing of this session.
 
 import { Plugin } from '@opencode/plugin/tui'
 import { Show, createSignal } from 'solid-js'
 
+import { spacedAt } from './dictation'
 import { FocusClaims, type Key, isSpace } from './focus'
-import { type Heard, type Outcome, type Status, Voice } from './rpc'
+import { type Dictation, type Heard, type Outcome, type Status, Voice } from './rpc'
 
 /** How often the row asks Super Voice what this session's speech is doing
  * while something goes on: speech, Talk, a spoken conversation, or a reply
@@ -227,6 +231,35 @@ export default Plugin.define({
       ),
     })
 
+    // A dictation for the session this TUI shows goes in its prompt at the
+    // cursor, the words on either side kept. One for a session it does not
+    // show, or while a dialog has the keys, is left for another TUI, or for
+    // Super Voice to type. It is asked for, and said placed, at the server
+    // part that holds it, the one that sent the event.
+    const placeDictation = async (id: string, sessionID: string, location?: Location) => {
+      if (sessionID !== currentSession() || !isInPrompt()) {
+        return
+      }
+      const { text } = (await voice.dictation({ id }, callAt(location)).catch(() => ({}))) as Dictation
+      if (!text) {
+        return
+      }
+      const editor = context.renderer.currentFocusedEditor
+      let placed = false
+      if (editor && isInPrompt()) {
+        const before = editor.plainText.slice(0, editor.cursorOffset)
+        const after = editor.plainText.slice(editor.cursorOffset)
+        editor.insertText(spacedAt(before, after, text))
+        placed = true
+      }
+      await voice.placed({ id, sessionID, placed }, callAt(location)).catch(() => {})
+    }
+    const stopDictation = voice.events.on('dictation', event => {
+      const { id, sessionID } = event.data as { id: string; sessionID: string }
+      const sent = (event as { location?: Location }).location
+      void placeDictation(id, sessionID, sent?.directory ? sent : folderOf(sessionID))
+    })
+
     const stopReplied = voice.events.on('replied', event => {
       const sessionID = (event.data as { sessionID: string }).sessionID
       // Nothing records without the row to say so.
@@ -290,6 +323,7 @@ export default Plugin.define({
       context.renderer.keyInput.off('paste', onPaste)
       context.renderer.off('focus', onTerminalFocus)
       stopReplied()
+      stopDictation()
       row()
     }
   },

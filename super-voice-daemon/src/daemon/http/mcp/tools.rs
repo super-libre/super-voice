@@ -202,6 +202,24 @@ pub(crate) async fn run(
             call,
             "Not said: the user turned announcing off for this assistant.".to_string(),
         ))),
+        // A plugin that waits for its messages is answered as soon as one
+        // comes. Cancelled, it takes none.
+        Tool::Session(SessionEvent::Inbox {
+            all_in_folder,
+            wait: true,
+            dictations,
+        }) => {
+            use crate::assistants::outbox::INBOX_WAITS;
+            let asking = asking_of(who, all_in_folder);
+            let outbox = &daemon.assistants.outbox;
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => None,
+                taken = outbox.take_waiting(&asking, dictations, INBOX_WAITS) => {
+                    Some(Ok(for_caller(call, inbox_answer(taken, call, true))))
+                }
+            }
+        }
         Tool::Session(event) => Some(Ok(for_caller(call, session_event(daemon, call, event)))),
         Tool::Turn(TurnEvent::Prompt {
             text,
@@ -282,7 +300,16 @@ fn session_event(daemon: &SuperSTTDaemon, call: &CallContext, event: SessionEven
             assistants.sessions.touch(who);
             "Seen.".to_string()
         }
-        SessionEvent::Inbox { all_in_folder } => inbox(daemon, who, all_in_folder),
+        SessionEvent::Inbox {
+            all_in_folder,
+            dictations,
+            ..
+        } => {
+            let taken = assistants
+                .outbox
+                .take(&asking_of(who, all_in_folder), dictations);
+            inbox_answer(taken, call, false)
+        }
         SessionEvent::Delivered { message, sent } => delivered(daemon, call, &message, sent),
         SessionEvent::Focus { terms } => {
             let claimed = assistants.focus.claim(Claim {
@@ -313,34 +340,52 @@ fn session_event(daemon: &SuperSTTDaemon, call: &CallContext, event: SessionEven
     }
 }
 
-/// The messages waiting for `who`'s session, or with `all_in_folder`, for
-/// every session of its key in its folder, now handed out: as JSON, each
-/// with the session it is for.
-fn inbox(daemon: &SuperSTTDaemon, who: &Who, all_in_folder: bool) -> String {
+/// Which messages a plugin that calls for `who`'s session asks for: its
+/// session's, or with `all_in_folder`, every session of its key in its
+/// folder.
+fn asking_of(who: &Who, all_in_folder: bool) -> crate::assistants::outbox::Asking {
     use crate::assistants::outbox::Asking;
-    let asking = match (&who.named.folder, all_in_folder) {
+    match (&who.named.folder, all_in_folder) {
         (Some(folder), true) => Asking::Folder {
             caller: who.caller.clone(),
             folder: folder.clone(),
         },
         _ => Asking::Session(who.clone()),
-    };
-    let messages: Vec<serde_json::Value> = daemon
-        .assistants
-        .outbox
-        .take(&asking)
+    }
+}
+
+/// The answer to `inbox`: the messages `taken`, now handed out, as JSON,
+/// each with the session it is for. A dictation for the prompt box says so,
+/// and whether the user lets `call`'s assistant send it by itself. `waited`
+/// when the plugin asked to wait for messages, so it asks again at once.
+fn inbox_answer(
+    taken: Vec<crate::assistants::outbox::Message>,
+    call: &CallContext,
+    waited: bool,
+) -> String {
+    use crate::assistants::outbox::Kind;
+    let messages: Vec<serde_json::Value> = taken
         .into_iter()
         .map(|message| {
             log::info!("Message {} handed to its plugin", message.id);
-            serde_json::json!({
+            let mut said = serde_json::json!({
                 "id": message.id,
                 "session": message.who.named.id,
                 "text": message.text,
                 "spoken": message.spoken,
-            })
+            });
+            if message.kind == Kind::Dictation {
+                said["dictation"] = true.into();
+                said["autosend"] = call.autosends.into();
+            }
+            said
         })
         .collect();
-    serde_json::json!({ "messages": messages }).to_string()
+    let mut answer = serde_json::json!({ "messages": messages });
+    if waited {
+        answer["waited"] = true.into();
+    }
+    answer.to_string()
 }
 
 /// `call`'s plugin says how sending message `id` went: `sent` when the
@@ -362,6 +407,11 @@ fn delivered(daemon: &SuperSTTDaemon, call: &CallContext, id: &str, sent: bool) 
         return "No such message: it expired, or was settled already.".to_string();
     };
     log::info!("Message {} {state}", message.id);
+    // A dictation is no client's message: its delivery is told to whoever
+    // queued it, and no `message_state` goes out.
+    if message.kind == crate::assistants::outbox::Kind::Dictation {
+        return "Noted.".to_string();
+    }
     daemon
         .events
         .publish_assistants(AssistantsEvent::MessageState {
@@ -1100,6 +1150,7 @@ async fn record_answer(
                 context: extra,
                 // Its words go to the model, not into a prompt box.
                 session: None,
+                assistant: None,
                 heard_for,
             })),
         },
@@ -1927,6 +1978,8 @@ mod tests {
         };
         let inbox = Tool::Session(SessionEvent::Inbox {
             all_in_folder: false,
+            wait: false,
+            dictations: false,
         });
         let Some(Ok(taken)) = run(&daemon, inbox, &own, &cancel).await else {
             panic!("an answer");
@@ -1941,7 +1994,7 @@ mod tests {
             daemon
                 .assistants
                 .outbox
-                .take(&Asking::Session(to.clone()))
+                .take(&Asking::Session(to.clone()), false)
                 .is_empty(),
             "handed out once"
         );
@@ -1991,6 +2044,8 @@ mod tests {
         };
         let inbox = Tool::Session(SessionEvent::Inbox {
             all_in_folder: true,
+            wait: false,
+            dictations: false,
         });
         let Some(Ok(taken)) = run(&daemon, inbox, &folder, &cancel).await else {
             panic!("an answer");
@@ -2003,6 +2058,98 @@ mod tests {
                 .outbox
                 .accepts(&other, Some("/p"), std::time::Instant::now())
         );
+    }
+
+    /// A plugin that waits for its messages is answered as soon as a
+    /// dictation its session claimed is queued, which it is handed with
+    /// whether to send it by itself; a plugin that asks for no dictations is
+    /// not handed it. Its `delivered` goes to whoever queued it, and no
+    /// `message_state` goes out.
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_plugin_is_handed_its_sessions_dictation_at_once() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let mut events = daemon.events.subscribe(Topic::Assistants);
+        let to = Who {
+            named: Named {
+                id: Some("s1".into()),
+                ..Named::default()
+            },
+            ..call().who
+        };
+        let own = CallContext {
+            who: to.clone(),
+            autosends: false,
+            ..call()
+        };
+        let old = Tool::Session(SessionEvent::Inbox {
+            all_in_folder: false,
+            wait: false,
+            dictations: false,
+        });
+        let outbox = &daemon.assistants.outbox;
+        let (id, _) = outbox
+            .queue_dictation(&to, AssistantId::ClaudeCode, None, "Fix the tests.".into())
+            .expect("queued");
+        assert_eq!(
+            run(&daemon, old, &own, &cancel).await,
+            Some(Ok(r#"{"messages":[]}"#.to_string())),
+            "an older plugin is not handed it"
+        );
+        assert!(outbox.withdraw(&id).is_some());
+
+        let waiting = || {
+            Tool::Session(SessionEvent::Inbox {
+                all_in_folder: false,
+                wait: true,
+                dictations: true,
+            })
+        };
+        let started = tokio::time::Instant::now();
+        let (answer, (id, told)) = tokio::join!(run(&daemon, waiting(), &own, &cancel), async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            outbox
+                .queue_dictation(&to, AssistantId::ClaudeCode, None, "Fix the tests.".into())
+                .expect("queued")
+        });
+        assert_eq!(started.elapsed(), Duration::from_millis(5), "at once");
+        let Some(Ok(taken)) = answer else {
+            panic!("an answer");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&taken).expect("JSON"),
+            serde_json::json!({
+                "messages": [{
+                    "id": id, "session": "s1", "text": "Fix the tests.", "spoken": true,
+                    "dictation": true, "autosend": false,
+                }],
+                "waited": true,
+            })
+        );
+        let delivered = Tool::Session(SessionEvent::Delivered {
+            message: id,
+            sent: true,
+        });
+        assert_eq!(
+            run(&daemon, delivered, &own, &cancel).await,
+            Some(Ok("Noted.".to_string()))
+        );
+        assert_eq!(told.await, Ok(crate::assistants::outbox::Outcome::Sent));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), events.recv_json_str())
+                .await
+                .is_err(),
+            "no message_state"
+        );
+
+        // With none, the wait ends with none, and a cancelled one answers
+        // nothing.
+        let Some(Ok(none)) = run(&daemon, waiting(), &own, &cancel).await else {
+            panic!("an answer");
+        };
+        assert_eq!(none, r#"{"messages":[],"waited":true}"#);
+        cancel.cancel();
+        assert_eq!(run(&daemon, waiting(), &own, &cancel).await, None);
     }
 
     /// A session opens and closes on its plugin's word.

@@ -11,15 +11,16 @@
 // last prompt and reply, and lets the model keep the conversation's context
 // with `context` every turn, typed or spoken, without asking. A reply the
 // model said needs no answer is read without the microphone opening after it.
-// It takes the messages Super Voice holds for the sessions in its folder,
-// every few seconds, and sends each as the user's prompt, queued behind the
-// turn under way. A session the user muted gets no note that its reply is
-// read aloud.
+// It takes the messages Super Voice holds for the sessions in its folder as
+// they come, and sends each as the user's prompt, queued behind the turn under
+// way. A dictation the user made while in one of its sessions comes the same
+// way, and goes to the TUI part, which puts it in that session's prompt. A
+// session the user muted gets no note that its reply is read aloud.
 
 import { Plugin } from '@opencode/plugin'
 
 import { SuperVoice, type Target, readPluginVersion } from './mcp'
-import { type ReadInput, type SessionInput, type Status, Voice } from './rpc'
+import { type DictationInput, type PlacedInput, type ReadInput, type SessionInput, type Status, Voice } from './rpc'
 import { focusArgs, talkArgs } from './terms'
 import { MODEL_TOOL_NAMES, NOT_SPOKEN_TO, PLUGIN_TOOL_NAMES, SPOKEN_NOTE, fieldsOf, heardOf } from './voice'
 
@@ -33,10 +34,17 @@ const PLUGIN_TOOLS = PLUGIN_TOOL_NAMES.map(tool => `${SERVER}_${tool}`)
  * typed or spoken. */
 const CONTEXT_TOOL = `${SERVER}_context`
 
-/** How often the plugin takes the messages Super Voice holds for its
- * folder's sessions. Super Voice lets a session take messages while its
- * plugin asks within 15 seconds. */
+/** How often the plugin makes sure it is taking the messages Super Voice
+ * holds for its folder's sessions. Super Voice answers each ask as soon as a
+ * message comes, or after a few seconds with none, and the plugin asks again
+ * at once; one from before it waited answers at once, and is asked this often.
+ * Super Voice lets a session take messages while its plugin asks within 15
+ * seconds. */
 const INBOX_EVERY_MS = 3_000
+/** How long a dictation waits for the TUI part to take it for the prompt.
+ * Super Voice types it itself when the prompt does not have it within a
+ * second and a half, so by then it is nobody's. */
+const DICTATION_KEPT_MS = 5_000
 
 /** Whether a stored user message was spoken: sent by Talk, or one Super Voice
  * knew as dictated. */
@@ -271,6 +279,8 @@ export default Plugin.define({
       }
     })
 
+    /** The dictations for a session's prompt, by id, until a TUI takes one. */
+    const dictations = new Map<string, { sessionID: string; text: string }>()
     const rpc = await ctx.rpc.register(Voice, {
       talk: async (input, context) => {
         const { sessionID } = input as SessionInput
@@ -301,6 +311,19 @@ export default Plugin.define({
         const { sessionID } = input as SessionInput
         const { prompt, reply } = await knownExchange(sessionID)
         await call('session', sessionID, focusArgs(prompt, reply))
+        return {}
+      },
+      dictation: async input => {
+        // The first TUI that shows the session takes it; any other gets
+        // nothing.
+        const { id } = input as DictationInput
+        const waiting = dictations.get(id)
+        dictations.delete(id)
+        return waiting ? { text: waiting.text } : {}
+      },
+      placed: async input => {
+        const { id, sessionID, placed } = input as PlacedInput
+        await call('session', sessionID, { event: 'delivered', message: id, outcome: placed ? 'sent' : 'refused' })
         return {}
       },
       status: async input => {
@@ -354,25 +377,63 @@ export default Plugin.define({
       }
       await call('session', sessionID, { event: 'delivered', message: id, outcome })
     }
-    const takeMessages = async () => {
-      const answer = await voice.call('session', {
-        event: 'inbox',
-        all_in_folder: true,
-        session: { folder, ...(pluginVersion ? { plugin_version: pluginVersion } : {}) },
-      })
-      const { messages } = fieldsOf(answer)
-      if (!Array.isArray(messages)) {
-        return
+    /** Take the messages waiting: Super Voice answers as soon as one comes.
+     * Whether it waited for them, so they can be asked for again at once. */
+    const takeMessages = async (signal?: AbortSignal) => {
+      const answer = await voice.call(
+        'session',
+        {
+          event: 'inbox',
+          all_in_folder: true,
+          wait: true,
+          dictations: true,
+          session: { folder, ...(pluginVersion ? { plugin_version: pluginVersion } : {}) },
+        },
+        signal,
+      )
+      const { messages, waited } = fieldsOf(answer)
+      if (answer.isError || !Array.isArray(messages)) {
+        return false
       }
       for (const message of messages) {
-        const { id, session: sessionID, text, spoken: isSpokenMessage } = (message ?? {}) as Record<string, unknown>
-        if (typeof id === 'string' && typeof sessionID === 'string' && typeof text === 'string') {
+        const {
+          id,
+          session: sessionID,
+          text,
+          spoken: isSpokenMessage,
+          dictation,
+        } = (message ?? {}) as Record<string, unknown>
+        if (typeof id !== 'string' || typeof sessionID !== 'string' || typeof text !== 'string') {
+          continue
+        }
+        if (dictation === true) {
+          // For the TUI part that shows the session, to put in its prompt.
+          dictations.set(id, { sessionID, text })
+          setTimeout(() => dictations.delete(id), DICTATION_KEPT_MS)
+          void rpc.events.emit('dictation', { id, sessionID })
+        } else {
           void deliver(id, sessionID, text, isSpokenMessage === true)
         }
       }
+      return waited === true
     }
-    const inbox = setInterval(() => void takeMessages().catch(() => {}), INBOX_EVERY_MS)
-    void takeMessages().catch(() => {})
+    const closing = new AbortController()
+    let isTaking = false
+    const keepTakingMessages = async () => {
+      if (isTaking) {
+        return
+      }
+      isTaking = true
+      try {
+        while (!closing.signal.aborted && (await takeMessages(closing.signal).catch(() => false))) {
+          // Asked again at once.
+        }
+      } finally {
+        isTaking = false
+      }
+    }
+    const inbox = setInterval(() => void keepTakingMessages(), INBOX_EVERY_MS)
+    void keepTakingMessages()
 
     // Sessions and permission requests come as events, from every location:
     // this instance answers for its own.
@@ -413,6 +474,7 @@ export default Plugin.define({
 
     return async () => {
       clearInterval(inbox)
+      closing.abort()
       events.abort()
       for (const registration of [reading, hidden, prompted, told, guarded, allowed, rpc, idle]) {
         await registration.dispose()

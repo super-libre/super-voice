@@ -55,9 +55,15 @@ counts as spoken too, even with a word or two you fixed by hand.
 While you type in a session's prompt box, the plugin tells Super Voice you
 are in that session. A dictation you start with the shortcut within 10
 seconds of your last key is meant for that session. Super Voice hears it with
-the session's names and terms, and only that session sends it by itself. If
-you dictated into another session or assistant instead, sending it there still
-counts it as spoken. At
+the session's names and terms, and only that session sends it by itself.
+Super Voice doesn't type it. The plugin puts it in that session's prompt box,
+at the cursor, so it lands there even if you clicked another window before
+you stopped. What you had typed in the box stays. With **Autosend dictated
+prompts** on, it counts down and sends, as above. Off, it waits for your
+Enter, with no countdown. If the plugin can't take it within a second and a
+half, Super Voice types it where you are instead. If you dictated into
+another session or assistant instead, sending it there still counts it as
+spoken. At
 the end of every turn, typed or spoken, Claude keeps those names and terms up
 to date with Super Voice's `context` tool. It runs without asking, unless a
 permission rule of yours refuses it. Turning off **Use the conversation as
@@ -65,7 +71,7 @@ context** for Claude Code on the Assistants page leaves the names and terms
 out.
 
 A Super Voice app can send a session a message, or make it the target of your
-dictations. The plugin takes them each time it checks in, every 5 seconds, and
+dictations. The plugin waits for them, so each arrives at once, and
 sends each as your prompt once Claude is free. A dictation to the target counts
 as spoken, so its reply is read aloud. After you stop Claude with Esc, Claude
 Code takes no prompt from a plugin, so a message then is refused.

@@ -15,7 +15,10 @@
 //
 // A key in the prompt box tells Super Voice the user is in this session, so a
 // dictation they start with Super Voice's shortcut is heard with this
-// conversation's context, and only this session sends it as spoken. Claude
+// conversation's context, and only this session sends it as spoken. Its
+// words come to the plugin, which puts them in the prompt box at the cursor,
+// wherever the user clicked since: sent after the countdown when the user
+// lets dictated prompts send by themselves, else left for Enter. Claude
 // keeps that context up to date with the `context` tool, every turn.
 
 import { atom, read, update } from 'claude-code'
@@ -143,6 +146,9 @@ type Message = { id: string; text: string; isSpoken: boolean }
 let inbox: Message[] = []
 /** A message is being sent: one at a time. */
 let isDelivering = false
+/** An `inbox` call is under way, which Super Voice answers as soon as a
+ * message comes: one at a time. */
+let isTakingMessages = false
 /** The background task Claude Code moved Talk's recording to, which Talk
  * stopped: its notification is kept from Claude. */
 let stoppedTask: string | undefined
@@ -373,7 +379,7 @@ async function checkInOnce($: EngineInterface) {
   const id = await $.session.id()
   if (openedId === id) {
     await voiceStatus($)
-    await takeMessages($)
+    void keepTakingMessages($)
     return
   }
   // Claude Code may still be connecting to Super Voice as the session starts.
@@ -394,25 +400,88 @@ async function checkInOnce($: EngineInterface) {
   // Not yet: the next check-in tries again.
   if (!started.isError) {
     openedId = id
-    await takeMessages($)
+    void keepTakingMessages($)
   }
 }
 
-/** Take the messages Super Voice holds for this session, and send them.
- * Asking is also what tells Super Voice this session takes messages. */
-async function takeMessages($: EngineInterface) {
-  const answer = await call($, 'session', { event: 'inbox' })
-  const { messages } = fieldsOf(answer)
-  if (!Array.isArray(messages)) {
+/** Take the messages Super Voice holds for this session as they come, while
+ * the session is open: Super Voice answers each `inbox` as soon as one comes,
+ * or after a few seconds with none, and the next is asked at once. A Super
+ * Voice that answers at once, as one from before it waited, is asked again
+ * with the next check-in. Asking is also what tells Super Voice this session
+ * takes messages. */
+async function keepTakingMessages($: EngineInterface) {
+  if (isTakingMessages) {
     return
   }
+  isTakingMessages = true
+  try {
+    while (openedId !== undefined && (await takeMessages($))) {
+      // Asked again at once.
+    }
+  } finally {
+    isTakingMessages = false
+  }
+}
+
+/** Take the messages Super Voice holds for this session: send each prompt,
+ * and put each dictation in the prompt box. Whether Super Voice waited for
+ * them, so they can be asked for again at once. */
+async function takeMessages($: EngineInterface): Promise<boolean> {
+  const answer = await call($, 'session', { event: 'inbox', wait: true, dictations: true })
+  if (answer.isError) {
+    return false
+  }
+  const { messages, waited } = fieldsOf(answer)
+  if (!Array.isArray(messages)) {
+    return false
+  }
   for (const message of messages) {
-    const { id, text, spoken } = (message ?? {}) as Record<string, unknown>
-    if (typeof id === 'string' && typeof text === 'string' && text.trim()) {
+    const { id, text, spoken, dictation, autosend } = (message ?? {}) as Record<string, unknown>
+    if (typeof id !== 'string' || typeof text !== 'string' || !text.trim()) {
+      continue
+    }
+    if (dictation === true) {
+      void placeDictation($, { id, text, autosends: autosend !== false })
+    } else {
       inbox.push({ id, text, isSpoken: spoken === true })
     }
   }
-  await deliverNext($)
+  void deliverNext($)
+  return waited === true
+}
+
+/** What the user dictated with Super Voice's shortcut while in this session,
+ * for the prompt box, and whether they let it send by itself. */
+type Dictated = { id: string; text: string; autosends: boolean }
+
+/** Put a dictation in the prompt box, at the cursor, as typing it would:
+ * spaced from the words on either side, which stay. Super Voice is told it is
+ * there, or types it itself when it is not. Sent after the countdown when the
+ * user lets dictated prompts send by themselves, as a dictation typed into
+ * the box is; otherwise left there for Enter, which counts it as spoken. */
+async function placeDictation($: EngineInterface, dictated: Dictated) {
+  const box = await $.prompt.read()
+  const before = box.text.slice(0, box.cursor)
+  const after = box.text.slice(box.cursor)
+  const lead = before && !/\s$/.test(before) ? ' ' : ''
+  const trail = after && !/^\s/.test(after) ? ' ' : ''
+  const filled = await $.prompt
+    .fill({
+      text: `${lead}${dictated.text}${trail}`,
+      mode: 'insert',
+      cursor: box.cursor + lead.length + dictated.text.length,
+    })
+    .catch(() => undefined)
+  const isFilled = filled?.isFilled === true
+  await call($, 'session', {
+    event: 'delivered',
+    message: dictated.id,
+    outcome: isFilled ? 'sent' : 'refused',
+  })
+  if (isFilled && dictated.autosends && phase === 'idle' && pendingAnswer === undefined) {
+    await offerDraft($, await $.prompt.read())
+  }
 }
 
 /** Send the next message as the user's prompt, once Claude is free: no turn
@@ -734,7 +803,13 @@ async function checkDraft($: EngineInterface) {
   if (!(await voiceStatus($))?.autosends) {
     return
   }
-  const box = await $.prompt.read()
+  await offerDraft($, await $.prompt.read())
+}
+
+/** When `box`, the prompt box, holds what the user just dictated, it counts
+ * down and is sent as spoken; a dictation that asked Super Voice itself, as
+ * "say that again" does, is cleared from it. */
+async function offerDraft($: EngineInterface, box: { text: string; cursor: number }) {
   if (!box.text.trim()) {
     return
   }
