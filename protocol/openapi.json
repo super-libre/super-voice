@@ -15935,7 +15935,7 @@
           },
           "removable": {
             "type": "boolean",
-            "description": "Whether `DELETE /shortcuts/{id}` takes a shortcut off the desktop, so\na client offers to remove one: on COSMIC, and through the portal on\nKDE Plasma, GNOME and Hyprland. Through the portal elsewhere it only\nstops Super Voice binding it, and the desktop keeps it until the user\nremoves it in its own settings."
+            "description": "Whether `DELETE /shortcuts/{id}` takes a shortcut off the desktop, so\na client offers to remove one: on COSMIC, on Windows, and through the\nportal on KDE Plasma, GNOME and Hyprland. Through the portal elsewhere it only\nstops Super Voice binding it, and the desktop keeps it until the user\nremoves it in its own settings."
           },
           "shortcuts": {
             "type": "array",
@@ -15960,6 +15960,7 @@
         "enum": [
           "cosmic",
           "portal",
+          "windows",
           "manual"
         ]
       },
