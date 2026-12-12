@@ -66,7 +66,10 @@ mod tests {
     fn every_launch_agent_plist_is_named_for_its_label() {
         for plist in LAUNCH_AGENT_PLISTS {
             let path = repo_root().join(plist);
-            let text = std::fs::read_to_string(&path).unwrap();
+            // A Windows checkout may turn the file's line endings into CRLF.
+            let text = std::fs::read_to_string(&path)
+                .unwrap()
+                .replace("\r\n", "\n");
             let label = path.file_stem().unwrap().to_str().unwrap();
             assert!(
                 text.contains(&format!("<key>Label</key>\n    <string>{label}</string>")),
