@@ -551,7 +551,7 @@
         },
         "websocket": {
           "default": false,
-          "description": "Opt into the realtime WebSocket import/export. wasm-only — a\n`subprocess` backend declaring this is rejected at discovery.\nRequired for any model with `realtime = true`. Default `false`.",
+          "description": "Opt into realtime sessions. A WASM backend imports the realtime\ninterfaces; a subprocess backend serves the realtime route, where its\nproduct's contract generation allows it, and is rejected at discovery\notherwise.\nRequired for any model with `realtime = true`. Default `false`.",
           "type": "boolean"
         }
       },
@@ -1324,7 +1324,7 @@
         },
         "file": {
           "default": null,
-          "description": "Single-file archive: the filename on the GitHub release (`.tar.gz`).\nMutually exclusive with `parts`. The archive must contain\n`bin/<entrypoint>`.",
+          "description": "Single-file archive: the filename on the GitHub release (`.tar.gz`).\nMutually exclusive with `parts`. The archive must contain the\nentrypoint at its root or under `bin/`, named as\n[`SubprocessAsset::entrypoint_file_name`] says: `<entrypoint>.exe` in\na build for Windows.",
           "type": [
             "string",
             "null"
