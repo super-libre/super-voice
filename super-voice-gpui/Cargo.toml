@@ -35,7 +35,7 @@
     #
     # Default features: components, the default Lucide icons, and X11 beside
     # Wayland on Linux, which the app before this one had too.
-    gpui-kit = "=0.11.0"
+    gpui-kit = "=0.13.0"
     # When a clip was made, and today, for its row.
     chrono.workspace = true
     # The user's home folder, which a session's folder is shown under as `~`.
