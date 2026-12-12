@@ -133,9 +133,12 @@ pub struct SuperTTSDaemon {
     // The secrets file: the session tokens the daemon has issued and every
     // backend's API keys. One per process, opened at startup; clones share it.
     pub secrets: Secrets,
-    // Speech to text's recording, read so nothing is spoken while it captures:
-    // the microphone would hear it.
+    // Speech to text's recording, read so nothing is spoken while a take is
+    // under way: the microphone would hear it.
     pub(crate) recording: Arc<crate::daemon::recording::RecordingState>,
+    // Speech that came while a take was under way, said once it ends. See
+    // `crate::tts::daemon::held`.
+    pub(crate) held: Arc<crate::tts::daemon::held::HeldSpeech>,
 }
 
 /// What text to speech is built with from the daemon: the handles both
@@ -203,6 +206,7 @@ pub(crate) async fn test_daemon() -> SuperTTSDaemon {
         )),
         // In memory: no daemon test reads or writes the user's secrets file.
         recording: Arc::default(),
+        held: Arc::default(),
         secrets: Secrets::in_memory(),
     }
 }

@@ -5,6 +5,7 @@ pub mod core;
 pub mod device_management;
 pub mod download_handlers;
 pub mod events;
+pub(crate) mod held;
 pub mod http;
 pub(crate) mod language;
 pub mod language_handlers;

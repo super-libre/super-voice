@@ -69,6 +69,21 @@ stops talking, and the user's own shortcut stops it early. It never toggles a
 recording someone else started: when one is running, the call answers with an
 error. It types nothing.
 
+Speech that comes while the user records is
+[held](./endpoints/v1/tts/speak.md#held-while-the-user-records) and said once
+the take ends:
+
+1. `speak` answers at once that it will be said once the user stops talking.
+2. A reply the `turn` tool reads aloud is read then.
+3. `listen` asks its question then, and records once it has finished playing.
+4. `stop` drops the session's own held speech, and `status` counts it as
+   speaking.
+5. Held speech that the user answers is followed by their answer: a `listen`'s
+   question, a `speak` a `listen` waits on, a reply read aloud that needs an
+   answer. Nothing held after it is said until the take that records the answer
+   has ended. One that has not started 5 seconds after the speech ends is not
+   waited for.
+
 The [voice commands](./endpoints/v1/settings/voice_commands.md) apply to its
 takes. One that ends with a keep-listening phrase ("hang on") after the user
 went silent goes on recording, and answers once with the parts joined. With a

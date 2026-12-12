@@ -44,8 +44,9 @@ pub enum ErrorCode {
     /// The request succeeds once one is set with
     /// `POST /tts/pipeline/{stage}/model/{model}/voice`.
     VoiceRequired,
-    /// A recording is capturing, so nothing is spoken: the microphone would
-    /// hear it. The request succeeds once the capture ends.
+    /// A daemon-mic take is under way, so a stream is not spoken: the
+    /// microphone would hear it. The request succeeds once the take ends. A
+    /// `POST /tts/speak` is held until then instead.
     RecordingInProgress,
     /// `POST /tts/speak/read` on a Mac: the daemon may not read the
     /// selection, since Device Control (Accessibility before macOS 27) is
@@ -167,8 +168,8 @@ mod tests {
         );
     }
 
-    /// Refused while a recording captures: the request becomes valid once the
-    /// capture ends, so it is a state conflict too.
+    /// Refused while a take is under way: the request becomes valid once the
+    /// take ends, so it is a state conflict too.
     #[test]
     fn recording_in_progress_is_a_state_conflict() {
         assert_eq!(ErrorCode::RecordingInProgress.http_status(), 409);

@@ -23,7 +23,9 @@
 //! **One utterance at a time, newest wins.** A second `/speak` cancels the
 //! first rather than queueing behind it. That is the v1 policy, not the end
 //! state: every utterance already carries an id, so a real queue with priority
-//! and ducking can be added without changing the endpoint's shape.
+//! and ducking can be added without changing the endpoint's shape. The one
+//! exception is speech that comes while the user records: it is held, and
+//! said in order once the take ends ([`crate::tts::daemon::held`]).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -196,9 +198,10 @@ pub enum SpeakError {
     /// usually. Newest wins by arrival, not by who got through the wait first.
     #[error("superseded: a newer request to speak, or a stop, came while this one waited")]
     Superseded,
-    /// A recording is capturing, and the microphone would hear the speech.
+    /// A take is under way, and the microphone would hear the speech. Only
+    /// a stream is refused for it: a `speak` is held until the take ends.
     #[error(
-        "recording_in_progress: a recording is capturing, and the microphone would hear the speech"
+        "recording_in_progress: a recording is under way, and the microphone would hear the speech"
     )]
     RecordingInProgress,
 }
@@ -752,7 +755,12 @@ impl SpeechEngine {
     /// without claiming the slot (refused, superseded, its client gone), which
     /// says the stop, unless something else is speaking or announced.
     pub fn announce(&self, ticket: u64) -> Announcement<'_> {
-        let id = format!("utt_{}", uuid::Uuid::new_v4());
+        self.announce_as(ticket, format!("utt_{}", uuid::Uuid::new_v4()))
+    }
+
+    /// [`announce`](Self::announce) under the id `id`: a held request's,
+    /// which its caller was given when it was held.
+    pub fn announce_as(&self, ticket: u64, id: String) -> Announcement<'_> {
         self.announced.lock().insert(ticket, id.clone());
         if let Some(bus) = &self.events {
             bus.publish_speaking_state(true, Some(id));
@@ -1929,7 +1937,7 @@ pub(crate) fn speech_refusal(
         }
         SpeakError::RecordingInProgress => DaemonResponse::error_with_code(
             ErrorCode::RecordingInProgress,
-            "a recording is capturing, and the microphone would hear the speech; \
+            "a recording is under way, and the microphone would hear the speech; \
              try again when it stops",
         ),
         SpeakError::VoiceRequired(model) => DaemonResponse::error_with_code(
@@ -1959,14 +1967,15 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
 
     /// [`handle_speak`](Self::handle_speak), telling `begun` the utterance's
     /// id as soon as it starts: see [`Speech::speak_noting`].
+    ///
+    /// While a take is under way the request is held, and said once the take
+    /// ends: see [`crate::tts::daemon::held`]. It answers as one that started,
+    /// and `begun` is told its id at once.
     pub async fn handle_speak_noting(
         &self,
         text: String,
         begun: impl FnOnce(&str) + Send,
     ) -> super_voice_shared::tts::models::protocol::DaemonResponse {
-        use crate::tts::output::notice::Failure;
-        use super_voice_shared::tts::models::protocol::{DaemonResponse, ErrorCode};
-
         // In line from the moment it arrives, before the load below.
         let ticket = self.speech.arrival();
 
@@ -1975,25 +1984,45 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
         // [`stored_defaults`](Self::stored_defaults), which both go through.
         //
         // Text that cannot be spoken is refused first: with idle unload on, it
-        // would otherwise load the model only to be refused after.
+        // would otherwise load the model only to be refused after, and held,
+        // it would be refused only once the take ends.
         if let Err(e) = check_text(&text) {
             return speech_refusal(e);
         }
-        // Nothing is spoken while a recording captures: the microphone would
-        // hear it. Before the load, which it would only waste.
-        if self.recording.is_capturing() {
-            return self.refuse_speech(SpeakError::RecordingInProgress).await;
+        // Nothing is spoken while a take is under way: the microphone would
+        // hear it. Held, before the load, which it would only waste.
+        if self.holds_speech() {
+            return self.hold_speech(text, begun);
         }
-        // So is a model that cannot speak until the user picks its voice. The
-        // backend refuses it too, but only once the model is loaded, which is
-        // seconds of GPU work for a `500`.
+        self.speak_now(ticket, text, None, begun).await
+    }
+
+    /// Say `text` now, as the request holding `ticket`. `held` is the id and
+    /// the time held of a request that was held, which plays under that id.
+    pub(crate) async fn speak_now(
+        &self,
+        ticket: u64,
+        text: String,
+        held: Option<(String, tokio::time::Instant)>,
+        begun: impl FnOnce(&str) + Send,
+    ) -> super_voice_shared::tts::models::protocol::DaemonResponse {
+        use crate::tts::daemon::held::{CutOffSpeech, HELD_MESSAGE, Held, utterance_id};
+        use crate::tts::output::notice::Failure;
+        use super_voice_shared::tts::models::protocol::{DaemonResponse, ErrorCode};
+
+        // A model that cannot speak until the user picks its voice is refused
+        // before the load. The backend refuses it too, but only once the
+        // model is loaded, which is seconds of GPU work for a `500`.
         if let Some(model) = self.voice_still_to_choose().await {
             return self.refuse_speech(SpeakError::VoiceRequired(model)).await;
         }
         // Started, as far as anyone watching is concerned: what follows can
         // be seconds of loading. Held to the end, so a refusal from here on
         // takes the announcement back.
-        let _announced = self.speech.announce(ticket);
+        let _announced = match &held {
+            Some((id, _)) => self.speech.announce_as(ticket, id.clone()),
+            None => self.speech.announce(ticket),
+        };
         // A model is selected and failed to load: the notice says that, not
         // "no model loaded", which would send the user to load one. The answer
         // keeps the code a missing model gets.
@@ -2015,6 +2044,11 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
         // `speak` rather than the session API on purpose: it refuses empty,
         // oversized, and unloaded *before* claiming the utterance slot, so a
         // request that cannot be served never interrupts what is playing.
+        //
+        // `begun` stays here until the utterance starts: one overtaken before
+        // then still has it to tell.
+        let mut begun = Some(begun);
+        let stops = self.held.stops();
         let result = self
             .speech
             .speak_noting(
@@ -2023,18 +2057,47 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
                 &text,
                 voice.as_deref(),
                 language.as_deref(),
-                begun,
+                |id| {
+                    self.held.note_started(id, &text);
+                    if let Some(begun) = begun.take() {
+                        begun(id);
+                    }
+                },
             )
             .await;
 
         match result {
             Ok(utterance) => DaemonResponse::success().with_utterance_id(utterance.id),
+            // Overtaken before it started by a take starting, not by the
+            // user's stop: a request that was held goes back first in line,
+            // and so does any other when the policy replays what a take cuts
+            // off.
+            Err(SpeakError::Superseded)
+                if begun.is_some()
+                    && self.recording.is_busy()
+                    && self.held.stops() == stops
+                    && (held.is_some()
+                        || self.held.cut_off == CutOffSpeech::ReplayAfterRecording) =>
+            {
+                let (id, since) =
+                    held.unwrap_or_else(|| (utterance_id(), tokio::time::Instant::now()));
+                if let Some(begun) = begun.take() {
+                    begun(&id);
+                }
+                self.hold_speech_first(Held {
+                    id: id.clone(),
+                    text,
+                    since,
+                });
+                DaemonResponse::success()
+                    .with_utterance_id(id)
+                    .with_message(HELD_MESSAGE.to_string())
+            }
             // Accepted, then replaced before it started: the same answer an
             // utterance replaced while speaking gets, since its caller can do
             // nothing different about either.
-            Err(SpeakError::Superseded) => {
-                DaemonResponse::success().with_utterance_id(format!("utt_{}", uuid::Uuid::new_v4()))
-            }
+            Err(SpeakError::Superseded) => DaemonResponse::success()
+                .with_utterance_id(held.map_or_else(utterance_id, |(id, _)| id)),
             Err(e) => self.refuse_speech(e).await,
         }
     }
@@ -2117,8 +2180,10 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
     /// See [`SpeakError`].
     pub(crate) async fn begin_speech(&self) -> Result<SpeakSession, SpeakError> {
         let ticket = self.speech.arrival();
-        // Before the load, for the reasons `handle_speak` gives.
-        if self.recording.is_capturing() {
+        // Before the load, for the reasons `handle_speak` gives. Refused, not
+        // held: a stream is said as its text comes, to a client still sending
+        // it.
+        if self.recording.is_busy() {
             return Err(SpeakError::RecordingInProgress);
         }
         if let Some(model) = self.voice_still_to_choose().await {
@@ -2211,10 +2276,16 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
     /// Handle `Command::StopSpeaking`. Stopping when nothing is speaking is a
     /// success, not an error — a client that cancels on a keypress should not
     /// have to know whether it won the race.
+    ///
+    /// The user's stop: what is held is dropped too.
     pub async fn handle_stop_speaking(
         &self,
     ) -> super_voice_shared::tts::models::protocol::DaemonResponse {
         use super_voice_shared::tts::models::protocol::DaemonResponse;
+        let dropped = self.held.clear();
+        if dropped > 0 {
+            info!("Dropped {dropped} held utterance(s): the user stopped speech");
+        }
         match self.stop_speaking().await {
             Some(id) => DaemonResponse::success().with_utterance_id(id),
             None => DaemonResponse::success(),

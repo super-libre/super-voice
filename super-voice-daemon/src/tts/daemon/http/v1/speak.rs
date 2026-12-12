@@ -144,6 +144,11 @@ playing interrupts it: that is what \"speak this instead\" means, and it is why 
 this endpoint is not refused while the daemon is busy. Only swapping the model out \
 from under live synthesis is refused, by `POST /pipeline/{stage}/model`.
 
+**Held while the user records.** A request that comes while a daemon-mic take is \
+under way is held, not refused, and said once the take ends, in the order it came. \
+It answers `202` with the `utterance_id` it will play under. At most 8 are held, \
+none for more than 4 minutes, and `POST /speak/stop` drops them.
+
 The daemon normalizes `text` first — markup that would otherwise be read out \
 literally is stripped, and long text is split on sentence boundaries so playback \
 starts before the whole thing is synthesized. Numbers, dates and currency are \
@@ -302,7 +307,7 @@ and calls `POST /speak/stop` instead.",
         (status = 400, description = "More text than one utterance may be: `text_too_long`, in `error_code` and in `message`. A daemon older than the code sent it under `invalid_value`, with the same `message`.", body = ErrorEnvelope),
         (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
         (status = 403, description = "The token lacks the `speak` scope.", body = ErrorEnvelope),
-        (status = 409, description = "Nothing selected or copied (`nothing_to_read`), on a Mac the daemon may not read the selection (`not_allowed`: Device Control is off) or another app has secure keyboard entry on (`secure_input`), no model is loaded (`model_not_loaded`), the model speaks only in a voice the user chooses and none is chosen (`voice_required`), or a recording is capturing (`recording_in_progress`).", body = ErrorEnvelope),
+        (status = 409, description = "Nothing selected or copied (`nothing_to_read`), on a Mac the daemon may not read the selection (`not_allowed`: Device Control is off) or another app has secure keyboard entry on (`secure_input`), no model is loaded (`model_not_loaded`) or the model speaks only in a voice the user chooses and none is chosen (`voice_required`). Text read while the user records is held, and said once the take ends.", body = ErrorEnvelope),
         (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
         (status = 500, description = "The text could not be read, the backend failed, or the output device could not be opened. `message` carries the reason.", body = ErrorEnvelope),
     ),

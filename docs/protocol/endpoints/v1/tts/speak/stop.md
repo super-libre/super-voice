@@ -13,7 +13,9 @@ up, so a stop button needs this endpoint.
 
 A stop also drops every request that arrived before it and has not started
 speaking yet — one still waiting for the model to load, say. It does not start
-once the wait ends.
+once the wait ends. So does every request
+[held while the user records](../speak.md#held-while-the-user-records): none of
+them is said once the take ends.
 
 ## Auth
 
