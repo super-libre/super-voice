@@ -409,6 +409,7 @@ impl ShortcutsPage {
                     ChangedIn::Gnome => t("shortcut-set-up-gnome"),
                     ChangedIn::Hyprland => t("shortcut-set-up-hyprland"),
                     ChangedIn::Desktop => t("shortcut-set-up-desktop"),
+                    ChangedIn::Windows => t("shortcut-set-up-windows"),
                 };
                 row.description(format!("{does} {set_up}")).control(
                     h_flex()
@@ -446,6 +447,13 @@ impl ShortcutsPage {
                     t_with("shortcut-taken", &[("keys", &keys), ("command", &command)])
                 ))
                 .control(copy_command(id, command)),
+            // Windows has no place to bind it by hand: Add tries again.
+            Row::TakenByApp { keys } => row
+                .description(format!(
+                    "{does} {}",
+                    t_with("shortcut-taken-windows", &[("keys", &keys)])
+                ))
+                .control(self.change_button(id, true, cx)),
             Row::Elsewhere { command } => row
                 .description(format!(
                     "{does} {}",

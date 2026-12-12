@@ -10089,7 +10089,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "super-engine-client"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=89cd836f1c43100f475a6b3b589ef3a0dcc26cd1#89cd836f1c43100f475a6b3b589ef3a0dcc26cd1"
+source = "git+https://github.com/super-libre/super-engine?rev=12394cd34ac5b2be57d6bbf7c443ccafeeefb44d#12394cd34ac5b2be57d6bbf7c443ccafeeefb44d"
 dependencies = [
  "async-stream",
  "futures-util",
@@ -10108,7 +10108,7 @@ dependencies = [
 [[package]]
 name = "super-engine-daemon"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=89cd836f1c43100f475a6b3b589ef3a0dcc26cd1#89cd836f1c43100f475a6b3b589ef3a0dcc26cd1"
+source = "git+https://github.com/super-libre/super-engine?rev=12394cd34ac5b2be57d6bbf7c443ccafeeefb44d#12394cd34ac5b2be57d6bbf7c443ccafeeefb44d"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10154,7 +10154,7 @@ dependencies = [
 [[package]]
 name = "super-engine-forge"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=89cd836f1c43100f475a6b3b589ef3a0dcc26cd1#89cd836f1c43100f475a6b3b589ef3a0dcc26cd1"
+source = "git+https://github.com/super-libre/super-engine?rev=12394cd34ac5b2be57d6bbf7c443ccafeeefb44d#12394cd34ac5b2be57d6bbf7c443ccafeeefb44d"
 dependencies = [
  "async-trait",
  "log",
@@ -10168,7 +10168,7 @@ dependencies = [
 [[package]]
 name = "super-engine-indexer"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=89cd836f1c43100f475a6b3b589ef3a0dcc26cd1#89cd836f1c43100f475a6b3b589ef3a0dcc26cd1"
+source = "git+https://github.com/super-libre/super-engine?rev=12394cd34ac5b2be57d6bbf7c443ccafeeefb44d#12394cd34ac5b2be57d6bbf7c443ccafeeefb44d"
 dependencies = [
  "anyhow",
  "chrono",
@@ -10193,7 +10193,7 @@ dependencies = [
 [[package]]
 name = "super-engine-installer"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=89cd836f1c43100f475a6b3b589ef3a0dcc26cd1#89cd836f1c43100f475a6b3b589ef3a0dcc26cd1"
+source = "git+https://github.com/super-libre/super-engine?rev=12394cd34ac5b2be57d6bbf7c443ccafeeefb44d#12394cd34ac5b2be57d6bbf7c443ccafeeefb44d"
 dependencies = [
  "clap",
  "dirs 6.0.0",
@@ -10209,12 +10209,13 @@ dependencies = [
  "tar",
  "thiserror 2.0.21",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "super-engine-protocol"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=89cd836f1c43100f475a6b3b589ef3a0dcc26cd1#89cd836f1c43100f475a6b3b589ef3a0dcc26cd1"
+source = "git+https://github.com/super-libre/super-engine?rev=12394cd34ac5b2be57d6bbf7c443ccafeeefb44d#12394cd34ac5b2be57d6bbf7c443ccafeeefb44d"
 dependencies = [
  "dirs 6.0.0",
  "env_logger",
@@ -10231,7 +10232,7 @@ dependencies = [
 [[package]]
 name = "super-engine-spec"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=89cd836f1c43100f475a6b3b589ef3a0dcc26cd1#89cd836f1c43100f475a6b3b589ef3a0dcc26cd1"
+source = "git+https://github.com/super-libre/super-engine?rev=12394cd34ac5b2be57d6bbf7c443ccafeeefb44d#12394cd34ac5b2be57d6bbf7c443ccafeeefb44d"
 dependencies = [
  "hex",
  "ring",
@@ -10249,7 +10250,7 @@ dependencies = [
 [[package]]
 name = "super-engine-test-daemon"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=89cd836f1c43100f475a6b3b589ef3a0dcc26cd1#89cd836f1c43100f475a6b3b589ef3a0dcc26cd1"
+source = "git+https://github.com/super-libre/super-engine?rev=12394cd34ac5b2be57d6bbf7c443ccafeeefb44d#12394cd34ac5b2be57d6bbf7c443ccafeeefb44d"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -10268,6 +10269,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "cpal",
+ "dirs 7.0.0",
  "fluent",
  "futures-util",
  "hound",
@@ -10283,6 +10285,7 @@ dependencies = [
  "serde",
  "serde_json",
  "super-engine-forge",
+ "super-engine-protocol",
  "super-voice-daemon",
  "super-voice-registry-types",
  "super-voice-shared",
@@ -10311,6 +10314,7 @@ dependencies = [
  "super-voice-shared",
  "tempfile",
  "tokio",
+ "winresource",
 ]
 
 [[package]]
@@ -10321,6 +10325,8 @@ dependencies = [
  "libcosmic",
  "log",
  "super-voice-shared",
+ "windows-sys 0.61.2",
+ "winresource",
 ]
 
 [[package]]
@@ -10340,6 +10346,7 @@ dependencies = [
  "enigo",
  "futures",
  "futures-util",
+ "global-hotkey",
  "hex",
  "hound",
  "http-body",
@@ -10363,6 +10370,7 @@ dependencies = [
  "serde_json",
  "strum",
  "strum_macros",
+ "super-engine-client",
  "super-engine-daemon",
  "super-engine-forge",
  "super-engine-spec",
@@ -10381,6 +10389,8 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "windows-sys 0.59.0",
+ "winresource",
  "wiremock",
  "wl-clipboard-rs",
  "zbus",
@@ -10394,6 +10404,7 @@ dependencies = [
  "block2 0.6.2",
  "chrono",
  "dioxus-devtools",
+ "dirs 7.0.0",
  "futures-util",
  "gpui-kit",
  "i18n-embed",
@@ -10408,6 +10419,7 @@ dependencies = [
  "super-voice-app-core",
  "super-voice-shared",
  "tokio",
+ "winresource",
 ]
 
 [[package]]
@@ -10439,6 +10451,7 @@ dependencies = [
  "tar",
  "tokio",
  "toml 1.1.0+spec-1.1.0",
+ "winresource",
 ]
 
 [[package]]
@@ -10505,6 +10518,7 @@ dependencies = [
  "tokio",
  "utoipa",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13671,6 +13685,15 @@ checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "winresource"
+version = "0.1.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
+dependencies = [
+ "version_check",
 ]
 
 [[package]]

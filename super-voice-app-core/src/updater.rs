@@ -123,6 +123,7 @@ async fn drive(asset: &InstallerAsset, target_tag: &str, tx: &mut Tx) -> Result<
     // Verify before chmod/spawn — a mismatch must never execute.
     verify_installer_checksum(&bin, &asset.sha256).await?;
 
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         tokio::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
@@ -132,6 +133,10 @@ async fn drive(asset: &InstallerAsset, target_tag: &str, tx: &mut Tx) -> Result<
 
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.args(installer_args(target_tag));
+    // The installer is a console program: on Windows it would open a console
+    // window of its own.
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -179,8 +184,18 @@ async fn drive(asset: &InstallerAsset, target_tag: &str, tx: &mut Tx) -> Result<
     Ok(())
 }
 
+/// Whether `e` says the installer's file is busy for now: Linux's "Text file
+/// busy", or, on Windows, a sharing violation while something, an antivirus
+/// scanning the new file say, has it open.
+fn busy(e: &std::io::Error) -> bool {
+    /// `ERROR_SHARING_VIOLATION`.
+    const SHARING_VIOLATION: i32 = 32;
+    e.kind() == std::io::ErrorKind::ExecutableFileBusy
+        || (cfg!(windows) && e.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
 /// Spawn `cmd`, trying again for a while when the kernel answers "Text file
-/// busy" (`ETXTBSY`).
+/// busy" (`ETXTBSY`), or Windows that the file is in use.
 ///
 /// Linux refuses to run a file while any process has it open for writing.
 /// The installer was written by this process, and the app has other threads
@@ -196,7 +211,7 @@ async fn spawn_when_not_busy(
     let mut delay = BUSY_FIRST_DELAY;
     for _ in 0..BUSY_RETRIES {
         match cmd.spawn() {
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+            Err(e) if busy(&e) => {
                 log::debug!("installer busy, trying again in {delay:?}: {e}");
                 tokio::time::sleep(delay).await;
                 delay *= 2;
@@ -345,12 +360,21 @@ async fn sweep_stale_run_dirs(base: &Path, keep: &Path) {
 /// directory) off the async runtime, since `DirBuilder::create` is a
 /// blocking syscall.
 async fn create_run_dir(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
     use std::os::unix::fs::DirBuilderExt;
     let path = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || std::fs::DirBuilder::new().mode(0o700).create(&path))
-        .await
-        .map_err(|e| format!("run dir task panicked: {e}"))?
-        .map_err(|e| format!("create {}: {e}", dir.display()))
+    tokio::task::spawn_blocking(move || {
+        #[cfg_attr(not(unix), allow(unused_mut, reason = "only Unix sets a mode"))]
+        let mut builder = std::fs::DirBuilder::new();
+        // Windows has no mode: the folder takes the ACL of the user's
+        // profile, which only they and the system can open.
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder.create(&path)
+    })
+    .await
+    .map_err(|e| format!("run dir task panicked: {e}"))?
+    .map_err(|e| format!("create {}: {e}", dir.display()))
 }
 
 /// Hash `bin` (off the async runtime, since hashing is sync `std::io`) and
@@ -462,10 +486,12 @@ async fn download_installer(url: &str, dest: &Path, tx: &mut Tx) -> Result<(), S
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use super::spawn_when_not_busy;
     use super::{
         InstallerEvent, UpdateRunEvent, collect_tail_lines, create_run_dir, download_installer,
-        installer_args, installer_run_paths, spawn_when_not_busy, stream_installer_events,
-        sweep_stale_run_dirs, verify_installer_checksum,
+        installer_args, installer_run_paths, stream_installer_events, sweep_stale_run_dirs,
+        verify_installer_checksum,
     };
     use std::path::Path;
     use std::time::{Duration, SystemTime};
@@ -498,9 +524,20 @@ mod tests {
 
     /// Back-date `dir`'s mtime by `age` (Unix: opening a directory read-only
     /// is legal, and `set_modified` on that handle is a plain `utimes`
-    /// call).
+    /// call. Windows opens a directory only with `FILE_FLAG_BACKUP_SEMANTICS`,
+    /// and setting its time takes `FILE_WRITE_ATTRIBUTES`).
     fn backdate(dir: &Path, age: Duration) {
+        #[cfg(unix)]
         let f = std::fs::OpenOptions::new().read(true).open(dir).unwrap();
+        #[cfg(windows)]
+        let f = {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            std::fs::OpenOptions::new()
+                .access_mode(0x0100)
+                .custom_flags(0x0200_0000)
+                .open(dir)
+                .unwrap()
+        };
         f.set_modified(SystemTime::now() - age).unwrap();
     }
 
@@ -562,6 +599,8 @@ mod tests {
         sweep_stale_run_dirs(&base, &base.join("keep")).await;
     }
 
+    /// On Windows only that it is made: there are no modes, and the folder
+    /// takes the ACL of the user's profile.
     #[tokio::test]
     async fn create_run_dir_makes_a_private_0700_directory() {
         let tmp = tempfile::tempdir().unwrap();
@@ -571,9 +610,12 @@ mod tests {
         create_run_dir(&dir).await.unwrap();
 
         assert!(dir.is_dir());
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o700, "run dir must be private to this user");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "run dir must be private to this user");
+        }
     }
 
     #[tokio::test]
@@ -758,6 +800,8 @@ mod tests {
 
     /// A program in `dir`, and the file still open for writing, as the
     /// installer is to a child another thread forked while it was written.
+    /// Unix only: a shell script.
+    #[cfg(unix)]
     fn program_held_open(dir: &Path) -> (std::path::PathBuf, std::fs::File) {
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
@@ -772,6 +816,8 @@ mod tests {
     /// the installer is still open for writing somewhere when it is run.
     /// Linux refuses at first, and the spawn goes through once the
     /// descriptor is closed. Elsewhere only the second half is checked.
+    /// Unix only: the program is a shell script.
+    #[cfg(unix)]
     #[tokio::test]
     async fn spawn_when_not_busy_waits_for_the_writer_to_close() {
         let tmp = tempfile::tempdir().unwrap();

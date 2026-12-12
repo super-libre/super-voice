@@ -12,16 +12,24 @@
 //! is a bare binary. See [`Inner`] for what each costs relative to the Linux
 //! path.
 //!
+//! On Windows there are none yet: a toast needs an app identity, which the
+//! installer will register. Every send fails there, so
+//! [`NotificationMethod::Auto`] types the notice instead.
+//!
 //! What a bubble says is decided in [`crate::output::notice`], including how
 //! backend-authored text is made safe to put in a body; this module only carries
 //! it to the notification service.
 
 use crate::output::notice::Failure;
 use crate::output::typer::Typer;
-use anyhow::{Context, Result};
+#[cfg(not(windows))]
+use anyhow::Context;
+use anyhow::Result;
 #[cfg(target_os = "linux")]
 use futures::StreamExt;
-use log::{debug, info, warn};
+#[cfg(not(windows))]
+use log::debug;
+use log::{info, warn};
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
 use super_voice_shared::models::notification_method::NotificationMethod;
@@ -39,6 +47,7 @@ const NOTIFY_IFACE: &str = "org.freedesktop.Notifications";
 
 /// Sent as the notification's `app_name`, which is where the user learns who
 /// this bubble is from. The summary is free to name the failure instead.
+#[cfg(any(not(windows), test))]
 pub(crate) const APP_NAME: &str = "Super Voice";
 /// The hicolor icon name: the justfile and the installer put it in
 /// `share/icons/hicolor` (scalable SVG, PNG sizes and a symbolic variant).
@@ -114,6 +123,11 @@ enum Inner {
     ///   case, because nothing told it to.
     #[cfg(target_os = "macos")]
     AppleScript,
+    /// Windows: no desktop notifications yet (a toast needs an app identity
+    /// the installer registers). Every send fails, so `Auto` falls back to
+    /// typing the notice.
+    #[cfg(windows)]
+    Unsupported,
     #[cfg(test)]
     Fake { fail: bool, sent: Sent },
 }
@@ -125,6 +139,8 @@ impl Notifier {
         Self {
             #[cfg(target_os = "linux")]
             inner: Inner::Dbus(None),
+            #[cfg(windows)]
+            inner: Inner::Unsupported,
             #[cfg(target_os = "macos")]
             inner: crate::output::notification_center::notifier()
                 .map_or(Inner::AppleScript, Inner::NotificationCenter),
@@ -159,6 +175,14 @@ impl Notifier {
     ///
     /// # Panics
     /// As [`Self::send`].
+    #[cfg_attr(
+        windows,
+        allow(
+            clippy::unused_async,
+            clippy::unused_async_trait_impl,
+            reason = "Windows has no notification service to await yet"
+        )
+    )]
     pub async fn send_with_actions(
         &mut self,
         summary: &str,
@@ -166,6 +190,11 @@ impl Notifier {
         actions: &[(&str, &str)],
     ) -> Result<u32> {
         match &mut self.inner {
+            #[cfg(windows)]
+            Inner::Unsupported => {
+                let _ = (summary, body, actions);
+                anyhow::bail!("desktop notifications are not supported on Windows yet")
+            }
             #[cfg(target_os = "linux")]
             Inner::Dbus(slot) => {
                 if slot.is_none() {

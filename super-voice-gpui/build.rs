@@ -8,7 +8,11 @@
 use std::path::Path;
 use std::process::Command;
 
+include!("../build-support/windows_resource.rs");
+
 fn main() {
+    windows_resource("Super Voice", None);
+
     println!("cargo:rerun-if-env-changed=VERGEN_GIT_SHA");
     println!("cargo:rerun-if-env-changed=VERGEN_GIT_COMMIT_DATE");
     let sha = std::env::var("VERGEN_GIT_SHA")

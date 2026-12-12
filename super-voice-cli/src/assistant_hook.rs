@@ -344,7 +344,7 @@ fn last_reply(path: &str) -> Option<String> {
 /// The Antigravity CLI transcript at `path`, one step a line.
 fn transcript(path: &str) -> Option<String> {
     let path = match path.strip_prefix("~/") {
-        Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
+        Some(rest) => dirs::home_dir()?.join(rest),
         None => PathBuf::from(path),
     };
     std::fs::read_to_string(Path::new(&path)).ok()

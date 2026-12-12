@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! A daemon that isn't one: an in-process HTTP/1.1 server on a Unix socket,
+//! A daemon that isn't one: an in-process HTTP/1.1 server on a Unix socket
+//! (a named pipe on Windows),
 //! so every wrapper under `v1/` can be run for real and asked what it sent.
 //!
 //! [`super::super::path_contract`] already checks that each path the client
@@ -157,24 +158,8 @@ impl FakeDaemon {
         ));
         std::fs::create_dir_all(&dir).expect("create fake daemon dir");
         let socket = dir.join("http.sock");
-        let listener = tokio::net::UnixListener::bind(&socket).expect("bind fake daemon socket");
-
         let served = Arc::new(Served::default());
-        let accept = tokio::spawn({
-            let served = Arc::clone(&served);
-            async move {
-                while let Ok((stream, _)) = listener.accept().await {
-                    let served = Arc::clone(&served);
-                    tokio::spawn(async move {
-                        let service =
-                            service_fn(move |request| handle(Arc::clone(&served), request));
-                        let _ = hyper::server::conn::http1::Builder::new()
-                            .serve_connection(TokioIo::new(stream), service)
-                            .await;
-                    });
-                }
-            }
-        });
+        let accept = tokio::spawn(accept(&socket, Arc::clone(&served)));
 
         test_socket::set(Some(socket));
         Self {
@@ -204,8 +189,12 @@ impl FakeDaemon {
 
     /// Take the socket away, leaving the client pointed at a path nothing is
     /// listening on — which is what a stopped daemon looks like from here.
-    pub fn stop_listening(&self) {
+    ///
+    /// Awaits the end of the accept task: on Windows the pipe is gone only
+    /// once the task has dropped its waiting instance.
+    pub async fn stop_listening(&mut self) {
         self.accept.abort();
+        let _ = (&mut self.accept).await;
         let _ = std::fs::remove_file(self.dir.join("http.sock"));
     }
 
@@ -225,6 +214,52 @@ impl FakeDaemon {
         );
         requests.pop().expect("one request")
     }
+}
+
+/// Serve each connection to `socket` until the task is aborted. The
+/// listener is bound before this returns, so a call made right after
+/// [`FakeDaemon::start`] finds it.
+#[cfg(unix)]
+fn accept(socket: &std::path::Path, served: Arc<Served>) -> impl Future<Output = ()> + use<> {
+    let listener = tokio::net::UnixListener::bind(socket).expect("bind fake daemon socket");
+    async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            connection(Arc::clone(&served), stream);
+        }
+    }
+}
+
+/// The same on Windows, on the named pipe `socket` names, which is where the
+/// client connects there. Each next instance is made as the last is taken.
+#[cfg(windows)]
+fn accept(socket: &std::path::Path, served: Arc<Served>) -> impl Future<Output = ()> + use<> {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    let name = super_engine_protocol::runtime::pipe_name(socket);
+    let mut next = ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&name)
+        .expect("create fake daemon pipe");
+    async move {
+        while next.connect().await.is_ok() {
+            let Ok(following) = ServerOptions::new().create(&name) else {
+                return;
+            };
+            connection(Arc::clone(&served), std::mem::replace(&mut next, following));
+        }
+    }
+}
+
+/// Answer one connection's requests on a task of its own.
+fn connection<S>(served: Arc<Served>, stream: S)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
+    tokio::spawn(async move {
+        let service = service_fn(move |request| handle(Arc::clone(&served), request));
+        let _ = hyper::server::conn::http1::Builder::new()
+            .serve_connection(TokioIo::new(stream), service)
+            .await;
+    });
 }
 
 impl Drop for FakeDaemon {
@@ -286,11 +321,81 @@ async fn handle(
 /// so `just test` gives the whole run a fresh one.
 fn require_own_state_dir() {
     let own = std::env::var_os("XDG_STATE_HOME")
-        .is_some_and(|dir| std::path::Path::new(&dir).starts_with(std::env::temp_dir()));
+        .is_some_and(|dir| is_under(std::path::Path::new(&dir), &std::env::temp_dir()));
     assert!(
         own,
         "XDG_STATE_HOME must be a directory under {} for this test, or it replaces \
          your real app token. Run it with `just test`.",
         std::env::temp_dir().display()
     );
+}
+
+/// Whether `dir` is a folder inside `root`, however each is spelled.
+///
+/// Both are resolved first. On Windows the temporary folder can come as its
+/// short 8.3 form (`C:\Users\RUNNER~1\...`) while a folder made in it reads
+/// as the long one, and elsewhere either may go through a symlink. A path
+/// that does not exist is not inside anything. super-voice-daemon's
+/// integration tests make the same check in `tests/common`.
+fn is_under(dir: &std::path::Path, root: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(dir), std::fs::canonicalize(root)) {
+        (Ok(dir), Ok(root)) => dir != root && dir.starts_with(root),
+        _ => false,
+    }
+}
+
+#[test]
+fn a_folder_inside_the_root_is_under_it_and_the_root_is_not() {
+    let root = tempfile::tempdir().expect("root");
+    let own = tempfile::tempdir_in(root.path()).expect("own folder");
+    assert!(is_under(own.path(), root.path()));
+    assert!(!is_under(root.path(), root.path()));
+}
+
+#[test]
+fn a_folder_elsewhere_or_missing_is_not_under_the_root() {
+    let root = tempfile::tempdir().expect("root");
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    assert!(!is_under(elsewhere.path(), root.path()));
+    assert!(!is_under(&root.path().join("missing"), root.path()));
+    let escape = root
+        .path()
+        .join("..")
+        .join(elsewhere.path().file_name().expect("name"));
+    assert!(!is_under(&escape, root.path()));
+}
+
+#[test]
+fn the_root_spelled_another_way_still_holds_its_folders() {
+    let root = tempfile::tempdir().expect("root");
+    let own = tempfile::tempdir_in(root.path()).expect("own folder");
+    let scratch = tempfile::tempdir().expect("scratch");
+    let other = other_spelling(root.path(), scratch.path());
+    assert!(is_under(own.path(), &other));
+    assert!(is_under(
+        &other.join(own.path().file_name().expect("name")),
+        root.path()
+    ));
+}
+
+/// The same folder by another name: its 8.3 short form on Windows, which
+/// is how the temporary folder can come, and a symlink to it elsewhere.
+#[cfg(windows)]
+fn other_spelling(dir: &std::path::Path, _scratch: &std::path::Path) -> PathBuf {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("cmd")
+        .raw_arg(format!(
+            "/d /c for %I in (\"{}\") do @echo %~sI",
+            dir.display()
+        ))
+        .output()
+        .expect("cmd runs");
+    PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
+}
+
+#[cfg(unix)]
+fn other_spelling(dir: &std::path::Path, scratch: &std::path::Path) -> PathBuf {
+    let link = scratch.join("link");
+    std::os::unix::fs::symlink(dir, &link).expect("symlink");
+    link
 }

@@ -10,6 +10,11 @@
 //! These tests read the exit status, which is what separates the two cases: a
 //! graceful stop reaches `std::process::exit(0)`, while a default-disposition
 //! kill leaves the process signalled, with no exit code at all.
+//!
+//! Unix only: these are Unix signals. On Windows the daemon stops on the console's
+//! events, which the engine's own tests cover.
+
+#![cfg(unix)]
 
 mod common;
 

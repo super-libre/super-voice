@@ -25,7 +25,7 @@ use futures::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::client::conn::http1::handshake;
-use tokio::net::UnixStream;
+use super_engine_client::local::connect;
 use tokio::time::sleep;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -102,7 +102,7 @@ async fn send(
     token: &str,
     body: Option<serde_json::Value>,
 ) -> (StatusCode, Vec<u8>) {
-    let stream = UnixStream::connect(socket_path).await.expect("connect");
+    let stream = connect(socket_path).await.expect("connect");
     let io = hyper_util::rt::TokioIo::new(stream);
     let (mut sender, conn) = handshake::<_, Full<Bytes>>(io).await.expect("handshake");
     tokio::spawn(async move {
@@ -169,7 +169,7 @@ async fn select_realtime_model(socket_path: &PathBuf, token: &str) {
 async fn open_realtime_ws(
     socket_path: &PathBuf,
     token: &str,
-) -> tokio_tungstenite::WebSocketStream<UnixStream> {
+) -> tokio_tungstenite::WebSocketStream<super_engine_client::local::LocalStream> {
     let mut request = "ws://voice.local/v1/stt/transcribe/realtime"
         .into_client_request()
         .expect("build ws request");
@@ -177,7 +177,7 @@ async fn open_realtime_ws(
         "authorization",
         format!("Bearer {token}").parse().expect("header value"),
     );
-    let stream = UnixStream::connect(socket_path).await.expect("connect");
+    let stream = connect(socket_path).await.expect("connect");
     let (ws, _response) = tokio_tungstenite::client_async(request, stream)
         .await
         .expect("websocket upgrade");

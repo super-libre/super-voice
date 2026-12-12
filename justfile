@@ -1,3 +1,18 @@
+# Windows runs each recipe with cmd.exe, so `just` needs no POSIX shell
+# there. The recipes Windows runs (`check`, `test`, `build`, `run-*`) read the
+# same to both, or have a `[windows]` form of their own.
+set windows-shell := ["cmd.exe", "/c"]
+
+# Windows: the C runtime is linked into each program (/MT, not /MD), so Super
+# Voice runs on a machine without the Visual C++ Redistributable. The cc crate
+# reads the same target feature, so the C it builds for a -sys crate links the
+# static runtime too. Set for the Windows targets only, as Cargo's own
+# variables for them, so it applies to nothing else. CI and the release
+# workflows set the same. A RUSTFLAGS variable replaces these, so a recipe
+# that sets one names the feature again (see build-subprocess-tests).
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS := "-C target-feature=+crt-static"
+export CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS := "-C target-feature=+crt-static"
+
 app_name := 'super-voice-app'
 daemon_bin_name := 'super-voice-daemon'
 # systemd unit name (matches super-voice-daemon/systemd/super-voice.service)
@@ -25,16 +40,19 @@ old_apps := 'super-stt-app super-tts-app'
 # release installers, so install/uninstall recipes escalate with sudo
 # for the copy/remove steps. `systemctl --user` calls stay unprivileged
 # (the daemon runs as the user; only the files are root-owned).
-home_dir := env('HOME')
+home_dir := env('HOME', home_directory())
 install_prefix := '/usr/local'
 bin_dir := install_prefix / 'bin'
 # systemd *user* unit, but installed root-owned.
 systemd_unit_dir := '/usr/lib/systemd/user'
+# The user's id, for the paths below. Windows has none to ask `id` for, and
+# no POSIX shell to ask it with.
+uid := if os_family() == 'windows' { '' } else { shell('id -u') }
 # Linux runtime dir. Defaulted rather than required, so evaluating this on a
 # platform that sets no XDG_RUNTIME_DIR (macOS) does not abort the recipe that
 # happens to mention it. The daemon resolves its own socket path; this is only
 # for the install/uninstall recipes.
-run_dir := env('XDG_RUNTIME_DIR', '/run/user/' + shell('id -u')) / 'voice'
+run_dir := env('XDG_RUNTIME_DIR', '/run/user/' + uid) / 'voice'
 log_dir := home_dir / '.local' / 'share' / 'stt' / 'logs'
 desktop_dir := install_prefix / 'share' / 'applications'
 icons_dir := install_prefix / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps'
@@ -108,7 +126,7 @@ launchd_plist_src := 'super-voice-daemon' / 'launchd' / launchd_plist_file
 # launchd has no journal, so the agents write their output to files here.
 macos_log_dir := home_dir / 'Library' / 'Logs' / 'super-voice'
 # `launchctl` addresses a LaunchAgent by domain target, not by label alone.
-launchd_domain := 'gui/' + shell('id -u')
+launchd_domain := 'gui/' + uid
 launchd_target := launchd_domain + '/' + launchd_label
 
 # The global-shortcut listener (`stt hotkey`), a second LaunchAgent beside the
@@ -181,8 +199,16 @@ test-macos *args:
 # Running them needs a systemd --user session (SUPER_VOICE_TEST_SUBPROCESS=1)
 # that hosted runners lack — unlike the WASM mocks they can't run hermetically —
 # but compiling them keeps them from bit-rotting (audit 2 Tier 2 #13).
+[unix]
 build-subprocess-tests:
     RUSTFLAGS="-D warnings" cargo test -p super-voice-daemon --features test-fixtures --no-run --test subprocess_mock --test tts_subprocess_mock
+
+# The same on Windows, where cmd.exe sets no variable for one command.
+# RUSTFLAGS replaces the static C runtime's flags above, so it names them
+# again.
+[windows]
+build-subprocess-tests:
+    powershell -NoProfile -Command "$env:RUSTFLAGS = '-D warnings -C target-feature=+crt-static'; cargo test -p super-voice-daemon --features test-fixtures --no-run --test subprocess_mock --test tts_subprocess_mock; exit $LASTEXITCODE"
 
 # Check formatting without modifying files
 fmt-check:
@@ -199,6 +225,7 @@ fmt:
 # `$XDG_STATE_HOME`, and refuse to run without one: the token would otherwise
 # replace the developer's own. The daemons they start get homes of their own
 # from the test harness either way.
+[unix]
 test *args:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -206,6 +233,11 @@ test *args:
     export XDG_STATE_HOME
     trap 'rm -rf "$XDG_STATE_HOME"' EXIT
     cargo test {{ args }}
+
+# The same on Windows, through PowerShell, which every Windows has.
+[windows]
+test *args:
+    powershell -NoProfile -Command "$state = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())); $env:XDG_STATE_HOME = $state.FullName; try { cargo test {{ args }}; $code = $LASTEXITCODE } finally { Remove-Item -Recurse -Force $state }; exit $code"
 
 # Run the #[ignore]'d GUI smoke tests. These spawn real libcosmic surfaces
 # against the live compositor, so they need a desktop session and can't run in
@@ -637,6 +669,24 @@ package-macos-installer out:
         exit 1
     fi
     echo "✓ Packaged and notarized {{ out }}"
+
+# Build the Windows release's programs and gather them in `dist`: the daemon,
+# the app, the consent helper and the CLI, as `voice.exe`, the command's own
+# name. The installer goes beside it as
+# super-voice-install-x86_64-pc-windows-msvc.exe, which install.ps1 and the
+# app's Update button run. The release workflows sign them here (not decided
+# yet), then run `package-windows`.
+[windows]
+stage-windows:
+    cargo build --release --target x86_64-pc-windows-msvc --bin super-voice-daemon --bin super-voice-cli --bin super-voice-consent --bin super-voice-app --bin super-voice-install
+    powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }; $built = Join-Path $target 'x86_64-pc-windows-msvc\release'; if (Test-Path dist) { Remove-Item -Recurse -Force dist }; New-Item -ItemType Directory dist | Out-Null; foreach ($name in 'super-voice-daemon', 'super-voice-consent', 'super-voice-app') { Copy-Item (Join-Path $built ($name + '.exe')) dist }; Copy-Item (Join-Path $built 'super-voice-cli.exe') dist\voice.exe; Copy-Item (Join-Path $built 'super-voice-install.exe') super-voice-install-x86_64-pc-windows-msvc.exe"
+
+# Pack `dist` into the Windows release's tarball,
+# super-voice-x86_64-pc-windows-msvc<suffix>.tar.gz, with Windows' own tar.
+# Usage: just package-windows -beta
+[windows]
+package-windows suffix='':
+    %SystemRoot%\System32\tar.exe -czf super-voice-x86_64-pc-windows-msvc{{ suffix }}.tar.gz -C dist .
 
 # Put the macOS app icon at `out`. The .icns is prebuilt and checked in:
 # brand/icon/macos/tools/build.py makes it from the master SVG, already on

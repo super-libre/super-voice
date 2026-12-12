@@ -9,7 +9,8 @@
 //! speaks for the read path already (`tts/input/screen_text.rs`): it serves
 //! the text from a thread of its own until something else is copied. On
 //! macOS through `pbcopy`, which writes the general pasteboard of the user's
-//! session, where the daemon runs as a `LaunchAgent`.
+//! session, where the daemon runs as a `LaunchAgent`. On Windows through
+//! `clip.exe`, which every Windows has.
 //!
 //! Tests never reach the real clipboard, which would be the developer's:
 //! under `cfg(test)` the words land in [`copied`] instead.
@@ -20,7 +21,7 @@ use anyhow::Result;
 ///
 /// # Errors
 /// When the session has no clipboard the daemon can write: no Wayland
-/// compositor speaking data-control, or `pbcopy` failing.
+/// compositor speaking data-control, or `pbcopy` or `clip.exe` failing.
 #[cfg(not(test))]
 pub async fn copy(text: String) -> Result<()> {
     tokio::task::spawn_blocking(move || platform::copy(&text))
@@ -96,4 +97,38 @@ pub async fn copy(text: String) -> Result<()> {
 #[cfg(test)]
 pub fn copied() -> Vec<String> {
     COPIED.lock().expect("copied words").clone()
+}
+
+/// Windows: through `clip.exe`, which every Windows ships, as macOS goes
+/// through `pbcopy`. It reads UTF-16 when the text starts with a byte-order
+/// mark, which keeps every character.
+#[cfg(all(not(test), windows))]
+mod platform {
+    use anyhow::{Context as _, Result, bail};
+    use std::io::Write as _;
+    use std::os::windows::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+
+    pub fn copy(text: &str) -> Result<()> {
+        let mut child = Command::new("clip.exe")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(crate::console::CREATE_NO_WINDOW)
+            .spawn()
+            .context("could not start clip.exe")?;
+        let mut bytes = vec![0xFF, 0xFE];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        child
+            .stdin
+            .take()
+            .context("clip.exe has no stdin")?
+            .write_all(&bytes)
+            .context("could not hand the words to clip.exe")?;
+        let status = child.wait().context("clip.exe did not finish")?;
+        if !status.success() {
+            bail!("clip.exe failed: {status}");
+        }
+        Ok(())
+    }
 }

@@ -29,5 +29,8 @@
     # Reads the workspace's manifests for the names of its apps.
     toml.workspace = true
 
+[build-dependencies]
+    winresource.workspace = true
+
 [lints]
     workspace = true

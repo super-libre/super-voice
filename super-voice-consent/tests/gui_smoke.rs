@@ -32,6 +32,10 @@
 //!   after the surface is up, and the compositor never raised a Wayland
 //!   protocol error against it. See that test for why a dialog that dies
 //!   during the handshake is invisible in production.
+//!
+//! Linux only: the Windows dialog is the system's own task dialog.
+
+#![cfg(target_os = "linux")]
 
 use std::fs::File;
 use std::io::Read;

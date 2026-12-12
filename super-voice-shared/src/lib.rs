@@ -13,6 +13,9 @@ pub mod models;
 pub mod paths;
 pub mod product;
 pub mod registry;
+// Its pure parts are tested on every platform.
+#[cfg(any(windows, test))]
+pub mod sign_in_task;
 pub mod tts;
 pub mod utils;
 pub mod validation;

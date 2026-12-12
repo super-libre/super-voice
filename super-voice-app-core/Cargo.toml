@@ -20,6 +20,8 @@
     # Microphone capture for cloned-voice reference recordings, and clip
     # playback. Speech the user asks for still plays through the daemon.
     cpal.workspace = true
+    # The user's home folder, where an export dialog opens.
+    dirs.workspace = true
     futures-util.workspace = true
     # Clips are WAV files, and so are the recordings.
     hound.workspace = true
@@ -33,6 +35,9 @@
     super-voice-shared = { path = "../super-voice-shared" }
     # The self-updater downloads the installer with the engine's HTTP client.
     super-engine-forge.workspace = true
+    # The name of the named pipe the app reaches the daemon on, on Windows,
+    # which the Connection page shows.
+    super-engine-protocol.workspace = true
     tokio.workspace = true
     # The menu bar's settings file, in the format the applet keeps its own in.
     ron = "0.12.0"
@@ -44,7 +49,8 @@
 
 [dev-dependencies]
     # The `v1/` wrapper tests drive each call against a fake daemon served on a
-    # Unix socket (see `daemon/client/tests/fake_daemon.rs`), so the request the
+    # Unix socket, or a named pipe on Windows (see
+    # `daemon/client/tests/fake_daemon.rs`), so the request the
     # wrapper actually builds is the thing under test. Same HTTP stack the real
     # daemon serves with.
     http-body-util = "0.1"

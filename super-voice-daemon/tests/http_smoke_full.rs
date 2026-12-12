@@ -27,6 +27,10 @@
 //! ```bash
 //! cargo test -p super-stt --test http_smoke_full -- --ignored --nocapture
 //! ```
+//!
+//! Linux only: it drives the libcosmic dialog.
+
+#![cfg(target_os = "linux")]
 
 mod common;
 

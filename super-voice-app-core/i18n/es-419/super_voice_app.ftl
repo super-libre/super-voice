@@ -14,7 +14,9 @@ shortcut-set-up = Se configura en los ajustes de teclado de COSMIC.
 shortcut-set-up-desktop = Se configura en los ajustes de teclado de tu escritorio.
 shortcut-set-up-gnome = Se configura en Configuración, en Aplicaciones y luego Super Voice.
 shortcut-set-up-hyprland = Asignado en tu configuración de Hyprland.
+shortcut-set-up-windows = Configurado. Funciona mientras Super Voice esté abierto.
 shortcut-taken = Otro atajo de teclado ya usa { $keys }. Asigna otra tecla a: { $command }
+shortcut-taken-windows = Otra app usa { $keys }. Ciérrala y luego agrega el atajo.
 shortcut-hyprland-cannot-edit = Super Voice no puede cambiar tu configuración de Hyprland. Agrégale esta línea:
 shortcut-hyprland-taken = Otro atajo de teclado ya usa { $keys }. Agrega esta línea a tu configuración de Hyprland con otras teclas:
 shortcut-hyprland-unbound = Ninguna tecla lo ejecuta. Agrega esta línea a tu configuración de Hyprland:
@@ -980,12 +982,15 @@ connection-refused-body = Esta app le pidió acceso al servicio y la respuesta f
 connection-restart-the-daemon = Reinicia el servicio
 connection-ask-again = Pide acceso de nuevo y acéptalo en la ventana que se abre
 connection-not-running-title = El servicio no está en ejecución
+connection-status-not-running = El servicio no se está ejecutando.
+connection-status-no-answer = El servicio no responde.
 connection-not-running-body = El servicio ejecuta los modelos de todas las funciones. La app sigue intentando conectarse.
 connection-start-the-daemon = Inicia el servicio
 connection-try-now = O vuelve a intentarlo ahora
 connection-switched-off-title = El servicio está desactivado
 connection-not-registered-title = El servicio no está registrado
 socket = Socket
+pipe = Canalización
 copy-command = Copiar el comando
 
 # The About page

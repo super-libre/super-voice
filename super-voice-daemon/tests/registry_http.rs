@@ -27,9 +27,9 @@ use hyper::body::Bytes;
 use hyper::client::conn::http1::handshake;
 use std::path::PathBuf;
 use std::time::Duration;
+use super_engine_client::local::connect;
 use super_voice_shared::daemon::http_client;
 use super_voice_shared::registry::RegistryListResponse;
-use tokio::net::UnixStream;
 
 // ---------- harness ----------------------------------------------------------
 
@@ -100,7 +100,7 @@ async fn open_sse_stream(
     socket_path: &PathBuf,
     token: &str,
 ) -> hyper::Response<hyper::body::Incoming> {
-    let stream = UnixStream::connect(socket_path).await.expect("connect sse");
+    let stream = connect(socket_path).await.expect("connect sse");
     let io = hyper_util::rt::TokioIo::new(stream);
     let (mut sender, conn) = handshake::<_, Empty<Bytes>>(io)
         .await

@@ -13,8 +13,13 @@ use super_voice_shared::models::shortcuts::{
 };
 
 impl SuperSTTDaemon {
-    /// Every shortcut and where it stands.
+    /// Every shortcut and where it stands. On Windows the ones added whose
+    /// keys another program held are registered first, if it let go.
     pub async fn list_shortcuts(&self) -> ShortcutList {
+        #[cfg(windows)]
+        if self.shortcuts.method().await == ShortcutMethod::Windows {
+            self.register_saved_shortcuts().await;
+        }
         self.shortcuts.list().await
     }
 
@@ -52,6 +57,7 @@ impl SuperSTTDaemon {
                     .unwrap_or_else(|e| Err(Error::Write(e.to_string())))?;
             }
             ShortcutMethod::Portal => self.change_portal_shortcut(id, add).await?,
+            ShortcutMethod::Windows => self.change_windows_shortcut(id, add).await?,
             ShortcutMethod::Manual if add => return Err(Error::Unsupported),
             ShortcutMethod::Manual => {}
         }
@@ -115,6 +121,68 @@ impl SuperSTTDaemon {
         Ok(())
     }
 
+    /// On Windows, register shortcut `id`'s keys or let go of them, and keep
+    /// the ones added in the config, to register again at the next start.
+    /// Elsewhere there is no such method.
+    // `allow`, not `expect`: see `Shortcuts::method`.
+    #[cfg_attr(
+        not(windows),
+        allow(
+            clippy::unused_async,
+            clippy::unused_async_trait_impl,
+            reason = "registering keys is Windows': elsewhere there is nothing to await"
+        )
+    )]
+    async fn change_windows_shortcut(&self, id: ShortcutId, add: bool) -> Result<(), Error> {
+        #[cfg(windows)]
+        {
+            if add {
+                self.shortcuts.register(id).await?;
+            } else {
+                self.shortcuts.unregister(id).await;
+            }
+            if let Err(e) = self
+                .set_config_field(|c| {
+                    c.shortcuts.windows = shortcuts::with(&c.shortcuts.windows, id, add);
+                })
+                .await
+            {
+                warn!("Shortcuts changed but config save failed: {e}");
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (id, add);
+            Err(Error::Unsupported)
+        }
+    }
+
+    /// On Windows, register the keys of the shortcuts the user added and not
+    /// registered yet: as the daemon starts, and whenever the list is read.
+    /// One whose keys another program holds stays added, and the list says
+    /// its keys are taken, until that program lets go.
+    #[cfg(windows)]
+    async fn register_saved_shortcuts(&self) {
+        let saved = self.config.read().await.shortcuts.windows.clone();
+        if saved.is_empty() {
+            return;
+        }
+        let _changing = self.shortcuts.changing().await;
+        for id in saved {
+            if self.shortcuts.is_registered(id) {
+                continue;
+            }
+            match self.shortcuts.register(id).await {
+                Ok(()) => info!("Registered saved shortcut {id}"),
+                Err(Error::KeysTaken) => {
+                    log::debug!("Saved shortcut {id}: another program holds its keys");
+                }
+                Err(e) => warn!("Could not register saved shortcut {id}: {e:?}"),
+            }
+        }
+    }
+
     /// Bind the shortcuts the user added through the portal on this desktop,
     /// as the daemon starts. Nothing is asked of the desktop when there are
     /// none, and ones added on another desktop are left for that one. One
@@ -122,6 +190,11 @@ impl SuperSTTDaemon {
     /// config is left as it is when the bind fails: the portal may just not
     /// be up yet, and the next start tries again.
     pub(crate) async fn bind_saved_shortcuts(&self) {
+        #[cfg(windows)]
+        if self.shortcuts.method().await == ShortcutMethod::Windows {
+            self.register_saved_shortcuts().await;
+            return;
+        }
         let desktop = shortcuts::desktop_name();
         let saved = self.config.read().await.shortcuts.portal_on(&desktop);
         if saved.is_empty() {

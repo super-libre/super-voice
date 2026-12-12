@@ -12,6 +12,10 @@
 //! alone. The test binary is not one, so the daemon is told to count it as
 //! one, with `SUPER_VOICE_TREAT_AS_OFFICIAL`, except where the refusal is
 //! what is tested.
+//!
+//! Unix only: the fake assistants (`tests/fixtures/programs`) are shell scripts.
+
+#![cfg(unix)]
 
 mod common;
 

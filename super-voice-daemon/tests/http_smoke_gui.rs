@@ -23,6 +23,10 @@
 //! - The env-var contract between daemon and helper is wired up.
 //! - When the helper exits without a decision (SIGTERM → dismissed-on-
 //!   close path), the daemon translates that to the proper error.
+//!
+//! Linux only: it dismisses the libcosmic dialog with SIGTERM.
+
+#![cfg(target_os = "linux")]
 
 mod common;
 

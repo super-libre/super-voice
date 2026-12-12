@@ -254,6 +254,103 @@ jobs:
       - name: Build the subprocess backend tests
         run: just build-subprocess-tests
 
+  windows-test:
+    name: Windows Test
+    # ONLY_CLIPPY: not on pull requests into gpui-app.
+    if: github.base_ref != 'gpui-app'
+    runs-on: windows-latest
+    # The static C runtime, as the justfile sets it: a step that runs cargo
+    # itself builds the same.
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    strategy:
+      fail-fast: false
+      # The same toolchains as the Linux test job, for the same reasons.
+      matrix:
+        rust: ${{ github.event_name == 'pull_request' && fromJSON('["stable"]') || fromJSON('["stable", "beta", "nightly"]') }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # install-action unpacks `just` with unzip, which the Windows runner
+      # image no longer ships.
+      - name: Install unzip
+        run: choco install unzip --no-progress -y
+
+      - uses: taiki-e/install-action@v2.90.15
+        with:
+          tool: just
+
+      # No system dependencies to install: WASAPI, SendInput, the named
+      # pipe and the task dialog ship with the OS, and the runner has the
+      # Windows SDK and its resource compiler.
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+          targets: wasm32-wasip2
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Same as the Linux test job: without them the daemon's WASM transport
+      # tests self-skip.
+      - name: Build mock WASM backends
+        run: |
+          just build-mock-wasm-backend
+          just build-mock-wasm-realtime-backend
+
+      # The whole workspace builds here: the consent helper is a task dialog
+      # on Windows. install.sh and the release notes script are shell
+      # scripts for Linux and macOS, so their tests do not run here.
+      - name: Run tests
+        run: just test --verbose
+
+      - name: Run doctests
+        run: just doctest --verbose
+
+  windows-clippy:
+    name: Windows Clippy
+    runs-on: windows-latest
+    # As in the Windows test job.
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+
+      # As in the Windows test job.
+      - name: Install unzip
+        run: choco install unzip --no-progress -y
+
+      - uses: taiki-e/install-action@v2.90.15
+        with:
+          tool: just
+
+      # No system dependencies to install, as in the Windows test job.
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # The whole workspace, as on Linux.
+      - name: Run clippy
+        run: just check
+
+      # Same reason as the Linux job. The subprocess transport is the one
+      # carrying the platform split (an AppContainer in a job object here),
+      # so its tests compile differently here.
+      - name: Build the subprocess backend tests
+        run: just build-subprocess-tests
+
   fmt:
     name: Rustfmt
     # ONLY_CLIPPY: not on pull requests into gpui-app.

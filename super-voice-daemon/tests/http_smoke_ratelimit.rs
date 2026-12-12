@@ -28,8 +28,8 @@ use http_body_util::{BodyExt, Empty};
 use hyper::body::Bytes;
 use hyper::client::conn::http1::handshake;
 use std::path::PathBuf;
+use super_engine_client::local::connect;
 use super_voice_shared::daemon::http_client;
-use tokio::net::UnixStream;
 
 /// The daemon's quota, the same in the debug build under test as in a release.
 const DEV_PER_MINUTE: usize = super_voice_daemon::limits::MAX_REQUESTS_PER_MINUTE as usize;
@@ -83,7 +83,7 @@ async fn flood_trips_rate_limit() {
         .session_token;
 
     // One persistent connection for the whole flood (see `ping_on`).
-    let stream = UnixStream::connect(&sock).await.expect("connect");
+    let stream = connect(&sock).await.expect("connect");
     let io = hyper_util::rt::TokioIo::new(stream);
     let (mut sender, conn) = handshake::<_, Empty<Bytes>>(io).await.expect("handshake");
     tokio::spawn(async move {

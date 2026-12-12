@@ -8,7 +8,9 @@
 mod channel;
 mod shortcut;
 
-use super_engine_installer::{CosmicApplet, GnomeExtension, Installer, MacApp, Retired};
+use super_engine_installer::{
+    CosmicApplet, GnomeExtension, Installer, MacApp, Retired, WindowsApp,
+};
 use super_engine_protocol::SHARED_APPLET;
 use super_voice_registry_types::product::{SUPER_VOICE, Voice};
 
@@ -31,6 +33,17 @@ static INSTALLER: Installer = Installer {
     }),
     retired: RETIRED,
     macos: Some(MAC_APP),
+    windows: Some(WINDOWS_APP),
+};
+
+/// Super Voice on Windows, installed for the user in
+/// `%LOCALAPPDATA%\Programs\super-voice`. The release carries the CLI as
+/// `voice.exe`, the command's own name, and its `service register` registers
+/// the daemon's sign-in task (`super_voice_shared::sign_in_task`).
+const WINDOWS_APP: WindowsApp = WindowsApp {
+    app: "super-voice-app",
+    cli: "voice",
+    publisher: "Super Libre",
 };
 
 /// Super Voice on a Mac: the app, signed with its Developer ID, with the
@@ -104,10 +117,16 @@ fn main() -> std::process::ExitCode {
     code
 }
 
-/// The CLI an install puts beside the daemon: in `/usr/local/bin`, or in the
-/// app on a Mac.
+/// The CLI an install puts beside the daemon: in `/usr/local/bin`, in the
+/// app on a Mac, or in the user's programs folder on Windows.
 fn installed_cli() -> std::path::PathBuf {
-    if cfg!(target_os = "macos") {
+    if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .map_or_else(std::path::PathBuf::new, std::path::PathBuf::from)
+            .join("Programs")
+            .join(INSTALLER.product.slug)
+            .join(format!("{}.exe", WINDOWS_APP.cli))
+    } else if cfg!(target_os = "macos") {
         std::path::Path::new("/Applications")
             .join(MAC_APP.bundle)
             .join("Contents/MacOS")

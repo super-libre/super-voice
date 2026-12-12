@@ -247,6 +247,22 @@ pub fn says_unreachable(text: &str) -> bool {
     UNREACHABLE.iter().any(|words| text.contains(words))
 }
 
+/// The catalog key for the Connection page's Status line when `text`, a
+/// failure's words, says the service could not be reached: that it isn't
+/// running, or that it does not answer. `None` for any other failure, whose
+/// words are shown as they are. The client's own words name the daemon and
+/// its listener, which the app never does.
+#[must_use]
+pub fn unreachable_status_key(text: &str) -> Option<&'static str> {
+    if text.contains("Daemon HTTP listener not running") {
+        Some("connection-status-not-running")
+    } else if says_unreachable(text) {
+        Some("connection-status-no-answer")
+    } else {
+        None
+    }
+}
+
 /// What the page offers to fix the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fix {
@@ -300,7 +316,15 @@ pub fn start_command() -> String {
     {
         format!("launchctl kickstart {}", launchd_target())
     }
-    #[cfg(not(target_os = "macos"))]
+    // Its sign-in task (`super_voice_shared::sign_in_task`).
+    #[cfg(windows)]
+    {
+        format!(
+            "schtasks /Run /TN \"{}\"",
+            super_voice_shared::sign_in_task::NAME
+        )
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         "systemctl --user start super-voice".to_string()
     }
@@ -315,7 +339,14 @@ pub fn restart_command() -> String {
     {
         format!("launchctl kickstart -k {}", launchd_target())
     }
-    #[cfg(not(target_os = "macos"))]
+    // Ends the daemon the sign-in task started, waits for Task Scheduler to
+    // see it gone, and runs the task again: a `/Run` straight after `/End` is
+    // ignored while the task still counts as running.
+    #[cfg(windows)]
+    {
+        "voice service restart".to_string()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         "systemctl --user restart super-voice".to_string()
     }
@@ -341,12 +372,25 @@ pub fn builds_differ(app: &str, daemon: Option<&str>) -> bool {
     !app.is_empty() && daemon != Some(app)
 }
 
-/// The socket the app reaches the daemon on, as the page shows it.
+/// What the app reaches the daemon on, as the page shows it: the socket's
+/// path, or on Windows the named pipe the engine names after that path
+/// (`\\.\pipe\...`), since nothing there listens on the path itself.
 #[must_use]
 pub fn socket_path() -> String {
-    super_voice_shared::validation::get_http_socket_path()
-        .to_string_lossy()
-        .into_owned()
+    address_of(&super_voice_shared::validation::get_http_socket_path())
+}
+
+/// The catalog key of the row that shows [`socket_path`]: Socket, or Pipe
+/// on Windows.
+pub const ADDRESS_LABEL: &str = if cfg!(windows) { "pipe" } else { "socket" };
+
+/// What the app reaches the daemon on, given the socket's `path`.
+fn address_of(path: &std::path::Path) -> String {
+    if cfg!(windows) {
+        super_engine_protocol::runtime::pipe_name(path)
+    } else {
+        path.to_string_lossy().into_owned()
+    }
 }
 
 /// Register each of the bundle's agents that has never been registered,
@@ -766,6 +810,43 @@ pub fn forget_session() {
 
 #[cfg(test)]
 mod tests {
+    /// The page shows what the app connects to: the socket, or on Windows
+    /// the pipe named after it.
+    #[test]
+    fn the_address_is_the_socket_or_the_pipe() {
+        let path = std::path::Path::new(r"C:\Users\ana\AppData\Local\voice\super-voice-http.sock");
+        if cfg!(windows) {
+            assert_eq!(
+                super::address_of(path),
+                r"\\.\pipe\c__users_ana_appdata_local_voice_super-voice-http.sock"
+            );
+            assert_eq!(super::ADDRESS_LABEL, "pipe");
+        } else {
+            assert_eq!(super::address_of(path), path.to_string_lossy());
+            assert_eq!(super::ADDRESS_LABEL, "socket");
+        }
+    }
+
+    /// The Status line says the service isn't running, or doesn't answer,
+    /// in the app's words, never the client's.
+    #[test]
+    fn an_unreachable_service_is_said_in_the_apps_words() {
+        use super::unreachable_status_key as key;
+        assert_eq!(
+            key("Daemon HTTP listener not running. Start the daemon first."),
+            Some("connection-status-not-running")
+        );
+        assert_eq!(
+            key("Request failed: connection closed before message completed"),
+            Some("connection-status-no-answer")
+        );
+        assert_eq!(
+            key("HTTP handshake failed: x"),
+            Some("connection-status-no-answer")
+        );
+        assert_eq!(key("The service refused this app."), None);
+    }
+
     /// A switch that can't be kept leaves the item as it is, so the switch
     /// (read back from the file) and the item still agree.
     #[test]

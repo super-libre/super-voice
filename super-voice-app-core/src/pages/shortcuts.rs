@@ -613,6 +613,8 @@ pub enum ChangedIn {
     Gnome,
     /// Hyprland's config, where the daemon bound it.
     Hyprland,
+    /// Nowhere: on Windows Super Voice registers the keys itself.
+    Windows,
     /// The desktop's own settings.
     Desktop,
 }
@@ -629,6 +631,10 @@ pub enum Row {
     Missing { keys: String },
     /// Not set up, another shortcut holds `keys`: bind `command` by hand.
     Taken { keys: String, command: String },
+    /// Not set up, on Windows, where another app holds `keys`: Add again
+    /// once it lets go of them. Windows has no place to bind a command by
+    /// hand.
+    TakenByApp { keys: String },
     /// Not set up on Hyprland, another bind holds `keys`: the user adds
     /// `config_line`, its own keys in it, to Hyprland's config with other
     /// keys.
@@ -685,6 +691,8 @@ pub fn row(shortcut: &Shortcut, list: &ShortcutList, removed: &[ShortcutId]) -> 
             keys,
             changed_in: if list.method == ShortcutMethod::Cosmic {
                 ChangedIn::Cosmic
+            } else if list.method == ShortcutMethod::Windows {
+                ChangedIn::Windows
             } else if is_gnome(&list.desktop) {
                 ChangedIn::Gnome
             } else if hyprland {
@@ -695,6 +703,7 @@ pub fn row(shortcut: &Shortcut, list: &ShortcutList, removed: &[ShortcutId]) -> 
         },
         ShortcutState::Installed => Row::Added { keys },
         ShortcutState::Missing => Row::Missing { keys },
+        ShortcutState::Taken if list.method == ShortcutMethod::Windows => Row::TakenByApp { keys },
         ShortcutState::Taken => match config_line.filter(|_| hyprland) {
             Some(config_line) => Row::TakenInConfig { keys, config_line },
             None => Row::Taken { keys, command },
@@ -1372,5 +1381,53 @@ mod tests {
             Input::Changed(Ok(hyprland(ShortcutState::Installed))),
         );
         assert!(state.removed.is_empty());
+    }
+
+    /// On Windows a shortcut added shows its keys and Remove, changed
+    /// nowhere else, and one whose keys another app holds says so, with Add
+    /// to try again: there is no command to bind by hand.
+    #[test]
+    fn on_windows_a_shortcut_is_added_or_its_keys_held_by_another_app() {
+        let shortcut = |id, state, keys: &str| Shortcut {
+            id,
+            state,
+            keys: keys.into(),
+            command: "voice record --write".into(),
+            global_shortcut: None,
+            config_line: None,
+        };
+        let list = list(
+            ShortcutMethod::Windows,
+            true,
+            "",
+            vec![
+                shortcut(
+                    ShortcutId::Dictate,
+                    ShortcutState::Installed,
+                    "Win+Alt+Space",
+                ),
+                shortcut(
+                    ShortcutId::ReadAloud,
+                    ShortcutState::Taken,
+                    "Win+Alt+Shift+Space",
+                ),
+            ],
+        );
+        let [dictate, read_aloud] = list.shortcuts.as_slice() else {
+            panic!("two shortcuts");
+        };
+        assert_eq!(
+            row(dictate, &list, &[]),
+            Row::Removable {
+                keys: "Win+Alt+Space".into(),
+                changed_in: ChangedIn::Windows,
+            }
+        );
+        assert_eq!(
+            row(read_aloud, &list, &[]),
+            Row::TakenByApp {
+                keys: "Win+Alt+Shift+Space".into()
+            }
+        );
     }
 }

@@ -62,8 +62,15 @@ pub static SUPER_VOICE: ProductSpec = ProductSpec {
     ],
     // The app, the CLI and the macOS menu bar item. They skip the consent
     // dialog when they sit beside the daemon, or in the app bundle's
-    // Contents/Helpers.
-    clients: &["super-voice-app", "super-voice-cli", "super-voice-menu-bar"],
+    // Contents/Helpers. On Windows the CLI is installed as `voice.exe`, the
+    // command's own name (`short_name`): elsewhere `voice` is a script that
+    // runs `super-voice-cli`.
+    clients: &[
+        "super-voice-app",
+        "super-voice-cli",
+        "voice",
+        "super-voice-menu-bar",
+    ],
 };
 
 /// Super Voice, as a [`Product`] of the backend contract.

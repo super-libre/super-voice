@@ -36,7 +36,7 @@ impl DaemonComponents {
     // and later releases under `unused_async`, so either `expect` goes unfulfilled
     // on some toolchain.
     #[cfg_attr(
-        target_os = "macos",
+        not(target_os = "linux"),
         allow(
             clippy::unused_async,
             clippy::unused_async_trait_impl,
@@ -66,7 +66,7 @@ impl DaemonComponents {
         // No session bus on macOS, so there is nothing to fail and nothing to
         // warn about — see `services::dbus`. Clients get the same events from
         // `GET /v1/events`.
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "linux"))]
         let dbus_manager: Option<Arc<DBusManager>> = None;
 
         Self {

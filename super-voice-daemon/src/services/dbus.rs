@@ -98,7 +98,7 @@ impl DBusManager {
 /// `Option<Arc<DBusManager>>`; making the type impossible to construct turns
 /// "there is no session bus on macOS" into something the compiler knows, so
 /// that field is `None` by construction rather than by convention.
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 pub enum DBusManager {}
 
 #[cfg(all(test, target_os = "linux"))]

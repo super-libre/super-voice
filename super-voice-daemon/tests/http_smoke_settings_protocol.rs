@@ -34,8 +34,8 @@ use http_body_util::Empty;
 use hyper::body::Bytes;
 use hyper::client::conn::http1::handshake;
 use std::path::{Path, PathBuf};
+use super_engine_client::local::connect;
 use super_voice_shared::daemon::http_client;
-use tokio::net::UnixStream;
 
 async fn start_daemon() -> (TestDaemon, PathBuf) {
     let daemon = common::daemon("settings-protocol").start().await;
@@ -123,7 +123,7 @@ async fn token_for(socket: &Path, scopes: &[&str]) -> String {
 /// `GET` without going through the JSON helper, so the status of a non-JSON
 /// failure is still observable.
 async fn raw_get_status(socket: &Path, path: &str, token: Option<&str>) -> StatusCode {
-    let stream = UnixStream::connect(socket).await.expect("connect");
+    let stream = connect(socket).await.expect("connect");
     let io = hyper_util::rt::TokioIo::new(stream);
     let (mut sender, conn) = handshake(io).await.expect("handshake");
     tokio::spawn(async move {

@@ -9,7 +9,11 @@
 use std::path::Path;
 use std::process::Command;
 
+include!("../build-support/windows_resource.rs");
+
 fn main() {
+    windows_resource("Super Voice service", None);
+
     println!("cargo:rerun-if-env-changed=VERGEN_GIT_SHA");
     let sha = std::env::var("VERGEN_GIT_SHA")
         .ok()

@@ -102,7 +102,7 @@ fn seed_backend_dir_with(label: &str, manifest: &str) -> (std::path::PathBuf, Cl
     std::fs::write(dir.join("backend.toml"), manifest).unwrap();
     common::stage_program(
         Path::new(env!("CARGO_BIN_EXE_mock_tts_backend")),
-        &dir.join("mock-backend"),
+        &dir.join(format!("mock-backend{}", std::env::consts::EXE_SUFFIX)),
     );
     (dir, cleanup)
 }

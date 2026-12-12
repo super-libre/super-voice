@@ -7,6 +7,10 @@
 //! One binary and no library, on purpose: hot-patching (`just app-watch`)
 //! patches only the crate that holds `main`, so the app's code lives in it.
 
+// A window, not a console program: no console window comes up with it. Its
+// log goes to a file there (`super_voice_shared::logging`).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod assets;
 mod connection;
 mod daemon_events;

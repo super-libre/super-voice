@@ -208,7 +208,7 @@ impl Connection {
             }
             #[cfg(target_os = "macos")]
             Effect::ReadDaemonBuild => log::debug!("not in the bundle: the daemon isn't its agent"),
-            // Linux: the app doesn't restart the systemd service itself.
+            // Linux and Windows: the app doesn't restart the service itself.
             #[cfg(not(target_os = "macos"))]
             Effect::RegisterAgents
             | Effect::OpenLoginItems

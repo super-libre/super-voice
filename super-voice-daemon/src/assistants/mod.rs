@@ -342,6 +342,7 @@ const HOME_BIN_DIRS: [&str; 6] = [
 
 /// The same, outside the home directory: Homebrew's, and the usual local
 /// prefix.
+#[cfg(unix)]
 const SYSTEM_BIN_DIRS: [&str; 3] = [
     "/home/linuxbrew/.linuxbrew/bin",
     "/opt/homebrew/bin",
@@ -357,8 +358,60 @@ fn search_dirs() -> Vec<PathBuf> {
         dirs.extend(HOME_BIN_DIRS.iter().map(|dir| home.join(dir)));
         dirs.extend(node_version_dirs(&home));
     }
+    #[cfg(unix)]
     dirs.extend(SYSTEM_BIN_DIRS.iter().map(PathBuf::from));
+    #[cfg(windows)]
+    dirs.extend(windows_bin_dirs());
     dirs
+}
+
+/// Windows: where assistants' installers and Node's package managers put
+/// their programs, which the daemon's `PATH` may lack: npm's global folder
+/// (`%APPDATA%\npm`, its `.cmd` shims), `WinGet`'s links, Scoop's shims, pnpm's
+/// and Volta's, and the per-user `Programs` folders `OpenCode` and Antigravity
+/// install in. Claude Code's installer uses `%USERPROFILE%\.local\bin`, which
+/// [`HOME_BIN_DIRS`] has.
+#[cfg(windows)]
+fn windows_bin_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(roaming) = dirs::data_dir() {
+        dirs.push(roaming.join("npm"));
+    }
+    if let Some(local) = dirs::data_local_dir() {
+        dirs.extend([
+            local.join("Microsoft").join("WinGet").join("Links"),
+            local.join("pnpm"),
+            local.join("Volta").join("bin"),
+            local.join("Programs").join("Antigravity").join("bin"),
+            local.join("Programs").join("opencode"),
+        ]);
+    }
+    if let Some(home) = dirs::home_dir() {
+        dirs.extend([
+            home.join("scoop").join("shims"),
+            home.join(".opencode").join("bin"),
+        ]);
+    }
+    dirs
+}
+
+/// The file names `name` may have in a folder: itself on Unix; on Windows
+/// with each extension in `PATHEXT` that starts a program directly, which
+/// is how npm's `claude.cmd` shim is found beside the `claude` shell script
+/// it also writes (which Windows cannot run).
+fn program_files(name: &str) -> Vec<String> {
+    #[cfg(unix)]
+    return vec![name.to_string()];
+    #[cfg(windows)]
+    {
+        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+        pathext
+            .split(';')
+            .map(str::to_ascii_lowercase)
+            .filter(|ext| matches!(ext.as_str(), ".com" | ".exe" | ".bat" | ".cmd"))
+            .map(|ext| format!("{name}{ext}"))
+            .collect()
+    }
 }
 
 /// The directories a Node version manager under `home` puts the programs
@@ -394,10 +447,10 @@ fn node_version_dirs(home: &Path) -> Vec<PathBuf> {
 /// The assistant's program, if the daemon finds it.
 #[must_use]
 pub fn find_program(id: AssistantId) -> Option<PathBuf> {
-    let name = program_name(id);
+    let names = program_files(program_name(id));
     search_dirs()
         .into_iter()
-        .map(|dir| dir.join(name))
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|path| is_executable(path))
 }
 
@@ -1072,6 +1125,7 @@ async fn run_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    crate::console::no_window(&mut command);
     // A program installed with npm runs `node` through `env`, and a service's
     // `PATH` may not reach it.
     if let Some(path) = child_path(program) {
@@ -1167,9 +1221,10 @@ mod tests {
                 dir.strip_prefix(home.path().join(".nvm/versions/node"))
                     .ok()
             })
-            .map(|dir| dir.to_string_lossy().into_owned())
+            .map(Path::to_path_buf)
             .collect();
-        assert_eq!(nvm, ["v20.11.1/bin", "v20.9.0/bin", "v9.11.2/bin"]);
+        let newest_first = ["v20.11.1", "v20.9.0", "v9.11.2"].map(|v| Path::new(v).join("bin"));
+        assert_eq!(nvm, newest_first);
         assert!(dirs.contains(&home.path().join(".asdf/shims")));
         assert!(dirs.contains(&home.path().join(".local/share/mise/shims")));
     }

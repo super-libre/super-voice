@@ -254,6 +254,8 @@ pub(crate) async fn uninstall_backend(
         );
     }
 
+    crate::stt_models::subprocess::remove_sandboxes(std::slice::from_ref(&dir));
+
     // Refresh in-memory discovery.
     s.daemon.refresh_backends().await;
 
