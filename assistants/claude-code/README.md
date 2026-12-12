@@ -15,7 +15,8 @@ then on:
    something aloud and hears your answer).
 
 A prompt you type gets a silent, written reply, and Claude can't use those
-tools, even if the prompt asks it to.
+tools, even if the prompt asks it to. So does a turn Claude Code starts without
+you, as when a background task ends.
 
 Whether you talk or type:
 
