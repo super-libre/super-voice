@@ -321,11 +321,80 @@ async fn handle(
 /// so `just test` gives the whole run a fresh one.
 fn require_own_state_dir() {
     let own = std::env::var_os("XDG_STATE_HOME")
-        .is_some_and(|dir| std::path::Path::new(&dir).starts_with(std::env::temp_dir()));
+        .is_some_and(|dir| is_under(std::path::Path::new(&dir), &std::env::temp_dir()));
     assert!(
         own,
         "XDG_STATE_HOME must be a directory under {} for this test, or it replaces \
          your real app token. Run it with `just test`.",
         std::env::temp_dir().display()
     );
+}
+
+/// Whether `dir` is a folder inside `root`, however each is spelled.
+///
+/// Both are resolved first. On Windows the temporary folder can come as its
+/// short 8.3 form (`C:\Users\RUNNER~1\...`) while a folder made in it reads
+/// as the long one, and elsewhere either may go through a symlink. A path
+/// that does not exist is not inside anything.
+fn is_under(dir: &std::path::Path, root: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(dir), std::fs::canonicalize(root)) {
+        (Ok(dir), Ok(root)) => dir != root && dir.starts_with(root),
+        _ => false,
+    }
+}
+
+#[test]
+fn a_folder_inside_the_root_is_under_it_and_the_root_is_not() {
+    let root = tempfile::tempdir().expect("root");
+    let own = tempfile::tempdir_in(root.path()).expect("own folder");
+    assert!(is_under(own.path(), root.path()));
+    assert!(!is_under(root.path(), root.path()));
+}
+
+#[test]
+fn a_folder_elsewhere_or_missing_is_not_under_the_root() {
+    let root = tempfile::tempdir().expect("root");
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    assert!(!is_under(elsewhere.path(), root.path()));
+    assert!(!is_under(&root.path().join("missing"), root.path()));
+    let escape = root
+        .path()
+        .join("..")
+        .join(elsewhere.path().file_name().expect("name"));
+    assert!(!is_under(&escape, root.path()));
+}
+
+#[test]
+fn the_root_spelled_another_way_still_holds_its_folders() {
+    let root = tempfile::tempdir().expect("root");
+    let own = tempfile::tempdir_in(root.path()).expect("own folder");
+    let scratch = tempfile::tempdir().expect("scratch");
+    let other = other_spelling(root.path(), scratch.path());
+    assert!(is_under(own.path(), &other));
+    assert!(is_under(
+        &other.join(own.path().file_name().expect("name")),
+        root.path()
+    ));
+}
+
+/// The same folder by another name: its 8.3 short form on Windows, which
+/// is how the temporary folder can come, and a symlink to it elsewhere.
+#[cfg(windows)]
+fn other_spelling(dir: &std::path::Path, _scratch: &std::path::Path) -> PathBuf {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("cmd")
+        .raw_arg(format!(
+            "/d /c for %I in (\"{}\") do @echo %~sI",
+            dir.display()
+        ))
+        .output()
+        .expect("cmd runs");
+    PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
+}
+
+#[cfg(unix)]
+fn other_spelling(dir: &std::path::Path, scratch: &std::path::Path) -> PathBuf {
+    let link = scratch.join("link");
+    std::os::unix::fs::symlink(dir, &link).expect("symlink");
+    link
 }
