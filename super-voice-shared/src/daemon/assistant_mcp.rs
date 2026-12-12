@@ -14,7 +14,8 @@ use hyper::body::Bytes;
 use serde_json::{Value, json};
 
 /// How long a call may take. A hook has its own limit, and Super Voice's
-/// plugin tools answer at once.
+/// plugin tools answer at once, but for a reply heard out
+/// ([`call_tool_within`]).
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A tool's answer: its text, and whether it failed.
@@ -37,14 +38,25 @@ pub async fn call_tool(
     tool: &str,
     arguments: Value,
 ) -> Result<ToolAnswer, String> {
-    tokio::time::timeout(TIMEOUT, call(address, key, tool, arguments))
+    call_tool_within(address, key, tool, arguments, TIMEOUT).await
+}
+
+/// [`call_tool`], for a call that may take up to `limit`, like a reply read
+/// aloud and the user's answer to it.
+///
+/// # Errors
+///
+/// As [`call_tool`]'s, or when no answer came within `limit`.
+pub async fn call_tool_within(
+    address: &str,
+    key: &str,
+    tool: &str,
+    arguments: Value,
+    limit: Duration,
+) -> Result<ToolAnswer, String> {
+    tokio::time::timeout(limit, call(address, key, tool, arguments))
         .await
-        .map_err(|_| {
-            format!(
-                "Super Voice gave no answer in {} seconds",
-                TIMEOUT.as_secs()
-            )
-        })?
+        .map_err(|_| format!("Super Voice gave no answer in {} seconds", limit.as_secs()))?
 }
 
 async fn call(

@@ -86,7 +86,7 @@ const CODEX_MARKETPLACE: &str = "super-voice";
 /// Super Voice's plugin for `OpenCode`, by each file's name in its folder:
 /// the server part, which holds the connection to Super Voice, and the TUI
 /// part, Talk.
-const OPENCODE_PLUGIN_FILES: [(&str, &str); 8] = [
+const OPENCODE_PLUGIN_FILES: [(&str, &str); 9] = [
     (
         "server.ts",
         include_str!("../../../assistants/opencode/server.ts"),
@@ -122,6 +122,10 @@ const OPENCODE_PLUGIN_FILES: [(&str, &str); 8] = [
     (
         "dictation.ts",
         include_str!("../../../assistants/opencode/dictation.ts"),
+    ),
+    (
+        "autosend.ts",
+        include_str!("../../../assistants/opencode/autosend.ts"),
     ),
 ];
 
@@ -227,6 +231,8 @@ pub struct Assistants {
     pub plugin_versions: std::sync::Arc<plugin_versions::PluginVersions>,
     /// The messages waiting for the sessions.
     pub outbox: outbox::Outbox,
+    /// The context each key made by hand last kept.
+    pub key_contexts: context::KeyContexts,
     /// The session the user picked as the target of their dictations, if
     /// any. In memory: a restart clears it.
     target: parking_lot::Mutex<Option<Target>>,
@@ -1235,6 +1241,7 @@ mod tests {
                 "./voice",
                 "./focus",
                 "./dictation",
+                "./autosend",
             ] {
                 if text.contains(&format!("from '{import}'")) {
                     let file = import.trim_start_matches("./");
@@ -1290,13 +1297,14 @@ mod tests {
             &group["SessionStart"][0]["command"],
             &group["PreInvocation"][0]["command"],
             &group["PreToolUse"][0]["hooks"][0]["command"],
-            &group["Stop"][0]["command"],
+            &group["PostInvocation"][0]["command"],
         ];
-        for (command, event) in
-            commands
-                .iter()
-                .zip(["session-start", "pre-invocation", "pre-tool-use", "stop"])
-        {
+        for (command, event) in commands.iter().zip([
+            "session-start",
+            "pre-invocation",
+            "pre-tool-use",
+            "post-invocation",
+        ]) {
             assert_eq!(
                 command.as_str(),
                 Some(
@@ -1320,8 +1328,8 @@ mod tests {
             serde_json::from_str(&filled(ANTIGRAVITY_PLUGIN_FILES[1].1, &fills))
                 .expect("the hooks are still JSON");
         assert_eq!(
-            hooks["super-voice"]["Stop"][0]["command"],
-            format!("{voice} assistant-hook antigravity stop --plugin-version '0.3.1'")
+            hooks["super-voice"]["PostInvocation"][0]["command"],
+            format!("{voice} assistant-hook antigravity post-invocation --plugin-version '0.3.1'")
         );
         let skill = ANTIGRAVITY_PLUGIN_FILES[2].1;
         assert_eq!(filled(skill, &fills), skill, "not JSON, left as it is");

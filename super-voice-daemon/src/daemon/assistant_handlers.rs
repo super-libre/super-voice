@@ -782,7 +782,7 @@ impl SuperSTTDaemon {
     }
 
     /// Revoke each of `keys`, cancel its calls in flight, and forget its
-    /// sessions.
+    /// sessions and the context it kept.
     ///
     /// # Errors
     ///
@@ -802,6 +802,7 @@ impl SuperSTTDaemon {
             let caller = Caller::Key(key.clone());
             self.assistants.sessions.forget(&caller);
             self.assistants.outbox.forget(&caller);
+            self.assistants.key_contexts.forget(key);
             self.assistants
                 .clear_target_if(|target| target.who.caller == caller);
             let cancelled = self.assistants.calls.cancel_caller(&caller);

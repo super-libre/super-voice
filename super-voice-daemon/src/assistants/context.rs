@@ -8,8 +8,12 @@
 //! 2. The keywords of the session's name.
 //! 3. The assistant's name, as "Claude Code".
 //! 4. The terms its plugin picked from the last prompt and reply.
+//!
+//! A key made by hand has no session: its model's `context` is kept for the
+//! key ([`KeyContexts`]).
 
 use super::sessions::{Sessions, Who};
+use parking_lot::Mutex;
 use super_voice_shared::models::assistants::AssistantId;
 use super_voice_shared::models::contexts::ExtraContext;
 
@@ -82,6 +86,51 @@ pub fn joined(first: Option<ExtraContext>, then: Option<ExtraContext>) -> Option
         }
     }
     Some(first)
+}
+
+/// The context each key made by hand last kept with `context`, newest
+/// first. A key's `listen` takes are heard with its own, and a dictation no
+/// session claims with all of them. In memory: a restart clears it.
+#[derive(Default)]
+pub struct KeyContexts {
+    kept: Mutex<Vec<(String, ExtraContext)>>,
+}
+
+impl KeyContexts {
+    /// Key `key`'s model keeps `context`. It takes the place of the one
+    /// before; `None` clears it.
+    pub fn keep(&self, key: &str, context: Option<ExtraContext>) {
+        let mut kept = self.kept.lock();
+        kept.retain(|(own, _)| own != key);
+        if let Some(context) = context {
+            kept.insert(0, (key.to_string(), context));
+        }
+    }
+
+    /// The context key `key`'s model last kept.
+    #[must_use]
+    pub fn of(&self, key: &str) -> Option<ExtraContext> {
+        self.kept
+            .lock()
+            .iter()
+            .find(|(own, _)| own == key)
+            .map(|(_, context)| context.clone())
+    }
+
+    /// Every key's context, newest first, joined as a session's is to a
+    /// request's own ([`joined`]).
+    #[must_use]
+    pub fn all(&self) -> Option<ExtraContext> {
+        self.kept
+            .lock()
+            .iter()
+            .fold(None, |all, (_, context)| joined(all, Some(context.clone())))
+    }
+
+    /// Forget key `key`'s context: the key was revoked.
+    pub fn forget(&self, key: &str) {
+        self.keep(key, None);
+    }
 }
 
 /// `terms` in order, trimmed, each once, case ignored, up to [`MAX_TERMS`].
@@ -302,5 +351,29 @@ mod tests {
         assert_eq!(joined(None, Some(session.clone())), Some(session));
         assert_eq!(joined(Some(own.clone()), None), Some(own));
         assert_eq!(joined(None, None), None);
+    }
+
+    /// Each key keeps one context, the newest, until it is revoked. All of
+    /// them join newest first.
+    #[test]
+    fn a_key_keeps_its_newest_context() {
+        let keys = KeyContexts::default();
+        let context = |prompt: &str, terms: &[&str]| ExtraContext {
+            prompt: prompt.to_string(),
+            vocabulary: terms.iter().map(ToString::to_string).collect(),
+        };
+        keys.keep("a", Some(context("Old.", &["old"])));
+        keys.keep("a", Some(context("The release.", &["GPUI"])));
+        keys.keep("b", Some(context("", &["gpui", "Deepgram"])));
+        assert_eq!(keys.of("a"), Some(context("The release.", &["GPUI"])));
+        assert_eq!(
+            keys.all(),
+            Some(context("The release.", &["gpui", "Deepgram"]))
+        );
+        keys.forget("b");
+        assert_eq!(keys.all(), Some(context("The release.", &["GPUI"])));
+        keys.keep("a", None);
+        assert_eq!(keys.of("a"), None);
+        assert_eq!(keys.all(), None);
     }
 }

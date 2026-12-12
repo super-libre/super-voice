@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Tests for [`super`]: speech held while the user records.
 
-use super::{CutOffSpeech, HELD_AT_MOST, HELD_MESSAGE, Held, HeldSpeech, MOST_HELD};
+use super::{
+    AFTER_ANSWER_MESSAGE, AFTER_SPEECH_MESSAGE, CutOffSpeech, HELD_AT_MOST, HELD_MESSAGE, Held,
+    HeldFor, HeldSpeech, MOST_HELD, Speaker,
+};
 use crate::tts::daemon::types::{LoadedModel, SuperTTSDaemon, test_daemon};
 use crate::tts::tts_models::ModelDefinition;
 use crate::tts::tts_models::synthesize::{ModelInfo, ModelInfoData, ModelState, Synthesize};
@@ -14,6 +17,7 @@ fn held(id: &str, since: Instant) -> Held {
     Held {
         id: id.to_string(),
         text: format!("{id}."),
+        speaker: Speaker::User,
         since,
     }
 }
@@ -34,9 +38,15 @@ fn said(line: &HeldSpeech, now: Instant) -> Vec<String> {
 fn held_speech_keeps_its_order() {
     let line = HeldSpeech::default();
     let now = Instant::now();
-    assert!(line.hold(held("a", now), now), "the first starts a task");
-    assert!(!line.hold(held("b", now), now), "one task says them all");
-    assert!(!line.hold_first(held("cut", now), now));
+    assert!(
+        line.hold(held("a", now), HeldFor::Recording, now),
+        "the first starts a task"
+    );
+    assert!(
+        !line.hold(held("b", now), HeldFor::Recording, now),
+        "one task says them all"
+    );
+    assert!(!line.hold_first(held("cut", now), HeldFor::Recording, now));
 
     assert_eq!(said(&line, now), ["cut", "a", "b"]);
 }
@@ -49,14 +59,14 @@ fn past_the_cap_the_oldest_is_dropped() {
     let now = Instant::now();
     let ids: Vec<String> = (0..=MOST_HELD).map(|i| format!("u{i}")).collect();
     for id in &ids {
-        line.hold(held(id, now), now);
+        line.hold(held(id, now), HeldFor::Recording, now);
     }
     assert_eq!(said(&line, now), ids[1..], "the oldest went");
 
     for id in &ids[..MOST_HELD] {
-        line.hold(held(id, now), now);
+        line.hold(held(id, now), HeldFor::Recording, now);
     }
-    line.hold_first(held("cut", now), now);
+    line.hold_first(held("cut", now), HeldFor::Recording, now);
     let mut expected = vec!["cut".to_string()];
     expected.extend_from_slice(&ids[..MOST_HELD - 1]);
     assert_eq!(said(&line, now), expected, "the last in line went");
@@ -67,8 +77,12 @@ fn past_the_cap_the_oldest_is_dropped() {
 fn speech_held_too_long_is_dropped() {
     let line = HeldSpeech::default();
     let start = Instant::now();
-    line.hold(held("old", start), start);
-    line.hold(held("new", start + HELD_AT_MOST), start + HELD_AT_MOST);
+    line.hold(held("old", start), HeldFor::Recording, start);
+    line.hold(
+        held("new", start + HELD_AT_MOST),
+        HeldFor::Recording,
+        start + HELD_AT_MOST,
+    );
 
     let later = start + HELD_AT_MOST + Duration::from_secs(1);
     assert!(line.contains("old"), "still held until it is looked at");
@@ -81,8 +95,8 @@ fn speech_held_too_long_is_dropped() {
 fn a_request_is_held_until_it_starts() {
     let line = HeldSpeech::default();
     let now = Instant::now();
-    line.hold(held("a", now), now);
-    line.hold(held("b", now), now);
+    line.hold(held("a", now), HeldFor::Recording, now);
+    line.hold(held("b", now), HeldFor::Recording, now);
 
     let next = line.next(now).expect("one is held");
     assert!(line.contains(&next.id), "taken, not yet started");
@@ -228,7 +242,9 @@ async fn speech_during_a_take_is_held_and_said_once_it_ends() {
     for text in ["The first reply.", "The second reply."] {
         let mut told = None;
         let response = daemon
-            .handle_speak_noting(text.to_string(), |id| told = Some(id.to_string()))
+            .handle_speak_noting(text.to_string(), Speaker::User, |id| {
+                told = Some(id.to_string());
+            })
             .await;
         assert_eq!(response.status, "success", "{response:?}");
         assert_eq!(response.message.as_deref(), Some(HELD_MESSAGE));
@@ -269,7 +285,8 @@ async fn speech_during_a_take_is_held_and_said_once_it_ends() {
     assert_eq!(started, ids, "each plays under the id its caller was given");
 }
 
-/// Speech that comes while held speech is still being said waits behind it.
+/// An assistant's speech that comes while held speech is still being said
+/// waits behind it.
 #[tokio::test]
 async fn speech_after_the_take_waits_behind_what_was_held() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
@@ -286,8 +303,12 @@ async fn speech_after_the_take_waits_behind_what_was_held() {
     // The held one is being made.
     said.started.notified().await;
 
-    let response = daemon.handle_speak("Asked for after.".to_string()).await;
-    assert_eq!(response.message.as_deref(), Some(HELD_MESSAGE), "it waits");
+    let response = speak_as(&daemon, "Asked for after.", "s").await;
+    assert_eq!(
+        response.message.as_deref(),
+        Some(AFTER_SPEECH_MESSAGE),
+        "it waits"
+    );
     gate.add_permits(16);
     let texts = until_said(&daemon, &said, 2).await;
     assert!(
@@ -402,9 +423,9 @@ async fn the_next_waits_for_the_answer_to_a_held_question() {
         .await
         .utterance_id
         .expect("an utterance id");
-    daemon.held.expect_answer(&question);
+    daemon.expect_answer(&question, &Speaker::User);
     daemon.handle_speak("A later reply.".to_string()).await;
-    daemon.held.expect_answer("utt_not_held");
+    daemon.expect_answer("utt_not_held", &Speaker::User);
 
     drop(claim);
     let first = until_quiet_after(&said, 1).await;
@@ -434,4 +455,192 @@ async fn until_quiet_after(said: &Said, count: usize) -> Vec<String> {
     .await
     .unwrap_or_else(|_| panic!("said only {:?}", texts(said)));
     texts(said)
+}
+
+// --- Waiting its turn behind other speech -----------------------------------
+
+/// `text` asked for by the assistant session `session`.
+async fn speak_as(
+    daemon: &SuperTTSDaemon,
+    text: &str,
+    session: &str,
+) -> super_voice_shared::tts::models::protocol::DaemonResponse {
+    daemon
+        .handle_speak_noting(text.to_string(), Speaker::Session(session.into()), |_| {})
+        .await
+}
+
+/// A daemon whose backend holds each synthesis until the gate lets it go,
+/// with `text` from the session `session` playing: made, and held there.
+/// Returns the daemon, what it was asked to say, the gate, and the id of
+/// what plays.
+async fn playing_for(
+    session: &str,
+    text: &str,
+) -> (
+    SuperTTSDaemon,
+    Arc<Said>,
+    Arc<tokio::sync::Semaphore>,
+    String,
+) {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let said = Arc::new(Said {
+        gate: Some(Arc::clone(&gate)),
+        ..Said::default()
+    });
+    let daemon = speaking_daemon(CutOffSpeech::Drop, &said).await;
+    tokio::spawn({
+        let daemon = daemon.clone();
+        let (text, session) = (text.to_string(), session.to_string());
+        async move { speak_as(&daemon, &text, &session).await }
+    });
+    said.started.notified().await;
+    let playing = daemon.speech.current().expect("it plays");
+    (daemon, said, gate, playing)
+}
+
+/// Speech another session asks for while one session's plays waits its turn
+/// instead of cutting it off: answered at once as held, and said after it,
+/// first come, first said.
+#[tokio::test]
+async fn another_sessions_speech_waits_for_what_plays() {
+    let (daemon, said, gate, playing) = playing_for("a", "The reply of session A.").await;
+
+    for (text, session) in [("Session B's news.", "b"), ("Session C's news.", "c")] {
+        let response = speak_as(&daemon, text, session).await;
+        assert_eq!(response.status, "success", "{response:?}");
+        assert_eq!(response.message.as_deref(), Some(AFTER_SPEECH_MESSAGE));
+        assert!(daemon.held.contains(&response.utterance_id.expect("an id")));
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(texts(&said).len(), 1, "{:?}", texts(&said));
+    assert_eq!(
+        daemon.speech.current().as_deref(),
+        Some(playing.as_str()),
+        "what plays is not cut off"
+    );
+
+    gate.add_permits(16);
+    let texts = until_said(&daemon, &said, 3).await;
+    assert!(
+        texts[0].contains('A') && texts[1].contains('B') && texts[2].contains('C'),
+        "{texts:?}"
+    );
+}
+
+/// What the user asks to hear plays at once, and cuts off a session's
+/// speech that plays.
+#[tokio::test]
+async fn the_users_speech_cuts_in() {
+    let (daemon, said, gate, playing) = playing_for("a", "The reply of session A.").await;
+
+    let reading = tokio::spawn({
+        let daemon = daemon.clone();
+        async move { daemon.handle_speak("The selection.".to_string()).await }
+    });
+    let texts = until_quiet_after(&said, 2).await;
+    assert!(texts[1].contains("selection"), "{texts:?}");
+    assert_ne!(
+        daemon.speech.current().as_deref(),
+        Some(playing.as_str()),
+        "the session's speech is cut off"
+    );
+    assert!(!daemon.held.is_draining(), "nothing is held");
+
+    gate.add_permits(16);
+    let response = reading.await.expect("it runs to its end");
+    assert_eq!(response.status, "success", "{response:?}");
+    assert_eq!(response.message, None, "said, not held");
+}
+
+/// A session's own newer speech, like an announcement over its own reply,
+/// is said at once, as it always was.
+#[tokio::test]
+async fn a_sessions_own_newer_speech_is_said_at_once() {
+    let (daemon, said, gate, playing) = playing_for("a", "The reply of session A.").await;
+
+    let announcing = tokio::spawn({
+        let daemon = daemon.clone();
+        async move { speak_as(&daemon, "Session A needs your permission.", "a").await }
+    });
+    let texts = until_quiet_after(&said, 2).await;
+    assert!(texts[1].contains("permission"), "{texts:?}");
+    assert_ne!(daemon.speech.current().as_deref(), Some(playing.as_str()));
+
+    gate.add_permits(16);
+    let response = announcing.await.expect("it runs to its end");
+    assert_eq!(response.message, None, "said, not held");
+}
+
+/// The user's stop silences what plays and drops what waits its turn.
+#[tokio::test]
+async fn the_users_stop_drops_speech_waiting_its_turn() {
+    let (daemon, said, gate, _playing) = playing_for("a", "The reply of session A.").await;
+    let waiting = speak_as(&daemon, "Session B's news.", "b").await;
+    assert_eq!(waiting.message.as_deref(), Some(AFTER_SPEECH_MESSAGE));
+
+    daemon.handle_stop_speaking().await;
+    assert!(daemon.speech.current().is_none());
+    gate.add_permits(16);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(texts(&said).len(), 1, "{:?}", texts(&said));
+    assert!(!daemon.held.is_draining());
+}
+
+/// A reply that asks the user something, read aloud and not held, is
+/// followed by their answer: the next assistant speech, the same session's
+/// next reply or another session's, waits for the take that records the
+/// answer to start and end, though it comes once the reply has played.
+#[tokio::test]
+async fn the_next_waits_for_the_answer_to_a_reply_that_played() {
+    let said = Arc::new(Said::default());
+    let daemon = speaking_daemon(CutOffSpeech::Drop, &said).await;
+    let question = speak_as(&daemon, "Which branch, A?", "a").await;
+    assert_eq!(question.message, None, "said at once");
+    let a = Speaker::Session("a".into());
+    daemon.expect_answer(&question.utterance_id.expect("an id"), &a);
+    assert!(daemon.held.answer_awaited_by(&a));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(daemon.speech.current().is_none(), "the reply has played");
+
+    // In the gap before Talk opens the microphone.
+    let next = speak_as(&daemon, "The next reply of A.", "a").await;
+    assert_eq!(next.message.as_deref(), Some(AFTER_ANSWER_MESSAGE));
+    let other = speak_as(&daemon, "Session B's news.", "b").await;
+    assert!(other.message.is_some(), "{other:?}");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(texts(&said).len(), 1, "they wait for the answer");
+
+    // The answer's take starts, is transcribed, and ends.
+    let (answer, _cancelled) = daemon.recording.reserve().expect("free");
+    let _stop = answer.start().expect("not cancelled");
+    answer.capture_ended();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(texts(&said).len(), 1, "nor while the answer is transcribed");
+    drop(answer);
+
+    let texts = until_said(&daemon, &said, 3).await;
+    assert!(
+        texts[1].contains("next") && texts[2].contains('B'),
+        "{texts:?}"
+    );
+    assert!(!daemon.held.answer_awaited());
+}
+
+/// What the user asks to hear does not wait for an answer an assistant's
+/// reply awaits.
+#[tokio::test]
+async fn the_users_speech_does_not_wait_for_an_answer() {
+    let said = Arc::new(Said::default());
+    let daemon = speaking_daemon(CutOffSpeech::Drop, &said).await;
+    let question = speak_as(&daemon, "Which branch?", "a").await;
+    daemon.expect_answer(
+        &question.utterance_id.expect("an id"),
+        &Speaker::Session("a".into()),
+    );
+    assert!(daemon.held.answer_awaited());
+
+    let response = daemon.handle_speak("The selection.".to_string()).await;
+    assert_eq!(response.message, None, "said, not held");
+    assert_eq!(until_quiet_after(&said, 2).await.len(), 2);
 }

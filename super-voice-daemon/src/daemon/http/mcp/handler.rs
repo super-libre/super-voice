@@ -95,6 +95,7 @@ async fn call_context(
     tool: &Tool,
     params: &Value,
     headers: &HeaderMap,
+    listens: bool,
 ) -> tools::CallContext {
     let sessions = &state.daemon.assistants.sessions;
     let connection = connection_of(headers);
@@ -150,6 +151,7 @@ async fn call_context(
         // OpenCode's prompt hook cannot drop the prompt it is told of.
         drops_answered: assistant != Some(AssistantId::OpenCode),
         muted,
+        listens,
     }
 }
 
@@ -196,6 +198,7 @@ pub(crate) async fn post(
             None => Plugin::None,
         },
         assistant,
+        made_by_hand: assistant.is_none() && matches!(caller, Caller::Key(_)),
     };
     match protocol::handle(&message, access) {
         Handled::Reply(reply)
@@ -232,6 +235,7 @@ pub(crate) async fn post(
                 &tool,
                 &message["params"],
                 &headers,
+                access.may_listen,
             )
             .await;
             log_call(&state, &caller, assistant, &call, &tool, &message["params"]);

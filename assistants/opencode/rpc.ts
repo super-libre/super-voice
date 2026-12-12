@@ -15,13 +15,21 @@ export type Heard = { text?: string; noSpeech?: boolean; error?: string }
 export type Outcome = { error?: string }
 /** A dictation for a session's prompt, by its id. */
 export type DictationInput = { id: string }
-/** What a dictation comes to: its words, when this TUI is the first to ask. */
-export type Dictation = { text?: string }
+/** What a dictation comes to: its words, when this TUI is the first to ask,
+ * and whether the user lets a prompt dictated into it send by itself. */
+export type Dictation = { text?: string; autosend?: boolean }
 /** Whether the TUI put a dictation in the session's prompt. */
 export type PlacedInput = { id: string; sessionID: string; placed: boolean }
+/** The session's prompt, not sent yet. */
+export type DraftInput = { sessionID: string; text: string }
+/** Whether a prompt not sent yet holds what the user just dictated with
+ * Super Voice's shortcut, and when the dictation asked Super Voice itself, as
+ * "say that again" does, what it did. */
+export type Drafted = { dictated: boolean; answered?: string }
 /** What this session's speech is doing, whether its turn under way was
- * spoken, and whether the user shows Talk. */
-export type Status = { speaking: boolean; conversation: boolean; talk: boolean }
+ * spoken, whether the user shows Talk, and whether they let a prompt dictated
+ * into it send by itself. */
+export type Status = { speaking: boolean; conversation: boolean; talk: boolean; autosend?: boolean }
 
 const session = {
   type: 'object',
@@ -72,7 +80,7 @@ export const Voice = Rpc.define({
     focus: { input: session, output: { type: 'object', additionalProperties: false } },
     /** Take a dictation for the prompt of the session the `dictation` event
      * named: its words, for the first TUI that asks, and nothing for any
-     * other. */
+     * other; and whether the user lets it send by itself. */
     dictation: {
       input: {
         type: 'object',
@@ -82,7 +90,25 @@ export const Voice = Rpc.define({
       },
       output: {
         type: 'object',
-        properties: { text: { type: 'string' } },
+        properties: { text: { type: 'string' }, autosend: { type: 'boolean' } },
+        additionalProperties: false,
+      },
+    },
+    /** Whether the session's prompt, not sent yet, holds what the user just
+     * dictated with Super Voice's shortcut: the TUI part then sends it by
+     * itself, as spoken. A match uses the dictation up, and the session's
+     * next prompt is spoken when it holds these words. */
+    draft: {
+      input: {
+        type: 'object',
+        properties: { sessionID: { type: 'string' }, text: { type: 'string' } },
+        required: ['sessionID', 'text'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: { dictated: { type: 'boolean' }, answered: { type: 'string' } },
+        required: ['dictated'],
         additionalProperties: false,
       },
     },
@@ -98,7 +124,8 @@ export const Voice = Rpc.define({
       output: { type: 'object', additionalProperties: false },
     },
     /** Whether the session's speech plays, whether its turn under way was
-     * spoken, and whether the user shows Talk. */
+     * spoken, whether the user shows Talk, and whether they let a prompt
+     * dictated into it send by itself. */
     status: {
       input: session,
       output: {
@@ -107,6 +134,7 @@ export const Voice = Rpc.define({
           speaking: { type: 'boolean' },
           conversation: { type: 'boolean' },
           talk: { type: 'boolean' },
+          autosend: { type: 'boolean' },
         },
         required: ['speaking', 'conversation', 'talk'],
         additionalProperties: false,

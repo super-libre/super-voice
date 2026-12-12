@@ -968,25 +968,36 @@ impl AssistantsPage {
                 .enumerate()
                 .flat_map(|(ix, flag)| {
                     let (title, description) = match flag {
+                        // Codex and the Antigravity CLI have no 0 key and no
+                        // row above the prompt: their answer is heard after
+                        // the reply, so the line about them is left out.
                         Flag::ShowTalk => (
                             t("show-talk-above-prompt"),
-                            t("show-talk-above-prompt-description"),
+                            matches!(id, AssistantId::ClaudeCode | AssistantId::OpenCode)
+                                .then(|| t("show-talk-above-prompt-description")),
                         ),
                         Flag::AutosendDictatedPrompts => (
                             t("autosend-dictated-prompts"),
-                            t("autosend-dictated-prompts-description"),
+                            Some(t("autosend-dictated-prompts-description")),
                         ),
                         Flag::AnnounceWhenNeeded => (
                             t("announce-when-needed"),
-                            t_with("announce-when-needed-description", &[("name", name)]),
+                            Some(t_with(
+                                "announce-when-needed-description",
+                                &[("name", name)],
+                            )),
                         ),
                         Flag::ConversationContext => (
                             t("use-conversation-as-context"),
-                            t("use-conversation-as-context-description"),
+                            Some(t("use-conversation-as-context-description")),
                         ),
                     };
-                    let row = SettingsRow::new(title.clone())
-                        .description(description)
+                    let row = SettingsRow::new(title.clone());
+                    let row = match description {
+                        Some(description) => row.description(description),
+                        None => row,
+                    };
+                    let row = row
                         .inline()
                         .control(
                             Switch::new(element_id(assistant_key(id), flag_key(flag)))

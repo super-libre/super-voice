@@ -406,15 +406,18 @@ async fn an_assistant_gets_in_over_tcp_with_its_key_alone() {
             .is_some_and(|text| text.contains("only while the user is talking to you by voice")),
         "{instructions}"
     );
-    // Codex keeps the plugin's tools from its model by their marks.
+    // Codex keeps the plugin's tools from its model by their marks. Its
+    // model gets `context`, for the user's answer to a spoken reply.
     let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
     assert_eq!(
         tool_names(&post(&via, &key, &list).await),
         [
-            "speak", "listen", "stop", "status", "session", "turn", "announce"
+            "speak", "listen", "context", "stop", "status", "session", "turn", "announce"
         ]
     );
     // A key made by hand is for a client with no plugin of Super Voice's.
+    // Its model gets `context`, for its own `listen` and the user's next
+    // dictation.
     let (status, made) = daemon
         .request(
             Method::POST,
@@ -427,7 +430,7 @@ async fn an_assistant_gets_in_over_tcp_with_its_key_alone() {
     let by_hand = made["key"].as_str().expect("key").to_string();
     assert_eq!(
         tool_names(&post(&via, &by_hand, &list).await),
-        ["speak", "listen"]
+        ["speak", "listen", "context"]
     );
 
     let page = send(
@@ -781,10 +784,11 @@ async fn an_assistants_sessions_are_its_own() {
     assert_eq!(
         tool_names(&listed),
         [
-            "speak", "listen", "stop", "status", "session", "turn", "announce"
+            "speak", "listen", "context", "stop", "status", "session", "turn", "announce"
         ]
     );
-    for tool in &listed.json()["result"]["tools"].as_array().expect("tools")[2..] {
+    // The model's own tools first, the plugin's marked for the app alone.
+    for tool in &listed.json()["result"]["tools"].as_array().expect("tools")[3..] {
         assert_eq!(tool["_meta"]["ui"]["visibility"], json!(["app"]), "{tool}");
     }
 
@@ -917,6 +921,67 @@ async fn an_assistants_sessions_are_its_own() {
         .request(Method::GET, "/assistants", Some(&settings), None)
         .await;
     assert_eq!(sessions(&list), json!([]), "disconnecting forgets them");
+}
+
+/// OpenCode's plugin is told whether the user lets a prompt dictated into
+/// it send by itself, from OpenCode's own switch, which Claude Code's leaves
+/// alone.
+#[tokio::test]
+async fn opencode_is_told_whether_a_dictated_prompt_sends_by_itself() {
+    let port = free_port();
+    let daemon = start("mcp-opencode-autosend", Some(port)).await;
+    std::fs::create_dir_all(daemon.home().config.join("opencode")).expect("OpenCode has run");
+    let settings = token(&daemon, &["settings"]).await;
+    let via = Via::Tcp(port);
+    let (status, _) = daemon
+        .request(
+            Method::POST,
+            "/assistants/opencode/connect",
+            Some(&settings),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = daemon
+        .request(
+            Method::GET,
+            "/assistants/opencode/key",
+            Some(&settings),
+            None,
+        )
+        .await;
+    let key = body["key"].as_str().expect("key").to_string();
+    post(&via, &key, &initialize()).await;
+
+    let session = json!({ "id": "ses_1", "folder": "/home/me/app" });
+    let mut id = 1;
+    let mut autosends = async || {
+        id += 1;
+        let status = post(
+            &via,
+            &key,
+            &call(id, "status", json!({ "session": session })),
+        )
+        .await;
+        serde_json::from_str::<Value>(&said(&status)).expect("JSON")["autosend"].clone()
+    };
+    let set = async |assistant: &str, on: bool| {
+        let (status, _) = daemon
+            .request(
+                Method::PATCH,
+                &format!("/assistants/{assistant}"),
+                Some(&settings),
+                Some(&json!({ "autosend_dictated_prompts": on })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    };
+    assert_eq!(autosends().await, true, "on until the user turns it off");
+    set("opencode", false).await;
+    assert_eq!(autosends().await, false);
+    set("opencode", true).await;
+    set("claude-code", false).await;
+    assert_eq!(autosends().await, true, "Claude Code's switch is its own");
 }
 
 /// An assistant's turns are timed, and `GET /assistants/{id}/timings`

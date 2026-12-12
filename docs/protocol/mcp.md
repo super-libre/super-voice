@@ -53,7 +53,7 @@ Each assistant is rate-limited by its key, apart from every other client.
 |----------|----------------------------------------------------------------------------------------------------|----------------|
 | `speak`  | Says `text` aloud, in the voice the user chose. Returns once the speech is queued and playing. Waits first for the session's own speech to finish playing, and isn't said if that speech is stopped while it waits. | `speak`        |
 | `listen` | Records the user until they stop talking, and returns what they said. With a `question`, asks it aloud first, and starts recording once it has finished playing. With a `context`, hears them with it. Waits first for the session's own speech to finish playing, so it never cuts off what the assistant just said. | `transcribe`, and `speak` for a question |
-| `context` | Claude Code's and OpenCode's alone. Keeps `{"prompt", "vocabulary"}` as the conversation's context, for the session's next take. `no_answer_needed: true` says the turn's reply needs no answer, so the microphone does not open after it. Answers `Kept.`, or why not. See [The session's context](#the-sessions-context). | `transcribe` |
+| `context` | Claude Code's, OpenCode's, the Antigravity CLI's, Codex's and a key made by hand's. Keeps `{"prompt", "vocabulary"}` as the conversation's context, for the session's next take, or a key made by hand's own. `no_answer_needed: true` says the turn's reply needs no answer, so the microphone does not open after it. A key made by hand doesn't get it. Answers `Kept.`, or why not. See [The session's context](#the-sessions-context). | `transcribe` |
 
 `tools/list` lists only the tools the caller's key or token may use, and a tool
 call names only one of those: any other is the JSON-RPC error `-32602`. A key
@@ -83,6 +83,36 @@ the take ends:
    answer. Nothing held after it is said until the take that records the answer
    has ended. One that has not started 5 seconds after the speech ends is not
    waited for.
+
+### Speech waits its turn
+
+Speech a session says of its own accord never cuts off another's. The model's
+`speak`, a reply the `turn` tool reads aloud, a `listen`'s question and
+`announce` that come while other speech plays or waits for the model are
+[held behind it](./endpoints/v1/tts/speak.md#held-behind-other-speech), in the
+same line as speech held while the user records, and said once it has played,
+first come, first said:
+
+1. `speak` answers at once that it will be said after what's playing.
+2. `stop` drops the session's own speech waiting its turn, and `status` counts
+   it as speaking.
+3. Over the session's own speech, it is said at once, as it always was. The
+   model's `speak` and `listen` and a reply already wait for the session's own
+   speech to end.
+4. Speech the user answers, a `listen`'s question or a reply read aloud that
+   needs an answer, is followed by the answer whether or not it was held. A
+   reply is followed by one when the user shows Talk for the assistant, and
+   the plugin's Talk records it, or with `listen_after`, the daemon itself,
+   once the reply has played. The next speech of any session, its own
+   included, waits until the take that
+   records the answer has ended, or 5 seconds after the speech ends with no
+   take. Another session's `speak` answers at once that it will be said after
+   the user answers. The session's own `speak`, `listen` and reply wait for
+   the answer before they speak, as they wait for its own speech, so `status`
+   does not count them as speaking and the plugin opens the microphone for
+   the answer meanwhile.
+5. What the user asked for is said at once and cuts off what plays: `speak`
+   with `asked`, a reply read again with `/read`, Talk's `listen`.
 
 The [voice commands](./endpoints/v1/settings/voice_commands.md) apply to its
 takes. One that ends with a keep-listening phrase ("hang on") after the user
@@ -121,6 +151,27 @@ latest one per session, in memory, until the session is forgotten. With
 **Use the conversation as context** off for the assistant, it keeps none, and
 answers so. The plugin lets the call run without a permission prompt.
 
+The Antigravity CLI's and Codex's models get `context` too, when their key
+may listen, for the user's answer to a spoken reply
+([`turn`'s `reply`](#the-plugins-tools) with `listen_after`). Its tool says to
+call it at the end of every turn the user spoke, and their models are told so
+beside each spoken prompt, not in the instructions: Codex shows its model only
+the start of them.
+
+A key made by hand gets `context` too, when it may listen, and its model is
+told to call it at the end of every turn. Its client has no session, so the
+daemon keeps the latest one for the key, in memory, until the key is revoked.
+It is used in two places:
+
+1. The key's own `listen` calls. Each is heard with the `context` it brings,
+   then the one the key kept.
+2. A dictation with Super Voice's shortcut that no session holds the focus
+   for. It is heard with its own context, then what every key made by hand
+   kept, newest first, each term once, case ignored.
+
+It takes no `no_answer_needed`: no plugin opens the microphone after its
+replies.
+
 The call also takes `no_answer_needed`, a boolean. The model sets it when its
 reply needs no answer from the user, as when it only reports finished work.
 Then the reply of that turn's `turn` says `"no_answer_needed": true`, and the
@@ -130,8 +181,8 @@ sent in: the next turn's prompt clears it, and each call takes the place of
 the last. It is kept with **Use the conversation as context** off too: it is
 about the microphone, not the context.
 
-A take meant for a Claude Code or OpenCode session is heard with that
-session's context:
+A take meant for a Claude Code or OpenCode session, or an answer to a spoken
+reply, is heard with that session's context:
 the prompt its model last kept, and one list of terms, each once, case
 ignored, up to 50, in this order:
 
@@ -166,11 +217,10 @@ the session's prompt box:
    are spaced from the words on either side, and what the user had typed
    stays.
 3. The plugin says so with `delivered`, `sent` when the box took them.
-4. With the assistant's `autosend_dictated_prompts` on, Claude Code's plugin
-   counts down and sends the box, as for a dictation typed into it. Off, the
-   words wait for the user's Enter, with no countdown. OpenCode's plugin
-   always leaves them for Enter, as it does a dictation typed into its
-   prompt.
+4. With the assistant's `autosend_dictated_prompts` on, Claude Code's and
+   OpenCode's plugins ask with a `draft` turn whether the box holds the
+   dictation, then count down and send the box, as for a dictation typed
+   into it. Off, the words wait for the user's Enter, with no countdown.
 5. The words still count as dictated. The `draft` and `prompt` turns that
    hold them are told so, as for words typed in.
 
@@ -255,7 +305,7 @@ calls to the tool. A key made by hand doesn't get them.
 | `status`   | Whether this session's own speech plays or is on its way, and whether it records, whether the user shows the plugin's Talk (the assistant's `show_talk`), whether the plugin sends a prompt dictated into it by itself (`autosend_dictated_prompts`), and whether the user muted the session's speech, or its assistant's: `{"speaking": bool, "listening": bool, "talk": bool, "autosend": bool, "muted": bool}`. |
 | `announce` | Says `text` (or a hook's `message`) aloud, unless the user turned off **Announce when it needs you** for the assistant. Then it says nothing, and answers so. |
 | `session`  | `{"event": "start"}` or `{"event": "end"}`: the session opened or closed, so it is listed while it is open, checking in at least once a minute. `{"event": "seen"}`: it is there, from a plugin that cannot check in, like a hook's; it is listed until it has been quiet for 30 minutes. `{"event": "focus", "terms"?: [text]}`: the user is in this session, as they type in its prompt box, and `terms` are the ones the plugin picked from the last prompt and reply. The daemon keeps one claim, the newest, for 10 seconds from when it arrives, and drops it after, or when its session ends. A dictation with Super Voice's shortcut that starts while it holds is meant for the session: it is heard with [the session's context](#the-sessions-context), and only this session's draft is told it holds it, so only this session sends it by itself. Whichever session sends a prompt that holds it counts it as spoken. Claude Code's plugin sends it on a key, once a second at most, and on each space at once, so it answers the space a dictation types to find the session. OpenCode's sends it the same way on a key or a paste in a session's prompt, not on its home screen or while a dialog or a menu has the keys, and at once when its terminal gets the focus on a session. `{"event": "inbox", "all_in_folder"?: bool, "wait"?: bool, "dictations"?: bool}`: the plugin takes the [messages](./endpoints/v1/assistants.md#messages) waiting for this session, or with `all_in_folder`, for every session of its key in the folder it names. Answers `{"messages": [{"id", "session", "text", "spoken"}]}`, oldest first. Each is handed out once. Asking is what makes a session take messages, for 15 seconds after. It neither lists the session nor counts as a use. With `wait`, a call that finds no message waits up to 10 seconds for one and answers as soon as one comes, and the answer adds `"waited": true`: the plugin asks again at once, so a message reaches it within milliseconds. A cancelled wait answers nothing and hands out nothing. With `dictations`, the plugin also takes the dictations its sessions claimed ([a dictation goes to its session's prompt box](#a-dictation-goes-to-its-sessions-prompt-box)), each with `"dictation": true` and `"autosend": bool`, the assistant's `autosend_dictated_prompts`. A plugin that does not ask for them is never handed one. `{"event": "delivered", "message": id, "outcome": "sent" \| "refused"}`: how sending a message went, as a prompt, `sent` when the assistant took it, or for a dictation, `sent` when it is in the prompt box. Answers `Noted.`, or that no such message is waiting, as one that expired or that the daemon took back and typed. A dictation's delivery sends no `message_state` event. |
-| `turn`     | `{"event": "prompt", "text", "spoken"?, "heard"?, "again"?}`: the user sent a prompt. `spoken` says whether it was said aloud. Left out, it is spoken when it holds `heard`, the words the plugin's Talk put in the prompt box, or what the user last dictated into a window, within 90 seconds. Either holds: the dictation's words in order, but for about one in four the user corrected by hand, with anything typed around them; or most of the prompt is the dictation cut down, keeping at least half of it. A dictation of three words or fewer must be there whole. In a script written without spaces between words, as Chinese, Japanese and Thai are, each character counts as a word. Answers `{"spoken": bool, "note": text}`, `note` being what the assistant is told beside a spoken prompt. Sent again with `"again": true`, as a hook that runs before each model call of a turn does, the prompt keeps its turn, and `note` is null; the same text sent without it is a new turn. A prompt of `/read`, or of the plugin's skill as agy (`/super-voice:read`) or Codex (`$read`, `$super-voice:read`) names it, alone or with a number from 0 to 9, is answered by Super Voice instead, as a typed turn the assistant never sees: it reads the session's last reply aloud again, or the one that many before it, and plain `/read` while the session's speech plays stops it. Answers `{"spoken": false, "answered": text, "failed": bool}`, `answered` being what it did, or why it could not, and `failed` saying which. A spoken prompt that is nothing but one of the [repeat command's phrases](./endpoints/v1/settings/voice_commands.md) ("say that again") is answered the same way, reading the last reply aloud again, unless it was sent `again`; OpenCode's plugin, which cannot drop a prompt, gets it as a prompt. `{"event": "reply", "text"}`: the assistant answered. Super Voice keeps the session's last 10 replies for `/read`, and reads a spoken turn's reply aloud once the session's own speech has ended, as the reply to the turn before may still be read. Only a reply to a prompt sent since the last reply is read: a turn the assistant starts itself, as for a background task's end, has none, so its reply is not read, though the turn before it was spoken. Stopped meanwhile, it is not read. Answers `{"read": bool}`, with `"no_answer_needed": true` when the model said so with `context` in this turn: the plugin then leaves the microphone closed after the reply. In a [muted](#muted-sessions) session a prompt answers `"muted": true` and no `note`, and a reply is not read: `{"read": false, "muted": true}`. `{"event": "draft", "text"}`: the prompt box holds `text`, not sent yet. Answers `{"dictated": bool}`: whether it holds what the user dictated with Super Voice's shortcut, by the same rule and within the same 90 seconds as a prompt. A match uses the dictation up, and the plugin sends the box as spoken. No turn changes. A dictation that is nothing but a repeat phrase reads the session's last reply aloud again instead, answering `{"dictated": true, "answered": text, "failed": bool}` as a prompt's `/read` does: the plugin clears the box rather than send it. A dictation that started while a session held the focus is held by that session's drafts alone, so only it sends the dictation by itself; one that started while none did may be any session's draft. A prompt sent is held by whichever session sends it, as the user may have gone on to another session and dictated there. |
+| `turn`     | `{"event": "prompt", "text", "spoken"?, "heard"?, "again"?}`: the user sent a prompt. `spoken` says whether it was said aloud. Left out, it is spoken when it holds `heard`, the words the plugin's Talk put in the prompt box, or what the user last dictated into a window, within 90 seconds. Either holds: the dictation's words in order, but for about one in four the user corrected by hand, with anything typed around them; or most of the prompt is the dictation cut down, keeping at least half of it. A dictation of three words or fewer must be there whole. In a script written without spaces between words, as Chinese, Japanese and Thai are, each character counts as a word. Answers `{"spoken": bool, "note": text}`, `note` being what the assistant is told beside a spoken prompt. Sent again with `"again": true`, as a hook that runs before each model call of a turn does, the prompt keeps its turn, and `note` is null; the same text sent without it is a new turn. A prompt of `/read`, or of the plugin's skill as agy (`/super-voice:read`) or Codex (`$read`, `$super-voice:read`) names it, alone or with a number from 0 to 9, is answered by Super Voice instead, as a typed turn the assistant never sees: it reads the session's last reply aloud again, or the one that many before it, and plain `/read` while the session's speech plays stops it. Answers `{"spoken": false, "answered": text, "failed": bool}`, `answered` being what it did, or why it could not, and `failed` saying which. A spoken prompt that is nothing but one of the [repeat command's phrases](./endpoints/v1/settings/voice_commands.md) ("say that again") is answered the same way, reading the last reply aloud again, unless it was sent `again`; OpenCode's plugin, which cannot drop a prompt, gets it as a prompt. `{"event": "reply", "text"}`: the assistant answered. Super Voice keeps the session's last 10 replies for `/read`, and reads a spoken turn's reply aloud once the session's own speech has ended, as the reply to the turn before may still be read. Only a reply to a prompt sent since the last reply is read: a turn the assistant starts itself, as for a background task's end, has none, so its reply is not read, though the turn before it was spoken. Stopped meanwhile, it is not read. Answers `{"read": bool}`, with `"no_answer_needed": true` when the model said so with `context` in this turn: the plugin then leaves the microphone closed after the reply. In a [muted](#muted-sessions) session a prompt answers `"muted": true` and no `note`, and a reply is not read: `{"read": false, "muted": true}`. Sent with `"listen_after": true`, as the Antigravity CLI's plugin and Codex's Stop hook send it, by a caller that may listen, the call goes on once a reply it read has played to its end: it records the user as Talk does, heard with all the session brings, and answers with `"answer": text`, what they said, and `"note": text`, what the assistant is told beside it as beside a spoken prompt. The answer starts a turn of theirs as a spoken prompt does, for the plugin to send as the assistant's next prompt. A take that heard no speech, or could not record, answers `"unheard": text`, why, for the user. Neither when the reply was not read, the model said it needs no answer, the user turned Talk off for the assistant, or stopped the reply while it played, which asks for quiet. A take that is nothing but a repeat phrase reads the reply again and records again, up to 3 times. Cancelled, as when the user interrupts the assistant, it answers nothing. Codex's hook gets the answer as its own output instead: see [Codex's answer](#codexs-answer). `{"event": "draft", "text"}`: the prompt box holds `text`, not sent yet. Answers `{"dictated": bool}`: whether it holds what the user dictated with Super Voice's shortcut, by the same rule and within the same 90 seconds as a prompt. A match uses the dictation up, and the plugin sends the box as spoken. No turn changes. A dictation that is nothing but a repeat phrase reads the session's last reply aloud again instead, answering `{"dictated": true, "answered": text, "failed": bool}` as a prompt's `/read` does: the plugin clears the box rather than send it. A dictation that started while a session held the focus is held by that session's drafts alone, so only it sends the dictation by itself; one that started while none did may be any session's draft. A prompt sent is held by whichever session sends it, as the user may have gone on to another session and dictated there. |
 
 Once a plugin has said a turn was typed, `speak` and `listen` refuse in it, so
 the assistant answers in writing. A session whose plugin says nothing of its
@@ -267,8 +317,31 @@ declares `asked`, as with `session`.
 
 A tool a hook calls itself takes `"hook": "codex"`, and then answers as Codex's
 hooks read a hook's output: the `UserPromptSubmit` JSON with the note beside a
-spoken prompt, `{"decision": "block", "reason": text}` for a `$read` prompt,
-and nothing for anything else.
+spoken prompt, `{"decision": "block", "reason": text}` for a `$read` prompt
+and for the user's answer to a reply, `{"systemMessage": text}` when that
+answer was not heard, and nothing for anything else.
+
+### Codex's answer
+
+Codex has no key for a plugin to add, so there is no Talk to press. Its Stop
+hook sends the reply with `listen_after` instead, and the user's answer comes
+back as the hook's output. Said, it is `{"decision": "block", "reason": "The
+user answered aloud, through Super Voice: …"}`. Codex then goes on with the
+same turn, and sends its model the reason as the next prompt, shown in its
+terminal under "Blocked by hook". No `UserPromptSubmit` runs for it, so the
+daemon starts the user's turn itself, as for any answer: it stays spoken, it
+is timed from the answer, and `no_answer_needed` is cleared. The reply to it is
+read aloud, and the answer to that listened for, in turn.
+
+1. Nothing heard, or the recording failed: `{"systemMessage": text}`, why,
+   which Codex shows, and the turn ends.
+2. No answer listened for, as when the user stopped the reply: nothing, and
+   the turn ends.
+3. The user interrupts Codex (Esc): Codex cancels the call, which stops the
+   recording, and what it heard goes nowhere. A reply still playing goes on.
+
+The hook's `timeout` is an hour, not Codex's ten minutes: reading a long reply
+and the answer to it may take longer.
 
 ### Muted sessions
 
@@ -344,7 +417,12 @@ a question to `listen` rather than call `speak` first, and to use them only
 while the user is talking to it by voice. A prompt the user typed gets a
 written answer, even one that asks it to speak. Claude Code's and OpenCode's
 models are also told to call `context` at the end of every turn, typed or
-spoken, and to set `no_answer_needed` when the reply needs no answer.
+spoken, and to set `no_answer_needed` when the reply needs no answer. The
+Antigravity CLI's and Codex's models are told the same of their spoken turns
+in the note beside each spoken prompt, when their key may listen. The model of
+a key made by hand that may listen is told to call `context` at the end of
+every turn, and that Super Voice hears its `listen` calls and the user's next
+dictation with it.
 
 Claude Code's and OpenCode's models are also told in full what to give
 `listen` as its `context`, and `listen`'s schema says the same:

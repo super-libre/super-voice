@@ -760,15 +760,14 @@ pub fn on_old_copy<'a>(session: &'a AssistantSession, assistant: &Assistant) -> 
 }
 
 /// The switches an assistant has, in the order its page lists them: Talk is
-/// only Claude Code's and `OpenCode`'s plugins'; only Claude Code's can send its
-/// prompt box; the Antigravity CLI has no hook for when it needs the user.
+/// every assistant's, as Codex and the Antigravity CLI hear the user's answer
+/// to a spoken reply only with it on; sending a dictated prompt by itself is
+/// only Claude Code's and `OpenCode`'s plugins'; the Antigravity CLI has no
+/// hook for when it needs the user.
 #[must_use]
 pub fn flags(id: AssistantId) -> Vec<Flag> {
-    let mut flags = Vec::new();
+    let mut flags = vec![Flag::ShowTalk];
     if matches!(id, AssistantId::ClaudeCode | AssistantId::OpenCode) {
-        flags.push(Flag::ShowTalk);
-    }
-    if id == AssistantId::ClaudeCode {
         flags.push(Flag::AutosendDictatedPrompts);
     }
     if id != AssistantId::Antigravity {

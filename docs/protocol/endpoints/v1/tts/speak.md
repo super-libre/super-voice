@@ -28,8 +28,12 @@ before it started, answers `202` with an `utterance_id` like any other and is
 never spoken. A [stop](./speak/stop.md) overtakes every request that arrived
 before it in the same way.
 
-Speech that comes while the user records is the one exception: it is
+Speech that comes while the user records is the exception: it is
 [held](#held-while-the-user-records), and said in order once the take ends.
+Speech an assistant's session asks for over [MCP](../../../mcp.md) waits its
+turn as well, behind other speech: see
+[Held behind other speech](#held-behind-other-speech). A `/tts/speak` is the
+user's own, so it is never held behind other speech.
 
 When the daemon unloads idle models
 ([`/settings/idle_unload`](../settings/idle_unload.md)), a request that finds the selected model unloaded loads it first
@@ -55,8 +59,9 @@ daemon's microphone, an assistant's `listen`.
    and [`speech_progress`](../events.md), and nothing is said on those until it
    plays.
 2. Once the take ends, held requests are said in the order they came, each
-   once the one before has played to its end. A request that comes while they
-   are still being said waits behind them.
+   once the one before has played to its end. An assistant's request that
+   comes while they are still being said waits behind them; a `/tts/speak`,
+   the user's own, plays at once.
 3. At most 8 are held. Past that, the oldest is dropped. One held for more than
    4 minutes is dropped too.
 4. [`POST /tts/speak/stop`](./speak/stop.md) drops everything held, as well as
@@ -66,6 +71,34 @@ daemon's microphone, an assistant's `listen`.
 
 A failure found once a held request is said, such as no model, gets the desktop
 notice described under [Errors](#errors). Its caller had its `202` already.
+
+## Held behind other speech
+
+Who asks for speech decides whether it cuts off what plays or waits its turn.
+
+1. What the user asks to hear plays at once, and cuts off what plays: a
+   `/tts/speak` or [`/tts/speak/read`](./speak/read.md) from the user's own
+   clients, as reading a selection aloud or the app's test of a voice, and
+   what the user asks an assistant's plugin for, as a reply read again with
+   `/read`. Only a take holds it.
+2. What an assistant's session says of its own accord through
+   [MCP](../../../mcp.md#speech-waits-its-turn) waits its turn: the model's
+   `speak`, a reply read aloud, a `listen`'s question, an announcement. While
+   another's speech plays or waits for the model, while held speech is still
+   to be said, or while the user's answer to a question is awaited, it is held
+   in the same line as speech held while the user records, under the same
+   rules: said first come, first said, each once the one before has played to
+   its end; at most 8 held and none for more than 4 minutes; dropped by
+   [`POST /tts/speak/stop`](./speak/stop.md).
+3. Over the same session's own speech, it is said at once, as before: a
+   session's `speak`, `listen` and reply wait for its own speech to end
+   anyway.
+4. Speech that asks the user something, a `listen`'s question or a reply that
+   Talk answers, is followed by the user's answer, held or not. The next
+   assistant speech, the same session's included, waits until the take that
+   records the answer has started and its text is out. One that has not
+   started 5 seconds after the speech ends is not waited for. What the user
+   asks to hear does not wait for it.
 
 ## Auth
 
