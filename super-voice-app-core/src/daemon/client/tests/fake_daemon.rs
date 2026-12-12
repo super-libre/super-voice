@@ -335,7 +335,8 @@ fn require_own_state_dir() {
 /// Both are resolved first. On Windows the temporary folder can come as its
 /// short 8.3 form (`C:\Users\RUNNER~1\...`) while a folder made in it reads
 /// as the long one, and elsewhere either may go through a symlink. A path
-/// that does not exist is not inside anything.
+/// that does not exist is not inside anything. super-voice-daemon's
+/// integration tests make the same check in `tests/common`.
 fn is_under(dir: &std::path::Path, root: &std::path::Path) -> bool {
     match (std::fs::canonicalize(dir), std::fs::canonicalize(root)) {
         (Ok(dir), Ok(root)) => dir != root && dir.starts_with(root),

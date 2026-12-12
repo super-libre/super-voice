@@ -150,13 +150,27 @@ impl BackendFixture<'_> {
 /// developer's real state directory.
 pub fn require_own_state_dir() {
     let own = std::env::var_os("XDG_STATE_HOME")
-        .is_some_and(|dir| std::path::Path::new(&dir).starts_with(std::env::temp_dir()));
+        .is_some_and(|dir| is_under(std::path::Path::new(&dir), &std::env::temp_dir()));
     assert!(
         own,
         "XDG_STATE_HOME must be a directory under {} for this test, or it writes \
          client tokens into your real state directory. Run it with `just test`.",
         std::env::temp_dir().display()
     );
+}
+
+/// Whether `dir` is a folder inside `root`, however each is spelled.
+///
+/// Both are resolved first. On Windows the temporary folder can come as its
+/// short 8.3 form (`C:\Users\RUNNER~1\...`) while a folder made in it reads
+/// as the long one, and elsewhere either may go through a symlink. A path
+/// that does not exist is not inside anything. super-voice-app-core's fake
+/// daemon makes the same check, with tests.
+fn is_under(dir: &std::path::Path, root: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(dir), std::fs::canonicalize(root)) {
+        (Ok(dir), Ok(root)) => dir != root && dir.starts_with(root),
+        _ => false,
+    }
 }
 
 /// Open `/v1/events` subscribed to `daemon_status_changed` and read until the
