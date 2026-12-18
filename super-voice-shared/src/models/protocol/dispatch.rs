@@ -99,6 +99,8 @@ impl TryFrom<DaemonRequest> for Command {
             "get_notification_method" => Ok(Command::GetNotificationMethod),
             "set_update_check_enabled" => cmd_set_update_check_enabled(&request),
             "get_update_check_enabled" => Ok(Command::GetUpdateCheckEnabled),
+            "set_ready_notifications" => cmd_set_ready_notifications(&request),
+            "get_ready_notifications" => Ok(Command::GetReadyNotifications),
             "set_type_space_to_find_session" => cmd_set_type_space_to_find_session(&request),
             "get_type_space_to_find_session" => Ok(Command::GetTypeSpaceToFindSession),
             "set_assistants_muted" => cmd_set_assistants_muted(&request),
@@ -566,6 +568,13 @@ fn cmd_set_update_check_enabled(request: &DaemonRequest) -> Result<Command, Stri
         .enabled
         .ok_or("Missing enabled field for set_update_check_enabled command")?;
     Ok(Command::SetUpdateCheckEnabled { enabled })
+}
+
+fn cmd_set_ready_notifications(request: &DaemonRequest) -> Result<Command, String> {
+    let enabled = request
+        .enabled
+        .ok_or("Missing enabled field for set_ready_notifications command")?;
+    Ok(Command::SetReadyNotifications { enabled })
 }
 
 fn cmd_set_type_space_to_find_session(request: &DaemonRequest) -> Result<Command, String> {

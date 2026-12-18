@@ -7,12 +7,14 @@
 //! stage of both features.
 
 use crate::daemon::device_management::PipelineStage;
+use crate::daemon::ready_notices::{self, Feature, ReadyNotices, Running};
 use crate::daemon::types::{LoadTurn, LoadedModel, SuperSTTDaemon, normalize_device};
 use log::warn;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 use super_engine_daemon::model_slot::ModelSlot;
-use super_engine_daemon::stage::{ModelId, Stage, StageEvent, StageModel, Stages};
+use super_engine_daemon::stage::{ModelId, Stage, StageEvent, StageExt as _, StageModel, Stages};
 use super_voice_shared::models::protocol::{DaemonStatusEvent, ModelState};
 
 use crate::daemon::pipeline_handlers::model_state;
@@ -73,6 +75,39 @@ impl SuperSTTDaemon {
     }
 }
 
+impl Feature for SuperSTTDaemon {
+    const READY: &'static str = "Speech to text is ready";
+
+    fn ready_notices(&self) -> &ReadyNotices {
+        &self.ready
+    }
+
+    fn daemon_config(&self) -> &Arc<tokio::sync::RwLock<crate::config::DaemonConfig>> {
+        &self.config
+    }
+
+    /// The transcription model, with post-processing up too when it is on. A
+    /// post-processor asleep while idle is as good as up: the next dictation
+    /// wakes it, and clients are told it is idle, not unloaded. One that
+    /// failed to load is not.
+    async fn running(&self) -> Option<Running> {
+        let transcription = Running::in_stage(&self.stage(PipelineStage::Transcription)).await?;
+        let post_processing = self.config.read().await.post_processor.is_active();
+        if post_processing {
+            let stage = self.stage(PipelineStage::PostProcessor);
+            let up = Running::in_stage(&stage).await.is_some()
+                || (self
+                    .ready
+                    .is_asleep(PipelineStage::PostProcessor.position())
+                    && stage.loads_on_demand().await);
+            if !up {
+                return None;
+            }
+        }
+        Some(transcription)
+    }
+}
+
 impl Stage for SttStage {
     type Model = LoadedModel;
 
@@ -94,6 +129,10 @@ impl Stage for SttStage {
         model: &ModelId,
         device: Option<&str>,
     ) -> anyhow::Result<LoadedModel> {
+        #[cfg(test)]
+        if let Some(load) = self.daemon.scripted_loads.next(&model.name) {
+            return load.await;
+        }
         let chosen = match device {
             Some(device) => Some(device.to_string()),
             None => self
@@ -140,6 +179,7 @@ impl Stage for SttStage {
     fn announce(&self, event: StageEvent<'_>) {
         let daemon = &self.daemon;
         let stage = self.stage.position();
+        ready_notices::heard(daemon, stage, &event);
         match event {
             StageEvent::Loading { model } => {
                 daemon.broadcast_model_loading_status(&model.name, self.stage);

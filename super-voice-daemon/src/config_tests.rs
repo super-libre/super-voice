@@ -887,6 +887,42 @@ fn typing_a_space_to_find_the_session_is_on_until_turned_off() {
     assert!(!off.assistants.type_space_to_find_session);
 }
 
+/// Saying when models are ready is on until turned off: a config written
+/// before the setting existed reads as on, a released one among them, and it
+/// is kept once off, whatever the failure notices are set to.
+#[test]
+fn ready_notifications_are_on_until_turned_off() {
+    let on = "ready_notifications: true";
+    assert!(written(&DaemonConfig::default()).contains(on));
+
+    let before = from_ron(
+        r#"(
+    audio: (theme: "classic", volume: 100),
+    notification_method: "off",
+    transcription: (preferred_model: "whisper-tiny"),
+)"#,
+    );
+    assert!(written(&before).contains(on));
+    assert_eq!(before.notification_method, NotificationMethod::Off);
+
+    let released = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/configs/v0.3.0/daemon.ron"),
+    )
+    .expect("read the v0.3.0 config");
+    assert!(written(&from_ron(&released)).contains(on));
+
+    let off = from_ron(
+        r#"(
+    audio: (theme: "classic", volume: 100),
+    ready_notifications: false,
+    transcription: (preferred_model: "whisper-tiny"),
+)"#,
+    );
+    assert!(written(&off).contains("ready_notifications: false"));
+    assert_eq!(off.notification_method, NotificationMethod::Auto);
+}
+
 /// Every assistant speaks until the user mutes them all: a config without
 /// the switch, as a released one, reads as not muted, and a muted one is kept.
 #[test]

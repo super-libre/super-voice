@@ -9,12 +9,14 @@
 use crate::tts::daemon::types::{LoadTurn, LoadedModel, SuperTTSDaemon, normalize_device};
 use log::warn;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 use super_engine_daemon::model_slot::ModelSlot;
 use super_engine_daemon::stage::{ModelId, Stage, StageEvent, StageModel};
-use super_voice_shared::tts::models::protocol::{DaemonStatusEvent, ModelState};
+use super_voice_shared::tts::models::protocol::{DaemonStatusEvent, ModelState, SYNTHESIS_STAGE};
 
 use crate::daemon::pipeline_handlers::model_state;
+use crate::daemon::ready_notices::{self, Feature, ReadyNotices, Running};
 
 impl StageModel for LoadedModel {
     fn id(&self) -> ModelId {
@@ -50,6 +52,22 @@ impl SuperTTSDaemon {
     }
 }
 
+impl Feature for SuperTTSDaemon {
+    const READY: &'static str = "Text to speech is ready";
+
+    fn ready_notices(&self) -> &ReadyNotices {
+        &self.ready
+    }
+
+    fn daemon_config(&self) -> &Arc<tokio::sync::RwLock<crate::config::DaemonConfig>> {
+        &self.config
+    }
+
+    async fn running(&self) -> Option<Running> {
+        Running::in_stage(&self.stage()).await
+    }
+}
+
 impl Stage for TtsStage {
     type Model = LoadedModel;
 
@@ -68,6 +86,10 @@ impl Stage for TtsStage {
         model: &ModelId,
         device: Option<&str>,
     ) -> anyhow::Result<LoadedModel> {
+        #[cfg(test)]
+        if let Some(load) = self.0.scripted_loads.next(&model.name) {
+            return load.await;
+        }
         let chosen = match device {
             Some(device) => Some(device.to_string()),
             None => self
@@ -101,6 +123,7 @@ impl Stage for TtsStage {
 
     fn announce(&self, event: StageEvent<'_>) {
         let daemon = &self.0;
+        ready_notices::heard(daemon, SYNTHESIS_STAGE, &event);
         match event {
             StageEvent::Loading { model } => daemon.broadcast_model_loading_status(&model.name),
             StageEvent::Loaded { model, device } => {

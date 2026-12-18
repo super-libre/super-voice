@@ -95,3 +95,47 @@ pub(crate) async fn install_backends(
     *daemon.tts.backends.write().await = crate::tts::tts_models::backends::synthesis(&all);
     *daemon.all_backends.write().await = all;
 }
+
+/// A made-up load: how long it takes, and how it ends.
+type ScriptedLoad<M> = futures::future::BoxFuture<'static, anyhow::Result<M>>;
+
+/// Loads a test made up, by the model's name, each taken once and in order by
+/// the stage's next load of that model in place of starting its backend.
+pub(crate) struct ScriptedLoads<M>(
+    std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<String, std::collections::VecDeque<ScriptedLoad<M>>>,
+        >,
+    >,
+);
+
+impl<M> Clone for ScriptedLoads<M> {
+    fn clone(&self) -> Self {
+        Self(std::sync::Arc::clone(&self.0))
+    }
+}
+
+impl<M> Default for ScriptedLoads<M> {
+    fn default() -> Self {
+        Self(std::sync::Arc::default())
+    }
+}
+
+impl<M> ScriptedLoads<M> {
+    pub(crate) fn push(
+        &self,
+        model: &str,
+        load: impl Future<Output = anyhow::Result<M>> + Send + 'static,
+    ) {
+        self.0
+            .lock()
+            .unwrap()
+            .entry(model.to_string())
+            .or_default()
+            .push_back(Box::pin(load));
+    }
+
+    pub(crate) fn next(&self, model: &str) -> Option<ScriptedLoad<M>> {
+        self.0.lock().unwrap().get_mut(model)?.pop_front()
+    }
+}

@@ -30,6 +30,12 @@ pub struct DaemonConfig {
         deserialize_with = "super_voice_shared::utils::serde_helpers::deserialize_or_default"
     )]
     pub notification_method: NotificationMethod,
+    /// Whether a desktop notification says when a feature's models are ready
+    /// ([`crate::daemon::ready_notices`]). Apart from the failures' setting
+    /// above: each works with the other off. On when absent, and written as
+    /// it is, so an off one is kept.
+    #[serde(default = "default_ready_notifications")]
+    pub ready_notifications: bool,
     /// The global default language every model starts from: a BCP-47 tag,
     /// the reserved `"auto"`, or `None` (no preference; models use their
     /// `primary_language`).
@@ -62,6 +68,10 @@ pub struct DaemonConfig {
     /// files, which read as the defaults.
     #[serde(default)]
     pub voice_commands: VoiceCommandsConfig,
+}
+
+const fn default_ready_notifications() -> bool {
+    true
 }
 
 /// The phrases each voice command listens for
@@ -757,6 +767,7 @@ impl Default for DaemonConfig {
                 volume: default_volume(),
             },
             notification_method: NotificationMethod::default(),
+            ready_notifications: default_ready_notifications(),
             primary_language: None,
             backends_dir: None,
             transcription: TranscriptionConfig {

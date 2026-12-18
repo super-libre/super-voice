@@ -221,6 +221,11 @@ pub enum Command {
         enabled: bool,
     },
     GetUpdateCheckEnabled,
+    /// Whether a desktop notification says when the models are ready.
+    SetReadyNotifications {
+        enabled: bool,
+    },
+    GetReadyNotifications,
     /// Whether a dictation started with Super Voice's shortcut types a space
     /// to find the assistant session the user is in, erased once one answers.
     SetTypeSpaceToFindSession {

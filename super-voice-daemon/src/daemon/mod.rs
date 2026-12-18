@@ -16,6 +16,7 @@ pub mod model_management;
 pub mod pipeline_handlers;
 pub mod post_processing;
 pub mod post_processor_handlers;
+pub(crate) mod ready_notices;
 pub mod recording;
 pub mod self_update_handlers;
 pub mod settings_handlers;

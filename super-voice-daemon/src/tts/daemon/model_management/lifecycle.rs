@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::daemon::ready_notices;
 use crate::tts::daemon::types::{LoadedModel, SuperTTSDaemon};
 use log::{info, warn};
 use super_engine_daemon::stage::{Load, StageExt, Unload};
-use super_voice_shared::tts::models::protocol::{DaemonResponse, DaemonStatusEvent, ModelState};
+use super_voice_shared::tts::models::protocol::{
+    DaemonResponse, DaemonStatusEvent, ModelState, SYNTHESIS_STAGE,
+};
 
 impl SuperTTSDaemon {
     /// Re-instantiate the currently-loaded model in place (same identity) so a
@@ -83,6 +86,7 @@ impl SuperTTSDaemon {
     /// A load in flight finishes first, and its model is the one unloaded;
     /// loads still waiting give up.
     pub async fn handle_unload_active_model(&self) -> DaemonResponse {
+        let _unloading = ready_notices::unloading(self, SYNTHESIS_STAGE);
         self.stop_speech_for("unload the model").await;
         let message = match self.stage().unload().await {
             Unload::Unloaded { model: Some(model) } => format!("Unloaded {model}"),

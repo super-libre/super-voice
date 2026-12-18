@@ -146,6 +146,10 @@ impl SuperSTTDaemon {
                 self.handle_set_update_check_enabled(enabled).await
             }
             Command::GetUpdateCheckEnabled => self.handle_get_update_check_enabled().await,
+            Command::SetReadyNotifications { enabled } => {
+                self.handle_set_ready_notifications(enabled).await
+            }
+            Command::GetReadyNotifications => self.handle_get_ready_notifications().await,
             Command::SetTypeSpaceToFindSession { enabled } => {
                 self.handle_set_type_space_to_find_session(enabled).await
             }

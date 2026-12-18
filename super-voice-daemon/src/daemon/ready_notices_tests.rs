@@ -1,0 +1,860 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The daemon's own handlers and the engine's loads, on paused time, with
+//! made-up models that take as long to load as a test says, and a notifier
+//! that keeps what it is asked to show.
+
+use super::Running;
+use crate::daemon::device_management::PipelineStage;
+use crate::daemon::test_fixtures::{install_backends, openai_backend, transcription_model};
+use crate::daemon::types::{SuperSTTDaemon, test_daemon};
+use crate::output::notification::Notifier;
+use std::sync::Arc;
+use std::time::Duration;
+use super_engine_daemon::stage::StageExt;
+use super_voice_registry_types::manifest::{Device, ModelRole, VoiceModel};
+use super_voice_shared::models::notification_method::NotificationMethod;
+use tokio::time::sleep;
+
+const SOURCE: &str = "github.com/super-stt/local";
+const TRANSCRIBER: &str = "voxtral-mini";
+const OTHER_TRANSCRIBER: &str = "whisper-large";
+const TIDY: &str = "tidy";
+const OTHER_TIDY: &str = "s1-mini";
+const VOICE: &str = "kokoro-82m";
+
+type Sent = Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+/// A model that does nothing but say where it runs.
+struct Fake {
+    stt: crate::stt_models::transcribe::ModelInfoData,
+    tts: crate::tts::tts_models::synthesize::ModelInfoData,
+    device: &'static str,
+}
+
+impl Fake {
+    fn new(name: &str, device: &'static str) -> Self {
+        let second = Duration::from_secs(1);
+        Self {
+            stt: crate::stt_models::transcribe::ModelInfoData::new(
+                name, SOURCE, true, true, second,
+            ),
+            tts: crate::tts::tts_models::synthesize::ModelInfoData::new(
+                name, SOURCE, true, true, second,
+            ),
+            device,
+        }
+    }
+}
+
+impl crate::stt_models::transcribe::ModelInfo for Fake {
+    fn info(&self) -> &crate::stt_models::transcribe::ModelInfoData {
+        &self.stt
+    }
+}
+
+impl crate::stt_models::transcribe::ModelState for Fake {
+    fn device(&self) -> String {
+        self.device.to_string()
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::stt_models::transcribe::Transcribe for Fake {
+    async fn transcribe_audio(
+        &mut self,
+        _audio: &[f32],
+        _sample_rate: u32,
+        _language: Option<&str>,
+        _extra: Option<&super_voice_shared::models::contexts::ExtraContext>,
+    ) -> anyhow::Result<String> {
+        Ok(String::new())
+    }
+}
+
+impl crate::tts::tts_models::synthesize::ModelInfo for Fake {
+    fn info(&self) -> &crate::tts::tts_models::synthesize::ModelInfoData {
+        &self.tts
+    }
+}
+
+impl crate::tts::tts_models::synthesize::ModelState for Fake {
+    fn device(&self) -> String {
+        self.device.to_string()
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::tts::tts_models::synthesize::Synthesize for Fake {
+    async fn synthesize(
+        &self,
+        _request: &crate::tts::tts_models::v1::SynthesizeRequest<'_>,
+        _sink: &mut (dyn crate::tts::tts_models::v1::SynthesisSink + Send),
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+/// A daemon with one backend serving every model above, all of them running
+/// on the CPU or a GPU, and what its two features' notices showed.
+struct Rig {
+    daemon: SuperSTTDaemon,
+    stt: Sent,
+    tts: Sent,
+}
+
+impl Rig {
+    async fn new() -> Self {
+        let daemon = test_daemon().await;
+        let model = |name: &str, role| {
+            let mut model = transcription_model(SOURCE);
+            model.name = name.to_string();
+            model.supported_devices = vec![Device::Cpu, Device::Gpu];
+            model.product = VoiceModel::new(role);
+            model
+        };
+        let mut backend = openai_backend(
+            SOURCE,
+            vec![
+                model(TRANSCRIBER, ModelRole::Transcription),
+                model(OTHER_TRANSCRIBER, ModelRole::Transcription),
+                model(TIDY, ModelRole::PostProcessor),
+                model(OTHER_TIDY, ModelRole::PostProcessor),
+                model(VOICE, ModelRole::Synthesis),
+            ],
+            None,
+        );
+        backend.secrets.clear();
+        install_backends(&daemon, vec![backend]).await;
+
+        let (notifier, stt) = Notifier::fake(false);
+        daemon.ready.send_through(notifier).await;
+        let (notifier, tts) = Notifier::fake(false);
+        daemon.tts.ready.send_through(notifier).await;
+        Self { daemon, stt, tts }
+    }
+
+    /// With `TRANSCRIBER` selected, as in a config saved before.
+    async fn transcribing(self) -> Self {
+        let mut config = self.daemon.config.write().await;
+        config.update_preferred_model(TRANSCRIBER.into(), SOURCE.into());
+        drop(config);
+        self
+    }
+
+    /// With `TIDY` selected too.
+    async fn tidying(self) -> Self {
+        let mut config = self.daemon.config.write().await;
+        config.enable_post_processor(TIDY.into(), SOURCE.into());
+        drop(config);
+        self
+    }
+
+    /// The next load of `model` takes `secs`, and runs it on `device`.
+    fn loads(&self, model: &str, secs: u64, device: &'static str) {
+        self.script(model, secs, Ok(device));
+    }
+
+    /// The next load of `model` fails after `secs`.
+    fn fails(&self, model: &str, secs: u64) {
+        self.script(model, secs, Err("out of memory"));
+    }
+
+    fn script(&self, model: &str, secs: u64, end: Result<&'static str, &'static str>) {
+        let name = model.to_string();
+        let takes = Duration::from_secs(secs);
+        if model == VOICE {
+            let backends = Arc::clone(&self.daemon.tts.backends);
+            self.daemon.tts.scripted_loads.push(model, async move {
+                sleep(takes).await;
+                let device = end.map_err(|e| anyhow::anyhow!(e))?;
+                let definition = backends.read().await[0]
+                    .models
+                    .iter()
+                    .find(|m| m.name == name)
+                    .expect("a model of the fixture")
+                    .clone();
+                Ok(crate::tts::daemon::types::LoadedModel::new(
+                    definition,
+                    Box::new(Fake::new(&name, device)),
+                ))
+            });
+            return;
+        }
+        let backends = Arc::clone(&self.daemon.backends);
+        self.daemon.scripted_loads.push(model, async move {
+            sleep(takes).await;
+            let device = end.map_err(|e| anyhow::anyhow!(e))?;
+            let definition = backends.read().await[0]
+                .models
+                .iter()
+                .find(|m| m.name == name)
+                .expect("a model of the fixture")
+                .clone();
+            Ok(crate::daemon::types::LoadedModel {
+                definition,
+                instance: Box::new(Fake::new(&name, device)),
+            })
+        });
+    }
+
+    /// Start, and wait for every selected model.
+    async fn start(&self) {
+        let loads = self.daemon.load_at_startup().await;
+        loads.await.expect("the loads end");
+    }
+
+    async fn transcribe_with(&self, model: &str) {
+        let response = self
+            .daemon
+            .handle_set_model(model.into(), SOURCE.into())
+            .await;
+        assert_eq!(response.status, "success", "{:?}", response.message);
+    }
+
+    async fn tidy_with(&self, model: &str) {
+        let response = self
+            .daemon
+            .handle_set_post_processor(model.into(), SOURCE.into())
+            .await;
+        assert_eq!(response.status, "success", "{:?}", response.message);
+    }
+
+    /// What speech to text's notices showed, once any on its way is out.
+    async fn said(&self) -> Vec<(String, String)> {
+        sleep(Duration::from_millis(1)).await;
+        self.stt.lock().unwrap().clone()
+    }
+
+    /// Speech to text's bodies.
+    async fn bodies(&self) -> Vec<String> {
+        self.said()
+            .await
+            .into_iter()
+            .map(|(_, body)| body)
+            .collect()
+    }
+
+    /// What text to speech's notices showed.
+    async fn said_by_tts(&self) -> Vec<(String, String)> {
+        sleep(Duration::from_millis(1)).await;
+        self.tts.lock().unwrap().clone()
+    }
+}
+
+fn speech_to_text(body: &str) -> Vec<(String, String)> {
+    vec![("Speech to text is ready".to_string(), body.to_string())]
+}
+
+fn text_to_speech(body: &str) -> Vec<(String, String)> {
+    vec![("Text to speech is ready".to_string(), body.to_string())]
+}
+
+// ---------------------------------------------------------------------------
+// 1, 2: what it says, and after what.
+// ---------------------------------------------------------------------------
+
+/// A start that loads the saved models says each feature is ready, with the
+/// model and where it runs.
+#[tokio::test(start_paused = true)]
+async fn a_start_says_each_feature_is_ready() {
+    let rig = Rig::new().await.transcribing().await;
+    rig.daemon
+        .tts
+        .config
+        .write()
+        .await
+        .update_synthesis_model(VOICE.into(), SOURCE.into());
+    rig.loads(TRANSCRIBER, 30, "Vulkan(0)");
+    rig.loads(VOICE, 12, "cpu");
+
+    rig.start().await;
+
+    assert_eq!(rig.said().await, speech_to_text("voxtral-mini on Vulkan"));
+    assert_eq!(rig.said_by_tts().await, text_to_speech("kokoro-82m on CPU"));
+}
+
+/// So does a switch to another model, of either feature.
+#[tokio::test(start_paused = true)]
+async fn a_model_switch_says_the_feature_is_ready() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 8, "cuda:0");
+    rig.transcribe_with(TRANSCRIBER).await;
+    assert_eq!(rig.said().await, speech_to_text("voxtral-mini on CUDA"));
+
+    rig.loads(VOICE, 8, "cpu");
+    let response = rig
+        .daemon
+        .tts
+        .handle_set_model(VOICE.into(), SOURCE.into())
+        .await;
+    assert_eq!(response.status, "success", "{:?}", response.message);
+    assert_eq!(rig.said_by_tts().await, text_to_speech("kokoro-82m on CPU"));
+    assert_eq!(rig.said().await.len(), 1, "speech to text did nothing");
+}
+
+/// And so does moving a model to another framework. The body says where it
+/// ended up, not where it was asked to go.
+#[tokio::test(start_paused = true)]
+async fn a_device_change_says_the_feature_is_ready() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 1, "Vulkan(0)");
+    rig.transcribe_with(TRANSCRIBER).await;
+    rig.loads(TRANSCRIBER, 9, "cpu");
+
+    let response = rig
+        .daemon
+        .handle_set_model_device(
+            PipelineStage::Transcription,
+            TRANSCRIBER.into(),
+            "cpu".into(),
+        )
+        .await;
+    assert_eq!(response.status, "success", "{:?}", response.message);
+    assert_eq!(rig.said().await, speech_to_text("voxtral-mini on CPU"));
+
+    rig.loads(VOICE, 1, "Vulkan(0)");
+    rig.daemon
+        .tts
+        .handle_set_model(VOICE.into(), SOURCE.into())
+        .await;
+    rig.loads(VOICE, 9, "cpu");
+    let response = rig
+        .daemon
+        .tts
+        .handle_set_model_device(VOICE.into(), "cpu".into())
+        .await;
+    assert_eq!(response.status, "success", "{:?}", response.message);
+    assert_eq!(rig.said_by_tts().await, text_to_speech("kokoro-82m on CPU"));
+}
+
+/// A request the client gave up on still loads the model, so it still ends
+/// with the notice: the user may have closed the app to wait.
+#[tokio::test(start_paused = true)]
+async fn a_request_dropped_midway_still_says_the_feature_is_ready() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 20, "cpu");
+
+    let dropped = tokio::time::timeout(
+        Duration::from_secs(3),
+        rig.daemon
+            .handle_set_model(TRANSCRIBER.into(), SOURCE.into()),
+    )
+    .await;
+    assert!(
+        dropped.is_err(),
+        "the load takes longer than the client waits"
+    );
+    sleep(Duration::from_secs(20)).await;
+
+    assert_eq!(rig.said().await, speech_to_text("voxtral-mini on CPU"));
+}
+
+/// Loading a model again after the user unloaded it is their choice to wait,
+/// as a switch is.
+#[tokio::test(start_paused = true)]
+async fn a_load_after_an_unload_says_the_feature_is_ready() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 1, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+    rig.daemon.handle_unload_active_model().await;
+    assert_eq!(rig.said().await, []);
+
+    rig.loads(TRANSCRIBER, 10, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+
+    assert_eq!(rig.said().await, speech_to_text("voxtral-mini on CPU"));
+}
+
+/// Every framework goes by its name, and an online model by what it is. A
+/// name comes from a backend's manifest, so no markup in it gets through.
+#[test]
+fn the_body_names_the_model_and_where_it_runs() {
+    let body = |model: &str, device: &str| {
+        Running {
+            model: model.to_string(),
+            device: device.to_string(),
+        }
+        .body()
+    };
+    assert_eq!(body("m", "cpu"), "m on CPU");
+    assert_eq!(body("m", "cuda"), "m on CUDA");
+    assert_eq!(body("m", "rocm"), "m on ROCm");
+    assert_eq!(body("m", "metal"), "m on Metal");
+    assert_eq!(body("m", "vulkan"), "m on Vulkan");
+    assert_eq!(body("nova-3", "remote"), "nova-3, online");
+    #[cfg(target_os = "linux")]
+    assert_eq!(body("<a>m</a>\n", "cpu"), "&lt;a&gt;m&lt;/a&gt; on CPU");
+}
+
+// ---------------------------------------------------------------------------
+// 3: once, when the whole feature is ready.
+// ---------------------------------------------------------------------------
+
+/// Speech to text waits for post-processing, whichever of the two is last,
+/// and is said once, naming the transcription model.
+#[tokio::test(start_paused = true)]
+async fn speech_to_text_waits_for_post_processing() {
+    for (transcriber, tidy) in [(6, 25), (25, 6)] {
+        let rig = Rig::new().await.transcribing().await.tidying().await;
+        rig.loads(TRANSCRIBER, transcriber, "vulkan");
+        rig.loads(TIDY, tidy, "cpu");
+        let loads = rig.daemon.load_at_startup().await;
+
+        sleep(Duration::from_secs(15)).await;
+        assert_eq!(rig.said().await, [], "one of the two is still loading");
+
+        loads.await.expect("the loads end");
+        assert_eq!(rig.said().await, speech_to_text("voxtral-mini on Vulkan"));
+    }
+}
+
+/// Switching the post-processor alone names the transcription model too.
+#[tokio::test(start_paused = true)]
+async fn a_post_processor_switch_names_the_transcription_model() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 1, "vulkan");
+    rig.transcribe_with(TRANSCRIBER).await;
+    rig.loads(TIDY, 10, "cpu");
+    rig.tidy_with(TIDY).await;
+
+    assert_eq!(rig.bodies().await, ["voxtral-mini on Vulkan"]);
+}
+
+/// A model loading again for a changed option holds the notice back, though
+/// nobody asked for that load: the feature isn't ready until it is in.
+#[tokio::test(start_paused = true)]
+async fn a_reload_under_way_holds_the_notice_back() {
+    let rig = Rig::new().await;
+    rig.loads(TIDY, 1, "cpu");
+    rig.tidy_with(TIDY).await;
+    rig.loads(TIDY, 20, "cpu");
+    rig.loads(TRANSCRIBER, 10, "cpu");
+
+    let (_, said_midway, _) = tokio::join!(
+        rig.daemon.handle_reload_post_processor(),
+        async {
+            sleep(Duration::from_secs(15)).await;
+            rig.bodies().await
+        },
+        rig.transcribe_with(TRANSCRIBER),
+    );
+
+    assert!(said_midway.is_empty(), "{said_midway:?}");
+    assert_eq!(rig.bodies().await, ["voxtral-mini on CPU"]);
+}
+
+/// A post-processor asleep while idle doesn't hold the notice back: the next
+/// dictation wakes it, and the app shows it as ready.
+#[tokio::test(start_paused = true)]
+async fn a_sleeping_post_processor_counts_as_ready() {
+    let rig = Rig::new().await;
+    rig.daemon.config.write().await.idle_unload.after_secs = 60;
+    rig.loads(TIDY, 1, "cpu");
+    rig.tidy_with(TIDY).await;
+    rig.daemon.post_processor.backdate(Duration::from_secs(120));
+    rig.daemon.all_stages().unload_idle().await;
+    assert!(rig.daemon.post_processor.read().await.is_none());
+
+    rig.loads(TRANSCRIBER, 10, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+
+    assert_eq!(rig.bodies().await, ["voxtral-mini on CPU"]);
+}
+
+// ---------------------------------------------------------------------------
+// 4: only a wait of five seconds or more.
+// ---------------------------------------------------------------------------
+
+/// A load of under five seconds says nothing, at a start and for a switch.
+#[tokio::test(start_paused = true)]
+async fn a_short_load_says_nothing() {
+    let rig = Rig::new().await.transcribing().await;
+    rig.loads(TRANSCRIBER, 4, "cpu");
+    rig.start().await;
+    rig.loads(OTHER_TRANSCRIBER, 4, "cpu");
+    rig.transcribe_with(OTHER_TRANSCRIBER).await;
+    assert_eq!(rig.said().await, []);
+
+    rig.loads(TRANSCRIBER, 5, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+    assert_eq!(rig.said().await.len(), 1, "five seconds is long enough");
+}
+
+/// The time is the whole feature's: neither load takes five seconds, but the
+/// second was asked for while the first ran, and the user waited six.
+#[tokio::test(start_paused = true)]
+async fn the_wait_is_measured_until_the_whole_feature_is_ready() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 4, "cpu");
+    rig.loads(TIDY, 3, "cpu");
+
+    tokio::join!(rig.transcribe_with(TRANSCRIBER), async {
+        sleep(Duration::from_secs(3)).await;
+        rig.tidy_with(TIDY).await;
+    });
+
+    assert_eq!(rig.bodies().await, ["voxtral-mini on CPU"]);
+}
+
+/// One wait doesn't lend its time to the next.
+#[tokio::test(start_paused = true)]
+async fn each_wait_is_measured_on_its_own() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 2, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+    sleep(Duration::from_secs(60)).await;
+    rig.loads(OTHER_TRANSCRIBER, 2, "cpu");
+    rig.transcribe_with(OTHER_TRANSCRIBER).await;
+
+    assert_eq!(rig.said().await, []);
+}
+
+// ---------------------------------------------------------------------------
+// 5: never for a wake-up, a failure, or what isn't ready.
+// ---------------------------------------------------------------------------
+
+/// A model waking up after an idle unload says nothing, however long it takes.
+#[tokio::test(start_paused = true)]
+async fn a_wake_up_says_nothing() {
+    let rig = Rig::new().await;
+    rig.daemon.config.write().await.idle_unload.after_secs = 60;
+    rig.loads(TRANSCRIBER, 1, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+    rig.daemon.model.backdate(Duration::from_secs(120));
+    rig.daemon.all_stages().unload_idle().await;
+
+    rig.loads(TRANSCRIBER, 30, "cpu");
+    assert_eq!(rig.daemon.ensure_pipeline_loaded().await, Ok(()));
+
+    assert!(rig.daemon.model.read().await.is_some());
+    assert_eq!(rig.said().await, []);
+}
+
+/// Turning sleep when idle off wakes every model: a wake-up too.
+#[tokio::test(start_paused = true)]
+async fn turning_sleep_off_says_nothing() {
+    let rig = Rig::new().await;
+    rig.daemon.config.write().await.idle_unload.after_secs = 60;
+    rig.loads(TRANSCRIBER, 1, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+    rig.daemon.model.backdate(Duration::from_secs(120));
+    rig.daemon.all_stages().unload_idle().await;
+
+    rig.loads(TRANSCRIBER, 30, "cpu");
+    rig.daemon.handle_set_idle_unload(0).await;
+    sleep(Duration::from_secs(40)).await;
+
+    assert!(rig.daemon.model.read().await.is_some());
+    assert_eq!(rig.said().await, []);
+}
+
+/// A model loaded again in place, for a changed option or key, says nothing.
+#[tokio::test(start_paused = true)]
+async fn a_reload_in_place_says_nothing() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 1, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+    rig.loads(TRANSCRIBER, 30, "cpu");
+
+    let response = rig.daemon.handle_reload_active_model().await;
+
+    assert_eq!(response.status, "success", "{:?}", response.message);
+    assert_eq!(rig.said().await, []);
+}
+
+/// A load that fails says nothing, and neither does the rest of a feature
+/// one of whose stages failed, whichever ends last.
+#[tokio::test(start_paused = true)]
+async fn a_failed_load_says_nothing() {
+    let rig = Rig::new().await;
+    rig.fails(TRANSCRIBER, 10);
+    let response = rig
+        .daemon
+        .handle_set_model(TRANSCRIBER.into(), SOURCE.into())
+        .await;
+    assert_eq!(response.status, "error");
+    assert_eq!(rig.said().await, []);
+
+    for (transcriber, tidy) in [(10, 25), (25, 10)] {
+        let rig = Rig::new().await.transcribing().await.tidying().await;
+        rig.loads(TRANSCRIBER, transcriber, "cpu");
+        rig.fails(TIDY, tidy);
+        rig.start().await;
+        assert_eq!(rig.said().await, [], "post-processing isn't ready");
+    }
+}
+
+/// Nor with sleep when idle on, where a stage that failed to load reads as
+/// idle: it would load on the next use, and it never slept.
+#[tokio::test(start_paused = true)]
+async fn a_failed_stage_is_not_a_sleeping_one() {
+    let rig = Rig::new().await.transcribing().await.tidying().await;
+    rig.daemon.config.write().await.idle_unload.after_secs = 60;
+    rig.loads(TRANSCRIBER, 25, "cpu");
+    rig.fails(TIDY, 10);
+    rig.start().await;
+
+    assert_eq!(rig.said().await, []);
+}
+
+/// A device change that fails puts the model back where it was: the user
+/// hears about the failure, not that all is ready.
+#[tokio::test(start_paused = true)]
+async fn a_failed_device_change_says_nothing() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 1, "vulkan");
+    rig.transcribe_with(TRANSCRIBER).await;
+    rig.fails(TRANSCRIBER, 10);
+    rig.loads(TRANSCRIBER, 10, "vulkan");
+
+    let response = rig
+        .daemon
+        .handle_set_model_device(
+            PipelineStage::Transcription,
+            TRANSCRIBER.into(),
+            "cpu".into(),
+        )
+        .await;
+
+    assert_eq!(response.status, "error");
+    assert!(rig.daemon.model.read().await.is_some(), "it went back");
+    assert_eq!(rig.said().await, []);
+}
+
+/// A load the user cancels by unloading says nothing, though the engine lets
+/// it finish first.
+#[tokio::test(start_paused = true)]
+async fn an_unload_midway_says_nothing() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 20, "cpu");
+    tokio::join!(
+        rig.daemon
+            .handle_set_model(TRANSCRIBER.into(), SOURCE.into()),
+        async {
+            sleep(Duration::from_secs(10)).await;
+            rig.daemon.handle_unload_active_model().await;
+        },
+    );
+    assert!(rig.daemon.model.read().await.is_none());
+    assert_eq!(rig.said().await, []);
+
+    rig.loads(VOICE, 20, "cpu");
+    tokio::join!(
+        rig.daemon.tts.handle_set_model(VOICE.into(), SOURCE.into()),
+        async {
+            sleep(Duration::from_secs(10)).await;
+            rig.daemon.tts.handle_unload_active_model().await;
+        },
+    );
+    assert!(rig.daemon.tts.model.read().await.is_none());
+    assert_eq!(rig.said_by_tts().await, []);
+}
+
+/// So does one cancelled by deselecting its backend.
+#[tokio::test(start_paused = true)]
+async fn deselecting_the_backend_midway_says_nothing() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 20, "cpu");
+    tokio::join!(
+        rig.daemon
+            .handle_set_model(TRANSCRIBER.into(), SOURCE.into()),
+        async {
+            sleep(Duration::from_secs(10)).await;
+            rig.daemon.handle_clear_active_backend().await;
+        },
+    );
+    assert!(rig.daemon.model.read().await.is_none());
+    assert_eq!(rig.said().await, []);
+}
+
+/// Turning post-processing off while it loads leaves the transcription model
+/// to wait for: speech to text is ready once that is in, whether the unload
+/// is done by then or not.
+#[tokio::test(start_paused = true)]
+async fn post_processing_turned_off_midway_is_not_waited_for() {
+    for (transcriber, tidy) in [(30, 10), (10, 30)] {
+        let rig = Rig::new().await.transcribing().await.tidying().await;
+        rig.loads(TRANSCRIBER, transcriber, "cpu");
+        rig.loads(TIDY, tidy, "cpu");
+        tokio::join!(rig.start(), async {
+            sleep(Duration::from_secs(3)).await;
+            rig.daemon.handle_clear_post_processor().await;
+        });
+
+        assert!(rig.daemon.post_processor.read().await.is_none());
+        assert_eq!(rig.bodies().await, ["voxtral-mini on CPU"]);
+    }
+}
+
+/// A switch replaced by a newer one says nothing; the newer one does, timed
+/// from when it was asked for.
+#[tokio::test(start_paused = true)]
+async fn a_replaced_switch_says_nothing() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 10, "cpu");
+    rig.loads(OTHER_TRANSCRIBER, 10, "cpu");
+    tokio::join!(
+        rig.daemon
+            .handle_set_model(TRANSCRIBER.into(), SOURCE.into()),
+        async {
+            sleep(Duration::from_secs(8)).await;
+            rig.transcribe_with(OTHER_TRANSCRIBER).await;
+        },
+    );
+    assert_eq!(rig.bodies().await, ["whisper-large on CPU"]);
+
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 10, "cpu");
+    rig.loads(OTHER_TRANSCRIBER, 2, "cpu");
+    tokio::join!(
+        rig.daemon
+            .handle_set_model(TRANSCRIBER.into(), SOURCE.into()),
+        async {
+            sleep(Duration::from_secs(8)).await;
+            rig.transcribe_with(OTHER_TRANSCRIBER).await;
+        },
+    );
+    assert_eq!(rig.said().await, [], "the newer one took four seconds");
+}
+
+/// A notice still on its way out when the user switches again is dropped: by
+/// the time it showed, it would name a model on its way out.
+#[tokio::test(start_paused = true)]
+async fn a_switch_made_while_the_notice_waits_drops_it() {
+    let rig = Rig::new().await;
+    let slow_desktop = rig.daemon.ready.notifier.lock().await;
+    rig.loads(TRANSCRIBER, 10, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+    sleep(Duration::from_secs(1)).await;
+
+    rig.loads(OTHER_TRANSCRIBER, 10, "cpu");
+    tokio::join!(rig.transcribe_with(OTHER_TRANSCRIBER), async {
+        sleep(Duration::from_secs(5)).await;
+        drop(slow_desktop);
+    });
+
+    assert_eq!(rig.bodies().await, ["whisper-large on CPU"]);
+}
+
+/// A load stopped because the daemon shuts down says nothing.
+#[tokio::test(start_paused = true)]
+async fn a_shutdown_midway_says_nothing() {
+    let rig = Rig::new().await.transcribing().await.tidying().await;
+    rig.loads(TRANSCRIBER, 10, "cpu");
+    rig.loads(TIDY, 30, "cpu");
+    tokio::join!(rig.start(), async {
+        sleep(Duration::from_secs(20)).await;
+        let _ = rig.daemon.shutdown_tx.send(());
+    });
+
+    assert!(rig.daemon.post_processor.read().await.is_none());
+    assert_eq!(rig.said().await, []);
+}
+
+/// A post-processor that failed stops holding the notice back once the user
+/// picks one that loads.
+#[tokio::test(start_paused = true)]
+async fn the_feature_is_ready_once_a_failed_stage_is_replaced() {
+    let rig = Rig::new().await.transcribing().await.tidying().await;
+    rig.loads(TRANSCRIBER, 10, "cpu");
+    rig.fails(TIDY, 10);
+    rig.start().await;
+    assert_eq!(rig.said().await, []);
+
+    rig.loads(OTHER_TIDY, 10, "cpu");
+    rig.tidy_with(OTHER_TIDY).await;
+    assert_eq!(rig.bodies().await, ["voxtral-mini on CPU"]);
+}
+
+/// With the transcription model asleep there is nothing true to say about it.
+#[tokio::test(start_paused = true)]
+async fn a_post_processor_switch_says_nothing_while_transcription_sleeps() {
+    let rig = Rig::new().await;
+    rig.daemon.config.write().await.idle_unload.after_secs = 60;
+    rig.loads(TRANSCRIBER, 1, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+    rig.daemon.model.backdate(Duration::from_secs(120));
+    rig.daemon.all_stages().unload_idle().await;
+
+    rig.loads(TIDY, 10, "cpu");
+    rig.tidy_with(TIDY).await;
+
+    assert_eq!(rig.said().await, []);
+}
+
+// ---------------------------------------------------------------------------
+// 6, 7: its own setting, and only ever a desktop notification.
+// ---------------------------------------------------------------------------
+
+/// The setting turns it off, and the failure notices' setting has no say:
+/// whatever that is, the notice is a desktop notification, and nothing is
+/// typed.
+#[tokio::test(start_paused = true)]
+async fn its_own_setting_decides_and_no_other() {
+    for method in [
+        NotificationMethod::Auto,
+        NotificationMethod::Desktop,
+        NotificationMethod::Typed,
+        NotificationMethod::Off,
+    ] {
+        let rig = Rig::new().await;
+        let (simulator, typed) = crate::output::keyboard::Simulator::capture();
+        *rig.daemon.simulator.write().await = Some(simulator);
+        let (failures, failed) = Notifier::fake(false);
+        *rig.daemon.notifier.lock().await = failures;
+        rig.daemon.config.write().await.notification_method = method;
+
+        rig.loads(TRANSCRIBER, 10, "cpu");
+        rig.transcribe_with(TRANSCRIBER).await;
+        assert_eq!(rig.said().await.len(), 1, "{method:?}");
+
+        rig.daemon.config.write().await.ready_notifications = false;
+        rig.loads(OTHER_TRANSCRIBER, 10, "cpu");
+        rig.transcribe_with(OTHER_TRANSCRIBER).await;
+        assert_eq!(rig.said().await.len(), 1, "turned off, {method:?}");
+
+        assert_eq!(*typed.lock().unwrap(), "");
+        assert!(failed.lock().unwrap().is_empty());
+        assert_eq!(
+            rig.daemon.config.read().await.notification_method,
+            method,
+            "turning it off leaves the failure notices as they were"
+        );
+    }
+}
+
+/// With no desktop notifications to be had, nothing shows: nothing is typed
+/// instead, and the switch still succeeds.
+#[tokio::test(start_paused = true)]
+async fn nothing_shows_without_desktop_notifications() {
+    let rig = Rig::new().await;
+    let (simulator, typed) = crate::output::keyboard::Simulator::capture();
+    *rig.daemon.simulator.write().await = Some(simulator);
+    let (notifier, sent) = Notifier::fake(true);
+    rig.daemon.ready.send_through(notifier).await;
+
+    rig.loads(TRANSCRIBER, 10, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+    sleep(Duration::from_secs(1)).await;
+
+    assert!(sent.lock().unwrap().is_empty());
+    assert_eq!(*typed.lock().unwrap(), "");
+    assert!(rig.daemon.model.read().await.is_some());
+}
+
+/// A load on demand that fails is told by whatever needed it, not here.
+#[tokio::test(start_paused = true)]
+async fn a_load_on_demand_that_fails_says_nothing() {
+    let rig = Rig::new().await.transcribing().await;
+    rig.daemon.config.write().await.idle_unload.after_secs = 60;
+    rig.fails(TRANSCRIBER, 10);
+
+    let loaded = rig
+        .daemon
+        .stage(PipelineStage::Transcription)
+        .ensure_loaded()
+        .await;
+
+    assert!(loaded.is_err());
+    assert_eq!(rig.said().await, []);
+}

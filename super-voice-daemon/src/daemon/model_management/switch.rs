@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::daemon::device_management::PipelineStage;
+use crate::daemon::ready_notices;
 use crate::daemon::types::SuperSTTDaemon;
 use crate::stt_models::backends;
 use log::{info, warn};
@@ -110,10 +111,13 @@ impl SuperSTTDaemon {
         // model (if any) is from the requested backend, otherwise the daemon
         // is idle. Same-source re-selects don't disturb a loaded model.
         let prev_dir = self.active_backend.read().await.clone();
-        let _unloaded = if prev_dir.as_deref() == Some(dir_name.as_str()) {
-            None
-        } else {
+        let changes = prev_dir.as_deref() != Some(dir_name.as_str());
+        let _unloading = changes
+            .then(|| ready_notices::unloading(self, PipelineStage::Transcription.position()));
+        let _unloaded = if changes {
             self.unload_current_model().await
+        } else {
+            None
         };
 
         *self.active_backend.write().await = Some(dir_name.clone());
@@ -154,6 +158,7 @@ impl SuperSTTDaemon {
         if let Some(resp) = self.switch_guard() {
             return resp;
         }
+        let _unloading = ready_notices::unloading(self, PipelineStage::Transcription.position());
         let _unloaded = self.unload_current_model().await;
         *self.active_backend.write().await = None;
         self.config.write().await.clear_active_backend();
@@ -251,9 +256,12 @@ impl SuperSTTDaemon {
 
         // The choice is recorded before the load, so one that fails leaves it
         // selected, as a failed start does.
-        let switched = self
-            .stage(PipelineStage::Transcription)
-            .switch_to(ModelId::new(model.clone(), backend_source))
+        let stage = self.stage(PipelineStage::Transcription);
+        let chosen = ModelId::new(model.clone(), backend_source);
+        let switched =
+            ready_notices::wait_for(self, PipelineStage::Transcription.position(), async move {
+                stage.switch_to(chosen).await
+            })
             .await;
         if let Load::Loaded { .. } = &switched {
             info!("Switched to model: {model}");

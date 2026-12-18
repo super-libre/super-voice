@@ -81,6 +81,7 @@ const SETTINGS_READS: &[(&str, &str)] = &[
     ("/settings/pronunciations", "pronunciations"),
     ("/settings/read_aloud_hotkey", "read_aloud_hotkey"),
     ("/settings/read_method", "read_method"),
+    ("/settings/ready_notifications", "ready_notifications"),
     ("/settings/recording_stop_mode", "recording_stop_mode"),
     ("/settings/stop_after_silence", "stop_after_silence_ms"),
     (
