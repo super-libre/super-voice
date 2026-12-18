@@ -70,7 +70,6 @@ audio-level = Audio level
 automatic = Automatic
 browse = Browse
 building-kernels = Building kernels
-built-for = Built for
 cancel = Cancel
 catalog-not-loaded = Catalog not loaded
 check = Check

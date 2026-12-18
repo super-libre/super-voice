@@ -1553,7 +1553,6 @@ mod tests {
             "backend-needs-its-build",
             "api-key-required",
             "backend-version-source",
-            "built-for",
             "cancel",
             "catalog-not-loaded",
             "catalog-refresh-failed",

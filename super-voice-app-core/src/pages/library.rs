@@ -1142,7 +1142,6 @@ fn installed_row(
                 .map(|s| s.label.clone().unwrap_or_else(|| s.name.clone()))
                 .collect(),
             reaches: backend.allowed_hosts.clone(),
-            built_for: None,
             license: entry.map_or_default(|e| e.license.clone()),
         },
         frameworks: installed_frameworks(backend, entry),

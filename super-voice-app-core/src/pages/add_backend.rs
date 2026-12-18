@@ -202,8 +202,6 @@ pub struct Facts {
     /// The hosts it reaches. Empty means it runs offline, which is worth
     /// saying: it is what someone installing a microphone reader looks for.
     pub reaches: Vec<String>,
-    /// The build this computer would get: its target, and its frameworks.
-    pub built_for: Option<String>,
     pub license: String,
 }
 
@@ -223,18 +221,6 @@ pub fn facts(backend: &RegistryBackend) -> Facts {
             .map(|s| s.label.clone())
             .collect(),
         reaches: backend.allowed_hosts.clone(),
-        built_for: backend
-            .compatibility
-            .selected_asset
-            .as_ref()
-            .filter(|asset| !asset.target.is_empty())
-            .map(|asset| {
-                if asset.accel.is_empty() {
-                    asset.target.clone()
-                } else {
-                    format!("{}, {}", asset.target, asset.accel.join(", "))
-                }
-            }),
         license: backend.license.clone(),
     }
 }
@@ -383,15 +369,13 @@ mod tests {
         assert!(matches!(registry.add_preview, PreviewState::Empty));
     }
 
-    /// The facts name the secrets it needs, the build it would get, and how
-    /// it runs.
+    /// The facts name the secrets it needs, and how it runs.
     #[test]
     fn the_facts_read_the_manifest() {
         let facts = facts(&backend(true).backend);
         assert_eq!(facts.runs_as, RunsAs::Wasm);
         assert_eq!(facts.needs, ["API key"]);
         assert!(facts.reaches.is_empty());
-        assert_eq!(facts.built_for.as_deref(), Some("wasm32-wasip2, cpu"));
         assert_eq!(facts.license, "MIT");
     }
 }

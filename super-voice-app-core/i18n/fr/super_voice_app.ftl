@@ -70,7 +70,6 @@ audio-level = Niveau sonore
 automatic = Automatique
 browse = Parcourir
 building-kernels = Compilation des kernels
-built-for = Plateforme cible
 cancel = Annuler
 catalog-not-loaded = Catalogue non chargé
 check = Vérifier

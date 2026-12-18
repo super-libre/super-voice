@@ -565,7 +565,6 @@ fn facts(row: &Row, cx: &App) -> AnyElement {
         runs_as,
         needs,
         reaches,
-        built_for,
         license,
     } = &row.facts;
     let mono = |text: String| {
@@ -603,9 +602,6 @@ fn facts(row: &Row, cx: &App) -> AnyElement {
     } else {
         list.item(t("reaches"), mono(reaches.join(", ")), 1)
     };
-    if let Some(built_for) = built_for {
-        list = list.item(t("built-for"), mono(built_for.clone()), 1);
-    }
     if !license.is_empty() {
         list = list.item(t("license"), license.clone(), 1);
     }
