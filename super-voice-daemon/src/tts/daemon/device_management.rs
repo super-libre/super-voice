@@ -42,7 +42,8 @@ struct DeviceTarget {
 /// here, and says which of them the build on disk runs. See
 /// [`model_available_devices`].
 pub(crate) struct InstallContext {
-    /// Every framework the backend's builds run on here, installed or not.
+    /// Every framework the backend's builds run on here, installed or not;
+    /// for one installed from a folder, those its own build runs on.
     frameworks: Vec<String>,
     installed_accel: Vec<String>,
 }
@@ -490,13 +491,19 @@ impl SuperTTSDaemon {
     /// which accelerators the build actually has.
     pub(crate) async fn install_context(&self, backend_dir: &std::path::Path) -> InstallContext {
         let host = probe_host().await;
-        let installed_accel =
-            crate::registry::installed::read(backend_dir).map_or_default(|r| r.selected.accel);
+        let record = crate::registry::installed::read(backend_dir);
+        let from_folder = record.as_ref().is_some_and(|r| r.local_path.is_some());
+        let installed_accel = record.map_or_default(|r| r.selected.accel);
         // The installed manifest names every build the release publishes, so
         // the frameworks need no network. One that does not parse offers what
-        // is on disk.
-        let builds = super_voice_registry_types::manifest::Manifest::load_installed(backend_dir)
-            .map_or_default(|m| m.assets.subprocess);
+        // is on disk. So does a backend installed from a folder: a published
+        // build would replace the user's own.
+        let builds = if from_folder {
+            Vec::new()
+        } else {
+            super_voice_registry_types::manifest::Manifest::load_installed(backend_dir)
+                .map_or_default(|m| m.assets.subprocess)
+        };
         InstallContext {
             frameworks: backend_frameworks(&host, &builds, &installed_accel),
             installed_accel,

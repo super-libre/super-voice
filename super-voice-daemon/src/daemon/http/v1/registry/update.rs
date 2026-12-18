@@ -24,6 +24,9 @@ version neither side can parse, is a no-op rather than a silent downgrade. \
 `update_available` on `GET /registry/backend/list` is the same comparison, so a client \
 can offer the button only where this will do something.
 
+A backend installed from a folder is the user's own build, so it is never updated: the \
+answer is `409 installed_from_folder`. Installing its `source` replaces it on purpose.
+
 Like install, the work runs in the background — follow `install_id` on the \
 `registry_install` topic when one is returned.",
     request_body = UpdateRequest,
@@ -35,7 +38,7 @@ Like install, the work runs in the background — follow `install_id` on the \
         (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
         (status = 403, description = "The token lacks the `settings` scope.", body = ErrorEnvelope),
         (status = 404, description = "No catalog entry for that `source` (`not_found`), or nothing is installed under it (`not_installed`).", body = RegistryError),
-        (status = 409, description = "An install or update for this backend is already in flight (`update_in_progress`).", body = RegistryError),
+        (status = 409, description = "An install or update for this backend is already in flight (`update_in_progress`), or the backend was installed from a folder (`installed_from_folder`).", body = RegistryError),
         (status = 422, description = "The newer release has no asset this host can run (`incompatible`).", body = RegistryError),
         (status = 429, description = "Per-client rate limit hit; back off and retry.", body = ErrorEnvelope),
         (status = 503, description = "The catalog could not be fetched and nothing is cached (`registry_unavailable`).", body = RegistryError),

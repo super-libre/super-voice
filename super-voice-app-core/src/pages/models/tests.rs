@@ -40,6 +40,7 @@ fn backend_with_builds(models: &[(&str, &[&str])], installed: &[&str]) -> Backen
         kind: "subprocess".into(),
         allowed_hosts: Vec::new(),
         installed_accel: installed.iter().map(ToString::to_string).collect(),
+        local_path: None,
         models: models
             .iter()
             .map(|(name, devices)| BackendModel {

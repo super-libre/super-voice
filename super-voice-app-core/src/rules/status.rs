@@ -62,6 +62,7 @@ mod unmet_requirements_tests {
             kind: "wasm".to_string(),
             allowed_hosts: Vec::new(),
             installed_accel: Vec::new(),
+            local_path: None,
             models: vec![BackendModel {
                 name: "whisper-1".to_string(),
                 provider: String::new(),
@@ -487,6 +488,7 @@ mod model_status_tests {
             kind: "wasm".to_string(),
             allowed_hosts: Vec::new(),
             installed_accel: Vec::new(),
+            local_path: None,
             models: vec![BackendModel {
                 name: "whisper-1".to_string(),
                 provider: String::new(),
