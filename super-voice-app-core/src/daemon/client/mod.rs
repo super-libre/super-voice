@@ -59,6 +59,7 @@ pub use v1::settings::notification_method::{get_notification_method, set_notific
 pub use v1::settings::preview_typing::{get_preview_typing, set_preview_typing};
 pub use v1::settings::pronunciations::{get_pronunciations, set_pronunciations};
 pub use v1::settings::read_method::{get_read_method, set_read_method};
+pub use v1::settings::ready_notifications::{get_ready_notifications, set_ready_notifications};
 pub use v1::settings::recording_stop_mode::{get_recording_stop_mode, set_recording_stop_mode};
 pub use v1::settings::stop_after_silence::{get_stop_after_silence, set_stop_after_silence};
 pub use v1::settings::type_space_to_find_session::{

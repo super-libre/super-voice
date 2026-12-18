@@ -2,11 +2,12 @@
 //! The Settings page: what both features share. The primary language, the
 //! voice commands' phrases, whether a dictation types a space to find the
 //! assistant session the user is in, how recording and speech failures are
-//! reported, and whether an unused model leaves memory, and after how long.
+//! reported, whether the user is told when the models are ready, and whether
+//! an unused model leaves memory, and after how long.
 //!
-//! The logic is the core's (`pages::settings`): the failure notices, Sleep
-//! When Idle and finding the session move once the daemon has stored them,
-//! the primary language at once. Each control is a kit `Select` or `Switch`
+//! The logic is the core's (`pages::settings`): the failure notices, telling
+//! when the models are ready, Sleep When Idle and finding the session move
+//! once the daemon has stored them, the primary language at once. Each control is a kit `Select` or `Switch`
 //! in a settings row, so a narrow window puts it under its words. Each voice
 //! command's phrases are a list under its row, one field each, as a
 //! context's words are ([`word_list`]).
@@ -227,6 +228,9 @@ impl PageView for SettingsPage {
             .to_vec();
         self.language.primary_language = None;
         self.state.notification_method = NotificationMethod::Auto;
+        // `older-daemon` is one from before this setting.
+        self.state.ready_notifications =
+            (!scenes.contains(&"older-daemon")).then(|| !scenes.contains(&"ready-off"));
         self.state.idle_unload_secs = if scenes.contains(&"awake") { 0 } else { 600 };
         pretend_voice_commands(&mut self.state, scenes);
         self.state.type_space_to_find_session = !scenes.contains(&"find-session-off");
@@ -267,6 +271,9 @@ impl CorePage for SettingsPage {
                     Notice::CouldNotSaveNotificationMethod(e) => {
                         ("notification-method-could-not-save", e)
                     }
+                    Notice::CouldNotSaveReadyNotifications(e) => {
+                        ("ready-notifications-could-not-save", e)
+                    }
                     Notice::CouldNotSaveIdleUnload(e) => ("idle-unload-could-not-save", e),
                     Notice::CouldNotSaveTypeSpaceToFindSession(e) => {
                         ("type-space-to-find-session-could-not-save", e)
@@ -290,6 +297,7 @@ impl CorePage for SettingsPage {
     ) -> Option<Runner<Input>> {
         Some(match effect {
             Effect::ReadNotificationMethod => runner(page::run_load_notification_method()),
+            Effect::ReadReadyNotifications => runner(page::run_load_ready_notifications()),
             Effect::ReadIdleUnload => runner(page::run_load_idle_unload()),
             Effect::ReadTypeSpaceToFindSession => {
                 runner(page::run_load_type_space_to_find_session())
@@ -299,6 +307,7 @@ impl CorePage for SettingsPage {
             Effect::SaveNotificationMethod(method) => {
                 runner(page::run_save_notification_method(method))
             }
+            Effect::SaveReadyNotifications(on) => runner(page::run_save_ready_notifications(on)),
             Effect::SaveIdleUnload(after_secs) => runner(page::run_save_idle_unload(after_secs)),
             Effect::SaveTypeSpaceToFindSession(on) => {
                 runner(page::run_save_type_space_to_find_session(on))
@@ -533,9 +542,32 @@ impl SettingsPage {
                             stacked,
                         )),
                 )
+                .when_some(self.ready_notifications(cx), |rows, row| {
+                    rows.child(Separator::horizontal()).child(row)
+                })
                 .when_some(self.macos_notifications(cx), |rows, row| {
                     rows.child(Separator::horizontal()).child(row)
                 }),
+        )
+    }
+
+    /// Whether a desktop notification says when the models are ready. Only
+    /// once the daemon has said where the setting stands: one from before it
+    /// has nothing to switch.
+    fn ready_notifications(&self, cx: &mut Context<Self>) -> Option<SettingsRow> {
+        let on = self.state.ready_notifications?;
+        Some(
+            SettingsRow::new(t("ready-notifications"))
+                .description(t("ready-notifications-description"))
+                .inline()
+                .control(
+                    Switch::new("ready-notifications")
+                        .checked(on)
+                        .accessibility_label(t("ready-notifications"))
+                        .on_change(cx.listener(|this, on: &bool, window, cx| {
+                            this.send(Input::ReadyNotificationsToggled(*on), window, cx);
+                        })),
+                ),
         )
     }
 
@@ -821,6 +853,9 @@ mod tests {
             "memory",
             "notification-method-could-not-save",
             "notifications",
+            "ready-notifications",
+            "ready-notifications-could-not-save",
+            "ready-notifications-description",
             "off",
             "primary-language",
             "search-languages-progress",

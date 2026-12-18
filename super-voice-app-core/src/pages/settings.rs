@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Settings page: what both features share. The primary language, how
-//! failures are reported, how long an unused model stays in memory, the
-//! voice commands' phrases, whether a dictation types a space to find the
-//! assistant session the user is in, and on macOS whether the menu bar item
-//! shows.
+//! failures are reported, whether the user is told when the models are ready,
+//! how long an unused model stays in memory, the voice commands' phrases,
+//! whether a dictation types a space to find the assistant session the user is
+//! in, and on macOS whether the menu bar item shows.
 //!
 //! Each voice command's phrases are edited one field each, Enter for the
 //! next, as a context's words are. A list is saved when Enter is pressed,
 //! a phrase removed, or a field left, and only when it changed.
 //!
-//! The failure notices, Sleep When Idle and typing a space to find the
-//! session change once the daemon has stored them, so a failed save leaves
-//! the page on the value in force. The primary language shows the pick at
+//! The failure notices, telling when the models are ready, Sleep When Idle and
+//! typing a space to find the session change once the daemon has stored them,
+//! so a failed save leaves the page on the value in force. The primary language shows the pick at
 //! once, as the app always has.
 
 use super_voice_shared::models::notification_method::NotificationMethod;
@@ -19,8 +19,9 @@ use super_voice_shared::models::voice_commands::{VoiceCommand, VoiceCommandsSett
 
 use crate::daemon::client::v1::settings::language;
 use crate::daemon::client::{
-    get_idle_unload, get_notification_method, get_type_space_to_find_session, get_voice_commands,
-    set_idle_unload, set_notification_method, set_type_space_to_find_session, set_voice_command,
+    get_idle_unload, get_notification_method, get_ready_notifications,
+    get_type_space_to_find_session, get_voice_commands, set_idle_unload, set_notification_method,
+    set_ready_notifications, set_type_space_to_find_session, set_voice_command,
 };
 use crate::state::connection::AgentStatus;
 use crate::state::language::LanguageState;
@@ -57,6 +58,13 @@ pub enum Input {
     NotificationMethodPicked(NotificationMethod),
     /// The daemon stored it, or why not.
     NotificationMethodSaved(Result<NotificationMethod, String>),
+    /// The daemon said whether it tells the user when the models are ready, or
+    /// `None` when it couldn't: one from before the setting.
+    ReadyNotificationsLoaded(Option<bool>),
+    /// The user switched it.
+    ReadyNotificationsToggled(bool),
+    /// The daemon stored it, or why not.
+    ReadyNotificationsSaved(Result<bool, String>),
     /// The daemon said how long an unused model stays in memory.
     IdleUnloadLoaded(u64),
     /// Sleep When Idle was switched.
@@ -118,6 +126,9 @@ pub enum Input {
 pub enum Effect {
     /// Read how failures are reported: [`run_load_notification_method`].
     ReadNotificationMethod,
+    /// Read whether the user is told when the models are ready:
+    /// [`run_load_ready_notifications`].
+    ReadReadyNotifications,
     /// Read how long an unused model stays in memory:
     /// [`run_load_idle_unload`].
     ReadIdleUnload,
@@ -130,6 +141,8 @@ pub enum Effect {
     ReadLanguages,
     /// Store it: [`run_save_notification_method`].
     SaveNotificationMethod(NotificationMethod),
+    /// Store it: [`run_save_ready_notifications`].
+    SaveReadyNotifications(bool),
     /// Store it: [`run_save_idle_unload`].
     SaveIdleUnload(u64),
     /// Store it: [`run_save_type_space_to_find_session`].
@@ -159,6 +172,7 @@ pub enum Effect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
     CouldNotSaveNotificationMethod(String),
+    CouldNotSaveReadyNotifications(String),
     CouldNotSaveIdleUnload(String),
     CouldNotSaveTypeSpaceToFindSession(String),
     CouldNotSaveLanguage(String),
@@ -204,6 +218,7 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
         Input::Refresh => Outcome {
             effects: vec![
                 Effect::ReadNotificationMethod,
+                Effect::ReadReadyNotifications,
                 Effect::ReadIdleUnload,
                 Effect::ReadPrimaryLanguage,
                 Effect::ReadLanguages,
@@ -220,6 +235,7 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
         Input::SettingChanged(name) => Outcome {
             effects: match name.as_str() {
                 "notification_method" => vec![Effect::ReadNotificationMethod],
+                "ready_notifications" => vec![Effect::ReadReadyNotifications],
                 "idle_unload" => vec![Effect::ReadIdleUnload],
                 // The voice commands' defaults follow the language.
                 "language" => vec![Effect::ReadPrimaryLanguage, Effect::ReadVoiceCommands],
@@ -239,6 +255,9 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
         Input::NotificationMethodSaved(Err(e)) => {
             Outcome::notice(Notice::CouldNotSaveNotificationMethod(e))
         }
+        Input::ReadyNotificationsLoaded(_)
+        | Input::ReadyNotificationsToggled(_)
+        | Input::ReadyNotificationsSaved(_) => update_ready_notifications(state, input),
         Input::IdleUnloadLoaded(after_secs) | Input::IdleUnloadSaved(Ok(after_secs)) => {
             state.idle_unload_secs = after_secs;
             Outcome::cleared()
@@ -296,6 +315,25 @@ pub fn update(state: &mut SettingsState, language: &mut LanguageState, input: In
         }
         Input::OpenLoginItems => Outcome::effect(Effect::OpenLoginItems),
         voice_commands => update_voice_commands(state, voice_commands),
+    }
+}
+
+/// [`update`] for whether the user is told when the models are ready.
+fn update_ready_notifications(state: &mut SettingsState, input: Input) -> Outcome {
+    match input {
+        Input::ReadyNotificationsLoaded(on) => {
+            state.ready_notifications = on;
+            Outcome::cleared()
+        }
+        Input::ReadyNotificationsToggled(on) => Outcome::effect(Effect::SaveReadyNotifications(on)),
+        Input::ReadyNotificationsSaved(Ok(on)) => {
+            state.ready_notifications = Some(on);
+            Outcome::cleared()
+        }
+        Input::ReadyNotificationsSaved(Err(e)) => {
+            Outcome::notice(Notice::CouldNotSaveReadyNotifications(e))
+        }
+        _ => Outcome::default(),
     }
 }
 
@@ -450,6 +488,7 @@ pub fn heard(event: &crate::events::Event) -> Option<Input> {
             matches!(
                 *name,
                 "notification_method"
+                    | "ready_notifications"
                     | "idle_unload"
                     | "language"
                     | "voice_commands"
@@ -500,6 +539,25 @@ pub async fn run_load_notification_method() -> Input {
         }
     };
     Input::NotificationMethodLoaded(method)
+}
+
+/// Read whether the user is told when the models are ready. A daemon that
+/// can't say has no such setting, and the page shows no switch for it.
+pub async fn run_load_ready_notifications() -> Input {
+    let on = get_ready_notifications()
+        .await
+        .inspect_err(|e| log::warn!("Failed to load whether models are announced: {e}"))
+        .ok();
+    Input::ReadyNotificationsLoaded(on)
+}
+
+pub async fn run_save_ready_notifications(on: bool) -> Input {
+    Input::ReadyNotificationsSaved(
+        set_ready_notifications(on)
+            .await
+            .map(|()| on)
+            .map_err(|e| e.to_string()),
+    )
 }
 
 /// Read how long an unused model stays in memory. A daemon that can't say
@@ -713,6 +771,7 @@ mod tests {
             run(&mut state, Input::Refresh).effects,
             [
                 Effect::ReadNotificationMethod,
+                Effect::ReadReadyNotifications,
                 Effect::ReadIdleUnload,
                 Effect::ReadPrimaryLanguage,
                 Effect::ReadLanguages,
@@ -720,6 +779,14 @@ mod tests {
                 Effect::ReadVoiceCommands,
                 Effect::ReadTypeSpaceToFindSession,
             ]
+        );
+        assert_eq!(
+            run(
+                &mut state,
+                Input::SettingChanged("ready_notifications".into())
+            )
+            .effects,
+            [Effect::ReadReadyNotifications]
         );
         assert_eq!(
             run(&mut state, Input::SettingChanged("idle_unload".into())).effects,
@@ -759,6 +826,58 @@ mod tests {
             run(&mut state, Input::SleepToggled(false)).effects,
             [Effect::SaveIdleUnload(0)]
         );
+    }
+
+    /// Another client's change to a setting the page shows is read again.
+    #[test]
+    fn the_ready_notifications_setting_is_heard() {
+        use super_voice_shared::models::protocol::NotificationEvent;
+        let changed = |setting: &str| {
+            crate::events::Event::Status(NotificationEvent {
+                event_type_field: "daemon_status_changed".into(),
+                event_type: "daemon_status_changed".into(),
+                client_id: "daemon".into(),
+                timestamp: String::new(),
+                data: serde_json::json!({"status": "settings_changed", "setting": setting}),
+            })
+        };
+        assert_eq!(
+            heard(&changed("ready_notifications")),
+            Some(Input::SettingChanged("ready_notifications".into()))
+        );
+        assert_eq!(heard(&changed("volume")), None);
+    }
+
+    /// There is no switch until the daemon says where it stands, so an older
+    /// daemon, which can't, gets none. The switch moves once the daemon has
+    /// stored it, and a failed save leaves it where it was.
+    #[test]
+    fn telling_when_models_are_ready_changes_once_stored() {
+        let mut state = SettingsState::default();
+        assert_eq!(state.ready_notifications, None);
+        run(&mut state, Input::ReadyNotificationsLoaded(Some(true)));
+        assert_eq!(state.ready_notifications, Some(true));
+
+        let outcome = run(&mut state, Input::ReadyNotificationsToggled(false));
+        assert_eq!(outcome.effects, [Effect::SaveReadyNotifications(false)]);
+        assert_eq!(state.ready_notifications, Some(true));
+
+        let failed = run(
+            &mut state,
+            Input::ReadyNotificationsSaved(Err("down".into())),
+        );
+        assert_eq!(
+            failed.notice,
+            Some(Notice::CouldNotSaveReadyNotifications("down".into()))
+        );
+        assert_eq!(state.ready_notifications, Some(true));
+
+        let saved = run(&mut state, Input::ReadyNotificationsSaved(Ok(false)));
+        assert!(saved.clear_notice);
+        assert_eq!(state.ready_notifications, Some(false));
+
+        run(&mut state, Input::ReadyNotificationsLoaded(None));
+        assert_eq!(state.ready_notifications, None);
     }
 
     /// On until the daemon says otherwise; the switch moves once the
