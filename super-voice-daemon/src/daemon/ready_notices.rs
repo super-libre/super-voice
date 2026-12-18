@@ -44,9 +44,12 @@ pub(crate) trait Feature: Clone + Send + Sync + 'static {
     /// The daemon's config.
     fn daemon_config(&self) -> &Arc<tokio::sync::RwLock<DaemonConfig>>;
 
-    /// The feature's main model, when every stage the user selected is up.
-    /// `None` when any is not.
-    fn running(&self) -> impl Future<Output = Option<Running>> + Send;
+    /// The models in memory, the main one first, when every stage the user
+    /// selected is up. Empty when any is not.
+    ///
+    /// A stage asleep while idle is as good as up: the next use wakes it, and
+    /// clients are told it is ready. One that failed to load is not.
+    fn running(&self) -> impl Future<Output = Vec<Running>> + Send;
 }
 
 /// A model in memory, and the framework it runs on (`cpu`, `vulkan`, …).
@@ -68,15 +71,37 @@ impl Running {
         })
     }
 
-    /// The notification's body. A backend names its models, so the name is
-    /// made safe to show as its failures are.
-    fn body(&self) -> String {
-        let model = sanitize(&self.model);
-        match device_name(&self.device) {
-            Some(device) => format!("{model} on {device}"),
-            None => format!("{model}, online"),
-        }
+    /// The model's name. A backend names its models, so it is made safe to
+    /// show as a backend's failures are.
+    fn name(&self) -> String {
+        sanitize(&self.model)
     }
+
+    fn device_name(&self) -> Option<&str> {
+        device_name(&self.device)
+    }
+}
+
+/// The notification's body: each model and where it runs, said once when that
+/// is the same for all of them.
+fn body(running: &[Running]) -> String {
+    let device = running.first().and_then(Running::device_name);
+    if running.iter().all(|model| model.device_name() == device) {
+        let names: Vec<String> = running.iter().map(Running::name).collect();
+        let names = names.join(" and ");
+        return match device {
+            Some(device) => format!("{names} on {device}"),
+            None => format!("{names}, online"),
+        };
+    }
+    let each: Vec<String> = running
+        .iter()
+        .map(|model| match model.device_name() {
+            Some(device) => format!("{} on {device}", model.name()),
+            None => format!("{} online", model.name()),
+        })
+        .collect();
+    each.join(", ")
 }
 
 /// A framework as people name it, or `None` for a model that runs online.
@@ -408,10 +433,11 @@ async fn notify<F: Feature>(feature: &F, over: Over) {
     if !feature.daemon_config().read().await.ready_notifications {
         return;
     }
-    let Some(running) = feature.running().await else {
+    let running = feature.running().await;
+    if running.is_empty() {
         debug!("Not saying \"{}\": a selected model is not up", F::READY);
         return;
-    };
+    }
     let notices = feature.ready_notices();
     let mut notifier = notices.notifier.lock().await;
     if notices.wait().changes != over.changes {
@@ -421,7 +447,7 @@ async fn notify<F: Feature>(feature: &F, over: Over) {
         );
         return;
     }
-    let body = running.body();
+    let body = body(&running);
     match notifier.send(F::READY, &body).await {
         Ok(()) => info!("Said \"{}\": {body}", F::READY),
         Err(e) => debug!("Could not show \"{}\" ({body}): {e:#}", F::READY),

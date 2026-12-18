@@ -86,25 +86,22 @@ impl Feature for SuperSTTDaemon {
         &self.config
     }
 
-    /// The transcription model, with post-processing up too when it is on. A
-    /// post-processor asleep while idle is as good as up: the next dictation
-    /// wakes it, and clients are told it is idle, not unloaded. One that
-    /// failed to load is not.
-    async fn running(&self) -> Option<Running> {
-        let transcription = Running::in_stage(&self.stage(PipelineStage::Transcription)).await?;
-        let post_processing = self.config.read().await.post_processor.is_active();
-        if post_processing {
-            let stage = self.stage(PipelineStage::PostProcessor);
-            let up = Running::in_stage(&stage).await.is_some()
-                || (self
-                    .ready
-                    .is_asleep(PipelineStage::PostProcessor.position())
-                    && stage.loads_on_demand().await);
-            if !up {
-                return None;
+    async fn running(&self) -> Vec<Running> {
+        let mut stages = vec![PipelineStage::Transcription];
+        if self.config.read().await.post_processor.is_active() {
+            stages.push(PipelineStage::PostProcessor);
+        }
+        let mut running = Vec::new();
+        for stage in stages {
+            let position = stage.position();
+            let stage = self.stage(stage);
+            if let Some(model) = Running::in_stage(&stage).await {
+                running.push(model);
+            } else if !(self.ready.is_asleep(position) && stage.loads_on_demand().await) {
+                return Vec::new();
             }
         }
-        Some(transcription)
+        running
     }
 }
 

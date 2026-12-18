@@ -63,8 +63,8 @@ impl Feature for SuperTTSDaemon {
         &self.config
     }
 
-    async fn running(&self) -> Option<Running> {
-        Running::in_stage(&self.stage()).await
+    async fn running(&self) -> Vec<Running> {
+        Running::in_stage(&self.stage()).await.into_iter().collect()
     }
 }
 

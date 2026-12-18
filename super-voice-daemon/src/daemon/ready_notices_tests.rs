@@ -400,7 +400,7 @@ async fn a_load_after_an_unload_says_the_feature_is_ready() {
 /// name comes from a backend's manifest, so no markup in it gets through.
 #[test]
 fn the_body_names_the_model_and_where_it_runs() {
-    let body = |model: &str, device: &str| running(model, device).body();
+    let body = |model: &str, device: &str| super::body(&[running(model, device)]);
     assert_eq!(body("m", "cpu"), "m on CPU");
     assert_eq!(body("m", "cuda"), "m on CUDA");
     assert_eq!(body("m", "rocm"), "m on ROCm");
@@ -411,12 +411,41 @@ fn the_body_names_the_model_and_where_it_runs() {
     assert_eq!(body("<a>m</a>\n", "cpu"), "&lt;a&gt;m&lt;/a&gt; on CPU");
 }
 
+/// Two models on one framework share it, and two on different ones each
+/// name their own.
+#[test]
+fn the_body_names_two_models() {
+    let body = |first: &str, second: &str| {
+        super::body(&[running("qwen3-asr-0.6b", first), running("s1-mini", second)])
+    };
+    assert_eq!(
+        body("vulkan", "vulkan"),
+        "qwen3-asr-0.6b and s1-mini on Vulkan"
+    );
+    assert_eq!(
+        body("vulkan", "cpu"),
+        "qwen3-asr-0.6b on Vulkan, s1-mini on CPU"
+    );
+    assert_eq!(
+        body("remote", "remote"),
+        "qwen3-asr-0.6b and s1-mini, online"
+    );
+    assert_eq!(
+        body("remote", "cpu"),
+        "qwen3-asr-0.6b online, s1-mini on CPU"
+    );
+    assert_eq!(
+        body("cuda", "remote"),
+        "qwen3-asr-0.6b on CUDA, s1-mini online"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // 3: once, when the whole feature is ready.
 // ---------------------------------------------------------------------------
 
 /// Speech to text waits for post-processing, whichever of the two is last,
-/// and is said once, naming the transcription model.
+/// and is said once, naming both.
 #[tokio::test(start_paused = true)]
 async fn speech_to_text_waits_for_post_processing() {
     for (transcriber, tidy) in [(6, 25), (25, 6)] {
@@ -429,14 +458,17 @@ async fn speech_to_text_waits_for_post_processing() {
         assert_eq!(rig.said().await, [], "one of the two is still loading");
 
         loads.await.expect("the loads end");
-        assert_eq!(rig.said().await, speech_to_text("voxtral-mini on Vulkan"));
+        assert_eq!(
+            rig.said().await,
+            speech_to_text("voxtral-mini on Vulkan, tidy on CPU")
+        );
     }
 }
 
 /// Loading the post-processor alone makes speech to text ready again, so it
-/// is said, however short the load. It names the transcription model.
+/// is said, however short the load, and it names both models.
 #[tokio::test(start_paused = true)]
-async fn a_post_processor_switch_names_the_transcription_model() {
+async fn a_post_processor_switch_names_both_models() {
     let rig = Rig::new().await;
     rig.loads(TRANSCRIBER, 1, "vulkan");
     rig.transcribe_with(TRANSCRIBER).await;
@@ -444,7 +476,10 @@ async fn a_post_processor_switch_names_the_transcription_model() {
     rig.loads(TIDY, 2, "vulkan");
     rig.tidy_with(TIDY).await;
 
-    assert_eq!(rig.said().await, speech_to_text("voxtral-mini on Vulkan"));
+    assert_eq!(
+        rig.said().await,
+        speech_to_text("voxtral-mini and tidy on Vulkan")
+    );
 }
 
 /// The post-processor is picked first and takes over a minute. Meanwhile the
@@ -472,7 +507,10 @@ async fn a_transcription_model_switched_under_a_long_post_processor_load_is_said
         assert_eq!(rig.said().await, [], "the post-processor is still loading");
     });
 
-    assert_eq!(rig.said().await, speech_to_text("voxtral-mini on Vulkan"));
+    assert_eq!(
+        rig.said().await,
+        speech_to_text("voxtral-mini and tidy on Vulkan")
+    );
 }
 
 /// A model loading again for a changed option holds the notice back, though
@@ -495,7 +533,7 @@ async fn a_reload_under_way_holds_the_notice_back() {
     );
 
     assert!(said_midway.is_empty(), "{said_midway:?}");
-    assert_eq!(rig.bodies().await, ["voxtral-mini on CPU"]);
+    assert_eq!(rig.bodies().await, ["voxtral-mini and tidy on CPU"]);
 }
 
 /// A post-processor asleep while idle doesn't hold the notice back: the next
@@ -656,7 +694,7 @@ async fn a_device_recorded_under_a_load_keeps_its_notice() {
         assert_eq!(rig.said().await, [], "recording a device loads nothing");
     });
 
-    assert_eq!(rig.bodies().await, ["voxtral-mini on CPU"]);
+    assert_eq!(rig.bodies().await, ["voxtral-mini and tidy on CPU"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -924,7 +962,22 @@ async fn the_feature_is_ready_once_a_failed_stage_is_replaced() {
 
     rig.loads(OTHER_TIDY, 10, "cpu");
     rig.tidy_with(OTHER_TIDY).await;
-    assert_eq!(rig.bodies().await, ["voxtral-mini on CPU"]);
+    assert_eq!(rig.bodies().await, ["voxtral-mini and s1-mini on CPU"]);
+}
+
+/// A transcription model asleep while idle is as good as up, as the app shows
+/// it: the notice comes, naming the model that is loaded.
+#[tokio::test(start_paused = true)]
+async fn a_sleeping_transcription_model_counts_as_ready() {
+    let rig = Rig::new().await;
+    rig.loads(TRANSCRIBER, 1, "cpu");
+    rig.transcribe_with(TRANSCRIBER).await;
+    rig.fall_asleep().await;
+
+    rig.loads(TIDY, 10, "vulkan");
+    rig.tidy_with(TIDY).await;
+
+    assert_eq!(rig.said().await, speech_to_text("tidy on Vulkan"));
 }
 
 /// A post-processor alone is not speech to text: with no transcription model
