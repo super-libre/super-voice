@@ -13,6 +13,8 @@
 //!   (speech to text), or synthesis's (text to speech, as `configure-tts`).
 //! - `build`: asked whether to download Whisper's Vulkan build.
 //! - `tts-ready`: synthesis's `kokoro-82m` downloaded and ready.
+//! - `measured`: the daemon measured the running model: transcription's on
+//!   the GPU, or synthesis's `kokoro-82m`, ready on the CPU.
 
 use gpui_kit::{Context, Window};
 use serde_json::json;
@@ -26,6 +28,7 @@ use super_voice_app_core::state::Stage;
 use super_voice_app_core::state::language::LanguageResolution;
 use super_voice_app_core::state::model_operations::ModelOperationState;
 use super_voice_app_core::state::voice::{VoiceChoice, VoiceResolution, VoiceState};
+use super_voice_shared::models::backend_memory::BackendMemory;
 use super_voice_shared::models::protocol::{DownloadProgress, GpuInfo};
 
 use super::ModelsPage;
@@ -280,6 +283,24 @@ pub fn pretend(
     cx.notify();
 }
 
+/// `view` running on `device`, and what the daemon measured of it.
+fn measure(
+    page: &mut ModelsPage,
+    stage: Stage,
+    view: StageState,
+    device: &str,
+    used: BackendMemory,
+) {
+    let running = serde_json::from_value(json!({ "preference": device, "resolved_accel": device }))
+        .expect("a made-up device");
+    let view = StageState {
+        device: Some(running),
+        ..view
+    };
+    take(page, Input::ViewLoaded(stage, Ok(view)));
+    take(page, Input::MemoryMeasured(vec![used]));
+}
+
 fn speech_to_text(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
     if has("openai") {
         fill(
@@ -305,6 +326,22 @@ fn speech_to_text(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
                 result: Ok(vec!["cuda".into(), "vulkan".into(), "cpu".into()]),
             },
         );
+        if has("measured") {
+            measure(
+                page,
+                Stage::Transcription,
+                view(WHISPER, "Whisper", "large-v3-turbo", true),
+                "cuda",
+                BackendMemory {
+                    feature: "stt".into(),
+                    stage: 1,
+                    source: WHISPER.into(),
+                    model: "large-v3-turbo".into(),
+                    gpu_bytes: Some(2_791_728_742),
+                    ram_bytes: Some(734_003_200),
+                },
+            );
+        }
     }
     let post = Stage::PostProcessing;
     if has("empty") {
@@ -363,14 +400,31 @@ fn text_to_speech(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
         );
         return;
     }
-    let ready = has("tts-ready");
+    let measured = has("measured");
+    let ready = has("tts-ready") || measured;
     fill(
         page,
         stage,
         vec![kokoro(), qwen_tts()],
         view(KOKORO, "Kokoro", "kokoro-82m", ready),
-        "cuda",
+        if measured { "cpu" } else { "cuda" },
     );
+    if measured {
+        measure(
+            page,
+            stage,
+            view(KOKORO, "Kokoro", "kokoro-82m", true),
+            "cpu",
+            BackendMemory {
+                feature: "tts".into(),
+                stage: 1,
+                source: KOKORO.into(),
+                model: "kokoro-82m".into(),
+                gpu_bytes: Some(0),
+                ram_bytes: Some(1_288_490_189),
+            },
+        );
+    }
     page.voice = VoiceState {
         resolution: Some(VoiceResolution {
             effective: Some("af_heart".into()),

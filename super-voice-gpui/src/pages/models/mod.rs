@@ -192,6 +192,10 @@ impl PageView for ModelsPage {
                 let input = library::Input::Event(install.clone());
                 self.send(In::Install(input), window, cx);
             }
+            Event::BackendMemory(backends) => {
+                let input = page::Input::MemoryMeasured(backends.clone());
+                self.send(In::Models(input), window, cx);
+            }
             _ => {}
         }
     }

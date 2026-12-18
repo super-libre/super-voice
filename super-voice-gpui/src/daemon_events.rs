@@ -10,9 +10,10 @@
 //! stream that drops says so ([`Event::Disconnected`]), as does one that ends
 //! any other way, so the window asks the daemon at once whether it is gone.
 
-use futures_util::StreamExt as _;
+use futures_util::{Stream, StreamExt as _};
 use gpui_kit::{Context, EventEmitter, Task};
 use super_voice_app_core::events::{self, Event};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::runtime;
 
@@ -54,16 +55,8 @@ impl DaemonEvents {
     /// Read the stream from a new subscription.
     pub fn restart(&mut self, cx: &mut Context<Self>) {
         self.stop();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let reader = runtime::spawn(async move {
-            let mut stream = std::pin::pin!(events::subscribe());
-            while let Some(event) = stream.next().await {
-                if tx.send(event).is_err() {
-                    return;
-                }
-            }
-        });
-        self.reader = Some(reader.abort_handle());
+        let (reader, mut rx) = read(events::subscribe());
+        self.reader = Some(reader);
         self.forward = Some(cx.spawn(async move |this, cx| {
             let mut refused = false;
             while let Some(event) = rx.recv().await {
@@ -101,4 +94,80 @@ impl Drop for DaemonEvents {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// What each loaded backend uses (`events::subscribe_backend_memory`), as a
+/// GPUI model. The daemon measures while this is read, so the window reads it
+/// only while a Models page is shown.
+#[derive(Default)]
+pub struct MemoryEvents {
+    /// The reading on the core's runtime, and the hand-over on the UI thread.
+    reading: Option<(tokio::task::AbortHandle, Task<()>)>,
+}
+
+impl EventEmitter<DaemonEvent> for MemoryEvents {}
+
+impl MemoryEvents {
+    /// Read the stream while `shown`, and stop otherwise. One that ended, as
+    /// an older daemon's does, is started again by the next call.
+    pub fn read_while(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if !shown {
+            if self.stop() {
+                // Nobody measures now, so nothing is known.
+                cx.emit(DaemonEvent(Event::BackendMemory(Vec::new())));
+            }
+            return;
+        }
+        if self
+            .reading
+            .as_ref()
+            .is_some_and(|(reader, _)| !reader.is_finished())
+        {
+            return;
+        }
+        let (reader, mut rx) = read(events::subscribe_backend_memory());
+        let forward = cx.spawn(async move |this, cx| {
+            while let Some(event) = rx.recv().await {
+                if this
+                    .update(cx, |_, cx| cx.emit(DaemonEvent(event)))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        self.reading = Some((reader, forward));
+    }
+
+    /// Stop reading. Whether it was.
+    fn stop(&mut self) -> bool {
+        let Some((reader, _)) = self.reading.take() else {
+            return false;
+        };
+        reader.abort();
+        true
+    }
+}
+
+impl Drop for MemoryEvents {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Read `stream` on the core's runtime, its events to be received on the UI
+/// thread.
+fn read(
+    stream: impl Stream<Item = Event> + Send + 'static,
+) -> (tokio::task::AbortHandle, UnboundedReceiver<Event>) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let reader = runtime::spawn(async move {
+        let mut stream = std::pin::pin!(stream);
+        while let Some(event) = stream.next().await {
+            if tx.send(event).is_err() {
+                return;
+            }
+        }
+    });
+    (reader.abort_handle(), rx)
 }

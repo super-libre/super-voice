@@ -7,6 +7,8 @@
 //! [`ModelsState`] alone, without the full backend list the older apps
 //! kept beside it.
 
+use super_voice_shared::models::backend_memory::Amount;
+
 use crate::daemon::backends::BackendInfo;
 use crate::rules::status::{
     ModelStatus, classify_block_status, classify_model_status, speaks_in_nothing,
@@ -55,8 +57,13 @@ pub fn stage_status(cards: &ModelsState, stage: Stage, voice: &VoiceState) -> Mo
 /// GPU's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Memory {
-    /// The running model uses about this much.
+    /// The running model uses about this much, as its backend estimates.
     Uses(u64),
+    /// The running model, on the GPU, is using this much of its memory, as
+    /// measured.
+    UsingGpu(u64),
+    /// The running model, on the CPU, is using this much RAM, as measured.
+    UsingRam(u64),
     /// The staged model needs about this much; where it goes says nothing
     /// of fitting (the CPU, or a GPU the daemon reported nothing about).
     Needs(u64),
@@ -74,7 +81,8 @@ pub fn memory(cards: &ModelsState, stage: Stage) -> Option<Memory> {
     let card = card(cards, stage);
     let backend = card.backend?;
     match &card.shown {
-        Shown::Running { model, .. } => estimate(backend, model).map(Memory::Uses),
+        Shown::Running { model, .. } => measured(cards, stage, &backend.source, model)
+            .or_else(|| estimate(backend, model).map(Memory::Uses)),
         Shown::Staging { model: Some(model) } if !card.no_device => {
             let needed = estimate(backend, model)?;
             if let Some((needed, free)) = card.vram_shortfall {
@@ -94,6 +102,25 @@ pub fn memory(cards: &ModelsState, stage: Stage) -> Option<Memory> {
     }
 }
 
+/// What `model` of `source` is using in `stage`, as the daemon measured it
+/// where the model is loaded: the GPU's memory, or RAM on the CPU. `None` when
+/// that one is unknown, or too little to show, and while the model isn't
+/// loaded (idle), when it has no running device.
+fn measured(cards: &ModelsState, stage: Stage, source: &str, model: &str) -> Option<Memory> {
+    let used = cards.used_memory.iter().find(|used| {
+        Stage::from_wire(Some(&used.feature), used.stage) == Some(stage)
+            && used.source == source
+            && used.model == model
+    })?;
+    let (bytes, using): (_, fn(u64) -> Memory) = match cards.view(stage).running_device()? {
+        "cpu" => (used.ram_bytes, Memory::UsingRam),
+        _ => (used.gpu_bytes, Memory::UsingGpu),
+    };
+    bytes
+        .filter(|bytes| !Amount::of(*bytes).is_none())
+        .map(using)
+}
+
 /// The bytes `backend` says `model` needs, when it says.
 fn estimate(backend: &BackendInfo, model: &str) -> Option<u64> {
     backend
@@ -106,6 +133,7 @@ fn estimate(backend: &BackendInfo, model: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use super_voice_shared::models::backend_memory::BackendMemory;
     use super_voice_shared::models::protocol::GpuInfo;
 
     use super::super::{Input, update};
@@ -324,6 +352,153 @@ mod tests {
         let running = page(Stage::Transcription, 3 * GIB, true, "cuda");
         assert_eq!(
             memory(&running, Stage::Transcription),
+            Some(Memory::Uses(3 * GIB))
+        );
+    }
+
+    /// The card of a loaded model the daemon measured, on `device`.
+    fn measured_on(estimate: u64, device: &str, backends: Vec<BackendMemory>) -> ModelsState {
+        let mut cards = page(Stage::Transcription, estimate, true, device);
+        let loaded = view_on(device, true, ModelState::Loaded);
+        update(
+            &mut cards,
+            Input::ViewLoaded(Stage::Transcription, Ok(loaded)),
+        );
+        update(&mut cards, Input::MemoryMeasured(backends));
+        cards
+    }
+
+    /// Whisper's view, with the device the daemon says it was loaded on.
+    fn view_on(device: &str, loaded: bool, state: ModelState) -> StageState {
+        StageState {
+            device: serde_json::from_value(
+                serde_json::json!({ "preference": device, "resolved_accel": device }),
+            )
+            .expect("a device"),
+            ..view(Some(SOURCE), loaded, state)
+        }
+    }
+
+    /// What the daemon measured of `large`.
+    fn used(gpu_bytes: Option<u64>, ram_bytes: Option<u64>) -> BackendMemory {
+        BackendMemory {
+            feature: "stt".into(),
+            stage: 1,
+            source: SOURCE.into(),
+            model: "large".into(),
+            gpu_bytes,
+            ram_bytes,
+        }
+    }
+
+    /// The line of `large`, estimated at 3 GiB, loaded on `device`.
+    fn line(device: &str, gpu: Option<u64>, ram: Option<u64>) -> Option<Memory> {
+        memory(
+            &measured_on(3 * GIB, device, vec![used(gpu, ram)]),
+            Stage::Transcription,
+        )
+    }
+
+    #[test]
+    fn a_model_on_the_gpu_says_its_gpu_memory() {
+        for device in ["cuda", "rocm", "vulkan", "metal"] {
+            assert_eq!(
+                line(device, Some(6 * GIB), Some(GIB)),
+                Some(Memory::UsingGpu(6 * GIB)),
+                "{device}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_model_on_the_cpu_says_its_ram() {
+        assert_eq!(
+            line("cpu", Some(GIB / 2), Some(GIB)),
+            Some(Memory::UsingRam(GIB))
+        );
+    }
+
+    /// Each falls back to the estimate by itself: the other number is about
+    /// something else. So does one too small to show.
+    #[test]
+    fn an_unknown_amount_keeps_the_estimate_whatever_the_other_is() {
+        for unknown in [None, Some(0), Some(1 << 20)] {
+            for (device, gpu, ram) in [
+                ("cuda", unknown, Some(GIB)),
+                ("cpu", Some(6 * GIB), unknown),
+            ] {
+                assert_eq!(
+                    line(device, gpu, ram),
+                    Some(Memory::Uses(3 * GIB)),
+                    "{unknown:?} on {device}"
+                );
+            }
+        }
+    }
+
+    /// A model that declares no estimate still says what was measured.
+    #[test]
+    fn a_measure_needs_no_estimate() {
+        let cards = measured_on(0, "cuda", vec![used(Some(6 * GIB), None)]);
+        assert_eq!(
+            memory(&cards, Stage::Transcription),
+            Some(Memory::UsingGpu(6 * GIB))
+        );
+    }
+
+    /// No longer measured, as when the stream dropped: the estimate again.
+    #[test]
+    fn a_forgotten_measure_goes_back_to_the_estimate() {
+        let mut cards = measured_on(3 * GIB, "cuda", vec![used(Some(6 * GIB), None)]);
+        update(&mut cards, Input::MemoryMeasured(Vec::new()));
+        assert_eq!(
+            memory(&cards, Stage::Transcription),
+            Some(Memory::Uses(3 * GIB))
+        );
+    }
+
+    /// A value for another model, stage or backend isn't this card's.
+    #[test]
+    fn another_backends_value_is_not_this_ones() {
+        let six = || used(Some(6 * GIB), None);
+        let others = [
+            BackendMemory {
+                model: "small".into(),
+                ..six()
+            },
+            BackendMemory {
+                source: "github.com/x/other".into(),
+                ..six()
+            },
+            BackendMemory { stage: 2, ..six() },
+            BackendMemory {
+                feature: "tts".into(),
+                ..six()
+            },
+        ];
+        for other in others {
+            let cards = measured_on(3 * GIB, "cuda", vec![other.clone()]);
+            assert_eq!(
+                memory(&cards, Stage::Transcription),
+                Some(Memory::Uses(3 * GIB)),
+                "{other:?}"
+            );
+        }
+    }
+
+    /// An idle model is out of memory, whatever was last measured.
+    #[test]
+    fn an_idle_model_keeps_the_estimate() {
+        let mut cards = measured_on(3 * GIB, "cuda", vec![used(Some(6 * GIB), None)]);
+        update(
+            &mut cards,
+            Input::ViewLoaded(
+                Stage::Transcription,
+                Ok(view_on("cuda", false, ModelState::Idle)),
+            ),
+        );
+        assert_eq!(
+            memory(&cards, Stage::Transcription),
             Some(Memory::Uses(3 * GIB))
         );
     }
