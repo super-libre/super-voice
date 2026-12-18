@@ -15,12 +15,12 @@ use super_voice_registry_types::manifest::{Device, ModelRole, VoiceModel};
 use super_voice_shared::models::notification_method::NotificationMethod;
 use tokio::time::sleep;
 
-const SOURCE: &str = "github.com/super-stt/local";
-const TRANSCRIBER: &str = "voxtral-mini";
-const OTHER_TRANSCRIBER: &str = "whisper-large";
-const TIDY: &str = "tidy";
+pub(crate) const SOURCE: &str = "github.com/super-stt/local";
+pub(crate) const TRANSCRIBER: &str = "voxtral-mini";
+pub(crate) const OTHER_TRANSCRIBER: &str = "whisper-large";
+pub(crate) const TIDY: &str = "tidy";
 const OTHER_TIDY: &str = "s1-mini";
-const VOICE: &str = "kokoro-82m";
+pub(crate) const VOICE: &str = "kokoro-82m";
 
 type Sent = Arc<std::sync::Mutex<Vec<(String, String)>>>;
 
@@ -96,14 +96,14 @@ impl crate::tts::tts_models::synthesize::Synthesize for Fake {
 
 /// A daemon with one backend serving every model above, all of them running
 /// on the CPU or a GPU, and what its two features' notices showed.
-struct Rig {
-    daemon: SuperSTTDaemon,
+pub(crate) struct Rig {
+    pub(crate) daemon: SuperSTTDaemon,
     stt: Sent,
     tts: Sent,
 }
 
 impl Rig {
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         let daemon = test_daemon().await;
         let model = |name: &str, role| {
             let mut model = transcription_model(SOURCE);
@@ -134,7 +134,7 @@ impl Rig {
     }
 
     /// With `TRANSCRIBER` selected, as in a config saved before.
-    async fn transcribing(self) -> Self {
+    pub(crate) async fn transcribing(self) -> Self {
         let mut config = self.daemon.config.write().await;
         config.update_preferred_model(TRANSCRIBER.into(), SOURCE.into());
         drop(config);
@@ -142,7 +142,7 @@ impl Rig {
     }
 
     /// With `TIDY` selected too.
-    async fn tidying(self) -> Self {
+    pub(crate) async fn tidying(self) -> Self {
         let mut config = self.daemon.config.write().await;
         config.enable_post_processor(TIDY.into(), SOURCE.into());
         drop(config);
@@ -150,12 +150,12 @@ impl Rig {
     }
 
     /// The next load of `model` takes `secs`, and runs it on `device`.
-    fn loads(&self, model: &str, secs: u64, device: &'static str) {
+    pub(crate) fn loads(&self, model: &str, secs: u64, device: &'static str) {
         self.script(model, secs, Ok(device));
     }
 
     /// The next load of `model` fails after `secs`.
-    fn fails(&self, model: &str, secs: u64) {
+    pub(crate) fn fails(&self, model: &str, secs: u64) {
         self.script(model, secs, Err("out of memory"));
     }
 

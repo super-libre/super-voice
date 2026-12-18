@@ -456,4 +456,4 @@ async fn notify<F: Feature>(feature: &F, over: Over) {
 
 #[cfg(test)]
 #[path = "ready_notices_tests.rs"]
-mod tests;
+pub(crate) mod tests;

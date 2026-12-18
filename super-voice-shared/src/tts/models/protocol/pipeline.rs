@@ -35,7 +35,7 @@ pub const fn default_stage() -> u32 {
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::models::protocol::ModelState;
+pub use crate::models::protocol::{LoadFailure, ModelState};
 
 /// What a stage does to the utterance passing through it.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +100,12 @@ pub struct StageModelReport {
     /// use loads it), or `not_loaded`. `loaded` is true exactly when this is.
     /// The same type as speech to text's, since both load the same way.
     pub state: ModelState,
+    /// Why the last load of that model failed; `null` when it did not.
+    ///
+    /// It stays until the stage's next load starts, its model or backend
+    /// changes, or it is unloaded. A load the user cancelled is not one that
+    /// failed. Absent from a daemon older than the field.
+    pub load_failure: Option<LoadFailure>,
     /// The accelerator the selection runs on; `null` when nothing is selected.
     ///
     /// What it *could* run on is `GET /tts/pipeline/{stage}/model/{model}/device/list`,
@@ -193,6 +199,7 @@ mod tests {
             model: None,
             loaded: false,
             state: ModelState::NotLoaded,
+            load_failure: None,
             device: None,
             switch: None,
         }
@@ -336,6 +343,7 @@ mod tests {
             model: Some("kokoro-82m".to_string()),
             loaded: false,
             state: ModelState::NotLoaded,
+            load_failure: None,
             device: Some(StageModelDevice {
                 preference: "cpu".to_string(),
                 resolved_accel: Some("cpu".to_string()),

@@ -122,7 +122,7 @@ impl SuperSTTDaemon {
             }
         };
         let selection = (!model.is_empty() && !source.is_empty()).then_some((model, source));
-        let (model, device, loaded) = match &selection {
+        let (model, device, loaded, load_failure) = match &selection {
             Some((model, source)) => {
                 // Whether *this* selection is the instance that is up, not
                 // merely whether the stage has something loaded: mid-switch the
@@ -137,9 +137,10 @@ impl SuperSTTDaemon {
                             .await,
                     ),
                     running.is_some(),
+                    self.load_failures.of(stage.position(), model, source),
                 )
             }
-            None => (None, None, false),
+            None => (None, None, false, None),
         };
         let on_demand = !loaded && self.stage(stage).loads_on_demand().await;
 
@@ -148,6 +149,7 @@ impl SuperSTTDaemon {
             model,
             loaded,
             state: model_state(loaded, on_demand),
+            load_failure,
             device,
             switch: self.stage_switch(stage),
         }

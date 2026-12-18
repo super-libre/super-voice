@@ -61,6 +61,7 @@ impl SuperSTTDaemon {
         self.events.publish_daemon_status(DaemonStatusEvent::Ready {
             model_loaded: true,
             model_state: ModelState::Loaded,
+            load_failure: None,
             model_name: Some(name.to_string()),
             actual_device: Some(actual_device.to_string()),
             preferred_device: None,

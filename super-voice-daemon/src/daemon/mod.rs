@@ -12,6 +12,7 @@ pub mod events;
 pub mod http;
 pub(crate) mod language;
 pub mod language_handlers;
+pub(crate) mod load_failures;
 pub mod model_management;
 pub mod pipeline_handlers;
 pub mod post_processing;

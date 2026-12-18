@@ -147,6 +147,7 @@ impl SuperSTTDaemon {
             ready: Arc::new(crate::daemon::ready_notices::ReadyNotices::new(
                 crate::output::notification::Notifier::desktop_as("speech-to-text-ready"),
             )),
+            load_failures: Arc::default(),
             #[cfg(test)]
             scripted_loads: crate::daemon::test_fixtures::ScriptedLoads::default(),
             self_update: Arc::new(crate::self_update::checker()),

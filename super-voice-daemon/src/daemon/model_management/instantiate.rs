@@ -190,6 +190,9 @@ impl SuperSTTDaemon {
                 Ok(_) => t.mark_completed(),
                 Err(e) => t.mark_error(&format!("{e:#}")),
             }
+            if result.is_err() && t.is_cancelled() {
+                self.load_failures.cancelled(stage.position());
+            }
             t.broadcast_progress();
             self.download_manager.clear_download(stage.position());
         }

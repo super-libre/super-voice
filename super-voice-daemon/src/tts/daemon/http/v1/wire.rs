@@ -134,6 +134,7 @@ impl FromDaemon for StageModelEnvelope {
                 model: None,
                 loaded: false,
                 state: super_voice_shared::tts::models::protocol::ModelState::NotLoaded,
+                load_failure: None,
                 device: None,
                 switch: None,
             }),

@@ -126,6 +126,8 @@ pub struct SuperTTSDaemon {
     pub notifier: Arc<tokio::sync::Mutex<crate::tts::output::notification::Notifier>>,
     // Text to speech's notification that its model is ready.
     pub(crate) ready: Arc<crate::daemon::ready_notices::ReadyNotices>,
+    // Why each stage's last load failed. See `crate::daemon::load_failures`.
+    pub(crate) load_failures: Arc<crate::daemon::load_failures::LoadFailures>,
     /// Loads a test made up, taken in place of a backend's.
     #[cfg(test)]
     pub(crate) scripted_loads: crate::daemon::test_fixtures::ScriptedLoads<LoadedModel>,
@@ -199,6 +201,7 @@ pub(crate) async fn test_daemon() -> SuperTTSDaemon {
         ready: Arc::new(crate::daemon::ready_notices::ReadyNotices::new(
             crate::tts::output::notification::Notifier::fake(true).0,
         )),
+        load_failures: Arc::default(),
         scripted_loads: crate::daemon::test_fixtures::ScriptedLoads::default(),
         // Detached: the test daemon must never claim a real output device.
         // A path unique to this daemon, never created unless something

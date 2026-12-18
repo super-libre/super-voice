@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::protocol::ModelState;
+use crate::models::protocol::{LoadFailure, ModelState};
 
 /// A `daemon_status_changed` event. The wire `status` field is the discriminant;
 /// variant names map to it via `rename_all = "snake_case"`.
@@ -50,6 +50,11 @@ pub enum DaemonStatusEvent {
         /// predates it sends none, read as `not_loaded`.
         #[serde(default)]
         model_state: ModelState,
+        /// Why the stage's load failed, on the `ready` a failed load ends
+        /// with, as the stage's model slot reports it. Absent from every
+        /// other `ready`, and from a daemon older than the field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        load_failure: Option<LoadFailure>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model_name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -207,6 +212,7 @@ mod tests {
         let json = serde_json::to_value(DaemonStatusEvent::Ready {
             model_loaded: false,
             model_state: ModelState::NotLoaded,
+            load_failure: None,
             model_name: None,
             actual_device: None,
             preferred_device: None,

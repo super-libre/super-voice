@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use super_engine_daemon::model_slot::ModelSlot;
 use super_engine_daemon::stage::{ModelId, Stage, StageEvent, StageExt as _, StageModel, Stages};
-use super_voice_shared::models::protocol::{DaemonStatusEvent, ModelState};
+use super_voice_shared::models::protocol::{DaemonStatusEvent, LoadFailure, ModelState};
 
 use crate::daemon::pipeline_handlers::model_state;
 
@@ -57,16 +57,19 @@ impl SuperSTTDaemon {
             .with(self.tts.stage())
     }
 
-    /// Announce that `stage` runs no model, and whether the next request that
-    /// needs one loads it.
+    /// Announce that `stage` runs no model, whether the next request that
+    /// needs one loads it, and why its load failed when that is what left it
+    /// empty.
     pub(in crate::daemon) fn announce_stage_empty(
         &self,
         stage: PipelineStage,
         loads_on_demand: bool,
+        load_failure: Option<LoadFailure>,
     ) {
         self.events.publish_daemon_status(DaemonStatusEvent::Ready {
             model_loaded: false,
             model_state: model_state(false, loads_on_demand),
+            load_failure,
             model_name: None,
             actual_device: None,
             preferred_device: None,
@@ -177,6 +180,7 @@ impl Stage for SttStage {
         let daemon = &self.daemon;
         let stage = self.stage.position();
         ready_notices::heard(daemon, stage, &event);
+        let load_failure = daemon.load_failures.heard(stage, &event);
         match event {
             StageEvent::Loading { model } => {
                 daemon.broadcast_model_loading_status(&model.name, self.stage);
@@ -185,13 +189,13 @@ impl Stage for SttStage {
                 daemon.broadcast_model_active(&model.name, &model.source, device, self.stage);
             }
             StageEvent::Unloaded { loads_on_demand } => {
-                daemon.announce_stage_empty(self.stage, loads_on_demand);
+                daemon.announce_stage_empty(self.stage, loads_on_demand, load_failure);
             }
             StageEvent::LoadFailed {
                 loads_on_demand, ..
             } => {
                 daemon.download_manager.clear_download(stage);
-                daemon.announce_stage_empty(self.stage, loads_on_demand);
+                daemon.announce_stage_empty(self.stage, loads_on_demand, load_failure);
             }
             StageEvent::SwitchingDevice { model, from, to } => {
                 daemon
@@ -236,6 +240,7 @@ impl Stage for SttStage {
                     .publish_daemon_status(DaemonStatusEvent::Ready {
                         model_loaded: true,
                         model_state: ModelState::Loaded,
+                        load_failure: None,
                         model_name: Some(model.name.clone()),
                         actual_device: Some(device.to_string()),
                         preferred_device: Some(preferred.to_string()),

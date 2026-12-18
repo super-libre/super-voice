@@ -14,8 +14,8 @@ pub use command::Command;
 pub use daemon_status::DaemonStatusEvent;
 pub use error_code::ErrorCode;
 pub use pipeline::{
-    ModelState, SYNTHESIS_STAGE, StageModelDevice, StageModelReport, StageReport, StageRole,
-    StageSwitch, SwitchDownload, SwitchTarget, default_stage,
+    LoadFailure, ModelState, SYNTHESIS_STAGE, StageModelDevice, StageModelReport, StageReport,
+    StageRole, StageSwitch, SwitchDownload, SwitchTarget, default_stage,
 };
 pub use request::DaemonRequest;
 pub use response::{

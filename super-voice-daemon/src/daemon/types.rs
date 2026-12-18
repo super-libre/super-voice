@@ -143,6 +143,8 @@ pub struct SuperSTTDaemon {
     pub notifier: Arc<tokio::sync::Mutex<crate::output::notification::Notifier>>,
     // Speech to text's notification that its models are ready.
     pub(crate) ready: Arc<crate::daemon::ready_notices::ReadyNotices>,
+    // Why each stage's last load failed. See `crate::daemon::load_failures`.
+    pub(crate) load_failures: Arc<crate::daemon::load_failures::LoadFailures>,
     /// Loads a test made up, taken in place of a backend's.
     #[cfg(test)]
     pub(crate) scripted_loads: crate::daemon::test_fixtures::ScriptedLoads<LoadedModel>,
@@ -218,6 +220,7 @@ pub(crate) async fn test_daemon() -> SuperSTTDaemon {
         ready: Arc::new(crate::daemon::ready_notices::ReadyNotices::new(
             crate::output::notification::Notifier::fake(true).0,
         )),
+        load_failures: Arc::default(),
         scripted_loads: crate::daemon::test_fixtures::ScriptedLoads::default(),
         self_update: Arc::new(crate::self_update::checker()),
         shortcuts: Arc::new(crate::shortcuts::Shortcuts::default()),

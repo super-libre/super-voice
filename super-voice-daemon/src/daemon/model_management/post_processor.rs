@@ -72,7 +72,7 @@ impl SuperSTTDaemon {
                 .stage(PipelineStage::PostProcessor)
                 .loads_on_demand()
                 .await;
-            self.announce_stage_empty(PipelineStage::PostProcessor, loads_on_demand);
+            self.announce_stage_empty(PipelineStage::PostProcessor, loads_on_demand, None);
         }
     }
 

@@ -45,6 +45,7 @@ impl SuperTTSDaemon {
             ready: Arc::new(crate::daemon::ready_notices::ReadyNotices::new(
                 crate::output::notification::Notifier::desktop_as("text-to-speech-ready"),
             )),
+            load_failures: Arc::default(),
             #[cfg(test)]
             scripted_loads: crate::daemon::test_fixtures::ScriptedLoads::default(),
             // The speech engine publishes onto the daemon's one bus, and
