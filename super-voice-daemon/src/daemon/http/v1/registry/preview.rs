@@ -37,6 +37,10 @@ The backend comes back in the same shape as a `/registry/backend/list` entry, \
 uses for the catalog. `warning` carries `unverified_source` for the custom-repo and \
 local-import routes, the same as the install response.
 
+`runs_on` names the frameworks the backend would run on once installed: what a \
+folder's `build.json` lists, or the frameworks this machine can run a build of the \
+release on. It is absent when there is nothing to name.
+
 Nothing is written and nothing is downloaded beyond the manifest needed to answer, \
 so this is safe to call before every install and safe to call twice.",
     request_body = InstallRequest,

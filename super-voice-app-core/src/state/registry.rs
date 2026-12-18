@@ -101,11 +101,11 @@ pub enum PreviewState {
     Checking(String),
     /// A backend was resolved.
     ///
-    /// The daemon's `unverified_source` marker is deliberately not kept: every
+    /// The daemon's `unverified_source` marker is deliberately not shown: every
     /// install this drawer can start is unverified, so a banner on each one is
     /// noise. The preview names the source and what it reaches, which is the
     /// same caution with facts attached.
-    Ready(Box<super_voice_shared::registry::RegistryBackend>),
+    Ready(Box<super_voice_shared::registry::PreviewResponse>),
     /// The resolve failed. The daemon's message is the whole content: it names
     /// the repo or path and says what to do, so the drawer shows it verbatim.
     Failed(String),
@@ -116,7 +116,7 @@ impl PreviewState {
     #[must_use]
     pub fn ready(&self) -> Option<&super_voice_shared::registry::RegistryBackend> {
         match self {
-            PreviewState::Ready(backend) => Some(backend),
+            PreviewState::Ready(preview) => Some(&preview.backend),
             _ => None,
         }
     }

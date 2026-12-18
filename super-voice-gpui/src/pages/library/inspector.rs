@@ -31,7 +31,7 @@ use gpui_kit::{
 use super_voice_app_core::daemon::client::ModelState;
 use super_voice_app_core::pages::add_backend::{Facts, RunsAs};
 use super_voice_app_core::pages::assistants::shown_folder;
-use super_voice_app_core::pages::library::{Input, Installing, Row, RowState, Use};
+use super_voice_app_core::pages::library::{Builds, Input, Installing, Row, RowState, Use};
 use super_voice_app_core::pages::readiness::Feature;
 use super_voice_app_core::rules::gpu::accel_name;
 use super_voice_app_core::rules::load::{Size, size};
@@ -472,8 +472,8 @@ pub fn size_words(bytes: u64) -> SharedString {
 
 /// What it runs on: the cloud, with the addresses it sends audio to; or each
 /// framework this computer can run, its build installed (a check) or one to
-/// download (a button with its size, which asks first). A folder install
-/// names its own build's frameworks: there is nothing to pick.
+/// download (a button with its size, which asks first). A folder install and
+/// a preview only name theirs: there is nothing to pick.
 fn runs_on(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     if let Some(egress) = &row.capabilities.cloud {
@@ -500,7 +500,7 @@ fn runs_on(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> Option<AnyEle
     let chips =
         row.frameworks.iter().map(|framework| {
             let name = accel_name(&framework.accel);
-            if row.local_path.is_some() {
+            if row.builds == Builds::Named {
                 return Tag::secondary().small().child(name).into_any_element();
             }
             if framework.installed {

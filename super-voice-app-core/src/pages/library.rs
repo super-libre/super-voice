@@ -18,7 +18,7 @@ use super_voice_shared::registry::events::{InstallPhase, RegistryEvent};
 
 use std::collections::{HashMap, HashSet};
 
-use super_voice_shared::registry::RegistryBackend;
+use super_voice_shared::registry::{PreviewResponse, RegistryBackend};
 
 use crate::daemon::backends::BackendInfo;
 use crate::daemon::client::{ModelState, StageState};
@@ -31,7 +31,8 @@ use crate::rules::backends::{
 };
 use crate::state::Stage;
 use crate::state::registry::{
-    FeatureFilter, InstallStatus, InstalledFilters, RefreshOutcome, RegistryState, RoleFilter,
+    AddSource, FeatureFilter, InstallStatus, InstalledFilters, RefreshOutcome, RegistryState,
+    RoleFilter,
 };
 
 /// What the Library page keeps beside the registry's state.
@@ -844,6 +845,16 @@ pub struct Framework {
     pub download: Option<u64>,
 }
 
+/// Whether the frameworks a backend runs on have builds to pick from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Builds {
+    /// The catalog's: one that isn't installed can be downloaded.
+    ToPick,
+    /// None: a folder install's build is the user's own, and a preview only
+    /// says what Install would bring.
+    Named,
+}
+
 /// A stage that runs a backend: which, its model, and where that model
 /// stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -866,8 +877,8 @@ pub struct Row {
     pub version: String,
     pub description: Option<String>,
     pub installed: bool,
-    /// The folder it was installed from, when it was: the build is the
-    /// user's own.
+    /// The folder it was installed from, or would be, when it is one: the
+    /// build is the user's own.
     pub local_path: Option<String>,
     /// Installed from a folder, and the catalog has a build of it for this
     /// computer to switch to.
@@ -888,6 +899,7 @@ pub struct Row {
     /// installed backend, those it runs on now and those whose build it can
     /// download.
     pub frameworks: Vec<Framework>,
+    pub builds: Builds,
     /// The stages that run it.
     pub uses: Vec<Use>,
     /// Its repository's web page.
@@ -904,12 +916,13 @@ pub struct Row {
 }
 
 impl Row {
-    /// Whether a framework's build can be downloaded from its Runs on: its
-    /// build isn't installed, the catalog has it, and no install of the
-    /// backend is under way.
+    /// Whether a framework's build can be downloaded from its Runs on: there
+    /// are builds to pick from, its own isn't installed, the catalog has it,
+    /// and no install of the backend is under way.
     #[must_use]
     pub fn can_download(&self, framework: &Framework) -> bool {
-        !framework.installed
+        self.builds == Builds::ToPick
+            && !framework.installed
             && !matches!(self.installing, Installing::Running { .. })
             && (self.installed || self.installable())
     }
@@ -1133,6 +1146,11 @@ fn installed_row(
             license: entry.map_or_default(|e| e.license.clone()),
         },
         frameworks: installed_frameworks(backend, entry),
+        builds: if backend.local_path.is_none() {
+            Builds::ToPick
+        } else {
+            Builds::Named
+        },
         uses,
         repository: repository_url(&backend.source),
         state,
@@ -1144,10 +1162,25 @@ fn installed_row(
 }
 
 /// A backend the "Install manually" sheet previewed, as a row: what the
-/// inspector would show of it.
+/// inspector would show of it. One from a folder reads as the folder install
+/// it would make.
 #[must_use]
-pub fn preview_row(registry: &RegistryState, backend: &RegistryBackend) -> Row {
-    catalog_row(registry, backend)
+pub fn preview_row(registry: &RegistryState, preview: &PreviewResponse) -> Row {
+    let folder = registry.add_source == AddSource::Folder;
+    Row {
+        local_path: folder.then(|| registry.add_key()),
+        frameworks: preview
+            .runs_on
+            .iter()
+            .map(|accel| Framework {
+                accel: accel.clone(),
+                installed: false,
+                download: None,
+            })
+            .collect(),
+        builds: Builds::Named,
+        ..catalog_row(registry, &preview.backend)
+    }
 }
 
 fn catalog_row(registry: &RegistryState, entry: &RegistryBackend) -> Row {
@@ -1203,6 +1236,7 @@ fn catalog_row(registry: &RegistryState, entry: &RegistryBackend) -> Row {
                 download: (!build.on_disk).then_some(build.size),
             })
             .collect(),
+        builds: Builds::ToPick,
         uses: Vec::new(),
         repository: repository_url(&entry.source),
         state,
@@ -1819,6 +1853,60 @@ mod tests {
         let (registry, library) = folder_install(&[]);
         let whisper = row(&registry, &library, "github.com/x/whisper").expect("installed");
         assert!(whisper.frameworks.is_empty(), "nothing recorded to show");
+    }
+
+    /// What Check answered for Voxtral, with the frameworks it runs on.
+    fn preview(runs_on: &[&str]) -> PreviewResponse {
+        let mut backend = entry("github.com/x/voxtral", "Voxtral", "transcription", "0.4.0");
+        backend.builds.clear();
+        PreviewResponse {
+            backend,
+            warning: Some("unverified_source".into()),
+            runs_on: runs_on.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    /// The frameworks a row names, none of them to download.
+    fn named(row: &Row) -> Vec<&str> {
+        assert_eq!(
+            row.builds,
+            Builds::Named,
+            "a preview offers no build to pick"
+        );
+        assert!(!row.frameworks.iter().any(|f| row.can_download(f)));
+        assert!(row.frameworks.iter().all(|f| f.download.is_none()));
+        row.frameworks.iter().map(|f| f.accel.as_str()).collect()
+    }
+
+    /// The preview of a folder reads as the folder install it would make: the
+    /// folder it comes from, and what its build runs on, when it says.
+    #[test]
+    fn a_previewed_folder_reads_as_the_folder_install_it_would_make() {
+        let registry = RegistryState {
+            add_source: AddSource::Folder,
+            add_folder: "/home/me/voxtral".into(),
+            ..RegistryState::default()
+        };
+        let row = preview_row(&registry, &preview(&["cuda", "cpu"]));
+        assert_eq!(row.local_path.as_deref(), Some("/home/me/voxtral"));
+        assert_eq!(named(&row), ["cuda", "cpu"]);
+
+        let row = preview_row(&registry, &preview(&[]));
+        assert_eq!(row.local_path.as_deref(), Some("/home/me/voxtral"));
+        assert!(named(&row).is_empty(), "no build.json, nothing to show");
+    }
+
+    /// The preview of a repository names the frameworks its release runs on
+    /// here, and is no folder install.
+    #[test]
+    fn a_previewed_repository_names_what_its_release_runs_on() {
+        let registry = RegistryState {
+            custom_repo_input: "https://github.com/x/voxtral".into(),
+            ..RegistryState::default()
+        };
+        let row = preview_row(&registry, &preview(&["cuda", "vulkan"]));
+        assert_eq!(row.local_path, None);
+        assert_eq!(named(&row), ["cuda", "vulkan"]);
     }
 
     /// The published version is there to switch to only for a folder install

@@ -13,7 +13,7 @@
 //! beside it). The install it starts reports like any other, through
 //! [`super::library`]: its key is what the user pointed at.
 
-use super_voice_shared::registry::RegistryBackend;
+use super_voice_shared::registry::{PreviewResponse, RegistryBackend};
 
 use crate::daemon::registry as client;
 use crate::state::registry::{AddSource, PreviewState, RegistryState};
@@ -37,7 +37,7 @@ pub enum Input {
     Check,
     /// The source resolved to this backend, or why not, in the daemon's
     /// words.
-    Previewed(Result<Box<RegistryBackend>, String>),
+    Previewed(Result<Box<PreviewResponse>, String>),
     /// One frame of the "reading" spinner, for an app that steps it.
     Spin,
     /// Install was pressed: commit to the previewed backend.
@@ -105,8 +105,8 @@ pub fn update(registry: &mut RegistryState, input: Input) -> Vec<Effect> {
             vec![Effect::Preview(Target::Folder(path))]
         }
         Input::Check => check(registry),
-        Input::Previewed(Ok(backend)) => {
-            registry.add_preview = PreviewState::Ready(backend);
+        Input::Previewed(Ok(preview)) => {
+            registry.add_preview = PreviewState::Ready(preview);
             Vec::new()
         }
         Input::Previewed(Err(message)) => {
@@ -248,7 +248,7 @@ pub async fn run_preview(target: Target) -> Input {
         Target::Folder(path) => client::preview_by_local_path(path).await,
     };
     Input::Previewed(match result {
-        Ok(answer) => Ok(Box::new(answer.backend)),
+        Ok(answer) => Ok(Box::new(answer)),
         Err(e) => {
             log::error!("preview failed: {e}");
             Err(e.user_message(&super_voice_shared::SUPER_VOICE))
@@ -285,9 +285,9 @@ pub async fn run_install(target: Target) -> super::library::Input {
 mod tests {
     use super::*;
 
-    fn backend(compatible: bool) -> Box<RegistryBackend> {
+    fn backend(compatible: bool) -> Box<PreviewResponse> {
         Box::new(
-            serde_json::from_value(serde_json::json!({
+            serde_json::from_value(serde_json::json!({ "backend": {
                 "id": "mine",
                 "source": "github.com/me/mine",
                 "version": "0.1.0",
@@ -309,8 +309,8 @@ mod tests {
                     "selected_asset": { "target": "wasm32-wasip2", "accel": ["cpu"] }
                 },
                 "update_available": false
-            }))
-            .expect("a listing entry"),
+            }}))
+            .expect("a preview"),
         )
     }
 
@@ -387,7 +387,7 @@ mod tests {
     /// it runs.
     #[test]
     fn the_facts_read_the_manifest() {
-        let facts = facts(&backend(true));
+        let facts = facts(&backend(true).backend);
         assert_eq!(facts.runs_as, RunsAs::Wasm);
         assert_eq!(facts.needs, ["API key"]);
         assert!(facts.reaches.is_empty());
