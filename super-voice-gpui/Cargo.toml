@@ -68,6 +68,11 @@
     # Reads the built-in theme file in a test.
     serde_json.workspace = true
 
+# Clicks on the Linux title bar in tests, in a window that is never shown
+# (src/shell/linux_title_bar.rs).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+    gpui-kit = { version = "=0.11.0", features = ["test-support"] }
+
 # `--notify`: posting the daemon's banners as Super Voice
 # (src/macos/notifier.rs), and answering the quit Apple event
 # (src/macos/quit.rs).

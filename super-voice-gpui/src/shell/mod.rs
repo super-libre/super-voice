@@ -10,6 +10,8 @@
 //! pages that need it.
 
 mod connection_page;
+#[cfg(target_os = "linux")]
+mod linux_title_bar;
 mod palette;
 mod sidebar;
 mod status_bar;
@@ -109,6 +111,10 @@ pub const KEYS: &[&str] = &[
     "synthesis",
     "show-pages",
     "hide-pages",
+    "window-minimize",
+    "window-maximize",
+    "window-restore",
+    "window-close",
     "status-access-refused",
     "status-daemon-not-running",
     "connection-refused-title",
