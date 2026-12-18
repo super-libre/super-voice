@@ -15,6 +15,8 @@
 //! - `tts-ready`: synthesis's `kokoro-82m` downloaded and ready.
 //! - `measured`: the daemon measured the running model: transcription's on
 //!   the GPU, or synthesis's `kokoro-82m`, ready on the CPU.
+//! - `idle`: transcription's model is out of memory until it is next used
+//!   (speech to text).
 
 use gpui_kit::{Context, Window};
 use serde_json::json;
@@ -341,6 +343,14 @@ fn speech_to_text(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
                     ram_bytes: Some(734_003_200),
                 },
             );
+        }
+        if has("idle") {
+            let idle = StageState {
+                enabled: true,
+                state: ModelState::Idle,
+                ..view(WHISPER, "Whisper", "large-v3-turbo", false)
+            };
+            take(page, Input::ViewLoaded(Stage::Transcription, Ok(idle)));
         }
     }
     let post = Stage::PostProcessing;

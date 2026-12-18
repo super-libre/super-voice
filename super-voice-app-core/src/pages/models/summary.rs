@@ -53,12 +53,10 @@ pub fn stage_status(cards: &ModelsState, stage: Stage, voice: &VoiceState) -> Mo
     )
 }
 
-/// The memory a card's model needs, in bytes, and how it stands against the
-/// GPU's.
+/// A card's model and memory, in bytes: what a loaded one is using, or what
+/// one that isn't loaded needs, and how that stands against the GPU's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Memory {
-    /// The running model uses about this much, as its backend estimates.
-    Uses(u64),
     /// The running model, on the GPU, is using this much of its memory, as
     /// measured.
     UsingGpu(u64),
@@ -74,15 +72,15 @@ pub enum Memory {
 }
 
 /// What `stage`'s card says of its model's memory, or `None` when it says
-/// nothing: no model, a model that declares no estimate (an online one), or
-/// one that can't run here at all, which the card says instead.
+/// nothing: no model, a loaded one that isn't measured or is idle, one to load
+/// that declares no estimate (an online one), or one that can't run here at
+/// all, which the card says instead.
 #[must_use]
 pub fn memory(cards: &ModelsState, stage: Stage) -> Option<Memory> {
     let card = card(cards, stage);
     let backend = card.backend?;
     match &card.shown {
-        Shown::Running { model, .. } => measured(cards, stage, &backend.source, model)
-            .or_else(|| estimate(backend, model).map(Memory::Uses)),
+        Shown::Running { model, .. } => measured(cards, stage, &backend.source, model),
         Shown::Staging { model: Some(model) } if !card.no_device => {
             let needed = estimate(backend, model)?;
             if let Some((needed, free)) = card.vram_shortfall {
@@ -347,13 +345,12 @@ mod tests {
         );
     }
 
+    /// The estimate is for a model that isn't loaded: a loaded one says what
+    /// it is using, or nothing until that is measured.
     #[test]
-    fn a_running_model_uses_its_memory() {
+    fn a_loaded_model_not_measured_says_nothing() {
         let running = page(Stage::Transcription, 3 * GIB, true, "cuda");
-        assert_eq!(
-            memory(&running, Stage::Transcription),
-            Some(Memory::Uses(3 * GIB))
-        );
+        assert_eq!(memory(&running, Stage::Transcription), None);
     }
 
     /// The card of a loaded model the daemon measured, on `device`.
@@ -418,20 +415,16 @@ mod tests {
         );
     }
 
-    /// Each falls back to the estimate by itself: the other number is about
-    /// something else. So does one too small to show.
+    /// Each is unknown by itself: the other number is about something else.
+    /// One too small to show is as good as unknown.
     #[test]
-    fn an_unknown_amount_keeps_the_estimate_whatever_the_other_is() {
+    fn an_unknown_amount_says_nothing_whatever_the_other_is() {
         for unknown in [None, Some(0), Some(1 << 20)] {
             for (device, gpu, ram) in [
                 ("cuda", unknown, Some(GIB)),
                 ("cpu", Some(6 * GIB), unknown),
             ] {
-                assert_eq!(
-                    line(device, gpu, ram),
-                    Some(Memory::Uses(3 * GIB)),
-                    "{unknown:?} on {device}"
-                );
+                assert_eq!(line(device, gpu, ram), None, "{unknown:?} on {device}");
             }
         }
     }
@@ -446,15 +439,12 @@ mod tests {
         );
     }
 
-    /// No longer measured, as when the stream dropped: the estimate again.
+    /// No longer measured, as when the stream dropped.
     #[test]
-    fn a_forgotten_measure_goes_back_to_the_estimate() {
+    fn a_forgotten_measure_is_not_shown() {
         let mut cards = measured_on(3 * GIB, "cuda", vec![used(Some(6 * GIB), None)]);
         update(&mut cards, Input::MemoryMeasured(Vec::new()));
-        assert_eq!(
-            memory(&cards, Stage::Transcription),
-            Some(Memory::Uses(3 * GIB))
-        );
+        assert_eq!(memory(&cards, Stage::Transcription), None);
     }
 
     /// A value for another model, stage or backend isn't this card's.
@@ -478,17 +468,13 @@ mod tests {
         ];
         for other in others {
             let cards = measured_on(3 * GIB, "cuda", vec![other.clone()]);
-            assert_eq!(
-                memory(&cards, Stage::Transcription),
-                Some(Memory::Uses(3 * GIB)),
-                "{other:?}"
-            );
+            assert_eq!(memory(&cards, Stage::Transcription), None, "{other:?}");
         }
     }
 
     /// An idle model is out of memory, whatever was last measured.
     #[test]
-    fn an_idle_model_keeps_the_estimate() {
+    fn an_idle_model_says_nothing_of_memory() {
         let mut cards = measured_on(3 * GIB, "cuda", vec![used(Some(6 * GIB), None)]);
         update(
             &mut cards,
@@ -497,10 +483,7 @@ mod tests {
                 Ok(view_on("cuda", false, ModelState::Idle)),
             ),
         );
-        assert_eq!(
-            memory(&cards, Stage::Transcription),
-            Some(Memory::Uses(3 * GIB))
-        );
+        assert_eq!(memory(&cards, Stage::Transcription), None);
     }
 
     /// A model that declares no estimate says nothing.

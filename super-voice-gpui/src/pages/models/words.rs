@@ -87,7 +87,6 @@ fn amount(bytes: u64) -> SharedString {
 pub fn memory(memory: Memory) -> SharedString {
     let needs = |bytes| t_with("model-needs-memory", &[("size", &gibibytes(bytes))]);
     match memory {
-        Memory::Uses(bytes) => t_with("model-uses-memory", &[("size", &gibibytes(bytes))]),
         Memory::UsingGpu(bytes) => t_with("model-using-gpu-memory", &[("size", &amount(bytes))]),
         Memory::UsingRam(bytes) => t_with("model-using-ram", &[("size", &amount(bytes))]),
         Memory::Needs(bytes) => needs(bytes),
@@ -373,13 +372,11 @@ pub const KEYS: &[&str] = &[
     "no-installed-backend-provides-text-to-speech",
     "memory-size",
     "model-needs-memory",
-    "model-uses-memory",
     "model-using-gpu-memory",
     "model-using-ram",
     "memory-size-mib",
     "model-fits",
     "model-may-not-fit",
-    "model-idle-note",
     "model-device-unavailable",
     "running-on-framework",
     "required-setting",
@@ -506,10 +503,6 @@ mod tests {
                 "Using 1.2 GiB of RAM.",
             ),
             (Memory::UsingRam(52 * MIB), "Using 50 MiB of RAM."),
-            (
-                Memory::Uses(3 * 1024 * MIB),
-                "Uses about 3.0 GiB of memory.",
-            ),
         ] {
             assert_eq!(english(memory), words);
         }
