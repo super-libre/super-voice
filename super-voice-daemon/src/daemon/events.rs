@@ -239,6 +239,14 @@ super_engine_daemon::event_topics! {
         wire: "assistants", scope: "settings",
         field: assistants, payload: AssistantsEvent, capacity: STATE_BUF_CAPACITY,
     },
+    /// How much memory each loaded local backend is using, asked only while
+    /// someone subscribes: see [`crate::daemon::backend_memory`].
+    BackendMemory {
+        wire: "backend_memory", scope: "daemon_status",
+        field: backend_memory,
+        payload: super_voice_shared::models::backend_memory::BackendMemoryEvent,
+        capacity: STATE_BUF_CAPACITY,
+    },
 }
 
 // ---------- Publish API --------------------------------------------------------
@@ -347,6 +355,23 @@ impl EventBus {
     /// Publish an `assistants` event.
     pub fn publish_assistants(&self, event: AssistantsEvent) {
         let _ = self.assistants.send(event);
+    }
+}
+
+/// The `backend_memory` topic's publisher, and whether anyone listens.
+impl EventBus {
+    /// Publish a `backend_memory` event.
+    pub fn publish_backend_memory(
+        &self,
+        event: super_voice_shared::models::backend_memory::BackendMemoryEvent,
+    ) {
+        let _ = self.backend_memory.send(event);
+    }
+
+    /// Whether anyone subscribes to `backend_memory`.
+    #[must_use]
+    pub fn has_backend_memory_subscriber(&self) -> bool {
+        self.backend_memory.receiver_count() > 0
     }
 }
 
@@ -563,6 +588,7 @@ mod tests {
             "audio_visualization"
         );
         assert_eq!(Topic::Assistants.required_scope(), "settings");
+        assert_eq!(Topic::BackendMemory.required_scope(), "daemon_status");
     }
 
     /// Each `assistants` event says what happened in `event`, and names its

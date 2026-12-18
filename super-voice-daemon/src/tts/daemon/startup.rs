@@ -48,6 +48,7 @@ impl SuperTTSDaemon {
             voices,
             secrets: shared.secrets,
             recording: shared.recording,
+            backend_memory: shared.backend_memory,
             held: Arc::default(),
         }
     }

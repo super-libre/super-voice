@@ -6,13 +6,14 @@
 //! ([`StageExt`](super_engine_daemon::stage::StageExt)), the same as for
 //! speech to text's stages.
 
+use crate::daemon::backend_memory::{Held, LocalStage, held};
 use crate::tts::daemon::types::{LoadTurn, LoadedModel, SuperTTSDaemon, normalize_device};
 use log::warn;
 use std::future::Future;
 use std::time::Duration;
 use super_engine_daemon::model_slot::ModelSlot;
 use super_engine_daemon::stage::{ModelId, Stage, StageEvent, StageModel};
-use super_voice_shared::tts::models::protocol::{DaemonStatusEvent, ModelState};
+use super_voice_shared::tts::models::protocol::{DaemonStatusEvent, ModelState, SYNTHESIS_STAGE};
 
 use crate::daemon::pipeline_handlers::model_state;
 
@@ -47,6 +48,18 @@ impl SuperTTSDaemon {
                 actual_device: None,
                 preferred_device: None,
             });
+    }
+}
+
+impl LocalStage for TtsStage {
+    fn place(&self) -> (&'static str, u32) {
+        ("tts", SYNTHESIS_STAGE)
+    }
+
+    fn held(&self) -> Held {
+        held(self.slot(), |loaded| {
+            (!loaded.instance.is_online()).then(|| loaded.instance.pid())
+        })
     }
 }
 
@@ -101,6 +114,8 @@ impl Stage for TtsStage {
 
     fn announce(&self, event: StageEvent<'_>) {
         let daemon = &self.0;
+        // A load or an unload began or ended: what backends use changed.
+        daemon.backend_memory.ask();
         match event {
             StageEvent::Loading { model } => daemon.broadcast_model_loading_status(&model.name),
             StageEvent::Loaded { model, device } => {

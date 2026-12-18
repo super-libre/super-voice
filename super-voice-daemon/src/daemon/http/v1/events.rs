@@ -3,6 +3,7 @@
 //! publishes. The stream itself is `super_engine_daemon::events::stream`; what
 //! is Super STT's is the topic list, documented here.
 
+use crate::daemon::backend_memory::Subscriptions;
 use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::state::{AppState, PeerInfo};
 use crate::daemon::http::wire::{ErrorEnvelope, ReasonEnvelope};
@@ -35,7 +36,7 @@ topic, so ask only for what you hold.
 | `recording_started`, `recording_stopped`, `recording_state`, `transcribing_started`, `transcribing_stopped` | `recording_events` |
 | `frequency_bands` | `audio_visualization` |
 | `partial_stt`, `final_stt` | `global_transcriptions` |
-| `daemon_status_changed`, `download_progress`, `registry_install` | `daemon_status` |
+| `daemon_status_changed`, `download_progress`, `registry_install`, `backend_memory` | `daemon_status` |
 
 Under backpressure the daemon drops frames rather than buffering them without \
 bound; visualization frames are what shed in practice.",
@@ -63,7 +64,7 @@ pub(crate) async fn events(
     peer: Option<axum::Extension<PeerInfo>>,
 ) -> Response {
     super_engine_daemon::events::stream(
-        s.daemon.events.as_ref(),
+        &Subscriptions::new(&s.daemon.events, &s.daemon.backend_memory),
         q.topics.as_deref(),
         ctx.map(|axum::Extension(ctx)| ctx),
         peer.as_ref().map(|axum::Extension(peer)| peer),

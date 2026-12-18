@@ -108,6 +108,7 @@ impl SuperSTTDaemon {
         let events = Arc::new(EventBus::new());
         let config = Arc::new(tokio::sync::RwLock::new(config));
         let recording: Arc<crate::daemon::recording::RecordingState> = Arc::default();
+        let backend_memory: Arc<crate::daemon::backend_memory::BackendMemoryWatch> = Arc::default();
         let tts = crate::tts::daemon::types::SuperTTSDaemon::new(
             crate::tts::daemon::types::Shared {
                 config: Arc::clone(&config),
@@ -116,6 +117,7 @@ impl SuperSTTDaemon {
                 resource_manager: Arc::clone(&components.resource_manager),
                 shutdown_tx: components.shutdown_tx.clone(),
                 recording: Arc::clone(&recording),
+                backend_memory: Arc::clone(&backend_memory),
             },
             &*config.read().await,
         );
@@ -152,6 +154,7 @@ impl SuperSTTDaemon {
                 ),
             )),
             secrets,
+            backend_memory,
             tts,
         };
 
@@ -183,6 +186,17 @@ impl SuperSTTDaemon {
                 let _ = shutdown.recv().await;
             }
         });
+        self.backend_memory.spawn(
+            Arc::clone(&self.events),
+            self.local_stages(),
+            crate::daemon::backend_memory::memory_of,
+            {
+                let mut shutdown = self.shutdown_tx.subscribe();
+                async move {
+                    let _ = shutdown.recv().await;
+                }
+            },
+        );
         // A recording's end touches speech to text's models itself; an
         // utterance's end is announced on the bus, which text to speech's
         // model listens to.

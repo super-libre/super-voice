@@ -42,6 +42,8 @@
     # Tells speech from silence and noise in the microphone, frame by frame.
     earshot = "1.2.2"
     futures = "0.3"
+    # How much memory a backend's process uses, on the GPU and in RAM.
+    gpu-probe = "0.1.2"
     hex = "0.4.3"
     hound.workspace = true
     http-body = "1.0.1"

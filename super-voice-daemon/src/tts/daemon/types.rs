@@ -139,6 +139,9 @@ pub struct SuperTTSDaemon {
     // Speech that came while a take was under way, said once it ends. See
     // `crate::tts::daemon::held`.
     pub(crate) held: Arc<crate::tts::daemon::held::HeldSpeech>,
+    // How much memory each loaded backend uses, told of every load and
+    // unload. The daemon's one, for both features.
+    pub(crate) backend_memory: Arc<crate::daemon::backend_memory::BackendMemoryWatch>,
 }
 
 /// What text to speech is built with from the daemon: the handles both
@@ -150,6 +153,7 @@ pub struct Shared {
     pub resource_manager: Arc<ResourceManager>,
     pub shutdown_tx: broadcast::Sender<()>,
     pub(crate) recording: Arc<crate::daemon::recording::RecordingState>,
+    pub(crate) backend_memory: Arc<crate::daemon::backend_memory::BackendMemoryWatch>,
 }
 
 /// Put `model` in `slot` on a load turn of its own, as a load would. For
@@ -207,6 +211,7 @@ pub(crate) async fn test_daemon() -> SuperTTSDaemon {
         // In memory: no daemon test reads or writes the user's secrets file.
         recording: Arc::default(),
         held: Arc::default(),
+        backend_memory: Arc::default(),
         secrets: Secrets::in_memory(),
     }
 }

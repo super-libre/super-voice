@@ -85,6 +85,12 @@ pub trait ModelInfo: Send + Sync {
 pub trait ModelState: ModelInfo {
     /// Short device label the model runs on, as reported by the backend.
     fn device(&self) -> String;
+
+    /// The process serving the model, while it runs: a local backend's own.
+    /// `None` for one served in the daemon.
+    fn pid(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// The settings-derived context a backend runs with: everything the daemon
