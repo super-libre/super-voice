@@ -63,8 +63,8 @@ prompts** on, it counts down and sends, as above. Off, it waits for your
 Enter, with no countdown. If the plugin can't take it within a second and a
 half, Super Voice types it where you are instead. If you dictated into
 another session or assistant instead, sending it there still counts it as
-spoken. At
-the end of every turn, typed or spoken, Claude keeps those names and terms up
+spoken. In
+every turn, typed or spoken, before it writes its reply, Claude keeps those names and terms up
 to date with Super Voice's `context` tool. It runs without asking, unless a
 permission rule of yours refuses it. Turning off **Use the conversation as
 context** for Claude Code on the Assistants page leaves the names and terms
