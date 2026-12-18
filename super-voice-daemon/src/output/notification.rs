@@ -77,9 +77,13 @@ pub struct Notifier {
     /// treats 0 as "do not replace".
     ///
     /// Linux only. Notification Center replaces by request identifier
-    /// instead, and `notification_center` posts every banner under one.
+    /// instead: see `banner`.
     #[cfg(target_os = "linux")]
     last_id: u32,
+    /// What this notifier's banners replace, and nothing else does. `None`
+    /// is the app's own choice, which every notifier without one shares.
+    #[cfg(target_os = "macos")]
+    banner: Option<&'static str>,
 }
 
 /// Every `(summary, body)` a [`Notifier::fake`] was asked to send.
@@ -146,6 +150,27 @@ impl Notifier {
                 .map_or(Inner::AppleScript, Inner::NotificationCenter),
             #[cfg(target_os = "linux")]
             last_id: 0,
+            #[cfg(target_os = "macos")]
+            banner: None,
+        }
+    }
+
+    /// [`Self::desktop`], whose notifications replace only each other, under
+    /// the name `banner`.
+    ///
+    /// On Linux that is so of every notifier: each replaces the last one it
+    /// sent itself. Notification Center replaces by name instead. The
+    /// `osascript` path replaces nothing.
+    #[must_use]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(unused_variables, reason = "only Notification Center goes by name")
+    )]
+    pub fn desktop_as(banner: &'static str) -> Self {
+        Self {
+            #[cfg(target_os = "macos")]
+            banner: Some(banner),
+            ..Self::desktop()
         }
     }
 
@@ -236,7 +261,7 @@ impl Notifier {
                     .context("no notification server answered on the session bus")?;
 
                 self.last_id = id;
-                debug!("Delivered failure notification (id {id})");
+                debug!("Delivered notification (id {id})");
                 Ok(id)
             }
             #[cfg(target_os = "macos")]
@@ -248,7 +273,8 @@ impl Notifier {
                     );
                 }
                 if let Inner::NotificationCenter(notifier) = inner {
-                    crate::output::notification_center::post(notifier, summary, body).await?;
+                    crate::output::notification_center::post(notifier, summary, body, self.banner)
+                        .await?;
                 } else {
                     post_with_osascript(summary, body).await?;
                 }
@@ -257,7 +283,7 @@ impl Notifier {
                 // Reporting 0 — the freedesktop "no replacement" value — keeps
                 // the signature honest rather than inventing a handle that
                 // addresses nothing.
-                debug!("Delivered failure notification to Notification Center");
+                debug!("Delivered notification to Notification Center");
                 Ok(0)
             }
             #[cfg(test)]
@@ -286,6 +312,8 @@ impl Notifier {
                 },
                 #[cfg(target_os = "linux")]
                 last_id: 0,
+                #[cfg(target_os = "macos")]
+                banner: None,
             },
             sent,
         )
