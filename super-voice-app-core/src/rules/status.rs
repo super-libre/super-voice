@@ -371,8 +371,8 @@ pub const fn not_ready(stage: Stage, status: ModelStatus) -> Option<NotReady> {
 /// It says what the block can: no backend ([`None`](ModelStatus::None)),
 /// a model chosen but not up ([`NotLoaded`](ModelStatus::NotLoaded)), loaded
 /// ([`Ready`](ModelStatus::Ready)), asleep ([`Idle`](ModelStatus::Idle)), and
-/// for a stage with a switch, on but not running
-/// ([`Failed`](ModelStatus::Failed)). It can't see a backend left unset or a
+/// failed ([`Failed`](ModelStatus::Failed)): its last load did, or for a stage
+/// with a switch, it is on but not running. It can't see a backend left unset or a
 /// voice missing: [`stage_status`] can, from the fuller state the app
 /// holds.
 #[must_use]
@@ -380,6 +380,9 @@ pub fn stage_block_status(
     stage: Stage,
     block: &crate::daemon::client::v1::pipeline::StageState,
 ) -> ModelStatus {
+    if block.source.is_some() && block.load_failure.is_some() {
+        return ModelStatus::Failed;
+    }
     let status = match stage.block() {
         None if block.source.is_none() => ModelStatus::None,
         None if block.loaded => ModelStatus::Ready,
@@ -620,6 +623,7 @@ mod model_status_tests {
             } else {
                 crate::daemon::client::ModelState::NotLoaded
             },
+            load_failure: None,
             device: None,
         }
     }

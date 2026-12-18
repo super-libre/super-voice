@@ -76,6 +76,7 @@ mod tests {
             } else {
                 ModelState::NotLoaded
             },
+            load_failure: None,
             device: None,
         }
     }

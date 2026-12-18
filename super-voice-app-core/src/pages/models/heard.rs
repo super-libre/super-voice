@@ -3,7 +3,8 @@
 //!
 //! Each event that says a stage changed reads that stage again; the read is
 //! what the card shows. The events only add what a read can't: that a load
-//! started or ended, how far a download is, and a device move that failed.
+//! started or ended, how far a download is, and a device move that failed. A
+//! load that failed is in both, so the card says it at once.
 
 use serde_json::Value;
 use super_voice_shared::models::protocol::{
@@ -45,16 +46,19 @@ fn speech_to_text(event: DaemonStatusEvent) -> Vec<Input> {
     let input = match event {
         DaemonStatusEvent::Ready {
             model_loaded,
+            load_failure,
             stage,
             ..
         } => at(stage).map(|stage| Input::Ready {
             stage,
             loaded: model_loaded,
+            failure: load_failure,
         }),
         // The `ready` a load ends with comes too; this one names the model.
         DaemonStatusEvent::ModelSwitched { stage, .. } => at(stage).map(|stage| Input::Ready {
             stage,
             loaded: true,
+            failure: None,
         }),
         DaemonStatusEvent::LoadingModel { new_model, stage } => {
             at(stage).map(|stage| Input::LoadStarted {
@@ -85,13 +89,19 @@ fn speech_to_text(event: DaemonStatusEvent) -> Vec<Input> {
 fn synthesis(event: SynthesisEvent) -> Vec<Input> {
     let stage = Stage::Synthesis;
     let input = match event {
-        SynthesisEvent::Ready { model_loaded, .. } => Input::Ready {
+        SynthesisEvent::Ready {
+            model_loaded,
+            load_failure,
+            ..
+        } => Input::Ready {
             stage,
             loaded: model_loaded,
+            failure: load_failure,
         },
         SynthesisEvent::ModelSwitched { .. } => Input::Ready {
             stage,
             loaded: true,
+            failure: None,
         },
         SynthesisEvent::LoadingModel { new_model } => Input::LoadStarted {
             stage,
@@ -149,7 +159,8 @@ mod tests {
             inputs[..],
             [Input::Ready {
                 stage: Stage::PostProcessing,
-                loaded: true
+                loaded: true,
+                failure: None,
             }]
         ));
         let inputs =
@@ -158,9 +169,34 @@ mod tests {
             inputs[..],
             [Input::Ready {
                 stage: Stage::Transcription,
-                loaded: false
+                loaded: false,
+                failure: None,
             }]
         ));
+    }
+
+    /// A load that failed says which model and why, for either feature.
+    #[test]
+    fn a_failed_load_is_told() {
+        let failure = json!({"model": "base", "error": "no memory"});
+        let ready = json!({
+            "status": "ready", "model_loaded": false, "model_state": "idle",
+            "load_failure": failure, "stage": 2,
+        });
+        let mut synthesis = ready.clone();
+        synthesis["feature"] = "tts".into();
+        for (event, expected) in [
+            (ready, Stage::PostProcessing),
+            (synthesis, Stage::Synthesis),
+        ] {
+            assert!(matches!(
+                &status(event)[..],
+                [Input::Ready { stage, loaded: false, failure: Some(failure) }]
+                    if *stage == expected
+                        && failure.model == "base"
+                        && failure.error == "no memory"
+            ));
+        }
     }
 
     /// Text to speech names itself; its stage is synthesis.

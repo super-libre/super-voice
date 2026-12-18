@@ -1615,6 +1615,7 @@ mod tests {
             model: Some(model.into()),
             loaded: state == ModelState::Loaded,
             state,
+            load_failure: None,
             device: None,
         };
         update(

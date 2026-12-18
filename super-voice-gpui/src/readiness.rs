@@ -54,11 +54,11 @@ impl Readiness {
         page::readiness(&self.state, feature)
     }
 
-    /// How ready `feature`'s model is, typing aside: what a recording that
-    /// types nothing (a note) needs.
+    /// Whether a request would have `feature`'s model to run, typing aside:
+    /// what a clip, or a recording that types nothing (a note), needs.
     #[must_use]
-    pub fn model_of(&self, feature: Feature) -> FeatureReadiness {
-        page::model_readiness(&self.state, feature)
+    pub fn can_run(&self, feature: Feature) -> bool {
+        page::can_run(&self.state, feature)
     }
 
     /// `feature`'s stage as the daemon last reported it: its backend and

@@ -20,13 +20,14 @@
 //!
 //! Both apps' cards run on this page.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use super_voice_shared::models::protocol::{DownloadProgress, GpuInfo};
 
 use crate::daemon::backends::BackendInfo;
-use crate::daemon::client::{self, ModelState, StageState};
+use crate::daemon::client::{self, LoadFailure, ModelState, StageState};
 use crate::rules::load::{StagedLoad, staged_load_device};
 use crate::state::Stage;
 use crate::state::device_offers::{DeviceOffers, build_installed, staged_device};
@@ -134,11 +135,13 @@ pub enum Input {
     RefreshGpus,
     /// Read `stage` again: the daemon said it changed.
     Changed(Stage),
-    /// The daemon said `stage` settled: its model came up (`loaded`), or left
-    /// memory. A load it reported is over; the stage is read again.
+    /// The daemon said `stage` settled: its model came up (`loaded`), left
+    /// memory, or failed to load (`failure`). A load it reported is over; the
+    /// stage is read again.
     Ready {
         stage: Stage,
         loaded: bool,
+        failure: Option<LoadFailure>,
     },
     /// The daemon said it started loading `model` in `stage`, whoever asked.
     LoadStarted {
@@ -394,9 +397,7 @@ pub fn update(cards: &mut ModelsState, input: Input) -> Outcome {
             if !ready(cards, stage) {
                 return Outcome::default();
             }
-            cards
-                .operations
-                .start(stage, loading(model, LoadCause::Reload));
+            start_load(cards, stage, loading(model, LoadCause::Reload));
             Outcome::start(Effect::ReloadModel(stage))
         }
         Input::Unload(stage) => {
@@ -415,19 +416,26 @@ pub fn update(cards: &mut ModelsState, input: Input) -> Outcome {
 /// failed; or time passed.
 fn daemon_said(cards: &mut ModelsState, input: Input) -> Outcome {
     match input {
-        Input::Ready { stage, loaded } => {
-            // An unload says nothing of a load the user started meanwhile.
-            if loaded && cards.operations.get(stage).is_pending() {
+        Input::Ready {
+            stage,
+            loaded,
+            failure,
+        } => {
+            // An unload says nothing of a load the user started meanwhile,
+            // and a failure only of its own model's.
+            let operation = cards.operations.get(stage);
+            let failed = failure.as_ref().map(|failure| failure.model.as_str());
+            let over = loaded || (failed.is_some() && failed == operation.target_model());
+            if over && operation.is_pending() {
                 cards.operations.set_ready(stage);
             }
+            take_load_failure(cards, stage, failure);
             Outcome::effects(vec![Effect::ReadView(stage)])
         }
         Input::LoadStarted { stage, model } => {
             // A load this app started already says so, maybe with more.
             if !cards.operations.get(stage).is_pending() {
-                cards
-                    .operations
-                    .start(stage, loading(model, LoadCause::Reported));
+                start_load(cards, stage, loading(model, LoadCause::Reported));
             }
             Outcome::default()
         }
@@ -555,14 +563,18 @@ fn reload() -> Outcome {
 /// daemon's words, or the app's when it words them itself. The user's home
 /// directory is collapsed back to `$HOME`.
 pub fn show_failure(cards: &mut ModelsState, stage: Stage, message: &str) {
-    let home =
-        dirs::home_dir().map_or_else(String::new, |home| home.to_string_lossy().into_owned());
     cards.operations.set(
         stage,
         ModelOperationState::Error {
-            message: crate::rules::load::sanitize_home(message, &home),
+            message: without_home(message),
         },
     );
+}
+
+fn without_home(message: &str) -> String {
+    let home =
+        dirs::home_dir().map_or_else(String::new, |home| home.to_string_lossy().into_owned());
+    crate::rules::load::sanitize_home(message, &home)
 }
 
 /// Whether `stage` is free to start a change.
@@ -585,6 +597,13 @@ fn loading(model: String, cause: LoadCause) -> ModelOperationState {
     }
 }
 
+/// Show `operation`, a load of `stage`'s model. The last one's failure is
+/// over, for the daemon too.
+fn start_load(cards: &mut ModelsState, stage: Stage, operation: ModelOperationState) {
+    cards.operations.start(stage, operation);
+    take_load_failure(cards, stage, None);
+}
+
 /// The model `stage` has up, as the daemon reports it.
 #[must_use]
 pub fn running_model(cards: &ModelsState, stage: Stage) -> Option<&str> {
@@ -597,14 +616,60 @@ pub fn running_model(cards: &ModelsState, stage: Stage) -> Option<&str> {
 }
 
 /// The model `stage` keeps out of memory until its next use, when nothing is
-/// under way on it.
+/// under way on it. Not one whose last load failed: its next use tries again,
+/// and may fail the same way.
 #[must_use]
 pub fn idle_model(cards: &ModelsState, stage: Stage) -> Option<&str> {
     let view = cards.views.get(&stage)?;
-    if view.state == ModelState::Idle && cards.operations.is_ready(stage) {
+    let idle = view.state == ModelState::Idle && view.load_failure.is_none();
+    if idle && cards.operations.is_ready(stage) {
         view.model.as_deref()
     } else {
         None
+    }
+}
+
+/// What `stage`'s card shows under way, or why it failed: the operation this
+/// app follows, or else the load the daemon says failed, whoever asked for it
+/// and whenever it was. Not that of another model than the one picked: a pick
+/// is a fresh start.
+#[must_use]
+pub fn operation(cards: &ModelsState, stage: Stage) -> Cow<'_, ModelOperationState> {
+    let own = cards.operations.get(stage);
+    if !matches!(own, ModelOperationState::Ready) {
+        return Cow::Borrowed(own);
+    }
+    let picked = cards.picks.get(stage).map(|pick| pick.model.as_str());
+    let failure = cards
+        .views
+        .get(&stage)
+        .and_then(|view| view.load_failure.as_ref())
+        .filter(|failure| picked.is_none_or(|picked| picked == failure.model));
+    match failure {
+        Some(failure) => Cow::Owned(ModelOperationState::Error {
+            message: failure.error.clone(),
+        }),
+        None => Cow::Borrowed(own),
+    }
+}
+
+/// Take in why the daemon says `stage`'s last load failed, or that it did
+/// not. Once it says, the failure is the daemon's to end, so it takes the
+/// place of the one this app saw.
+fn take_load_failure(cards: &mut ModelsState, stage: Stage, failure: Option<LoadFailure>) {
+    if failure.is_some()
+        && matches!(
+            cards.operations.get(stage),
+            ModelOperationState::Error { .. }
+        )
+    {
+        cards.operations.set_ready(stage);
+    }
+    if let Some(view) = cards.views.get_mut(&stage) {
+        view.load_failure = failure.map(|failure| LoadFailure {
+            error: without_home(&failure.error),
+            ..failure
+        });
     }
 }
 
@@ -670,7 +735,9 @@ fn view_loaded(cards: &mut ModelsState, stage: Stage, view: StageState) -> Vec<E
     if voices_changed {
         effects.push(Effect::VoicesChanged);
     }
+    let failure = view.load_failure.clone();
     cards.views.insert(stage, view);
+    take_load_failure(cards, stage, failure);
     effects
 }
 
@@ -869,7 +936,7 @@ fn build_installed_for(cards: &mut ModelsState, source: &str) -> Outcome {
 /// Choose the device `stage`'s model runs on. Staged while nothing is up,
 /// for Load to commit. Once the picked model is running the choice goes to
 /// the daemon, which reloads it onto the new device in place; for a model
-/// that is idle, the daemon keeps it for the next load.
+/// its next use loads, idle or failed, the daemon keeps it for that load.
 fn pick_device(cards: &mut ModelsState, stage: Stage, device: String) -> Outcome {
     if cards.picks.device(stage) == Some(device.as_str()) {
         return Outcome::default();
@@ -879,12 +946,14 @@ fn pick_device(cards: &mut ModelsState, stage: Stage, device: String) -> Outcome
         return Outcome::default();
     };
     let running = running_model(cards, stage) == Some(picked.as_str());
-    let idle = idle_model(cards, stage) == Some(picked.as_str());
-    if !(running || idle) || !ready(cards, stage) {
+    let view = cards.view(stage);
+    let next_use_loads = view.state == ModelState::Idle && view.model.as_ref() == Some(&picked);
+    if !(running || next_use_loads) || !ready(cards, stage) {
         return Outcome::default();
     }
     if running {
-        cards.operations.start(
+        start_load(
+            cards,
             stage,
             loading(
                 picked.clone(),
@@ -919,9 +988,7 @@ fn load(cards: &mut ModelsState, stage: Stage) -> Outcome {
     else {
         return Outcome::default();
     };
-    cards
-        .operations
-        .start(stage, loading(pick.model.clone(), LoadCause::Switch));
+    start_load(cards, stage, loading(pick.model.clone(), LoadCause::Switch));
     Outcome::start(Effect::Load {
         stage,
         model: pick.model,
@@ -944,6 +1011,11 @@ fn done(
             cards.operations.set_ready(stage);
         }
         (Change::Backend | Change::Device, Ok(())) => {}
+        // The daemon said so already, in its event, and why.
+        (Change::Load, Err(_)) if cards.view(stage).load_failure.is_some() => {
+            cards.operations.set_ready(stage);
+            effects.extend(restage_device(cards, stage));
+        }
         // A failed load, move or unload shows on the card itself, where the
         // user is looking.
         (Change::Load | Change::Cancel | Change::Unload, Err(e)) => {
@@ -1015,7 +1087,7 @@ pub struct Card<'a> {
     /// The staged model looks too big for the GPU: (needed, available).
     pub vram_shortfall: Option<(u64, u64)>,
     /// The stage's download or load, or why it failed.
-    pub operation: &'a ModelOperationState,
+    pub operation: Cow<'a, ModelOperationState>,
     /// A request is in flight; the card waits.
     pub busy: bool,
     /// The build the user agreed to for this stage, while it downloads.
@@ -1026,6 +1098,7 @@ pub struct Card<'a> {
 #[must_use]
 pub fn card(cards: &ModelsState, stage: Stage) -> Card<'_> {
     let view = cards.views.get(&stage);
+    let operation = operation(cards, stage);
     let source = view.and_then(|v| v.source.clone());
     let backend = source
         .as_deref()
@@ -1098,7 +1171,7 @@ pub fn card(cards: &ModelsState, stage: Stage) -> Card<'_> {
     let vram_shortfall = backend.filter(|_| staging && !no_device).and_then(|b| {
         crate::rules::memory::staged_vram_shortfall_in(
             stage,
-            cards.operations.get(stage),
+            &operation,
             &cards.picks,
             b,
             &cards.gpus,
@@ -1118,7 +1191,7 @@ pub fn card(cards: &ModelsState, stage: Stage) -> Card<'_> {
         can_load,
         no_device,
         vram_shortfall,
-        operation: cards.operations.get(stage),
+        operation,
         busy: cards.busy.contains(&stage),
         build,
     }
