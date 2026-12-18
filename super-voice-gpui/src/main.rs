@@ -133,7 +133,7 @@ pub fn window_options(cx: &App) -> WindowOptions {
             px(ui::width::MIN_WINDOW.0),
             px(ui::width::MIN_WINDOW.1),
         )),
-        // The kit's title bar draws the window's own controls (Linux) or
+        // The title bar draws the window's own controls (Linux, Windows) or
         // leaves room for the traffic lights (macOS).
         #[cfg(target_os = "linux")]
         window_decorations: Some(gpui_kit::WindowDecorations::Client),

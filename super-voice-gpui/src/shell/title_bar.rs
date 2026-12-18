@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The title bar: the kit's `TitleBar`, which draws the window's own buttons
-//! on Linux (client decorations) and leaves room for the traffic lights on
-//! macOS.
+//! on Windows and leaves room for the traffic lights on macOS. On Linux it is
+//! our own ([`super::linux_title_bar`]), with round window buttons.
 //!
 //! - Wide: the app's icon and name.
 //! - Compact: the same, and "Go to or run…" on the right, which the rail has
@@ -14,14 +14,18 @@
 //! a narrower one keeps it for its buttons, at the window's edge, without
 //! the room kept for the traffic lights.
 
+#[cfg(not(target_os = "linux"))]
+use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar, h_flex,
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{Context, FontWeight, IntoElement, ParentElement as _, Styled, div, img, px};
 
 use super::Shell;
+#[cfg(target_os = "linux")]
+use super::linux_title_bar::TitleBar;
 use super::sidebar::palette_field;
 use crate::assets::app_icon;
 use crate::t;
