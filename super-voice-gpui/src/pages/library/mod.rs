@@ -102,6 +102,8 @@ struct Asking {
     uninstall: bool,
     /// Download this framework's build?
     build: bool,
+    /// Replace this local build with the published one?
+    published: bool,
 }
 
 /// One choice in a filter's Select.
@@ -665,6 +667,9 @@ impl LibraryPage {
         if self.library.pending_build.is_some() && !self.asking.build {
             self.ask_build(window, cx);
         }
+        if self.library.pending_published.is_some() && !self.asking.published {
+            self.ask_published(window, cx);
+        }
         self.sync_fields(window, cx);
     }
 
@@ -881,6 +886,54 @@ impl LibraryPage {
                         page.asking.build = false;
                         if page.library.pending_build.is_some() {
                             page.send(Msg::Library(Input::CancelBuild), window, cx);
+                        }
+                    });
+                })
+        });
+    }
+
+    /// Ask before the published build replaces the user's own, naming the
+    /// backend.
+    fn ask_published(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = self.library.pending_published.clone() else {
+            return;
+        };
+        self.asking.published = true;
+        let title = t_with(
+            "library-replace-local-build-question",
+            &[("backend", &self.name_of(&source))],
+        );
+        let ok = cx.weak_entity();
+        let cancel = cx.weak_entity();
+        let closed = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (ok, cancel, closed) = (ok.clone(), cancel.clone(), closed.clone());
+            let source = source.clone();
+            alert
+                .icon(Icon::new(Lucide::Download).text_color(cx.theme().muted_foreground))
+                .title(title.clone())
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text(t("library-replace"))
+                        .cancel_text(t("cancel"))
+                        .show_cancel(true),
+                )
+                .on_ok(move |_, window, cx| {
+                    let input = Input::InstallPublished(source.clone());
+                    _ = ok.update(cx, |page, cx| page.send(Msg::Library(input), window, cx));
+                    true
+                })
+                .on_cancel(move |_, window, cx| {
+                    _ = cancel.update(cx, |page, cx| {
+                        page.send(Msg::Library(Input::CancelPublished), window, cx);
+                    });
+                    true
+                })
+                .on_close(move |_, window, cx| {
+                    _ = closed.update(cx, |page, cx| {
+                        page.asking.published = false;
+                        if page.library.pending_published.is_some() {
+                            page.send(Msg::Library(Input::CancelPublished), window, cx);
                         }
                     });
                 })
@@ -1592,6 +1645,10 @@ mod tests {
             "uninstall-backend-question",
             "uninstall-failed",
             "library-uninstall",
+            "library-repository",
+            "library-replace",
+            "library-replace-local-build-question",
+            "library-switch-to-published",
             "update-backend-progress",
             "update-to-version",
             "uses-your-dictation-context",

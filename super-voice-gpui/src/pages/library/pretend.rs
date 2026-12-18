@@ -14,7 +14,11 @@
 //! about S1-mini's Vulkan build, `library-add` opens "Install manually"
 //! with a repository checked, `library-empty` searches for
 //! what isn't there, `library-uninstall` asks before uninstalling Whisper,
-//! `library-menu` opens Whisper's "…" menu, `library-states` puts a backend
+//! `library-menu` opens Whisper's "…" menu, `library-folder` has Voxtral
+//! installed from a folder, its build for CUDA, and picks it (with
+//! `library-menu`, its menu is the one opened; `library-folder-bare`, its
+//! build says nothing of what it runs on; `library-published`, it asks
+//! before the published version replaces it), `library-states` puts a backend
 //! in each state there is (failed, can't run here, needs a newer Super
 //! Voice), `library-none` picks nothing, and `library-loading` leaves the
 //! page as it is before the daemon answers.
@@ -175,6 +179,10 @@ const WHISPER_MODELS: &[(&str, &str)] = &[
     ("base.en", "transcription"),
     ("tiny.en", "transcription"),
 ];
+const VOXTRAL_MODELS: &[(&str, &str)] = &[
+    ("voxtral-mini-3b-2507", "transcription"),
+    ("voxtral-small-24b-2507", "transcription"),
+];
 const S1_MINI_DESCRIPTION: &str = "S1-mini by Superwhisper, a small local model that cleans up \
     dictated text. Removes fillers, resolves corrections, fixes punctuation and casing, and \
     writes out numbers and dates. English only.";
@@ -222,6 +230,29 @@ fn backends() -> Vec<BackendInfo> {
     ]
 }
 
+/// Voxtral as installed from a folder under the home folder, its build
+/// running on `accel`.
+fn voxtral_from_a_folder(accel: &[&str]) -> BackendInfo {
+    let mut voxtral = installed(
+        VOXTRAL,
+        "Voxtral",
+        "0.3.0",
+        "Local Voxtral speech-to-text.",
+        accel,
+        VOXTRAL_MODELS,
+    );
+    let home = std::env::var("HOME").unwrap_or_default();
+    voxtral.local_path = Some(format!("{home}/code/super-stt-voxtral/dist/voxtral"));
+    voxtral
+}
+
+/// Whether the scenes have Voxtral installed from a folder.
+fn from_a_folder(scenes: &[&str]) -> bool {
+    ["library-folder", "library-folder-bare", "library-published"]
+        .iter()
+        .any(|scene| scenes.contains(scene))
+}
+
 /// The catalog.
 fn catalog() -> Vec<RegistryBackend> {
     let mut whisper = entry(
@@ -262,10 +293,7 @@ fn catalog() -> Vec<RegistryBackend> {
             "0.2.1",
             "Local Voxtral speech-to-text.",
             &[("cuda", 55, false), ("vulkan", 32, false)],
-            &[
-                ("voxtral-mini-3b-2507", "transcription"),
-                ("voxtral-small-24b-2507", "transcription"),
-            ],
+            VOXTRAL_MODELS,
         ),
         entry(
             QWEN_ASR,
@@ -426,13 +454,29 @@ impl LibraryPage {
         self.registry.generated_at = Some("2026-12-07T18:15:00Z".into());
         self.registry.last_refresh = Some(RefreshOutcome::Ok);
         self.library.backends = backends();
+        if from_a_folder(scenes) {
+            let accel: &[&str] = if scenes.contains(&"library-folder-bare") {
+                &[]
+            } else {
+                &["cuda"]
+            };
+            // After Whisper, so a short window shows it.
+            self.library
+                .backends
+                .insert(1, voxtral_from_a_folder(accel));
+            for entry in &mut self.registry.backends {
+                if entry.source == VOXTRAL {
+                    entry.installed_version = Some("0.3.0".into());
+                }
+            }
+        }
         self.library.stages = stages().into_iter().collect();
         self.library.missing_keys.insert(OPENAI.into());
         self.pretend_rest(scenes, window, cx);
     }
 
-    fn pretend_rest(&mut self, scenes: &[&str], window: &mut Window, cx: &mut Context<Self>) {
-        // Voxtral is 38% through its download.
+    /// Voxtral, 38% through its download.
+    fn pretend_download(&mut self) {
         for msg in [
             Input::InstallAccepted {
                 source: VOXTRAL.into(),
@@ -448,8 +492,14 @@ impl LibraryPage {
         ] {
             super::page::update(&mut self.registry, &mut self.library, msg);
         }
+    }
+
+    fn pretend_rest(&mut self, scenes: &[&str], window: &mut Window, cx: &mut Context<Self>) {
+        if !from_a_folder(scenes) || scenes.contains(&"library-installing") {
+            self.pretend_download();
+        }
         let layout = width::inspector(width::content(window));
-        let pick = if scenes.contains(&"library-installing") {
+        let pick = if scenes.contains(&"library-installing") || from_a_folder(scenes) {
             Some(VOXTRAL)
         } else if scenes.contains(&"library-s1") || scenes.contains(&"library-build") {
             Some(S1_MINI)
@@ -495,6 +545,13 @@ impl LibraryPage {
                     source: S1_MINI.into(),
                     framework: "vulkan".into(),
                 },
+            );
+        }
+        if scenes.contains(&"library-published") {
+            super::page::update(
+                &mut self.registry,
+                &mut self.library,
+                Input::AskPublished(VOXTRAL.into()),
             );
         }
         if scenes.contains(&"library-add") {

@@ -1163,6 +1163,10 @@ library-pick-framework = Choisissez-en un pour télécharger sa compilation.
 library-key-notice = Ajoutez votre clé API { $backend } dans Configurer pour utiliser ses modèles.
 library-version-ready = version { $version } prête
 library-build-size = Le téléchargement fait { $size }.
+library-repository = Dépôt
+library-switch-to-published = Passer à la version publiée…
+library-replace-local-build-question = Remplacer votre compilation locale de { $backend } par la version publiée ?
+library-replace = Remplacer
 
 # Clips: the player
 pause = Mettre en pause

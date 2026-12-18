@@ -513,6 +513,65 @@ fn a_build_without_a_record_runs_any_framework() {
     assert!(state.pending_build.is_none());
 }
 
+/// A folder install's build is the user's own: no framework of it asks to
+/// download a published build, whatever the card still lists. The daemon
+/// answers for one it can't run.
+#[test]
+fn a_folder_install_never_asks_to_download_a_build() {
+    let mut state = staged_on_cpu_build();
+    let mut own = backend_with_builds(&[("base", &["cpu", "cuda"])], &["cpu"]);
+    own.local_path = Some("/home/me/whisper".into());
+    state.catalog.record(Stage::Transcription, vec![own]);
+    let picked = update(
+        &mut state,
+        Input::PickDevice(Stage::Transcription, "cuda".into()),
+    );
+    assert!(
+        !picked
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::OfferBuild { .. })),
+        "{:?}",
+        picked.effects
+    );
+    assert!(state.pending_build.is_none());
+}
+
+/// What a card lists under Runs on is the daemon's answer for the build
+/// installed. A folder's build put over the catalog's, or the other way
+/// round, is another build, so the card asks again; the same build read
+/// again asks nothing.
+#[test]
+fn a_folders_build_over_the_catalogs_asks_what_it_runs_on() {
+    let stage = Stage::Transcription;
+    let asks = [
+        Effect::ReadBackendDevices {
+            stage,
+            source: WHISPER.into(),
+        },
+        Effect::ReadDevices {
+            stage,
+            source: WHISPER.into(),
+            model: "base".into(),
+        },
+    ];
+    let mut state = staged_on_cpu_build();
+    let published = backend_with_builds(&[("base", &["cpu", "cuda"])], &["cpu"]);
+    let mut own = published.clone();
+    own.local_path = Some("/home/me/whisper".into());
+    let mut read = |backend: &BackendInfo| {
+        update(
+            &mut state,
+            Input::BackendsLoaded(stage, Ok(vec![backend.clone()])),
+        )
+        .effects
+    };
+    assert_eq!(read(&published), []);
+    assert_eq!(read(&own), asks);
+    assert_eq!(read(&own), []);
+    assert_eq!(read(&published), asks);
+}
+
 /// A load the daemon stops reporting on fails after the timeout; one with
 /// nothing under way is left alone.
 #[test]

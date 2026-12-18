@@ -1160,6 +1160,10 @@ library-pick-framework = Pick one to download its build.
 library-key-notice = Add your { $backend } API key in Configure to use its models.
 library-version-ready = { $version } is ready
 library-build-size = The download is { $size }.
+library-repository = Repository
+library-switch-to-published = Switch to the published version…
+library-replace-local-build-question = Replace your local build of { $backend } with the published version?
+library-replace = Replace
 
 # Clips: the player
 pause = Pause

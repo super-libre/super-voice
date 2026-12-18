@@ -463,11 +463,12 @@ fn answered(cards: &mut ModelsState, input: Input) -> Outcome {
     match input {
         Input::BackendsLoaded(stage, Ok(backends)) => {
             // Each backend's secrets decide whether its card can load at all.
-            let effects = backends
+            let mut effects: Vec<Effect> = backends
                 .iter()
                 .filter(|b| !b.secrets.is_empty())
                 .map(|b| Effect::ReadSecrets(b.source.clone()))
                 .collect();
+            effects.extend(folder_build_changed(cards, stage, &backends));
             cards.catalog.record(stage, backends);
             Outcome::effects(effects)
         }
@@ -513,6 +514,38 @@ fn answered(cards: &mut ModelsState, input: Input) -> Outcome {
         }
         _ => Outcome::default(),
     }
+}
+
+/// What `stage`'s backend runs on, to read again when its build was swapped
+/// for one from a folder, or a folder's for another: what the card lists was
+/// the daemon's answer for the build before. A build downloaded from Runs on
+/// asks nothing: the model moves onto it ([`build_installed_for`]).
+fn folder_build_changed(
+    cards: &ModelsState,
+    stage: Stage,
+    backends: &[BackendInfo],
+) -> Vec<Effect> {
+    let Some(source) = cards.view(stage).source.as_deref() else {
+        return Vec::new();
+    };
+    let Some((before, now)) = cards
+        .catalog
+        .backend(stage, source)
+        .zip(backends.iter().find(|b| b.source == source))
+    else {
+        return Vec::new();
+    };
+    let from_folder = before.local_path.is_some() || now.local_path.is_some();
+    let same = before.local_path == now.local_path && before.installed_accel == now.installed_accel;
+    if !from_folder || same {
+        return Vec::new();
+    }
+    let mut effects = vec![Effect::ReadBackendDevices {
+        stage,
+        source: source.to_string(),
+    }];
+    effects.extend(restage_device(cards, stage));
+    effects
 }
 
 /// A framework's build: the user's answer, and the install's end.
@@ -801,7 +834,9 @@ fn pick_model(cards: &mut ModelsState, stage: Stage, model: String) -> Outcome {
 
 /// A framework picked in `stage`'s Runs on row. One whose build is installed
 /// is chosen at once; one whose build isn't asks first, since getting it
-/// means installing it over the one there.
+/// means installing it over the one there. A backend installed from a folder
+/// is never asked about: its build is the user's own, and the daemon answers
+/// for what it can run on.
 fn pick_framework(cards: &mut ModelsState, stage: Stage, device: String) -> Outcome {
     // One build at a time: the pick waits for it.
     if cards.build_downloading(stage).is_some() {
@@ -811,7 +846,7 @@ fn pick_framework(cards: &mut ModelsState, stage: Stage, device: String) -> Outc
     let installed = source
         .as_deref()
         .and_then(|source| cards.catalog.backend(stage, source))
-        .is_none_or(|b| build_installed(&device, &b.installed_accel));
+        .is_none_or(|b| b.local_path.is_some() || build_installed(&device, &b.installed_accel));
     match source {
         Some(source) if !installed => {
             cards.pending_build = Some(PendingBuild {

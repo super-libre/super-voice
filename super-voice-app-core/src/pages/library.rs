@@ -59,6 +59,9 @@ pub struct LibraryState {
     /// The framework build whose download waits for the user to confirm:
     /// the backend's source, and the framework.
     pub pending_build: Option<(String, String)>,
+    /// The folder install whose replacement with the published build waits
+    /// for the user to confirm.
+    pub pending_published: Option<String>,
 }
 
 /// What happened.
@@ -101,6 +104,12 @@ pub enum Input {
         source: String,
         framework: String,
     },
+    /// "Switch to the published version…" was pressed on a backend installed
+    /// from a folder: ask first, since it replaces the user's own build.
+    AskPublished(String),
+    CancelPublished,
+    /// The user confirmed: install the published build over the folder's.
+    InstallPublished(String),
     /// The catalog, and why a refresh before it failed, when it did; or why
     /// the catalog couldn't be read.
     CatalogLoaded(Result<(RegistryListResponse, Option<String>), String>),
@@ -209,6 +218,9 @@ pub fn update(
         Input::AskBuild { .. } | Input::CancelBuild | Input::InstallBuild { .. } => {
             build(registry, library, input)
         }
+        Input::AskPublished(_) | Input::CancelPublished | Input::InstallPublished(_) => {
+            published(registry, library, input)
+        }
         Input::CatalogLoaded(result) => {
             match result {
                 Ok((list, refresh_error)) => {
@@ -275,25 +287,7 @@ pub fn update(
             vec![Effect::InstallFailed { source, message }]
         }
         Input::Event(event) => install_event(registry, library, event),
-        // A stale failure goes, so the row reads in progress on a retry.
-        Input::Uninstall(source) => {
-            library.pending_uninstall = None;
-            library.pending_in_use = false;
-            registry.uninstall_errors.remove(&source);
-            vec![Effect::Uninstall(source)]
-        }
-        // Uninstalling a backend in use stopped its stage.
-        Input::Uninstalled { result: Ok(()), .. } => {
-            vec![Effect::ReloadBackends, Effect::ReadStages]
-        }
-        Input::Uninstalled {
-            source,
-            result: Err(e),
-        } => {
-            log::error!("uninstall({source}) failed: {e}");
-            registry.uninstall_errors.insert(source, e);
-            Vec::new()
-        }
+        Input::Uninstall(_) | Input::Uninstalled { .. } => uninstall(registry, library, input),
     }
 }
 
@@ -384,6 +378,71 @@ fn build(registry: &mut RegistryState, library: &mut LibraryState, input: Input)
             library.pending_build = None;
             registry.install_errors.remove(&source);
             vec![Effect::InstallBuild { source, framework }]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The published build over a folder install's own: the question, and the
+/// answer.
+fn published(
+    registry: &mut RegistryState,
+    library: &mut LibraryState,
+    input: Input,
+) -> Vec<Effect> {
+    match input {
+        Input::AskPublished(source) => {
+            library.pending_published = Some(source);
+            Vec::new()
+        }
+        Input::CancelPublished => {
+            library.pending_published = None;
+            Vec::new()
+        }
+        // By its source, like one from the catalog: that is what replaces
+        // the folder's build.
+        Input::InstallPublished(source) => {
+            library.pending_published = None;
+            registry.install_errors.remove(&source);
+            vec![Effect::Install(source)]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// An uninstall the person agreed to, and how it went.
+fn uninstall(
+    registry: &mut RegistryState,
+    library: &mut LibraryState,
+    input: Input,
+) -> Vec<Effect> {
+    match input {
+        // A stale failure goes, so the row reads in progress on a retry.
+        Input::Uninstall(source) => {
+            library.pending_uninstall = None;
+            library.pending_in_use = false;
+            registry.uninstall_errors.remove(&source);
+            vec![Effect::Uninstall(source)]
+        }
+        // Uninstalling a backend in use stopped its stage. Its catalog entry
+        // can be installed again at once.
+        Input::Uninstalled {
+            source,
+            result: Ok(()),
+        } => {
+            if let Some(entry) = registry.backends.iter_mut().find(|e| e.source == source) {
+                entry.installed_version = None;
+                entry.update_available = false;
+            }
+            vec![Effect::ReloadBackends, Effect::ReadStages]
+        }
+        Input::Uninstalled {
+            source,
+            result: Err(e),
+        } => {
+            log::error!("uninstall({source}) failed: {e}");
+            registry.uninstall_errors.insert(source, e);
+            Vec::new()
         }
         _ => Vec::new(),
     }
@@ -488,7 +547,8 @@ fn install_event(
 
 /// `source` is installed at `version`, as an install that just ended says:
 /// its catalog entry no longer offers that version, and an installed
-/// backend's row shows it.
+/// backend's row shows it. The build is the published one, so a folder's it
+/// replaced is gone: an install from a folder ends under the folder's path.
 fn installed_now(
     registry: &mut RegistryState,
     library: &mut LibraryState,
@@ -503,6 +563,7 @@ fn installed_now(
     }
     if let Some(backend) = library.backends.iter_mut().find(|b| b.source == source) {
         backend.version = version.to_string();
+        backend.local_path = None;
     }
 }
 
@@ -805,6 +866,12 @@ pub struct Row {
     pub version: String,
     pub description: Option<String>,
     pub installed: bool,
+    /// The folder it was installed from, when it was: the build is the
+    /// user's own.
+    pub local_path: Option<String>,
+    /// Installed from a folder, and the catalog has a build of it for this
+    /// computer to switch to.
+    pub published: bool,
     /// The features its models serve, in the sidebar's order.
     pub features: Vec<Feature>,
     /// What its models are for, in pipeline order.
@@ -1037,6 +1104,9 @@ fn installed_row(
             .or_else(|| entry.and_then(|e| e.description.clone()))
             .filter(|d| !d.is_empty()),
         installed: true,
+        local_path: backend.local_path.clone(),
+        published: backend.local_path.is_some()
+            && entry.is_some_and(|e| e.compatibility.compatible),
         features: features(&models),
         kinds: models.iter().map(|g| g.kind).collect(),
         runs: if backend_is_online(backend) {
@@ -1089,6 +1159,9 @@ fn catalog_row(registry: &RegistryState, entry: &RegistryBackend) -> Row {
             fraction: *fraction,
         },
         Installing::Failed(message) => RowState::Failed(message.clone()),
+        // The installed backends are unread, or behind: Install would go over
+        // the build there, which may be the user's own, without asking.
+        Installing::Idle if entry.installed_version.is_some() => RowState::Installed,
         Installing::Idle if compatibility.needs_client_update => {
             RowState::NeedsNewerApp(entry.min_client.clone())
         }
@@ -1109,6 +1182,8 @@ fn catalog_row(registry: &RegistryState, entry: &RegistryBackend) -> Row {
         version: entry.version.clone(),
         description: entry.description.clone().filter(|d| !d.is_empty()),
         installed: false,
+        local_path: None,
+        published: false,
         features: features(&models),
         kinds: models.iter().map(|g| g.kind).collect(),
         runs: if entry.online {
@@ -1140,10 +1215,14 @@ fn catalog_row(registry: &RegistryState, entry: &RegistryBackend) -> Row {
 
 /// The frameworks an installed backend runs on, and those the catalog has a
 /// build of for this computer, in the catalog's order (best first); one it
-/// runs on that the catalog doesn't list comes last.
+/// runs on that the catalog doesn't list comes last. One installed from a
+/// folder has only those its own build runs on: a build from the catalog
+/// would replace the user's own.
 fn installed_frameworks(backend: &BackendInfo, entry: Option<&RegistryBackend>) -> Vec<Framework> {
     let runs_on = |accel: &str| backend.installed_accel.iter().any(|a| a == accel);
-    let builds = entry.map_or(&[][..], |e| e.builds.as_slice());
+    let builds = entry
+        .filter(|_| backend.local_path.is_none())
+        .map_or(&[][..], |e| e.builds.as_slice());
     let mut frameworks: Vec<Framework> = builds
         .iter()
         .map(|build| Framework {
@@ -1706,6 +1785,134 @@ mod tests {
             ),
             [Effect::InstallBuild { source, framework }]
         );
+    }
+
+    /// Whisper installed from a folder, its build running on `accel`.
+    fn folder_install(accel: &[&str]) -> (RegistryState, LibraryState) {
+        let (mut registry, mut library) = library();
+        library.backends[0].local_path = Some("/home/me/whisper".into());
+        library.backends[0].installed_accel = accel.iter().map(ToString::to_string).collect();
+        // As the daemon lists one: no update for the user's own build.
+        registry.backends[0].update_available = false;
+        registry.backends[0].builds[0].on_disk = false;
+        (registry, library)
+    }
+
+    /// A folder install runs on what its build recorded and nothing else: the
+    /// catalog's builds would replace it, so none is listed to download.
+    #[test]
+    fn a_folder_install_offers_no_published_build() {
+        let (registry, library) = folder_install(&["cpu"]);
+        let whisper = row(&registry, &library, "github.com/x/whisper").expect("installed");
+        assert_eq!(whisper.local_path.as_deref(), Some("/home/me/whisper"));
+        assert_eq!(
+            whisper.frameworks,
+            [Framework {
+                accel: "cpu".into(),
+                installed: true,
+                download: None
+            }]
+        );
+        assert_eq!(whisper.update_to, None);
+        assert_eq!(updates_ready(&registry, &library), 0);
+
+        let (registry, library) = folder_install(&[]);
+        let whisper = row(&registry, &library, "github.com/x/whisper").expect("installed");
+        assert!(whisper.frameworks.is_empty(), "nothing recorded to show");
+    }
+
+    /// The published version is there to switch to only for a folder install
+    /// the catalog has a build of for this computer.
+    #[test]
+    fn only_a_folder_install_with_a_published_build_can_switch() {
+        let can_switch = |registry: &RegistryState, library: &LibraryState| {
+            row(registry, library, "github.com/x/whisper")
+                .expect("listed")
+                .published
+        };
+        let (registry, library) = library();
+        assert!(!can_switch(&registry, &library), "a catalog install");
+        let (mut registry, library) = folder_install(&["cpu"]);
+        assert!(can_switch(&registry, &library));
+        registry.backends[0].compatibility.compatible = false;
+        assert!(!can_switch(&registry, &library), "no build for here");
+        registry.backends.remove(0);
+        assert!(!can_switch(&registry, &library), "not in the catalog");
+    }
+
+    /// Switching asks first, installs by source once confirmed, and the
+    /// backend reads as a catalog install when that ends.
+    #[test]
+    fn switching_to_the_published_version_asks_first() {
+        let (mut registry, mut library) = folder_install(&["cpu"]);
+        let source = "github.com/x/whisper".to_string();
+        let asked = update(
+            &mut registry,
+            &mut library,
+            Input::AskPublished(source.clone()),
+        );
+        assert!(asked.is_empty(), "nothing is installed yet");
+        assert_eq!(library.pending_published.as_deref(), Some(source.as_str()));
+        update(&mut registry, &mut library, Input::CancelPublished);
+        assert_eq!(library.pending_published, None);
+
+        update(
+            &mut registry,
+            &mut library,
+            Input::AskPublished(source.clone()),
+        );
+        let confirmed = update(
+            &mut registry,
+            &mut library,
+            Input::InstallPublished(source.clone()),
+        );
+        assert_eq!(confirmed, [Effect::Install(source.clone())]);
+        assert_eq!(library.pending_published, None);
+        update(
+            &mut registry,
+            &mut library,
+            Input::InstallAccepted {
+                source: source.clone(),
+                install_id: "i1".into(),
+            },
+        );
+        update(
+            &mut registry,
+            &mut library,
+            Input::Event(RegistryEvent::Completed {
+                install_id: "i1".into(),
+                source: source.clone(),
+                version: "0.2.2".into(),
+            }),
+        );
+        let whisper = row(&registry, &library, &source).expect("installed");
+        assert_eq!(whisper.local_path, None);
+        assert!(!whisper.published);
+        assert_eq!(whisper.version, "0.2.2");
+    }
+
+    /// A backend the catalog says is installed offers no Install while the
+    /// installed ones are unread: it would go over the build there, a
+    /// folder's included, without asking. Uninstalled, it can be installed
+    /// at once.
+    #[test]
+    fn an_installed_backend_not_read_yet_offers_no_install() {
+        let (mut registry, mut library) = folder_install(&["cpu"]);
+        let source = "github.com/x/whisper";
+        library.backends.clear();
+        let whisper = row(&registry, &library, source).expect("in the catalog");
+        assert!(!whisper.installable());
+        assert_eq!(whisper.state, RowState::Installed);
+        update(
+            &mut registry,
+            &mut library,
+            Input::Uninstalled {
+                source: source.into(),
+                result: Ok(()),
+            },
+        );
+        let whisper = row(&registry, &library, source).expect("in the catalog");
+        assert!(whisper.installable());
     }
 
     #[test]
