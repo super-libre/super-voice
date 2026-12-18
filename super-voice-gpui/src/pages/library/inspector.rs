@@ -374,7 +374,10 @@ fn with_tip(id: &str, tag: Tag, tip: SharedString) -> AnyElement {
 }
 
 /// A model's state, in the Models page's words and colours.
-fn model_state(state: ModelState) -> (Dot, SharedString) {
+fn model_state(state: ModelState, failed: bool) -> (Dot, SharedString) {
+    if failed {
+        return (Dot::Red, t("failed"));
+    }
     match state {
         ModelState::Loaded => (Dot::Green, t("ready")),
         ModelState::Idle => (Dot::Green, t("idle")),
@@ -390,7 +393,7 @@ fn in_use(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> Option<AnyElem
     }
     let theme = cx.theme();
     let line = |(i, used): (usize, &Use)| {
-        let (dot, words) = model_state(used.state);
+        let (dot, words) = model_state(used.state, used.failed);
         h_flex()
             .gap_2p5()
             .px_3()
@@ -630,7 +633,7 @@ fn models(row: &Row, cx: &App) -> Option<AnyElement> {
                     .children(group.names.iter().enumerate().map(|(i, name)| {
                         let state = used
                             .filter(|used| used.model.as_deref() == Some(name.as_str()))
-                            .map(|used| model_state(used.state).1);
+                            .map(|used| model_state(used.state, used.failed).1);
                         h_flex()
                             .gap_2()
                             .px_2p5()
@@ -720,8 +723,9 @@ mod tests {
 
     #[test]
     fn a_models_state_reads_as_the_models_page_says_it() {
-        assert_eq!(model_state(ModelState::Loaded).0, Dot::Green);
-        assert_eq!(model_state(ModelState::Idle).0, Dot::Green);
-        assert_eq!(model_state(ModelState::NotLoaded).0, Dot::Yellow);
+        assert_eq!(model_state(ModelState::Loaded, false).0, Dot::Green);
+        assert_eq!(model_state(ModelState::Idle, false).0, Dot::Green);
+        assert_eq!(model_state(ModelState::NotLoaded, false).0, Dot::Yellow);
+        assert_eq!(model_state(ModelState::Idle, true).0, Dot::Red);
     }
 }
