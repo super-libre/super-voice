@@ -21,16 +21,11 @@ pub const DAEMON_BIN: &str = env!("CARGO_BIN_EXE_super-voice-daemon");
 /// See `super_engine_test_daemon` for the home and the test switches.
 ///
 /// It gets no session bus, or it could put a notification or a dialog on the
-/// desktop of whoever runs the suite: a slow machine that takes five seconds
-/// to load a mock backend is told its models are ready. The subprocess tests
-/// need the real one, since `systemd-run --user` goes over it, and they run
-/// only when asked to. A test with a bus of its own names it.
+/// desktop of whoever runs the suite: it says so each time a mock model is
+/// loaded. A test with a bus of its own names it.
 pub fn daemon(label: &str) -> super_engine_test_daemon::Builder {
-    let daemon = TestDaemon::build(&SUPER_VOICE, DAEMON_BIN, label);
-    if std::env::var_os("SUPER_VOICE_TEST_SUBPROCESS").is_some() {
-        return daemon;
-    }
-    daemon.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
+    TestDaemon::build(&SUPER_VOICE, DAEMON_BIN, label)
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
 }
 
 /// `method /v1{path}` on the daemon at `socket`. See

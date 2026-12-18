@@ -2,17 +2,17 @@
 //! The desktop notification that says a feature is ready: "Speech to text is
 //! ready", "Text to speech is ready".
 //!
-//! It answers one wait: the daemon started, or the user switched a model or
-//! changed where it runs, and after a while the whole feature can be used.
-//! So it is sent once per feature, when every stage the user selected is up,
-//! and only when that took [`WORTH_TELLING`] or longer. Loads nobody waits
-//! for are not told: a model waking up, or one loaded again because an option
-//! or a key changed.
+//! It answers one wait: the daemon started, or the user loaded a model or
+//! changed where it runs, and the whole feature can be used again. So it is
+//! sent once per feature, when every stage the user selected is up, however
+//! short the wait was. Loads nobody waits for are not told: a model waking
+//! up, or one loaded again because an option or a key changed. Neither is a
+//! request that loads nothing, such as for the model already up.
 //!
 //! [`ReadyNotices`] keeps a feature's wait, from two sources:
 //!
-//! - The loads the user asked for go through [`wait_for`], which knows when
-//!   each was asked for and how it ended.
+//! - The loads the user asked for go through [`wait_for`], which knows how
+//!   each ended.
 //! - Every stage's events go through [`heard`], so a load nobody asked for
 //!   still holds the notice back while it runs.
 //!
@@ -28,16 +28,10 @@ use crate::config::DaemonConfig;
 use crate::output::notice::sanitize;
 use crate::output::notification::Notifier;
 use log::{debug, info};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 use super_engine_daemon::stage::{DeviceSwitch, Load, Stage, StageEvent, StageModel};
-use tokio::time::Instant;
-
-/// How long the user waited for it to be worth a notification. A shorter
-/// wait is over before they look away.
-const WORTH_TELLING: Duration = Duration::from_secs(5);
 
 /// One of Super Voice's features, as its notice names it.
 pub(crate) trait Feature: Clone + Send + Sync + 'static {
@@ -114,9 +108,9 @@ struct Wait {
     /// Counts the loads asked for and the unloads: a notice whose turn comes
     /// after a newer one is not sent.
     changes: u64,
-    /// The newest load the user asked of each stage, until the feature has
-    /// nothing left to wait for.
-    asked: BTreeMap<u32, Asked>,
+    /// The loads the user asked for, oldest first, until the feature has
+    /// nothing left to wait for. A stage is waited for by its newest one.
+    asked: Vec<Asked>,
     /// The stages loading a model now, whoever asked.
     loading: BTreeSet<u32>,
     /// The stages whose model was unloaded for being idle.
@@ -127,15 +121,16 @@ struct Wait {
 
 struct Asked {
     id: u64,
-    at: Instant,
+    stage: u32,
+    /// The stage loaded a model since, whoever's load it was.
+    loaded: bool,
     /// The load ended with the model up.
     up: bool,
 }
 
-/// A wait that just ended.
+/// A wait that ended with the feature ready: [`Wait::changes`] as it did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Over {
-    since: Instant,
     changes: u64,
 }
 
@@ -166,34 +161,55 @@ impl ReadyNotices {
     }
 
     /// The user asked `stage` for a load now. It takes the place of one they
-    /// asked of it before.
+    /// asked of it before, unless it turns out to load nothing.
     pub(crate) fn ask(&self, stage: u32) -> Ask {
         let mut wait = self.wait();
         wait.changes += 1;
         let id = wait.changes;
-        wait.asked.insert(
+        wait.asked.push(Asked {
+            id,
             stage,
-            Asked {
-                id,
-                at: Instant::now(),
-                up: false,
-            },
-        );
+            loaded: false,
+            up: false,
+        });
         Ask { stage, id }
     }
 
-    /// The load `ask` is for ended, with its model `up` or not.
-    fn ended(&self, ask: Ask, up: bool) -> Option<Over> {
+    /// The load `ask` is for ended this way.
+    fn ended(&self, ask: Ask, end: End) -> Option<Over> {
         let mut wait = self.wait();
-        // A newer one took its place.
-        let asked = wait.asked.get_mut(&ask.stage).filter(|a| a.id == ask.id)?;
-        if up {
-            asked.up = true;
-            wait.over()
-        } else {
-            wait.give_up(ask.stage);
-            None
+        // Not there: the user unloaded the stage, or a newer load of it ended.
+        let at = wait.asked.iter().position(|asked| asked.id == ask.id)?;
+        let newest = !wait.asked[at + 1..]
+            .iter()
+            .any(|asked| asked.stage == ask.stage);
+        // Nothing to load because another load brought the model up meanwhile,
+        // such as a dictation's right after a start.
+        let end = match end {
+            End::Nothing if wait.asked[at].loaded => End::Up,
+            end => end,
+        };
+        match end {
+            End::Up => {
+                wait.asked[at].up = true;
+                if newest {
+                    wait.asked
+                        .retain(|asked| asked.stage != ask.stage || asked.id == ask.id);
+                }
+            }
+            End::Failed if newest => {
+                wait.forget(ask.stage);
+                // With no other load under way, the feature is not ready, and
+                // the wait ends with nothing to say.
+                if wait.asked.iter().all(|asked| asked.up) {
+                    wait.asked.clear();
+                }
+            }
+            End::Nothing | End::Failed => {
+                wait.asked.remove(at);
+            }
         }
+        wait.over()
     }
 
     /// Whether `stage`'s model was unloaded for being idle, so its next use
@@ -204,47 +220,55 @@ impl ReadyNotices {
 }
 
 impl Wait {
-    /// The user no longer waits for `stage`. With no other load under way,
-    /// the wait ends with nothing to say.
-    fn give_up(&mut self, stage: u32) {
-        self.asked.remove(&stage);
-        if self.asked.values().all(|asked| asked.up) {
-            self.asked.clear();
-        }
+    /// The user no longer waits for `stage`.
+    fn forget(&mut self, stage: u32) {
+        self.asked.retain(|asked| asked.stage != stage);
     }
 
     /// End the wait when nothing is left to wait for.
     fn over(&mut self) -> Option<Over> {
         if self.unloading > 0
             || !self.loading.is_empty()
-            || self.asked.values().any(|asked| !asked.up)
+            || self.asked.is_empty()
+            || self.asked.iter().any(|asked| !asked.up)
         {
             return None;
         }
-        let since = self.asked.values().map(|asked| asked.at).min()?;
         self.asked.clear();
         Some(Over {
-            since,
             changes: self.changes,
         })
     }
 }
 
-/// How a load ended, as the notices see it.
+/// What a load came to, as the notices see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    /// It loaded the model.
+    Up,
+    /// There was nothing to load, so nothing changed.
+    Nothing,
+    /// It didn't load the model: it failed, was stopped, or was replaced.
+    Failed,
+}
+
+/// A load's answer.
 pub(crate) trait LoadEnd: Send + 'static {
     /// The answer when the daemon shut down under the load.
     const CANCELLED: Self;
 
-    /// Whether the load left its model up. A load that found the model
-    /// already in memory counts: another one brought it up meanwhile.
-    fn is_up(&self) -> bool;
+    fn end(&self) -> End;
 }
 
 impl LoadEnd for Load {
     const CANCELLED: Self = Self::Cancelled;
 
-    fn is_up(&self) -> bool {
-        matches!(self, Self::Loaded { .. } | Self::Unchanged)
+    fn end(&self) -> End {
+        match self {
+            Self::Loaded { .. } => End::Up,
+            Self::Unchanged => End::Nothing,
+            Self::Superseded | Self::Cancelled | Self::Failed { .. } => End::Failed,
+        }
     }
 }
 
@@ -253,8 +277,14 @@ impl LoadEnd for DeviceSwitch {
 
     /// A switch that failed and went back is a failure, and one that only
     /// recorded the choice loaded nothing.
-    fn is_up(&self) -> bool {
-        matches!(self, Self::Switched { .. })
+    fn end(&self) -> End {
+        match self {
+            Self::Switched { .. } => End::Up,
+            Self::Recorded => End::Nothing,
+            Self::Superseded | Self::Cancelled | Self::Recovered { .. } | Self::Failed { .. } => {
+                End::Failed
+            }
+        }
     }
 }
 
@@ -283,14 +313,14 @@ pub(crate) async fn finish<F: Feature, L: LoadEnd>(
         let feature = feature.clone();
         async move {
             let end = load.await;
-            say(&feature, feature.ready_notices().ended(ask, end.is_up()));
+            say(&feature, feature.ready_notices().ended(ask, end.end()));
             end
         }
     });
     match task.await {
         Ok(end) => end,
         Err(e) if e.is_panic() => {
-            let _ = feature.ready_notices().ended(ask, false);
+            let _ = feature.ready_notices().ended(ask, End::Failed);
             std::panic::resume_unwind(e.into_panic())
         }
         Err(_) => L::CANCELLED,
@@ -307,9 +337,14 @@ pub(crate) fn heard<F: Feature>(feature: &F, stage: u32, event: &StageEvent<'_>)
                 wait.loading.insert(stage);
                 None
             }
-            StageEvent::Loaded { .. }
-            | StageEvent::DeviceSwitched { .. }
-            | StageEvent::LoadFailed { .. } => {
+            StageEvent::Loaded { .. } | StageEvent::DeviceSwitched { .. } => {
+                for asked in wait.asked.iter_mut().filter(|asked| asked.stage == stage) {
+                    asked.loaded = true;
+                }
+                wait.loading.remove(&stage);
+                wait.over()
+            }
+            StageEvent::LoadFailed { .. } => {
                 wait.loading.remove(&stage);
                 wait.over()
             }
@@ -336,7 +371,7 @@ pub(crate) fn heard<F: Feature>(feature: &F, stage: u32, event: &StageEvent<'_>)
 pub(crate) fn unloading<F: Feature>(feature: &F, stage: u32) -> Unloading<F> {
     let mut wait = feature.ready_notices().wait();
     wait.changes += 1;
-    wait.give_up(stage);
+    wait.forget(stage);
     wait.unloading += 1;
     drop(wait);
     Unloading(feature.clone())
@@ -356,10 +391,9 @@ impl<F: Feature> Drop for Unloading<F> {
     }
 }
 
-/// Say `feature` is ready when its wait is over and was long enough, in the
-/// background.
+/// Say `feature` is ready when its wait is over, in the background.
 fn say<F: Feature>(feature: &F, over: Option<Over>) {
-    let Some(over) = over.filter(|over| over.since.elapsed() >= WORTH_TELLING) else {
+    let Some(over) = over else {
         return;
     };
     // None only as the daemon exits.

@@ -9,11 +9,11 @@ settings_toggle!(
     ReadyNotificationsState,
     "Turn the notification that models are ready on or off",
     "When on, a desktop notification says when speech to text or text to speech is ready: \
-after the daemon starts and loads the selected models, and after a model is switched or \
-moved to another device. It is sent once per feature, when every selected stage is up, \
-and only when that took five seconds or more. A model loaded on demand or reloaded in \
-place is not announced, nor is a load that fails. It is only ever a desktop notification, \
-whatever `/settings/notification_method` says. On by default."
+after the daemon starts and loads the selected models, and after a model is loaded, \
+switched or moved to another device. It is sent once per feature, when every selected \
+stage is up, and names the models in memory. A model loaded on demand or reloaded in \
+place is not announced, nor is a load that fails, nor a request for the model already \
+loaded. It is only ever a desktop notification, whatever `/settings/notification_method` says. On by default."
 );
 settings_dispatch!(
     get_ready_notifications,
