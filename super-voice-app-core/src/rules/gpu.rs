@@ -30,6 +30,9 @@ pub use super_voice_shared::models::backend_memory::gib;
 
 /// A framework as people name it, from the id the daemon uses: `cuda` is
 /// CUDA, `vulkan` Vulkan. An id the app doesn't know is shown as it is.
+///
+/// This is the name where it is only read. Where the user picks one, it goes
+/// by [`accel_long_name`].
 #[must_use]
 pub fn accel_name(accel: &str) -> String {
     match accel {
@@ -41,6 +44,19 @@ pub fn accel_name(accel: &str) -> String {
         other => other,
     }
     .to_string()
+}
+
+/// A framework where the user picks one, with whose hardware it is for:
+/// `cuda` is NVIDIA (CUDA). One that is nobody's, as Vulkan and the CPU, and
+/// an id the app doesn't know, read as in [`accel_name`].
+#[must_use]
+pub fn accel_long_name(accel: &str) -> String {
+    match accel {
+        "cuda" => "NVIDIA (CUDA)".to_string(),
+        "rocm" => "AMD (ROCm)".to_string(),
+        "metal" => "Apple (Metal)".to_string(),
+        other => accel_name(other),
+    }
 }
 
 /// How full a GPU's memory is, as its meter's colour says: green, then yellow
@@ -95,6 +111,16 @@ mod tests {
         assert_eq!(accel_name("vulkan"), "Vulkan");
         assert_eq!(accel_name("cpu"), "CPU");
         assert_eq!(accel_name("tpu"), "tpu");
+    }
+
+    #[test]
+    fn a_framework_to_pick_says_whose_hardware_it_is_for() {
+        assert_eq!(accel_long_name("cuda"), "NVIDIA (CUDA)");
+        assert_eq!(accel_long_name("rocm"), "AMD (ROCm)");
+        assert_eq!(accel_long_name("vulkan"), "Vulkan");
+        assert_eq!(accel_long_name("metal"), "Apple (Metal)");
+        assert_eq!(accel_long_name("cpu"), "CPU");
+        assert_eq!(accel_long_name("tpu"), "tpu");
     }
 
     #[test]

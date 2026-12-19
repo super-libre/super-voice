@@ -49,7 +49,7 @@ use super_voice_app_core::pages::add_backend::{self as add};
 use super_voice_app_core::pages::library::{self as page, Effect, Input, LibraryState, Row, Runs};
 use super_voice_app_core::pages::readiness::Feature;
 use super_voice_app_core::rules::backends::ModelKind;
-use super_voice_app_core::rules::gpu::accel_name;
+use super_voice_app_core::rules::gpu::{accel_long_name, accel_name};
 use super_voice_app_core::state::registry::{
     FeatureFilter, RefreshOutcome, RegistryState, RoleFilter,
 };
@@ -838,7 +838,12 @@ impl LibraryPage {
             .and_then(|row| row.frameworks.iter().find(|f| f.accel == framework))
             .and_then(|f| f.download);
         let name = accel_name(&framework);
-        let title = t_with("download-the-build-question", &[("framework", &name)]);
+        // The question repeats the name just pressed; the sentence under it
+        // says it twice, short.
+        let title = t_with(
+            "download-the-build-question",
+            &[("framework", &accel_long_name(&framework))],
+        );
         let mut body = t_with(
             "backend-needs-its-build",
             &[("backend", &backend), ("framework", &name)],

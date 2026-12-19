@@ -16,6 +16,8 @@
 //! - `configure`: the Configure sheet open over transcription's backend
 //!   (speech to text), or synthesis's (text to speech, as `configure-tts`).
 //! - `build`: asked whether to download Whisper's Vulkan build.
+//! - `device-menu`: the menu that picks what transcription's model runs on,
+//!   open, with every framework Linux has (speech to text).
 //! - `tts-ready`: synthesis's `kokoro-82m` downloaded and ready.
 //! - `measured`: the daemon measured the running model: transcription's on
 //!   the GPU, or synthesis's `kokoro-82m`, ready on the CPU.
@@ -69,6 +71,21 @@ fn whisper() -> BackendInfo {
               "type": "bool", "default": "true" },
         ],
     }))
+}
+
+/// Whisper and what its models can run on, with `every` framework Linux has
+/// or with `rocm` left out.
+fn whisper_and_devices(every: bool) -> (BackendInfo, Vec<String>) {
+    let devices: Vec<String> = ["cuda", "rocm", "vulkan", "cpu"]
+        .into_iter()
+        .filter(|device| every || *device != "rocm")
+        .map(Into::into)
+        .collect();
+    let mut whisper = whisper();
+    for model in &mut whisper.models {
+        model.supported_devices.clone_from(&devices);
+    }
+    (whisper, devices)
 }
 
 /// Voxtral installed from a folder, its build for CUDA alone.
@@ -372,10 +389,11 @@ fn speech_to_text(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
             },
         );
     } else {
+        let (whisper, devices) = whisper_and_devices(has("device-menu"));
         fill(
             page,
             Stage::Transcription,
-            vec![whisper(), openai()],
+            vec![whisper, openai()],
             view(WHISPER, "Whisper", "large-v3-turbo", true),
             "cuda",
         );
@@ -384,7 +402,7 @@ fn speech_to_text(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
             Input::BackendDevicesLoaded {
                 stage: Stage::Transcription,
                 source: WHISPER.into(),
-                result: Ok(vec!["cuda".into(), "vulkan".into(), "cpu".into()]),
+                result: Ok(devices),
             },
         );
         if has("measured") {

@@ -231,24 +231,7 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
     if scenes.iter().any(|scene| scene.ends_with("-keys")) {
         cx.update_window(handle, |_, window, cx| window.press("down", cx))?;
     }
-    // A Models page's first step's "…" menu, open: it only opens a menu.
-    if scenes.contains(&"step-menu") {
-        let button = match shot.page {
-            Page::TtsModels => "more-synthesis",
-            _ => "more-transcription",
-        };
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.click(button, cx);
-        })?;
-    }
-    // The Library inspector's "…" menu, open.
-    if scenes.contains(&"library-menu") {
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.click("library-more-actions", cx);
-        })?;
-    }
+    open_menu(&mut cx, handle, shot.page, &scenes)?;
     // The pointer over an element, for its tooltip.
     if let Some(name) = scenes.iter().find_map(|scene| scene.strip_prefix("hover:")) {
         hover(&mut cx, handle, name)?;
@@ -267,6 +250,41 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
     let image = cx.capture_screenshot(handle)?;
     image.save(&shot.out)?;
+    Ok(())
+}
+
+/// Open the menu the scenes name.
+fn open_menu(
+    cx: &mut HeadlessAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+    page: Page,
+    scenes: &[&str],
+) -> anyhow::Result<()> {
+    // A Models page's first step's "…" menu, open: it only opens a menu.
+    if scenes.contains(&"step-menu") {
+        let button = match page {
+            Page::TtsModels => "more-synthesis",
+            _ => "more-transcription",
+        };
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(button, cx);
+        })?;
+    }
+    // The menu that picks what transcription's model runs on, open.
+    if scenes.contains(&"device-menu") {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.within("device-transcription").click("input", cx);
+        })?;
+    }
+    // The Library inspector's "…" menu, open.
+    if scenes.contains(&"library-menu") {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("library-more-actions", cx);
+        })?;
+    }
     Ok(())
 }
 

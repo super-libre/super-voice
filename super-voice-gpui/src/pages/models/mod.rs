@@ -46,7 +46,7 @@ use super_voice_app_core::pages::model_voice as voice;
 use super_voice_app_core::pages::models::{self as page, ModelsState};
 use super_voice_app_core::pages::readiness::{Feature, Readiness};
 use super_voice_app_core::pages::setup::{self, TypedCard};
-use super_voice_app_core::rules::gpu::accel_name;
+use super_voice_app_core::rules::gpu::{accel_long_name, accel_name};
 use super_voice_app_core::state::Stage;
 use super_voice_app_core::state::language::ModelLanguages;
 use super_voice_app_core::state::registry::RegistryState;
@@ -568,8 +568,13 @@ impl ModelsPage {
             .catalog
             .backend(stage, source)
             .map_or_else(|| source.to_string(), |b| b.name.clone());
+        // The question repeats the name just picked; the sentences under it
+        // say it three times, short.
+        let title = t_with(
+            "download-the-build-question",
+            &[("framework", &accel_long_name(framework))],
+        );
         let framework = accel_name(framework);
-        let title = t_with("download-the-build-question", &[("framework", &framework)]);
         let body: SharedString = format!(
             "{} {}",
             t_with(
