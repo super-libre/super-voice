@@ -391,7 +391,7 @@ async fn the_memory_stream_says_each_value_and_forgets_them_when_it_drops() {
 }
 
 /// A daemon older than the topic refuses it. Asking again would be refused
-/// again, so the stream ends and the estimate stays shown.
+/// again, so the stream ends, and no value is shown.
 #[tokio::test]
 async fn the_memory_stream_ends_on_an_older_daemon() {
     let refused = vec![disconnected("invalid_topic (HTTP 400)")];

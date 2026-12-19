@@ -162,7 +162,7 @@ pub fn subscribe() -> impl Stream<Item = Event> + Send + 'static {
 /// A stream of its own, for a page to hold while it shows the values: the
 /// daemon measures only while someone listens. It says no backend's value is
 /// known when it drops, then reconnects. It ends when the daemon is older
-/// than the topic, with nothing said, and the estimate stays shown.
+/// than the topic, with nothing said, and no value is shown.
 pub fn subscribe_backend_memory() -> impl Stream<Item = Event> + Send + 'static {
     backend_memory_from(open(MEMORY_TOPICS))
 }
