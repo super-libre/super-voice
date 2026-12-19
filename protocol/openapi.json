@@ -2504,7 +2504,7 @@
           "registry"
         ],
         "summary": "Browse the published backend catalog (scope: settings)",
-        "description": "Every backend published to the registry, with the models each serves and whether this machine can run it. `compatibility.compatible` is decided against the host's actual accelerators and this Super Voice's version, so the list reflects what is installable here rather than what exists in general; pass `include_incompatible=true` to see the rest, each with a `compatibility.reason` worth showing the user.\n\n`needs_client_update` separates the two ways a backend can be blocked: a host that lacks the right GPU will never run it, but a Super Voice one version behind is something the user can fix in a minute. Those are listed even without `include_incompatible`; surface them differently.\n\n`update_available` is the daemon's answer rather than the client's arithmetic: it compares the installed `backend.toml` on disk against what the index offers, by `source`, and refuses a downgrade. An entry with no `installed_version` is an install, not an update.\n\nThis is what is *available*; `GET /backend/list` is what is installed. The index is cached and re-fetched on a schedule — `POST /registry/backend/refresh` forces that now.",
+        "description": "Every backend published to the registry, with the models each serves and whether this machine can run it. `compatibility.compatible` is decided against the host's actual accelerators and this Super Voice's version, so the list reflects what is installable here rather than what exists in general; pass `include_incompatible=true` to see the rest, each with a `compatibility.reason` worth showing the user.\n\n`needs_client_update` separates the two ways a backend can be blocked: a host that lacks the right GPU will never run it, but a Super Voice one version behind is something the user can fix in a minute. Those are listed even without `include_incompatible`; surface them differently.\n\n`update_available` is the daemon's answer rather than the client's arithmetic: it compares the installed `backend.toml` on disk against what the index offers, by `source`, and refuses a downgrade. An entry with no `installed_version` is an install, not an update. It is `false` for a backend installed from a folder, whose build is the user's own.\n\nThis is what is *available*; `GET /backend/list` is what is installed. The index is cached and re-fetched on a schedule — `POST /registry/backend/refresh` forces that now.",
         "operationId": "list_registry_backends",
         "parameters": [
           {
@@ -2620,7 +2620,7 @@
           "registry"
         ],
         "summary": "Preview what a source would install (scope: settings)",
-        "description": "Resolves `source`, `repo_url`, or `local_path` exactly as `/registry/backend/install` does, then answers with the backend it found instead of installing it. Send exactly one of the three.\n\nThe backend comes back in the same shape as a `/registry/backend/list` entry, `compatibility` included, so a client can show a preview with whatever it already uses for the catalog. `warning` carries `unverified_source` for the custom-repo and local-import routes, the same as the install response.\n\nNothing is written and nothing is downloaded beyond the manifest needed to answer, so this is safe to call before every install and safe to call twice.",
+        "description": "Resolves `source`, `repo_url`, or `local_path` exactly as `/registry/backend/install` does, then answers with the backend it found instead of installing it. Send exactly one of the three.\n\nThe backend comes back in the same shape as a `/registry/backend/list` entry, `compatibility` included, so a client can show a preview with whatever it already uses for the catalog. `warning` carries `unverified_source` for the custom-repo and local-import routes, the same as the install response.\n\n`runs_on` names the frameworks the backend would run on once installed: what a folder's `build.json` lists, or the frameworks this machine can run a build of the release on. It is absent when there is nothing to name.\n\nNothing is written and nothing is downloaded beyond the manifest needed to answer, so this is safe to call before every install and safe to call twice.",
         "operationId": "preview_registry_backend",
         "requestBody": {
           "content": {
@@ -2778,7 +2778,7 @@
           "registry"
         ],
         "summary": "Update an installed backend (scope: settings)",
-        "description": "Upgrades an installed backend to the newest version the catalog offers for this host. Answers with the versions moved between; `noop` is `true` when the installed version was already current, which is a success rather than an error and carries no `install_id`.\n\nOnly a strictly newer semver is an upgrade: a catalog that has gone backwards, or a version neither side can parse, is a no-op rather than a silent downgrade. `update_available` on `GET /registry/backend/list` is the same comparison, so a client can offer the button only where this will do something.\n\nLike install, the work runs in the background — follow `install_id` on the `registry_install` topic when one is returned.",
+        "description": "Upgrades an installed backend to the newest version the catalog offers for this host. Answers with the versions moved between; `noop` is `true` when the installed version was already current, which is a success rather than an error and carries no `install_id`.\n\nOnly a strictly newer semver is an upgrade: a catalog that has gone backwards, or a version neither side can parse, is a no-op rather than a silent downgrade. `update_available` on `GET /registry/backend/list` is the same comparison, so a client can offer the button only where this will do something.\n\nA backend installed from a folder is the user's own build, so it is never updated: the answer is `409 installed_from_folder`. Installing its `source` replaces it on purpose.\n\nLike install, the work runs in the background — follow `install_id` on the `registry_install` topic when one is returned.",
         "operationId": "update_registry_backend",
         "requestBody": {
           "content": {
@@ -2852,7 +2852,7 @@
             }
           },
           "409": {
-            "description": "An install or update for this backend is already in flight (`update_in_progress`).",
+            "description": "An install or update for this backend is already in flight (`update_in_progress`), or the backend was installed from a folder (`installed_from_folder`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -13127,11 +13127,18 @@
             "items": {
               "type": "string"
             },
-            "description": "The frameworks the build installed on this host runs on: its\n`accel`, e.g. `[\"cuda\", \"cpu\"]` or `[\"cpu\"]`. A framework it lists is\na switch away; one it does not takes installing that build first.\n\nEmpty for a backend imported from a local directory, where the\nbinary's accel is not knowable, and for a `wasm` backend: its\n`installed.json` records `\"wasm\"` for its own purposes, but that is a\ntransport, not a framework, so it is filtered before it reaches this\nfield. Clients read an empty list as \"no information\"."
+            "description": "The frameworks the build installed on this host runs on: its\n`accel`, e.g. `[\"cuda\", \"cpu\"]` or `[\"cpu\"]`. A framework it lists is\na switch away; one it does not takes installing that build first.\n\nEmpty for a backend installed from a folder with no `build.json`,\nwhich does not say what it runs on, and for a `wasm` backend: its\n`installed.json` records `\"wasm\"` for its own purposes, but that is a\ntransport, not a framework, so it is filtered before it reaches this\nfield. Clients read an empty list as \"no information\"."
           },
           "kind": {
             "type": "string",
             "description": "`\"wasm\"` or `\"subprocess\"` — the backend's transport."
+          },
+          "local_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The folder the backend was installed from, when it was installed from\none: the build is the user's own. No update is offered for it, and it\nruns only on the frameworks in `installed_accel`, when it names any.\nInstalling its `source` replaces it with the published build.\n\nAbsent for every other install, for one made before the daemon\nrecorded the folder, and from a daemon older than the field."
           },
           "models": {
             "type": "array",
@@ -14984,6 +14991,13 @@
           "backend": {
             "$ref": "#/components/schemas/RegistryBackend"
           },
+          "runs_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The frameworks the backend would run on once installed: for a folder,\nthose its `build.json` lists; for a release, those this machine can\nrun a build of it on, best first. Absent when there is nothing to\nname: a folder with no `build.json`, a release with no build for this\nmachine, a WASM backend, and a daemon older than the field."
+          },
           "warning": {
             "type": [
               "string",
@@ -15399,7 +15413,7 @@
           },
           "update_available": {
             "type": "boolean",
-            "description": "Whether `version` is newer than `installed_version`, decided by the\ndaemon.\n\nThe comparison is semver, and it belongs here rather than in each client\nfor the same reason `installed_version` does: the daemon is what reads\nthe installed manifest and owns the index, so it is the one place that\ncan answer without a client re-deriving it. A client that wants to\npresent the versions still has both.\n\n`false` when nothing is installed, when the installed version is at or\nahead of the index's, or when either version does not parse."
+            "description": "Whether `version` is newer than `installed_version`, decided by the\ndaemon.\n\nThe comparison is semver, and it belongs here rather than in each client\nfor the same reason `installed_version` does: the daemon is what reads\nthe installed manifest and owns the index, so it is the one place that\ncan answer without a client re-deriving it. A client that wants to\npresent the versions still has both.\n\n`false` when nothing is installed, when the installed version is at or\nahead of the index's, when either version does not parse, or when the\nbackend was installed from a folder: an update would replace the\nuser's own build."
           },
           "version": {
             "type": "string"
@@ -16800,11 +16814,18 @@
             "items": {
               "type": "string"
             },
-            "description": "The frameworks the build installed on this host runs on: its\n`accel`, e.g. `[\"cuda\", \"cpu\"]` or `[\"cpu\"]`. A framework it lists is\na switch away; one it does not takes installing that build first.\n\nEmpty for a backend imported from a local directory, where the\nbinary's accel is not knowable, and for a `wasm` backend: its\n`installed.json` records `\"wasm\"` for its own purposes, but that is a\ntransport, not a framework, so it is filtered before it reaches this\nfield. Clients read an empty list as \"no information\"."
+            "description": "The frameworks the build installed on this host runs on: its\n`accel`, e.g. `[\"cuda\", \"cpu\"]` or `[\"cpu\"]`. A framework it lists is\na switch away; one it does not takes installing that build first.\n\nEmpty for a backend installed from a folder with no `build.json`,\nwhich does not say what it runs on, and for a `wasm` backend: its\n`installed.json` records `\"wasm\"` for its own purposes, but that is a\ntransport, not a framework, so it is filtered before it reaches this\nfield. Clients read an empty list as \"no information\"."
           },
           "kind": {
             "type": "string",
             "description": "`\"wasm\"` or `\"subprocess\"` — the backend's transport."
+          },
+          "local_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The folder the backend was installed from, when it was installed from\none: the build is the user's own. No update is offered for it, and it\nruns only on the frameworks in `installed_accel`, when it names any.\nInstalling its `source` replaces it with the published build.\n\nAbsent for every other install, for one made before the daemon\nrecorded the folder, and from a daemon older than the field."
           },
           "models": {
             "type": "array",
