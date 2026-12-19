@@ -19,11 +19,14 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper_util::rt::TokioIo;
 use super_engine_daemon::realtime::WsFrame;
+use super_engine_daemon::stage::ModelId;
 use super_voice_registry_types::manifest::Device;
 use tokio::sync::watch;
 
 use super::Undecoded;
 use super::realtime::tests::start_language::finished_take;
+use crate::daemon::backend_memory::{Held, LocalStage as _};
+use crate::daemon::device_management::PipelineStage;
 use crate::daemon::test_fixtures::transcription_model;
 use crate::daemon::types::{LoadedModel, SuperSTTDaemon, put_model, test_daemon};
 use crate::stt_models::ModelDefinition;
@@ -148,6 +151,11 @@ impl Process {
 impl BackendProcess for Process {
     fn device(&self) -> String {
         "cpu".to_string()
+    }
+
+    /// The test's own, which it runs in.
+    fn pid(&self) -> Option<u32> {
+        (!self.has_exited()).then(std::process::id)
     }
 
     fn set_context_headers(&self, _headers: Vec<(String, String)>) {}
@@ -313,6 +321,24 @@ async fn take_of(daemon: &SuperSTTDaemon, audio: Vec<f32>) -> std::result::Resul
             Undecoded::NoModel(why) => format!("no model: {why}"),
             Undecoded::Failed(failure) => failure.detail(),
         })
+}
+
+/// The memory reading asks about the backend's own process, and about none
+/// once that has exited.
+#[tokio::test]
+async fn the_memory_reading_follows_the_backends_process() {
+    let running = Process::new(Session::Closes, OneShot::Transcribes);
+    let daemon = daemon_with(&running, &[]).await;
+    let stage = daemon.stage(PipelineStage::Transcription);
+    let model = realtime_model();
+    let held = |pid| Held::Local {
+        model: ModelId::new(&model.name, &model.source),
+        pid,
+    };
+
+    assert_eq!(stage.held(), held(Some(std::process::id())));
+    running.exited.send_replace(true);
+    assert_eq!(stage.held(), held(None));
 }
 
 /// A backend that takes the connection and never answers the upgrade does not
