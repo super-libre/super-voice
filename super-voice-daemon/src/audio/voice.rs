@@ -138,7 +138,7 @@ impl VoiceDetector {
         self.frame.push(sample);
         self.scored += 1;
         if self.frame.len() == FRAME {
-            let score = self.detector.predict_f32(&self.frame);
+            let score = self.detector.predict(&self.frame).as_f32();
             self.frame.clear();
             self.score(score);
             if self.is_voice {
