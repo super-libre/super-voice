@@ -120,8 +120,8 @@ const SPOKEN_NOTE: &str = "The user said this aloud, through Super Voice. Do the
 const AGY_SPOKEN_NOTE: &str = "The user said this aloud, through Super Voice. Do the work as you \
     normally would. Only your final reply is read aloud to them: keep that reply short and plain \
     to listen to, and end it with any question you have. Once it is read, the microphone opens \
-    for their answer, which comes back to you as their next prompt. Before you end the turn, call \
-    Super Voice's `context` tool with the names and terms they may say in their answer, and set \
+    for their answer, which comes back to you as their next prompt. Before you write that reply, \
+    call Super Voice's `context` tool with the names and terms they may say in their answer, and set \
     `no_answer_needed` when your reply needs no answer, as when it only reports work you \
     finished. Then the microphone does not open.";
 
@@ -132,8 +132,8 @@ const AGY_SPOKEN_NOTE: &str = "The user said this aloud, through Super Voice. Do
 const CODEX_SPOKEN_NOTE: &str = "The user said this aloud, through Super Voice. Do the work as \
     you normally would. Only your final reply is read aloud to them: keep that reply short and \
     plain to listen to, and end it with any question you have. Once it is read, the microphone \
-    opens for their answer, which comes back to you. Before you end the turn, call Super Voice's \
-    `context` tool (`mcp__super_voice`) with the names and terms they may say in their answer, \
+    opens for their answer, which comes back to you. Before you write that reply, call Super \
+    Voice's `context` tool (`mcp__super_voice`) with the names and terms they may say in their answer, \
     and set `no_answer_needed` when your reply needs no answer, as when it only reports work you \
     finished. Then the microphone does not open.";
 
@@ -473,6 +473,13 @@ fn delivered(daemon: &SuperSTTDaemon, call: &CallContext, id: &str, sent: bool) 
     "Noted.".to_string()
 }
 
+/// What `context` adds to its answer, but in a spoken turn: a model that
+/// wrote its reply before the call would write it again after it. Left out of
+/// a spoken turn, as only what the model writes after its last tool call is
+/// read aloud, so a reply it wrote before has to be written again.
+const WRITE_ONCE: &str = " If your reply this turn is already written, end the turn without \
+    repeating it. Otherwise write it now.";
+
 /// Keep `context` as the conversation's, for `call`'s session's next take:
 /// what to answer. Not kept when the user turned the conversation's context
 /// off for the assistant, and the one kept before is let go. Whether the
@@ -488,16 +495,21 @@ fn keep_context(
 ) -> String {
     if let Some(key) = hand_made_key(call) {
         daemon.assistants.key_contexts.keep(key, context);
-        return "Kept.".to_string();
+        return format!("Kept.{WRITE_ONCE}");
     }
     let sessions = &daemon.assistants.sessions;
     sessions.set_no_answer_needed(&call.who, no_answer_needed);
-    if call.uses_context {
+    let kept = if call.uses_context {
         sessions.keep_context(&call.who, context);
-        "Kept.".to_string()
+        "Kept."
     } else {
         sessions.keep_context(&call.who, None);
-        "Not kept: the user turned the conversation's context off for this assistant.".to_string()
+        "Not kept: the user turned the conversation's context off for this assistant."
+    };
+    if sessions.spoken(&call.who) == Some(true) {
+        kept.to_string()
+    } else {
+        format!("{kept}{WRITE_ONCE}")
     }
 }
 
@@ -3400,6 +3412,34 @@ mod tests {
         );
     }
 
+    /// In a turn the user did not speak, `context` answers not to repeat a
+    /// reply already written. In a spoken one it does not: only what the
+    /// model writes after the call is read aloud.
+    #[tokio::test]
+    async fn context_says_to_write_a_typed_turns_reply_once() {
+        let daemon = Arc::new(test_daemon().await);
+        let cancel = CancellationToken::new();
+        let claude = CallContext {
+            assistant: Some(AssistantId::ClaudeCode),
+            ..call()
+        };
+        let keep = || Tool::Context {
+            context: None,
+            no_answer_needed: false,
+        };
+        let sessions = &daemon.assistants.sessions;
+        sessions.set_spoken(&claude.who, false);
+        assert_eq!(
+            run(&daemon, keep(), &claude, &cancel).await,
+            Some(Ok(format!("Kept.{WRITE_ONCE}")))
+        );
+        sessions.set_spoken(&claude.who, true);
+        assert_eq!(
+            run(&daemon, keep(), &claude, &cancel).await,
+            Some(Ok("Kept.".to_string()))
+        );
+    }
+
     /// The model's `context` is kept for its session, and Talk's take there
     /// is heard with it, the session's name and the assistant's, and Talk's
     /// own terms. With the conversation's context off, nothing is kept.
@@ -3428,7 +3468,7 @@ mod tests {
         };
         assert_eq!(
             run(&daemon, kept, &claude, &cancel).await,
-            Some(Ok("Kept.".to_string()))
+            Some(Ok(format!("Kept.{WRITE_ONCE}")))
         );
         let talk = Some(ExtraContext {
             prompt: String::new(),
@@ -3497,7 +3537,7 @@ mod tests {
         };
         assert_eq!(
             run(&daemon, kept, &call(), &cancel).await,
-            Some(Ok("Kept.".to_string()))
+            Some(Ok(format!("Kept.{WRITE_ONCE}")))
         );
         assert_eq!(daemon.assistants.sessions.context(&call().who), None);
 

@@ -52,19 +52,22 @@ acronyms and jargon a speech model would mishear. Leave out common words. Put th
 to 50. In `prompt`, say in one line what the user is about to talk about. Write the prompt and the terms \
 in the language the user speaks with you, the language of their prompts, not in English by default. \
 Names and code stay spelled as written.";
-/// When to call `context`: every turn, typed or spoken.
-const KEEP_CONTEXT: &str = "\n\nAt the end of every turn, typed or spoken, call `context` with the \
-names and terms the user may say next, and one line on what they are about to talk about. Super \
+/// When to call `context`: every turn, typed or spoken, before the reply. A
+/// model writes again after any tool call, so one made after the reply has
+/// it write the reply twice.
+const KEEP_CONTEXT: &str = "\n\nIn every turn, typed or spoken, call `context` once your work is done \
+and before you write your final reply. Write the reply only after the call, so you write it once. \
+Give the names and terms the user may say next, and one line on what they are about to talk about. Super \
 Voice hears their next dictation with it. Each call takes the place of the last, so give the \
 project's own names in every call, its products, libraries and tools, not only this turn's. Give a \
 name that sits inside a branch, file or command name on its own too: `libcosmic` as well as \
 `bump-libcosmic`. When your reply needs no answer from the user, as when it only reports work \
 you finished, set `no_answer_needed` in that turn's call. Then the microphone does not open after \
 the reply is read aloud.";
-/// When the model of a key made by hand calls `context`: every turn, for its
-/// own `listen` and the user's next dictation.
-const KEEP_KEY_CONTEXT: &str = " At the end of every turn, call `context` with the names and \
-terms the user may say next, and one line on what they are about to talk about. Super Voice \
+/// When the model of a key made by hand calls `context`: every turn, before
+/// its reply, for its own `listen` and the user's next dictation.
+const KEEP_KEY_CONTEXT: &str = " In every turn, before you write your final reply, call `context` \
+with the names and terms the user may say next, and one line on what they are about to talk about. Super Voice \
 hears your `listen` calls and their next dictation with it.";
 
 /// What the client tells its model about this server. The model of an
@@ -652,25 +655,27 @@ fn context_schema(in_full: bool) -> Value {
 }
 
 /// `context`, which the model of an assistant that keeps the conversation's
-/// context, and of a key made by hand, calls at the end of every turn, and
-/// agy's and Codex's at the end of a spoken one: the names and terms the
+/// context, and of a key made by hand, calls in every turn before its reply,
+/// and agy's and Codex's in a spoken one: the names and terms the
 /// user may say next, what they will talk about, and, but for a key made by
 /// hand, whether the reply needs an answer.
 fn context_tool(access: Access) -> Value {
     let description = if access.keeps_context() {
         "Keep the conversation's context with Super Voice, so it hears the user's next \
-         dictation right, through Talk or Super Voice's shortcut. Call it at the end of every \
-         turn, typed or spoken. Each call takes the place of the last. In a spoken turn, the \
+         dictation right, through Talk or Super Voice's shortcut. Call it in every turn, typed \
+         or spoken, before you write your final reply, never after it. Each call takes the place of the last. In a spoken turn, the \
          microphone opens after your reply is read aloud, so the user can answer. Set \
          `no_answer_needed` when the reply needs no answer."
     } else if access.made_by_hand {
         "Keep the conversation's context with Super Voice, so it hears the user right: in \
          your `listen` calls, and in their next dictation with Super Voice's shortcut. Call it \
-         at the end of every turn. Each call takes the place of the last."
+         in every turn, before you write your final reply, never after it. Each call takes the \
+         place of the last."
     } else {
         "Keep the conversation's context with Super Voice, so it hears the user's answer \
-         right. Call it at the end of every turn the user spoke: the microphone opens after \
-         your reply is read aloud, so the user can answer. Each call takes the place of the \
+         right. Call it in every turn the user spoke, before you write your final reply, \
+         never after it: the microphone opens after your reply is read aloud, so the user can \
+         answer. Each call takes the place of the \
          last. Set `no_answer_needed` when the reply needs no answer."
     };
     let mut tool = json!({
@@ -1163,6 +1168,14 @@ mod tests {
         assert!(description(claude_code).contains("every turn, typed or spoken"));
         assert!(description(agy).contains("every turn the user spoke"));
         assert!(description(codex).contains("every turn the user spoke"));
+        // One made after the reply has the model write the reply again.
+        for access in [claude_code, opencode, agy, codex] {
+            assert!(description(access).contains("before you write your final reply"));
+        }
+        for access in [claude_code, opencode] {
+            let told = reply(&init, access)["result"]["instructions"].to_string();
+            assert!(told.contains("before you write your final reply"), "{told}");
+        }
 
         let call = |arguments: Value, access: Access| {
             handle(
@@ -1285,6 +1298,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(told.contains("call `context`"), "{told}");
+        assert!(told.contains("before you write your final reply"), "{told}");
         assert!(!told.contains("no_answer_needed"), "{told}");
 
         let call = json!({
