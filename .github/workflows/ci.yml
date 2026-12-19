@@ -18,6 +18,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Backtraces keep their files and lines. The rest of the debug information
+  # is for a debugger, which CI never runs, and it makes the saved builds
+  # bigger. The test profile inherits this. rust-cache puts every CARGO
+  # variable in its key, so a change here starts new caches.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   linux-test:
@@ -572,10 +577,22 @@ jobs:
           components: llvm-tools-preview
           targets: wasm32-wasip2
 
+      # Restores the Linux test job's cache and saves none of its own: this job
+      # only runs on main, so no pull request could restore one. cargo-llvm-cov
+      # instruments the workspace's crates only, so the dependencies it needs
+      # are the ones the test job builds. rust-cache never saves the
+      # workspace's crates, so those are always built here, instrumented.
       - name: Cache dependencies
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: linux-test
+          save-if: false
+
+      # cargo-llvm-cov has a target directory of its own by default. This has it
+      # build where the restored dependencies are. Set after the cache step,
+      # because rust-cache puts every CARGO variable in its key.
+      - name: Build coverage on the restored dependencies
+        run: echo "CARGO_LLVM_COV_TARGET_DIR=$PWD/target" >> "$GITHUB_ENV"
 
       # Same as the Linux test job: build the mock WASM backends so the daemon's
       # WASM transport integration tests run (and count) instead of self-skipping.
