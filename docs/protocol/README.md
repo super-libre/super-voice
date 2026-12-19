@@ -242,6 +242,7 @@ path needs the `settings` scope:
 | `/v1/settings/notification_method` | `GET`, `POST` | `settings` | [settings/notification_method.md](./endpoints/v1/settings/notification_method.md) |
 | `/v1/settings/preview_typing` | `GET`, `POST` | `settings` | [settings/preview_typing.md](./endpoints/v1/settings/preview_typing.md) |
 | `/v1/settings/pronunciations` | `GET`, `POST` | `settings` | [settings/pronunciations.md](./endpoints/v1/settings/pronunciations.md) |
+| `/v1/settings/ready_notifications` | `GET`, `POST` | `settings` | [settings/ready_notifications.md](./endpoints/v1/settings/ready_notifications.md) |
 | `/v1/settings/read_aloud_hotkey` | `GET`, `POST`, `DELETE` | `settings` | [settings/read_aloud_hotkey.md](./endpoints/v1/settings/read_aloud_hotkey.md) |
 | `/v1/settings/read_method` | `GET`, `POST` | `settings` | [settings/read_method.md](./endpoints/v1/settings/read_method.md) |
 | `/v1/settings/recording_stop_mode` | `GET`, `POST` | `settings` | [settings/recording_stop_mode.md](./endpoints/v1/settings/recording_stop_mode.md) |
