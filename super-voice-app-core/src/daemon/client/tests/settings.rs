@@ -226,6 +226,7 @@ async fn muting_every_assistant_is_read_back() {
 
 /// Whether the user is told when the models are ready is read off its own
 /// field, and a daemon from before the setting says nothing the page can show.
+#[cfg(not(windows))]
 #[tokio::test]
 async fn telling_when_models_are_ready_is_read_back() {
     use crate::pages::settings::{Input, run_load_ready_notifications};
@@ -247,6 +248,21 @@ async fn telling_when_models_are_ready_is_read_back() {
         run_load_ready_notifications().await,
         Input::ReadyNotificationsLoaded(None)
     );
+}
+
+/// Windows has no desktop notifications yet, so there is nothing to switch
+/// there, and the daemon isn't asked.
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_has_no_ready_notifications_to_switch() {
+    use crate::pages::settings::{Input, run_load_ready_notifications};
+
+    let daemon = FakeDaemon::start().await;
+    assert_eq!(
+        run_load_ready_notifications().await,
+        Input::ReadyNotificationsLoaded(None)
+    );
+    assert!(daemon.requests().is_empty());
 }
 
 /// Whether a dictation types a space to find the session is read off its own

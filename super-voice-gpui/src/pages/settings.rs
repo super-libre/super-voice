@@ -7,10 +7,10 @@
 //!
 //! The logic is the core's (`pages::settings`): the failure notices, telling
 //! when the models are ready, Sleep When Idle and finding the session move
-//! once the daemon has stored them, the primary language at once. Each control is a kit `Select` or `Switch`
-//! in a settings row, so a narrow window puts it under its words. Each voice
-//! command's phrases are a list under its row, one field each, as a
-//! context's words are ([`word_list`]).
+//! once the daemon has stored them, the primary language at once. Each
+//! control is a kit `Select` or `Switch` in a settings row, so a narrow window
+//! puts it under its words. Each voice command's phrases are a list under its
+//! row, one field each, as a context's words are ([`word_list`]).
 
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::Button;
@@ -553,7 +553,7 @@ impl SettingsPage {
 
     /// Whether a desktop notification says when the models are ready. Only
     /// once the daemon has said where the setting stands: one from before it
-    /// has nothing to switch.
+    /// has nothing to switch, and neither does Windows.
     fn ready_notifications(&self, cx: &mut Context<Self>) -> Option<SettingsRow> {
         let on = self.state.ready_notifications?;
         Some(

@@ -372,8 +372,8 @@ pub const fn not_ready(stage: Stage, status: ModelStatus) -> Option<NotReady> {
 /// a model chosen but not up ([`NotLoaded`](ModelStatus::NotLoaded)), loaded
 /// ([`Ready`](ModelStatus::Ready)), asleep ([`Idle`](ModelStatus::Idle)), and
 /// failed ([`Failed`](ModelStatus::Failed)): its last load did, or for a stage
-/// with a switch, it is on but not running. It can't see a backend left unset or a
-/// voice missing: [`stage_status`] can, from the fuller state the app
+/// with a switch, it is on but not running. It can't see a backend left unset
+/// or a voice missing: [`stage_status`] can, from the fuller state the app
 /// holds.
 #[must_use]
 pub fn stage_block_status(

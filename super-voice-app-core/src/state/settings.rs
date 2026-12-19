@@ -13,8 +13,8 @@ pub struct SettingsState {
     /// How recording and speech failures reach the user.
     pub notification_method: NotificationMethod,
     /// Whether a desktop notification says when the models are ready. `None`
-    /// until the daemon says, and with one from before the setting, whose
-    /// page has no switch for it.
+    /// until the daemon says, with one from before the setting, and on
+    /// Windows: the page has no switch for it then.
     pub ready_notifications: Option<bool>,
     /// Seconds an unused model stays in memory; `0` keeps it there.
     pub idle_unload_secs: u64,

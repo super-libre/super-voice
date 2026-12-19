@@ -9,10 +9,10 @@
 //! next, as a context's words are. A list is saved when Enter is pressed,
 //! a phrase removed, or a field left, and only when it changed.
 //!
-//! The failure notices, telling when the models are ready, Sleep When Idle and
-//! typing a space to find the session change once the daemon has stored them,
-//! so a failed save leaves the page on the value in force. The primary language shows the pick at
-//! once, as the app always has.
+//! The failure notices, telling when the models are ready, Sleep When Idle
+//! and typing a space to find the session change once the daemon has stored
+//! them, so a failed save leaves the page on the value in force. The primary
+//! language shows the pick at once, as the app always has.
 
 use super_voice_shared::models::notification_method::NotificationMethod;
 use super_voice_shared::models::voice_commands::{VoiceCommand, VoiceCommandsSettings};
@@ -542,8 +542,12 @@ pub async fn run_load_notification_method() -> Input {
 }
 
 /// Read whether the user is told when the models are ready. A daemon that
-/// can't say has no such setting, and the page shows no switch for it.
+/// can't say has no such setting, and the page shows no switch for it. Nor
+/// does it on Windows, where the daemon has no desktop notifications yet.
 pub async fn run_load_ready_notifications() -> Input {
+    if cfg!(windows) {
+        return Input::ReadyNotificationsLoaded(None);
+    }
     let on = get_ready_notifications()
         .await
         .inspect_err(|e| log::warn!("Failed to load whether models are announced: {e}"))
