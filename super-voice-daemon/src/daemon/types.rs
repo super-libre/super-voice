@@ -161,6 +161,10 @@ pub struct SuperSTTDaemon {
     // The secrets file: the session tokens the daemon has issued and every
     // backend's API keys. One per process, opened at startup; clones share it.
     pub secrets: Secrets,
+    // How much memory each loaded backend uses, for the `backend_memory`
+    // event. Every load and unload of either feature tells it. See
+    // `crate::daemon::backend_memory`.
+    pub(crate) backend_memory: Arc<crate::daemon::backend_memory::BackendMemoryWatch>,
     /// Text to speech: the daemon's second feature, built on the same config,
     /// event bus, secrets and limits as everything above.
     pub tts: crate::tts::daemon::types::SuperTTSDaemon,
@@ -227,6 +231,7 @@ pub(crate) async fn test_daemon() -> SuperSTTDaemon {
         assistants: Arc::new(crate::assistants::Assistants::default()),
         // In memory: no daemon test reads or writes the user's secrets file.
         secrets: Secrets::in_memory(),
+        backend_memory: Arc::clone(&tts.backend_memory),
         tts,
     }
 }

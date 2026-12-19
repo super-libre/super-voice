@@ -61,6 +61,7 @@ pub static SUPER_VOICE: ProductSpec = ProductSpec {
         ("speech_progress", "playback_events"),
         ("playback_frequency_bands", "audio_visualization"),
         ("assistants", "settings"),
+        ("backend_memory", "daemon_status"),
     ],
     // The app, the CLI and the macOS menu bar item. They skip the consent
     // dialog when they sit beside the daemon, or in the app bundle's

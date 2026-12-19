@@ -548,7 +548,7 @@ impl ModelsPage {
     }
 
     /// The card's last line: what its model needs or uses, and Load or
-    /// Unload.
+    /// Unload. An idle model, or one whose load failed, says nothing of memory.
     fn footer(
         &self,
         stage: Stage,
@@ -573,14 +573,6 @@ impl ModelsPage {
                         "running-on-framework",
                         &[("framework", &accel_name(framework))],
                     ))
-                    .into_any_element(),
-            );
-        }
-        if matches!(card.shown, Shown::Running { idle: true, .. }) {
-            lines.push(
-                div()
-                    .text_color(muted)
-                    .child(t("model-idle-note"))
                     .into_any_element(),
             );
         }

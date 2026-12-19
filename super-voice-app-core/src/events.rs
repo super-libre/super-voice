@@ -15,6 +15,7 @@ use super_voice_shared::daemon::http_client::WidgetEvent;
 use super_voice_shared::daemon::widget_subscription::{
     WidgetSubscriptionConfig, WidgetSubscriptionUpdate, run_widget_subscription,
 };
+use super_voice_shared::models::backend_memory::{self, BackendMemory, BackendMemoryEvent};
 use super_voice_shared::models::protocol::NotificationEvent;
 use super_voice_shared::registry::events::RegistryEvent;
 use super_voice_shared::validation::get_http_socket_path;
@@ -106,6 +107,9 @@ pub enum Event {
     /// The assistants' sessions moved on: the focus, what one is doing, or
     /// anything else `GET /assistants` lists. The list says what is now.
     Assistants,
+    /// The memory each loaded local backend is using, all of them as they are
+    /// now. Only [`subscribe_backend_memory`] carries it.
+    BackendMemory(Vec<BackendMemory>),
 }
 
 /// A dictation the daemon could not type: why, whether its words are on the
@@ -149,15 +153,69 @@ impl TypingFailure {
 /// one at a time, until the daemon takes it. When that stream drops later
 /// (the daemon may have been updated), every topic is asked for again.
 pub fn subscribe() -> impl Stream<Item = Event> + Send + 'static {
-    subscribe_with(|topics| {
-        let config = WidgetSubscriptionConfig::new(
-            crate::daemon::client::app_id(),
-            crate::daemon::client::app_name(),
-            SETTINGS_SCOPES,
-            topics,
-        );
-        run_widget_subscription(get_http_socket_path(), config)
-    })
+    subscribe_with(open)
+}
+
+/// The memory each loaded backend is using, as [`Event::BackendMemory`], now
+/// and as it changes.
+///
+/// A stream of its own, for a page to hold while it shows the values: the
+/// daemon measures only while someone listens. It says no backend's value is
+/// known when it drops, then reconnects. It ends when the daemon is older
+/// than the topic, with nothing said, and no value is shown.
+pub fn subscribe_backend_memory() -> impl Stream<Item = Event> + Send + 'static {
+    backend_memory_from(open(MEMORY_TOPICS))
+}
+
+/// The topics [`subscribe_backend_memory`] asks for. Not among [`TOPICS`]: a
+/// subscription to it makes the daemon work.
+const MEMORY_TOPICS: &[&str] = &[backend_memory::TOPIC];
+
+/// [`subscribe_backend_memory`], reading `updates`.
+fn backend_memory_from(
+    updates: impl Stream<Item = WidgetSubscriptionUpdate> + Send + 'static,
+) -> impl Stream<Item = Event> + Send + 'static {
+    updates
+        .take_while(|update| {
+            let refused = matches!(
+                update,
+                WidgetSubscriptionUpdate::Disconnected { reason } if topic_unknown(reason)
+            );
+            if refused {
+                log::info!("The daemon is older than the app: it doesn't measure memory");
+            }
+            std::future::ready(!refused)
+        })
+        .filter_map(|update| {
+            std::future::ready(match update {
+                WidgetSubscriptionUpdate::Event(event) => parse(&event),
+                WidgetSubscriptionUpdate::Disconnected { .. }
+                | WidgetSubscriptionUpdate::Blocked { .. } => {
+                    Some(Event::BackendMemory(Vec::new()))
+                }
+                WidgetSubscriptionUpdate::Connected
+                | WidgetSubscriptionUpdate::NeedsReauth { .. } => None,
+            })
+        })
+}
+
+/// Whether a stream dropped for `reason` because the daemon doesn't know a
+/// topic it was asked for.
+fn topic_unknown(reason: &str) -> bool {
+    reason.starts_with("invalid_topic")
+}
+
+/// Subscribe to `topics`.
+fn open(
+    topics: &'static [&'static str],
+) -> impl Stream<Item = WidgetSubscriptionUpdate> + Send + 'static {
+    let config = WidgetSubscriptionConfig::new(
+        crate::daemon::client::app_id(),
+        crate::daemon::client::app_name(),
+        SETTINGS_SCOPES,
+        topics,
+    );
+    run_widget_subscription(get_http_socket_path(), config)
 }
 
 /// A subscription's updates, boxed so a new one can take its place.
@@ -214,7 +272,7 @@ where
 /// topic it doesn't know, or `None` to ask for the same again. Never none:
 /// the daemon refuses an empty list too.
 fn fewer_topics(reason: &str, kept: usize) -> Option<usize> {
-    (reason.starts_with("invalid_topic") && kept > 1).then(|| kept - 1)
+    (topic_unknown(reason) && kept > 1).then(|| kept - 1)
 }
 
 /// What the stream's `update` tells an app, or `None` for one it needn't hear.
@@ -359,6 +417,13 @@ pub fn parse(event: &WidgetEvent) -> Option<Event> {
         "transcribing_started" => Some(Event::Transcribing(true)),
         "transcribing_stopped" => Some(Event::Transcribing(false)),
         "assistants" => Some(Event::Assistants),
+        backend_memory::TOPIC => match serde_json::from_value::<BackendMemoryEvent>(p.clone()) {
+            Ok(event) => Some(Event::BackendMemory(event.backends)),
+            Err(e) => {
+                warn!("backend_memory event isn't a BackendMemoryEvent ({e}); dropped");
+                None
+            }
+        },
         "speech_progress" => Some(Event::SpeechProgress {
             spoken_ms: p.get("spoken_ms").and_then(Value::as_u64).unwrap_or(0),
         }),

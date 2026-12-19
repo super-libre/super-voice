@@ -6,6 +6,7 @@
 //! ([`StageExt`](super_engine_daemon::stage::StageExt)), the same as for
 //! speech to text's stages.
 
+use crate::daemon::backend_memory::{Held, LocalStage, held};
 use crate::tts::daemon::types::{LoadTurn, LoadedModel, SuperTTSDaemon, normalize_device};
 use log::warn;
 use std::future::Future;
@@ -53,6 +54,18 @@ impl SuperTTSDaemon {
                 actual_device: None,
                 preferred_device: None,
             });
+    }
+}
+
+impl LocalStage for TtsStage {
+    fn place(&self) -> (&'static str, u32) {
+        ("tts", SYNTHESIS_STAGE)
+    }
+
+    fn held(&self) -> Held {
+        held(self.slot(), |loaded| {
+            (!loaded.instance.is_online()).then(|| loaded.instance.pid())
+        })
     }
 }
 
@@ -127,6 +140,8 @@ impl Stage for TtsStage {
 
     fn announce(&self, event: StageEvent<'_>) {
         let daemon = &self.0;
+        // A load or an unload began or ended: what backends use changed.
+        daemon.backend_memory.ask();
         ready_notices::heard(daemon, SYNTHESIS_STAGE, &event);
         let load_failure = daemon.load_failures.heard(SYNTHESIS_STAGE, &event);
         match event {

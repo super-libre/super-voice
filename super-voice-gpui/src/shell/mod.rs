@@ -22,7 +22,7 @@ use std::time::Instant;
 use gpui_kit::component::{ActiveTheme as _, Placement, Theme, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Context, Entity, FocusHandle, Global,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Global,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Styled as _,
     Subscription, WeakEntity, Window, actions, div, px,
 };
@@ -32,7 +32,7 @@ use super_voice_app_core::pages::readiness::Input as ReadinessInput;
 use super_voice_app_core::pages::setup::{self, Input as SetupInput};
 
 use crate::connection::{Connection, ConnectionEvent};
-use crate::daemon_events::{DaemonEvent, DaemonEvents};
+use crate::daemon_events::{DaemonEvent, DaemonEvents, MemoryEvents};
 use crate::pages::{self, Page, PageHandle};
 use crate::readiness::Readiness;
 use crate::setup::Setup;
@@ -217,6 +217,8 @@ pub struct Shell {
     pages: Vec<(Page, PageHandle)>,
     shared: Shared,
     events: Entity<DaemonEvents>,
+    /// What each loaded backend uses, read while a Models page is shown.
+    memory: Entity<MemoryEvents>,
     palette: palette::Palette,
     /// The drawer is open (narrow windows).
     drawer_open: bool,
@@ -261,6 +263,7 @@ impl Shell {
             setup: setup.clone(),
             nav: Navigator(cx.weak_entity()),
         };
+        let memory = cx.new(|_| MemoryEvents::default());
         let pages: Vec<(Page, PageHandle)> = Page::ALL
             .into_iter()
             .map(|page| (page, pages::build(page, &shared, window, cx)))
@@ -282,6 +285,13 @@ impl Shell {
             }),
             cx.subscribe_in(&connection, window, Self::on_connection),
             cx.subscribe_in(&events, window, Self::on_daemon_event),
+            cx.subscribe_in(
+                &memory,
+                window,
+                |shell, _, DaemonEvent(event), window, cx| {
+                    shell.tell_pages(event, window, cx);
+                },
+            ),
         ];
         subscriptions.extend(pages.iter().map(|(_, handle)| handle.observe_by(cx)));
         if follow_system {
@@ -304,6 +314,7 @@ impl Shell {
             pages,
             shared,
             events,
+            memory,
             palette: palette::Palette::new(window, cx),
             drawer_open: false,
             closing: None,
@@ -333,6 +344,7 @@ impl Shell {
         self.handle(page).shown(window, cx);
         log::debug!("showed page {}", page.slug());
         self.check_permissions_while_shown(cx);
+        self.measure_while_shown(cx);
         cx.notify();
     }
 
@@ -405,6 +417,15 @@ impl Shell {
                 }
             }
         }));
+    }
+
+    /// Have the daemon measure what each backend uses while a Models page is
+    /// shown, and only then. Not before the daemon answered.
+    fn measure_while_shown(&mut self, cx: &mut Context<Self>) {
+        let shown = self.page_shown(cx).and_then(Page::feature).is_some()
+            && self.events.read(cx).is_running();
+        self.memory
+            .update(cx, |memory, cx| memory.read_while(shown, cx));
     }
 
     /// The daemon answers, first or again: the page shown and the pages the
@@ -553,6 +574,7 @@ impl Shell {
             }
             ConnectionEvent::Resubscribe => self.events.update(cx, DaemonEvents::restart),
         }
+        self.measure_while_shown(cx);
     }
 
     fn on_daemon_event(
@@ -600,6 +622,15 @@ impl Shell {
         if let Event::TypingFailed(failed) = event {
             self.typing_failed(failed, window, cx);
         }
+        // Live again, maybe from a newer daemon that can measure.
+        if matches!(event, Event::Connected) {
+            self.measure_while_shown(cx);
+        }
+        self.tell_pages(event, window, cx);
+    }
+
+    /// Hand `event` to every page.
+    fn tell_pages(&self, event: &Event, window: &mut Window, cx: &mut Context<Self>) {
         for (_, handle) in &self.pages {
             handle.heard(event, window, cx);
         }

@@ -6,6 +6,7 @@
 //! ([`StageExt`](super_engine_daemon::stage::StageExt)), the same for every
 //! stage of both features.
 
+use crate::daemon::backend_memory::{Held, LocalStage, held};
 use crate::daemon::device_management::PipelineStage;
 use crate::daemon::ready_notices::{self, Feature, ReadyNotices, Running};
 use crate::daemon::types::{LoadTurn, LoadedModel, SuperSTTDaemon, normalize_device};
@@ -57,6 +58,16 @@ impl SuperSTTDaemon {
             .with(self.tts.stage())
     }
 
+    /// Every stage, of both features, for how much memory its backend uses.
+    pub(crate) fn local_stages(&self) -> Vec<Box<dyn LocalStage>> {
+        let mut stages: Vec<Box<dyn LocalStage>> = Vec::new();
+        for stage in PipelineStage::ALL {
+            stages.push(Box::new(self.stage(stage)));
+        }
+        stages.push(Box::new(self.tts.stage()));
+        stages
+    }
+
     /// Announce that `stage` runs no model, whether the next request that
     /// needs one loads it, and why its load failed when that is what left it
     /// empty.
@@ -75,6 +86,18 @@ impl SuperSTTDaemon {
             preferred_device: None,
             stage: stage.position(),
         });
+    }
+}
+
+impl LocalStage for SttStage {
+    fn place(&self) -> (&'static str, u32) {
+        ("stt", self.stage.position())
+    }
+
+    fn held(&self) -> Held {
+        held(self.slot(), |loaded| {
+            (!loaded.instance.is_online()).then(|| loaded.instance.pid())
+        })
     }
 }
 
@@ -178,6 +201,8 @@ impl Stage for SttStage {
 
     fn announce(&self, event: StageEvent<'_>) {
         let daemon = &self.daemon;
+        // A load or an unload began or ended: what backends use changed.
+        daemon.backend_memory.ask();
         let stage = self.stage.position();
         ready_notices::heard(daemon, stage, &event);
         let load_failure = daemon.load_failures.heard(stage, &event);

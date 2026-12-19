@@ -272,6 +272,26 @@ async fn multi_topic_with_all_scopes_subscribes() {
     );
 }
 
+/// A new `backend_memory` subscriber gets the current value after the ack,
+/// with nothing having changed: here, that no backend is loaded. So does one
+/// that joins later.
+#[tokio::test]
+async fn backend_memory_opens_with_the_current_value() {
+    let (_guard, sock) = start_daemon().await;
+    let token = mint(&sock, &["daemon_status"]).await;
+
+    let mut open = Vec::new();
+    for _ in 0..2 {
+        let (sender, resp) = open_events(&sock, "topics=backend_memory", &token).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mut body = resp.into_body();
+        let text = read_until(&mut body, "event: backend_memory").await;
+        assert!(text.starts_with("event: subscribed"), "{text:?}");
+        assert!(text.contains("data: {\"backends\":[]}"), "{text:?}");
+        open.push((sender, body));
+    }
+}
+
 /// Requesting a topic whose granting scope the token lacks is refused with
 /// `403 scope_denied` — even though the token IS authenticated (it holds a
 /// different, valid scope). This is the per-topic gate, distinct from the

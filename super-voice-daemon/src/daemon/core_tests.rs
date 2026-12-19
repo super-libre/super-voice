@@ -1297,9 +1297,16 @@ impl crate::stt_models::transcribe::ModelInfo for MockTranscribe {
         &self.info
     }
 }
+/// The process a local [`MockTranscribe`] says it runs as.
+const LOCAL_PID: u32 = 7;
 impl crate::stt_models::transcribe::ModelState for MockTranscribe {
     fn device(&self) -> String {
         "cpu".to_string()
+    }
+
+    /// A local one's, made up; an online one has none.
+    fn pid(&self) -> Option<u32> {
+        (!self.info.online).then_some(LOCAL_PID)
     }
 }
 #[async_trait::async_trait]
@@ -1327,6 +1334,16 @@ impl crate::stt_models::transcribe::Transcribe for MockTranscribe {
 /// [`Transcribe::reconfigure`](crate::stt_models::transcribe::Transcribe::reconfigure);
 /// callers that only need the slot occupied ignore it.
 async fn seed_loaded_model(daemon: &SuperSTTDaemon, name: &str, source: &str) -> SeenContexts {
+    seed_model(daemon, name, source, true).await
+}
+
+/// [`seed_loaded_model`], the model an online one or a local one.
+async fn seed_model(
+    daemon: &SuperSTTDaemon,
+    name: &str,
+    source: &str,
+    online: bool,
+) -> SeenContexts {
     use crate::daemon::types::LoadedModel;
     use crate::stt_models::ModelDefinition;
     use crate::stt_models::transcribe::ModelInfoData;
@@ -1350,7 +1367,7 @@ async fn seed_loaded_model(daemon: &SuperSTTDaemon, name: &str, source: &str) ->
         },
         provider: None,
     };
-    let info = ModelInfoData::new(name, source, true, true, Duration::from_secs(1));
+    let info = ModelInfoData::new(name, source, true, online, Duration::from_secs(1));
     let reconfigured: SeenContexts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     crate::daemon::types::put_model(
         &daemon.model,
@@ -4956,4 +4973,70 @@ async fn a_dictation_for_the_target_is_sent_as_a_spoken_prompt() {
         (taken[0].text.as_str(), taken[0].kind, taken[0].spoken),
         ("Run the tests.", Kind::Prompt, true)
     );
+}
+
+/// The transcription stage, as `backend_memory` reads it: its model while the
+/// slot can be read, and that it is in use while a request has it.
+#[tokio::test]
+async fn a_stage_says_which_local_model_it_holds() {
+    use crate::daemon::backend_memory::{Held, LocalStage as _};
+    use crate::daemon::device_management::PipelineStage;
+    use super_engine_daemon::stage::ModelId;
+
+    let daemon = test_daemon().await;
+    let stage = daemon.stage(PipelineStage::Transcription);
+    assert_eq!(stage.place(), ("stt", 1));
+    assert_eq!(daemon.stage(PipelineStage::PostProcessor).place().1, 2);
+    assert_eq!(stage.held(), Held::Nothing);
+
+    seed_model(&daemon, "gpt", "github.com/example/openai", true).await;
+    assert_eq!(stage.held(), Held::Nothing, "an online model uses none");
+
+    seed_model(&daemon, "whisper", "github.com/example/whisper", false).await;
+    let loaded = Held::Local {
+        model: ModelId::new("whisper", "github.com/example/whisper"),
+        pid: Some(LOCAL_PID),
+    };
+    assert_eq!(stage.held(), loaded);
+
+    let busy = daemon.model.write().await;
+    assert_eq!(stage.held(), Held::InUse);
+    drop(busy);
+    assert_eq!(stage.held(), loaded);
+}
+
+/// An unload reaches `backend_memory` subscribers at once, from the stages of
+/// the real pipeline.
+#[tokio::test(start_paused = true)]
+async fn an_unload_is_told_to_memory_subscribers_at_once() {
+    use crate::daemon::backend_memory::Subscriptions;
+    use crate::daemon::device_management::PipelineStage;
+    use crate::daemon::events::Topic;
+    use super_engine_daemon::events::{EventSource as _, TopicReceiver as _};
+    use super_engine_daemon::stage::StageExt as _;
+
+    let daemon = test_daemon().await;
+    seed_model(&daemon, "whisper", "github.com/example/whisper", false).await;
+    daemon.backend_memory.spawn(
+        std::sync::Arc::clone(&daemon.events),
+        daemon.local_stages(),
+        |_| crate::daemon::backend_memory::Used::default(),
+        std::future::pending(),
+    );
+    let mut subscription =
+        Subscriptions::new(&daemon.events, &daemon.backend_memory).subscribe(Topic::BackendMemory);
+    let soon = std::time::Duration::from_secs(1);
+
+    let (_, first) = tokio::time::timeout(soon, subscription.recv_json_str())
+        .await
+        .expect("told at once")
+        .unwrap();
+    assert!(first.contains(r#""model":"whisper""#), "{first}");
+
+    daemon.stage(PipelineStage::Transcription).unload().await;
+    let (_, then) = tokio::time::timeout(soon, subscription.recv_json_str())
+        .await
+        .expect("told at once")
+        .unwrap();
+    assert_eq!(then, r#"{"backends":[]}"#);
 }

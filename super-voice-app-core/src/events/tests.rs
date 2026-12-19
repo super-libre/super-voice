@@ -16,6 +16,7 @@ fn event(name: &str, payload: Value) -> WidgetEvent {
 fn the_scopes_cover_the_topics() {
     use super_voice_shared::daemon::widget_subscription::uncovered_topic;
     assert_eq!(uncovered_topic(SETTINGS_SCOPES, TOPICS), None);
+    assert_eq!(uncovered_topic(SETTINGS_SCOPES, MEMORY_TOPICS), None);
 }
 
 #[test]
@@ -326,6 +327,81 @@ async fn a_dropped_stream_asks_for_every_topic_again() {
     let lengths: Vec<usize> = asked.iter().map(Vec::len).collect();
     let all = TOPICS.len();
     assert_eq!(lengths, [all, all - 1, all, all - 1]);
+}
+
+/// What the memory stream says of `updates`, then whether it ended.
+async fn memory_said(updates: Vec<WidgetSubscriptionUpdate>) -> (Vec<Vec<BackendMemory>>, bool) {
+    let updates = futures_util::stream::iter(updates).chain(futures_util::stream::pending());
+    let mut stream = std::pin::pin!(backend_memory_from(updates));
+    let mut said = Vec::new();
+    loop {
+        match futures_util::FutureExt::now_or_never(stream.next()) {
+            Some(Some(Event::BackendMemory(backends))) => said.push(backends),
+            Some(Some(other)) => panic!("said {other:?}"),
+            Some(None) => return (said, true),
+            None => return (said, false),
+        }
+    }
+}
+
+fn memory_of(ram_bytes: Option<u64>) -> BackendMemory {
+    BackendMemory {
+        feature: "stt".into(),
+        stage: 1,
+        source: "github.com/x/whisper".into(),
+        model: "large".into(),
+        gpu_bytes: None,
+        ram_bytes,
+    }
+}
+
+fn disconnected(reason: &str) -> WidgetSubscriptionUpdate {
+    WidgetSubscriptionUpdate::Disconnected {
+        reason: reason.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn the_memory_stream_says_each_value_and_forgets_them_when_it_drops() {
+    let measured = |bytes| {
+        WidgetSubscriptionUpdate::Event(event(
+            "backend_memory",
+            serde_json::json!({ "backends": [memory_of(bytes)] }),
+        ))
+    };
+    let (said, ended) = memory_said(vec![
+        WidgetSubscriptionUpdate::Connected,
+        measured(Some(7)),
+        measured(None),
+        disconnected("stream ended"),
+        WidgetSubscriptionUpdate::Connected,
+        measured(Some(8)),
+    ])
+    .await;
+    assert_eq!(
+        said,
+        [
+            vec![memory_of(Some(7))],
+            vec![memory_of(None)],
+            vec![],
+            vec![memory_of(Some(8))]
+        ]
+    );
+    assert!(!ended, "it reconnects by itself");
+}
+
+/// A daemon older than the topic refuses it. Asking again would be refused
+/// again, so the stream ends, and no value is shown.
+#[tokio::test]
+async fn the_memory_stream_ends_on_an_older_daemon() {
+    let refused = vec![disconnected("invalid_topic (HTTP 400)")];
+    assert_eq!(memory_said(refused).await, (vec![], true));
+}
+
+/// The main stream never asks for it: the daemon measures while anyone does.
+#[test]
+fn the_main_stream_leaves_memory_out() {
+    assert!(!TOPICS.contains(&backend_memory::TOPIC));
 }
 
 #[test]

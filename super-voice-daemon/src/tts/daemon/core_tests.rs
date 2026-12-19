@@ -599,9 +599,16 @@ impl crate::tts::tts_models::synthesize::ModelInfo for MockModel {
         &self.info
     }
 }
+/// The process a local [`MockModel`] says it runs as.
+const LOCAL_PID: u32 = 7;
 impl crate::tts::tts_models::synthesize::ModelState for MockModel {
     fn device(&self) -> String {
         self.device.to_string()
+    }
+
+    /// A local one's, made up; an online one has none.
+    fn pid(&self) -> Option<u32> {
+        (!self.info.online).then_some(LOCAL_PID)
     }
 }
 #[async_trait::async_trait]
@@ -647,6 +654,17 @@ async fn seed_model_on(
     source: &str,
     device: &'static str,
 ) -> SeenContexts {
+    seed_model(daemon, name, source, device, true).await
+}
+
+/// [`seed_model_on`], the model an online one or a local one.
+async fn seed_model(
+    daemon: &SuperTTSDaemon,
+    name: &str,
+    source: &str,
+    device: &'static str,
+    online: bool,
+) -> SeenContexts {
     use crate::tts::daemon::types::LoadedModel;
     use crate::tts::tts_models::ModelDefinition;
     use crate::tts::tts_models::synthesize::ModelInfoData;
@@ -667,7 +685,7 @@ async fn seed_model_on(
             super_voice_registry_types::manifest::ModelRole::Synthesis,
         ),
     };
-    let info = ModelInfoData::new(name, source, true, true, Duration::from_secs(1));
+    let info = ModelInfoData::new(name, source, true, online, Duration::from_secs(1));
     let reconfigured: SeenContexts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     crate::tts::daemon::types::put_model(
         &daemon.model,
@@ -2683,4 +2701,47 @@ async fn a_request_announces_itself_before_the_load() {
             .is_err(),
         "a request held for a take says nothing"
     );
+}
+
+/// The synthesis stage's model, and its unload, reach `backend_memory`
+/// subscribers at once.
+#[tokio::test(start_paused = true)]
+async fn an_unload_is_told_to_memory_subscribers_at_once() {
+    use crate::daemon::backend_memory::{LocalStage as _, Subscriptions};
+    use crate::daemon::events::Topic;
+    use super_engine_daemon::events::{EventSource as _, TopicReceiver as _};
+    use super_engine_daemon::stage::StageExt as _;
+
+    let daemon = test_daemon().await;
+    assert_eq!(daemon.stage().place(), ("tts", 1));
+    seed_model(
+        &daemon,
+        "kokoro-82m",
+        "github.com/example/kokoro",
+        "cpu",
+        false,
+    )
+    .await;
+    daemon.backend_memory.spawn(
+        std::sync::Arc::clone(&daemon.events),
+        vec![Box::new(daemon.stage())],
+        |_| crate::daemon::backend_memory::Used::default(),
+        std::future::pending(),
+    );
+    let mut subscription =
+        Subscriptions::new(&daemon.events, &daemon.backend_memory).subscribe(Topic::BackendMemory);
+    let soon = std::time::Duration::from_secs(1);
+
+    let (_, first) = tokio::time::timeout(soon, subscription.recv_json_str())
+        .await
+        .expect("told at once")
+        .unwrap();
+    assert!(first.contains(r#""feature":"tts""#), "{first}");
+
+    daemon.stage().unload().await;
+    let (_, then) = tokio::time::timeout(soon, subscription.recv_json_str())
+        .await
+        .expect("told at once")
+        .unwrap();
+    assert_eq!(then, r#"{"backends":[]}"#);
 }

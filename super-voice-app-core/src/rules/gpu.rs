@@ -24,13 +24,9 @@ pub fn short_name(name: &str) -> &str {
 }
 
 /// A byte count in GiB with one decimal, as memory is shown: `6.1`. The
-/// unit is the words' (`memory-size`, `memory-pair`).
-// reason: display-only; the imprecision is cosmetic
-#[allow(clippy::cast_precision_loss)]
-#[must_use]
-pub fn gib(bytes: u64) -> String {
-    format!("{:.1}", bytes as f64 / f64::from(1u32 << 30))
-}
+/// unit is the words' (`memory-size`, `memory-pair`). The daemon has the same
+/// rule, to say only what changes what is shown.
+pub use super_voice_shared::models::backend_memory::gib;
 
 /// A framework as people name it, from the id the daemon uses: `cuda` is
 /// CUDA, `vulkan` Vulkan. An id the app doesn't know is shown as it is.

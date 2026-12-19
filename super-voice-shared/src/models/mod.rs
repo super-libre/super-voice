@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 pub mod assistant_timings;
 pub mod assistants;
+pub mod backend_memory;
 pub mod backends;
 pub mod contexts;
 pub mod hotkey;

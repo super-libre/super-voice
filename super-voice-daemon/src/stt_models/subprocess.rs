@@ -362,6 +362,10 @@ impl ModelState for SubprocessBackend {
     fn device(&self) -> String {
         self.backend.device()
     }
+
+    fn pid(&self) -> Option<u32> {
+        self.backend.pid()
+    }
 }
 
 #[async_trait]

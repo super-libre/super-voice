@@ -12,6 +12,7 @@ use super_voice_app_core::rules::status::ModelStatus;
 use super_voice_app_core::state::Stage;
 use super_voice_app_core::state::model_operations::{LoadCause, ModelOperationState};
 use super_voice_app_core::state::registry::InstallStatus;
+use super_voice_shared::models::backend_memory::Amount;
 use super_voice_shared::models::protocol::{DownloadProgress, LoadProgress, load_progress};
 use super_voice_shared::registry::events::InstallPhase;
 
@@ -73,12 +74,21 @@ pub fn gibibytes(bytes: u64) -> SharedString {
     t_with("memory-size", &[("gib", &gib(bytes))])
 }
 
+/// Bytes measured, in words: "6.4 GiB", or "50 MiB" under a tenth of one.
+fn amount(bytes: u64) -> SharedString {
+    match Amount::of(bytes) {
+        Amount::Gib(gib) => t_with("memory-size", &[("gib", &gib)]),
+        Amount::Mib(mib) => t_with("memory-size-mib", &[("mib", &mib.to_string())]),
+    }
+}
+
 /// A model's memory, in words: "Needs about 3.1 GiB of memory. It fits:
 /// 17.9 GiB free."
 pub fn memory(memory: Memory) -> SharedString {
     let needs = |bytes| t_with("model-needs-memory", &[("size", &gibibytes(bytes))]);
     match memory {
-        Memory::Uses(bytes) => t_with("model-uses-memory", &[("size", &gibibytes(bytes))]),
+        Memory::UsingGpu(bytes) => t_with("model-using-gpu-memory", &[("size", &amount(bytes))]),
+        Memory::UsingRam(bytes) => t_with("model-using-ram", &[("size", &amount(bytes))]),
         Memory::Needs(bytes) => needs(bytes),
         Memory::Fits { needed, free } => format!(
             "{} {}",
@@ -362,10 +372,11 @@ pub const KEYS: &[&str] = &[
     "no-installed-backend-provides-text-to-speech",
     "memory-size",
     "model-needs-memory",
-    "model-uses-memory",
+    "model-using-gpu-memory",
+    "model-using-ram",
+    "memory-size-mib",
     "model-fits",
     "model-may-not-fit",
-    "model-idle-note",
     "model-device-unavailable",
     "running-on-framework",
     "required-setting",
@@ -470,6 +481,31 @@ mod tests {
         };
         assert!(line.contains(t("verifying").as_ref()), "{line}");
         assert!(bytes.is_empty());
+    }
+
+    /// What is measured says where it is. Under a tenth of a GiB it is in
+    /// MiB, where "0.1 GiB" would say too much.
+    #[test]
+    fn measured_memory_says_where_it_is() {
+        const MIB: u64 = 1024 * 1024;
+        let english = |memory| {
+            super::memory(memory)
+                .replace(['\u{2068}', '\u{2069}'], "")
+                .to_string()
+        };
+        for (memory, words) in [
+            (
+                Memory::UsingGpu(6 * 1024 * MIB + 400 * MIB),
+                "Using 6.4 GiB of GPU memory.",
+            ),
+            (
+                Memory::UsingRam(1024 * MIB + 200 * MIB),
+                "Using 1.2 GiB of RAM.",
+            ),
+            (Memory::UsingRam(52 * MIB), "Using 50 MiB of RAM."),
+        ] {
+            assert_eq!(english(memory), words);
+        }
     }
 
     #[test]

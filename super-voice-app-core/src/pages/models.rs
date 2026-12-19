@@ -24,6 +24,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use super_voice_shared::models::backend_memory::BackendMemory;
 use super_voice_shared::models::protocol::{DownloadProgress, GpuInfo};
 
 use crate::daemon::backends::BackendInfo;
@@ -87,6 +88,9 @@ pub struct ModelsState {
     pub secrets: HashMap<(String, String), bool>,
     /// The machine's GPUs, for whether a staged model looks too big.
     pub gpus: Vec<GpuInfo>,
+    /// The memory each loaded backend is using, as the daemon last said.
+    /// Empty while it isn't asked, and from a daemon that can't say.
+    pub used_memory: Vec<BackendMemory>,
     /// The stages with a request in flight that isn't a load.
     pub busy: HashSet<Stage>,
     /// A framework picked whose build isn't installed: being asked about, or
@@ -160,6 +164,8 @@ pub enum Input {
         items: Vec<(String, bool)>,
     },
     GpusLoaded(Vec<GpuInfo>),
+    /// The memory each loaded backend is using, all of them as they are now.
+    MemoryMeasured(Vec<BackendMemory>),
     /// What a stage's backend runs its models on, or why not.
     BackendDevicesLoaded {
         stage: Stage,
@@ -363,6 +369,7 @@ pub fn update(cards: &mut ModelsState, input: Input) -> Outcome {
         input @ (Input::BackendsLoaded(..)
         | Input::SecretsLoaded { .. }
         | Input::GpusLoaded(_)
+        | Input::MemoryMeasured(_)
         | Input::BackendDevicesLoaded { .. }
         | Input::DevicesLoaded { .. }) => answered(cards, input),
         input @ (Input::ConfirmBuild
@@ -492,6 +499,10 @@ fn answered(cards: &mut ModelsState, input: Input) -> Outcome {
         }
         Input::GpusLoaded(gpus) => {
             cards.gpus = gpus;
+            Outcome::default()
+        }
+        Input::MemoryMeasured(backends) => {
+            cards.used_memory = backends;
             Outcome::default()
         }
         Input::BackendDevicesLoaded {
