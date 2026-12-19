@@ -10397,7 +10397,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
- "parking_lot 0.12.5",
+ "parking_lot 0.13.0",
  "reqwest",
  "ring",
  "semver",
