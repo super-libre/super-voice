@@ -234,6 +234,35 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "backend": {
+            "properties": {
+              "contract": {
+                "const": "v5"
+              }
+            },
+            "required": [
+              "contract"
+            ]
+          }
+        },
+        "required": [
+          "backend"
+        ]
+      },
+      "then": {
+        "properties": {
+          "backend": {
+            "required": [
+              "id",
+              "product"
+            ]
+          }
+        }
+      }
     }
   ],
   "definitions": {
@@ -578,6 +607,11 @@
         {
           "const": "v4",
           "description": "v3 plus a required `[backend].product`, so the manifest says it is\nbuilt for Super Voice, and `[[models]].prepare_files`: the daemon\ndownloads those files first and sends `POST /v1/prepare`, so a first\nload's GPU kernels are built while the weights still download. Text to\nspeech starts here: `role = \"synthesis\"`, its model keys, and\n`POST /v1/synthesize`.",
+          "type": "string"
+        },
+        {
+          "const": "v5",
+          "description": "v4 plus realtime sessions on a subprocess backend: `[capabilities]\nwebsocket` and `[[models]] realtime`, served at\n`GET /v1/transcribe/realtime`. A WASM backend has always served them.",
           "type": "string"
         }
       ]
