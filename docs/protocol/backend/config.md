@@ -532,7 +532,8 @@ backend's `kind`.
 
 `[assets]` is required for registry publication (the indexer rejects a release
 without the table matching the backend's `kind`) and optional for backends
-installed locally — an imported directory has no release artifacts to declare.
+installed from a folder, which has no release artifacts to declare. A folder
+says what its build runs on in [`build.json`](#buildjson).
 
 Wasm backends declare a single file:
 
@@ -650,6 +651,32 @@ backend's `[backend].entrypoint` resolves to after extraction). Tarballs
 containing path-traversal entries (`..`, absolute paths) or symlinks that
 escape the archive root are rejected by the registry indexer and by the
 daemon's installer.
+
+### `build.json`
+
+A `subprocess` backend installed from a folder has no release asset to say
+which frameworks its build runs on. The build says it itself, in a `build.json`
+beside `backend.toml`. The step that builds the backend writes it.
+
+```json
+{ "target": "x86_64-unknown-linux-gnu", "accel": ["cuda", "cpu"], "cuda_major": 13 }
+```
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `target` | string | yes | Rust target triple of the build. |
+| `accel` | string or array of strings | yes | Every framework the build runs on, and only those: `"cpu"`, `"cuda"`, `"rocm"`, `"metal"` or `"vulkan"`. |
+| `cuda_major` | integer | no | As in [`[[assets.subprocess]]`](#assets). |
+| `cuda_sm` | integer | no | As in [`[[assets.subprocess]]`](#assets). |
+| `cudnn` | bool | no | As in [`[[assets.subprocess]]`](#assets). Defaults `false`. |
+
+The daemon records the file at install, and runs a model only on a framework
+the build lists and this machine has. Without the file, the daemon does not
+know what the build runs on, and offers every framework this machine has.
+
+A folder is refused with `422 manifest_invalid` when its `build.json` does not
+parse, misses a required field, has an empty `accel`, names an unknown
+framework or is a symlink. A `wasm` backend ignores the file.
 
 ## `[capabilities]`
 

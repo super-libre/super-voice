@@ -69,7 +69,7 @@ Content-Type: application/json
 |---------------------|----------|-----------------------------------------------------------------------------------------|
 | `device`            | string   | The framework the model loads on: its own, when it is one offered here; otherwise, and for a model with no framework of its own, the best offered framework whose build is installed. Loads use the same rule, so a model loads where this says. A client staging a load from this value never asks for a build that is not there. `"none"` for an online model, which synthesizes remotely and has no local device; `""` for a local model nothing here can run. |
 | `resolved_accel`    | string?  | The framework the model is actually running on while it is loaded in this stage, so a choice that fell back reads `"cpu"` here. When the model is not loaded: `"cpu"` for a `"cpu"` preference (nothing to resolve), `null` for a GPU framework (nothing has loaded yet). `null` for an online model. |
-| `available_devices` | string[] | The frameworks this machine can offer the model, best first: every framework a build of its backend would run on here (the release's `[[assets.subprocess]]`, in the installed `backend.toml`), on the axis the model declares. A backend whose manifest names no builds offers what is installed. Empty for an online model. |
+| `available_devices` | string[] | The frameworks this machine can offer the model, best first: every framework a build of its backend would run on here (the release's `[[assets.subprocess]]`, in the installed `backend.toml`), on the axis the model declares. A backend whose manifest names no builds offers what is installed. A backend installed from a folder offers only what its own build runs on, as its [`build.json`](../../../../backend/config.md#buildjson) says, or every framework this machine has when the folder has none. Empty for an online model. |
 
 **Errors:**
 
@@ -131,7 +131,7 @@ freed the VRAM a first attempt lacked gets the retry they were asking for.
 | HTTP | `error_code`         | Meaning                                                                    |
 |------|----------------------|----------------------------------------------------------------------------|
 | 400  | `invalid_device`      | `device` is not a framework; or the model's manifest does not declare its axis (a CPU-only model cannot be sent to a GPU framework); or it is not one this machine can offer the model; or the model is online and has no local device. Nothing is recorded. |
-| 409  | `build_not_installed` | The backend publishes a build for `device`, but the one installed does not list it. Install it with `POST /registry/backend/install` and its `accel`, then ask again. Nothing is recorded. |
+| 409  | `build_not_installed` | The backend publishes a build for `device`, but the one installed does not list it. Install it with `POST /registry/backend/install` and its `accel`, then ask again. Nothing is recorded. Never for a backend installed from a folder: a framework its own build does not run on is `400 invalid_device`. |
 | 500  | *(uncoded)*           | The reload failed. The `message` names the failure and the framework the model was put back on; the setting is unchanged. |
 
 A load that cannot come up on the framework asked for falls back to the CPU,

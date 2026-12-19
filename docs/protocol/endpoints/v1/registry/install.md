@@ -91,7 +91,8 @@ completed. No network access. No checksum verification — the operator chose th
 bytes. Symlinks are rejected (so an import cannot copy a link target's bytes
 into the install dir). The synchronous response carries
 `warning: "unverified_source"`; the `selected_asset` reflects the local copy
-with `accel = "local"` and an empty `target`.
+with `accel = "local"` and an empty `target`. The daemon remembers the folder,
+and reports it as `local_path` on [`GET /backend/list`](../backends.md).
 
 What gets copied depends on `[backend].kind`, and mirrors what a registry
 install of that kind produces:
@@ -109,7 +110,9 @@ A `subprocess` executable may need siblings no manifest field declares — a
 bundled interpreter, shared libraries, resource files — and the registry
 equivalent is an opaque tarball, so the whole tree is taken. Stage a
 subprocess backend as the directory you would have tarred, not as a source
-checkout: everything beside the executable is copied verbatim.
+checkout: everything beside the executable is copied verbatim. A
+[`build.json`](../../../backend/config.md#buildjson) beside `backend.toml` says
+which frameworks the build runs on.
 
 Model files are not part of either copy. The daemon downloads each
 [`[[models.files]]`](../../../backend/config.md#modelsfiles) entry into its
@@ -232,6 +235,6 @@ and a `message` saying what went wrong.
 | `400` | Body has zero or more than one of `source` / `repo_url` / `local_path`. Body: `{"error":"bad_request"}`. For Custom-repo, `repo_url` not a `<host>/<owner>/<repo>` reference: `{"error":"bad_repo_url"}`; no forge adapter serves the host in `repo_url` and no `forge` was sent to pick one: `{"error":"unsupported_forge"}` (an unrecognized `forge` value is rejected earlier as a malformed body). For Import-from-dir, `local_path` not an absolute path: `{"error":"bad_local_path"}`. |
 | `404` | `source` not in the cached or refreshed index, or Custom-repo repo/release/`backend.toml` not found at the forge: `{"error":"not_found"}`. For Import-from-dir, `<local_path>`, its `backend.toml`, or the file `[backend].entrypoint` names does not exist: `{"error":"not_found"}`. |
 | `409` | An install for this `source` is already in flight. Body: `{"error":"install_in_progress"}`. |
-| `422` | No compatible asset on this host: `{"error":"incompatible"}`. For Custom-repo, `backend.toml` invalid: `{"error":"manifest_invalid"}` or `{"error":"manifest_too_large"}`; a declared asset is missing from the release: `{"error":"asset_missing"}`; the manifest's `source` is not the repo it was fetched from or namespaced under it (identity spoofing): `{"error":"source_mismatch"}`. For Import-from-dir, `<local_path>/backend.toml` failed to parse or yields an unsafe install id: `{"error":"manifest_invalid"}`. |
+| `422` | No compatible asset on this host: `{"error":"incompatible"}`. For Custom-repo, `backend.toml` invalid: `{"error":"manifest_invalid"}` or `{"error":"manifest_too_large"}`; a declared asset is missing from the release: `{"error":"asset_missing"}`; the manifest's `source` is not the repo it was fetched from or namespaced under it (identity spoofing): `{"error":"source_mismatch"}`. For Import-from-dir, `<local_path>/backend.toml` failed to parse or yields an unsafe install id, or `<local_path>/build.json` cannot be used: `{"error":"manifest_invalid"}`. |
 | `502` | Custom-repo: forge API unreachable. Body: `{"error":"forge_unavailable"}`. |
 | `503` | Registry index unreachable and no cache. Body: `{"error":"registry_unavailable"}`. |
