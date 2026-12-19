@@ -203,16 +203,8 @@ impl SuperSTTDaemon {
             sent_samples: 0,
             limit_reached: false,
         };
-        let mut start = serde_json::json!({ "type": "start", "sample_rate": TARGET_RATE });
-        // `auto` is the reserved "detect it" value, which the contract spells as
-        // an absent field.
-        if let Some(language) = language.filter(|l| *l != "auto") {
-            start["language"] = Value::String(language.to_string());
-        }
-        if !self
-            .send_frame(&mut feed, WsFrame::Text(start.to_string()))
-            .await?
-        {
+        let start = crate::stt_models::v1::build_start_frame(TARGET_RATE, language);
+        if !self.send_frame(&mut feed, WsFrame::Text(start)).await? {
             warn!("realtime session ended before the start frame was accepted");
             return Ok(None);
         }

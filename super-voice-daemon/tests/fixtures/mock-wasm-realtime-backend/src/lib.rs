@@ -33,7 +33,9 @@ use wasi::http::types::{
 /// The fixed transcription the batch `/v1/transcribe` path returns; the
 /// daemon's `wasm_mock_realtime.rs` pins it.
 pub const MOCK_TRANSCRIPTION: &str = "mock transcription";
-/// The fixed transcript the realtime `done` frame carries; pinned likewise.
+/// The fixed transcript the realtime `done` frame carries; pinned likewise. A
+/// `start` frame with a `language` adds it, as `… (language: "fr")`, so a test
+/// sees which language the session was opened with.
 pub const MOCK_REALTIME_TRANSCRIPTION: &str = "mock realtime transcription";
 
 struct Component;
@@ -58,16 +60,23 @@ impl WsServerGuest for Component {
         let ready = wasi::io::poll::poll(&[&readable]);
         assert_eq!(ready.as_slice(), &[0], "the consumer must be the ready one");
         // Readiness must not consume: the frame `poll` saw is still here.
-        match consumer.recv() {
-            Ok(WsFrame::Text(_) | WsFrame::Binary(_)) => {}
+        let language = match consumer.recv() {
+            Ok(WsFrame::Text(start)) => serde_json::from_str::<serde_json::Value>(&start)
+                .ok()
+                .and_then(|start| start.get("language").cloned()),
+            Ok(WsFrame::Binary(_)) => None,
             Ok(WsFrame::Close(_)) | Err(_) => return Ok(()),
-        }
+        };
+        let transcription = match language {
+            Some(language) => format!("{MOCK_REALTIME_TRANSCRIPTION} (language: {language})"),
+            None => MOCK_REALTIME_TRANSCRIPTION.to_string(),
+        };
         let _ = consumer.send_text(
             &serde_json::json!({ "type": "preview", "text": MOCK_REALTIME_TRANSCRIPTION })
                 .to_string(),
         );
         let _ = consumer.send_text(
-            &serde_json::json!({ "type": "done", "transcription": MOCK_REALTIME_TRANSCRIPTION })
+            &serde_json::json!({ "type": "done", "transcription": transcription })
                 .to_string(),
         );
         let _ = consumer.close();

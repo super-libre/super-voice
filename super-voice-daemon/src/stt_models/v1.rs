@@ -29,6 +29,18 @@ pub(crate) fn build_transcribe_body(
     Ok(serde_json::to_vec(&body)?)
 }
 
+/// The `start` frame that opens a realtime session, live or over a whole
+/// recording. `language` is left out when there is none, and for `auto`: that
+/// is the reserved "detect it" value, which the contract spells as an absent
+/// field.
+pub(crate) fn build_start_frame(sample_rate: u32, language: Option<&str>) -> String {
+    let mut start = serde_json::json!({ "type": "start", "sample_rate": sample_rate });
+    if let Some(language) = language.filter(|l| *l != "auto") {
+        start["language"] = serde_json::Value::String(language.to_string());
+    }
+    start.to_string()
+}
+
 /// Serialize a `/v1/process` request body: the transcript to post-process,
 /// plus the optional language it was transcribed in (a post-processor needs it
 /// to punctuate or capitalize in the right language).
@@ -98,7 +110,7 @@ pub(crate) fn parse_process_response(status: u16, resp: &[u8]) -> Result<String>
 #[cfg(test)]
 mod tests {
     use super::{
-        build_process_body, build_transcribe_body, parse_process_response,
+        build_process_body, build_start_frame, build_transcribe_body, parse_process_response,
         parse_transcribe_response,
     };
 
@@ -113,6 +125,20 @@ mod tests {
         let no_lang = build_transcribe_body(&[], 8000, None).unwrap();
         let v: serde_json::Value = serde_json::from_slice(&no_lang).unwrap();
         assert!(v.get("language").is_none());
+    }
+
+    #[test]
+    fn start_frame_carries_rate_and_optional_language() {
+        let frame = |language| {
+            serde_json::from_str::<serde_json::Value>(&build_start_frame(16000, language)).unwrap()
+        };
+        assert_eq!(
+            frame(Some("es-MX")),
+            serde_json::json!({ "type": "start", "sample_rate": 16000, "language": "es-MX" })
+        );
+        let none = serde_json::json!({ "type": "start", "sample_rate": 16000 });
+        assert_eq!(frame(None), none);
+        assert_eq!(frame(Some("auto")), none);
     }
 
     #[test]

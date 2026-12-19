@@ -620,9 +620,9 @@ opens, in frames of at most one second.
    has failed.
 5. When a session fails, the daemon transcribes the whole take another way. A
    subprocess backend gets it through `POST /v1/transcribe`. A WASM backend
-   gets it in a new session that sends the whole take at once, without
-   `language`, in frames of at most 32,768 bytes. A clip that a client sends
-   for a WASM realtime model arrives the same way.
+   gets it in a new session that sends the whole take at once, in frames of at
+   most 32,768 bytes. Its `start` carries `language` as a live session's does.
+   A clip that a client sends for a WASM realtime model arrives the same way.
 
 #### Backend-facing route (subprocess)
 

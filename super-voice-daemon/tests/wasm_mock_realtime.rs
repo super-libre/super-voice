@@ -133,3 +133,36 @@ async fn realtime_model_transcribe_audio_returns_final_transcript() {
         .expect("realtime-routed transcribe should succeed");
     assert_eq!(text, "mock realtime transcription");
 }
+
+/// The whole-recording session names the language the caller resolved in its
+/// `start` frame, as a live session does. `auto` and no language are both an
+/// absent field: the mock adds any `language` it finds, `null` included, to its
+/// transcript.
+#[tokio::test]
+async fn whole_recording_session_is_told_the_language() {
+    let Some(path) = mock_component() else {
+        eprintln!(
+            "skipping: mock realtime component not built (run `just build-mock-wasm-realtime-backend`)"
+        );
+        return;
+    };
+
+    let mut backend = WasmBackend::new_realtime(&path, Vec::new(), "mock".to_string(), Vec::new())
+        .expect("load mock realtime backend")
+        .with_realtime();
+
+    for (language, expected) in [
+        (
+            Some("fr"),
+            r#"mock realtime transcription (language: "fr")"#,
+        ),
+        (Some("auto"), "mock realtime transcription"),
+        (None, "mock realtime transcription"),
+    ] {
+        let text = backend
+            .transcribe_audio(&[0.0_f32; 1600], 16000, language, None)
+            .await
+            .expect("realtime-routed transcribe should succeed");
+        assert_eq!(text, expected, "language {language:?}");
+    }
+}
