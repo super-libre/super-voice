@@ -14,6 +14,7 @@ use crate::rules::status::{
     ModelStatus, classify_block_status, classify_model_status, speaks_in_nothing,
 };
 use crate::state::Stage;
+use crate::state::model_operations::ModelOperationState;
 use crate::state::voice::VoiceState;
 
 use super::{ModelsState, Shown, card, idle_model, operation, running_model};
@@ -73,14 +74,17 @@ pub enum Memory {
 
 /// What `stage`'s card says of its model's memory, or `None` when it says
 /// nothing: no model, a loaded one that isn't measured or is idle, one to load
-/// that declares no estimate (an online one), or one that can't run here at
-/// all, which the card says instead.
+/// that declares no estimate (an online one), or one whose load failed or that
+/// can't run here at all, which the card says instead.
 #[must_use]
 pub fn memory(cards: &ModelsState, stage: Stage) -> Option<Memory> {
     let card = card(cards, stage);
     let backend = card.backend?;
     match &card.shown {
         Shown::Running { model, .. } => measured(cards, stage, &backend.source, model),
+        Shown::Staging { .. } if matches!(&*card.operation, ModelOperationState::Error { .. }) => {
+            None
+        }
         Shown::Staging { model: Some(model) } if !card.no_device => {
             let needed = estimate(backend, model)?;
             if let Some((needed, free)) = card.vram_shortfall {
@@ -138,7 +142,6 @@ mod tests {
     use super::*;
     use crate::daemon::backends::{BackendModel, BackendSecret};
     use crate::daemon::client::{ModelState, StageState};
-    use crate::state::model_operations::ModelOperationState;
     use crate::state::voice::VoiceResolution;
 
     const GIB: u64 = 1024 * 1024 * 1024;
@@ -485,6 +488,24 @@ mod tests {
             ),
         );
         assert_eq!(memory(&cards, Stage::Transcription), None);
+    }
+
+    /// A model whose load failed says why, and nothing of memory, until
+    /// another is picked.
+    #[test]
+    fn a_failed_model_says_nothing_of_memory() {
+        let stage = Stage::Transcription;
+        for estimate in [3 * GIB, 22 * GIB] {
+            let mut cards = page(stage, estimate, false, "cuda");
+            assert!(memory(&cards, stage).is_some());
+            cards.operations.set(
+                stage,
+                ModelOperationState::Error {
+                    message: "out of memory".into(),
+                },
+            );
+            assert_eq!(memory(&cards, stage), None);
+        }
     }
 
     /// A model that declares no estimate says nothing.

@@ -548,7 +548,7 @@ impl ModelsPage {
     }
 
     /// The card's last line: what its model needs or uses, and Load or
-    /// Unload. An idle model says nothing of memory.
+    /// Unload. An idle model, or one whose load failed, says nothing of memory.
     fn footer(
         &self,
         stage: Stage,
