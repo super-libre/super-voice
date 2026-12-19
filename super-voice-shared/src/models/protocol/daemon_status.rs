@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::pipeline::{ModelState, default_stage};
+use super::pipeline::{LoadFailure, ModelState, default_stage};
 
 /// A `daemon_status_changed` event. The wire `status` field is the discriminant;
 /// variant names map to it via `rename_all = "snake_case"`.
@@ -67,6 +67,11 @@ pub enum DaemonStatusEvent {
         /// predates it sends none, read as `not_loaded`.
         #[serde(default)]
         model_state: ModelState,
+        /// Why the stage's load failed, on the `ready` a failed load ends
+        /// with, as the stage's model slot reports it. Absent from every
+        /// other `ready`, and from a daemon older than the field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        load_failure: Option<LoadFailure>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model_name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,7 +128,9 @@ pub enum DaemonStatusEvent {
 #[cfg(test)]
 mod tests {
     use super::DaemonStatusEvent;
-    use crate::models::protocol::{ModelState, POST_PROCESSOR_STAGE, TRANSCRIPTION_STAGE};
+    use crate::models::protocol::{
+        LoadFailure, ModelState, POST_PROCESSOR_STAGE, TRANSCRIPTION_STAGE,
+    };
 
     /// The wire discriminant is `status`, and variant/field names match the
     /// hand-built JSON the daemon used to emit.
@@ -194,6 +201,7 @@ mod tests {
         let json = serde_json::to_value(DaemonStatusEvent::Ready {
             model_loaded: false,
             model_state: ModelState::Idle,
+            load_failure: None,
             model_name: None,
             actual_device: None,
             preferred_device: None,
@@ -219,6 +227,44 @@ mod tests {
         }
     }
 
+    /// The `ready` a failed load ends with says which model failed and why,
+    /// beside the state, which keeps the words every client knows. Any other
+    /// `ready` leaves the key out, and one without it reads as no failure: a
+    /// daemon older than the field says nothing of one.
+    #[test]
+    fn a_failed_loads_ready_says_why() {
+        let ready = |load_failure| DaemonStatusEvent::Ready {
+            model_loaded: false,
+            model_state: ModelState::Idle,
+            load_failure,
+            model_name: None,
+            actual_device: None,
+            preferred_device: None,
+            stage: TRANSCRIPTION_STAGE,
+        };
+        let failure = LoadFailure {
+            model: "qwen3-asr-0.6b".into(),
+            error: "no progress for 2 minutes".into(),
+        };
+        let json = serde_json::to_value(ready(Some(failure.clone()))).unwrap();
+        assert_eq!(json["model_state"], "idle");
+        assert_eq!(
+            json["load_failure"],
+            serde_json::json!({"model": "qwen3-asr-0.6b", "error": "no progress for 2 minutes"})
+        );
+        let without = serde_json::to_value(ready(None)).unwrap();
+        assert!(without.get("load_failure").is_none());
+
+        for (json, expected) in [(json, Some(failure)), (without, None)] {
+            match serde_json::from_value::<DaemonStatusEvent>(json).unwrap() {
+                DaemonStatusEvent::Ready { load_failure, .. } => {
+                    assert_eq!(load_failure, expected);
+                }
+                other => panic!("wrong variant: {other:?}"),
+            }
+        }
+    }
+
     /// Stage 2 reports its own lifecycle on the same topic, and the number is
     /// what tells the two apart: a client watching the post-processor must not
     /// read a transcription model's load as its own, or the reverse.
@@ -227,6 +273,7 @@ mod tests {
         let json = serde_json::to_value(DaemonStatusEvent::Ready {
             model_loaded: true,
             model_state: ModelState::Loaded,
+            load_failure: None,
             model_name: Some("s1-mini".into()),
             actual_device: Some("cpu".into()),
             preferred_device: None,

@@ -21,6 +21,7 @@ fn view_in(model: Option<&str>, loaded: bool, unloaded: ModelState) -> StageStat
         model: model.map(String::from),
         loaded,
         state: if loaded { ModelState::Loaded } else { unloaded },
+        load_failure: None,
         device: None,
     }
 }
@@ -541,6 +542,7 @@ fn a_ready_ends_only_a_load() {
         Input::Ready {
             stage: Stage::Transcription,
             loaded: false,
+            failure: None,
         },
     );
     assert_eq!(unloaded.effects, [Effect::ReadView(Stage::Transcription)]);
@@ -550,6 +552,7 @@ fn a_ready_ends_only_a_load() {
         Input::Ready {
             stage: Stage::Transcription,
             loaded: true,
+            failure: None,
         },
     );
     assert!(state.operations.is_ready(Stage::Transcription));
@@ -619,6 +622,225 @@ fn a_failed_device_move_shows_on_the_card() {
         state.operations.get(Stage::Transcription),
         ModelOperationState::Error { .. }
     ));
+}
+
+fn failure(model: &str) -> LoadFailure {
+    LoadFailure {
+        model: model.into(),
+        error: "no memory".into(),
+    }
+}
+
+/// [`idle_view`], of a model whose last load failed.
+fn failed_view(model: &str) -> StageState {
+    StageState {
+        load_failure: Some(failure(model)),
+        ..idle_view(model)
+    }
+}
+
+/// The card as a failed load leaves it: Failed, with the reason, and its model
+/// ready to load again.
+fn assert_failed(state: &ModelsState) {
+    let stage = Stage::Transcription;
+    assert_eq!(
+        stage_status(state, stage, &crate::state::VoiceState::default()),
+        crate::rules::status::ModelStatus::Failed
+    );
+    let card = card(state, stage);
+    assert!(matches!(
+        &*card.operation,
+        ModelOperationState::Error { message } if message == "no memory"
+    ));
+    assert_eq!(
+        card.shown,
+        Shown::Staging {
+            model: Some("base".into())
+        }
+    );
+    assert!(card.can_load);
+}
+
+fn is_failed(state: &ModelsState) -> bool {
+    matches!(
+        &*card(state, Stage::Transcription).operation,
+        ModelOperationState::Error { .. }
+    )
+}
+
+/// The reported bug: a model whose load failed read as idle when the app was
+/// opened after it. What the daemon remembers shows, until it no longer does.
+#[test]
+fn a_load_that_failed_before_the_app_opened_shows() {
+    let read = |state: &mut ModelsState, view| {
+        update(state, Input::ViewLoaded(Stage::Transcription, Ok(view)));
+    };
+    let mut state = staged();
+    read(&mut state, failed_view("base"));
+    assert_failed(&state);
+    // Read again, and after a reconnect.
+    read(&mut state, failed_view("base"));
+    update(&mut state, Input::Reconnected);
+    assert_failed(&state);
+    // Unloaded elsewhere, or loaded by the next dictation.
+    read(&mut state, view(Some("base"), false));
+    assert!(!is_failed(&state));
+    read(&mut state, failed_view("base"));
+    read(&mut state, view(Some("base"), true));
+    assert!(!is_failed(&state));
+    assert_eq!(running_model(&state, Stage::Transcription), Some("base"));
+}
+
+/// A load a dictation started that fails shows at once, from its event, and
+/// the next one to start shows over it.
+#[test]
+fn a_load_from_elsewhere_that_fails_shows() {
+    let stage = Stage::Transcription;
+    let started = Input::LoadStarted {
+        stage,
+        model: "base".into(),
+    };
+    let failed = Input::Ready {
+        stage,
+        loaded: false,
+        failure: Some(failure("base")),
+    };
+    let mut state = staged();
+    update(&mut state, Input::ViewLoaded(stage, Ok(idle_view("base"))));
+    update(&mut state, started.clone());
+    let heard = update(&mut state, failed.clone());
+    assert_eq!(heard.effects, [Effect::ReadView(stage)]);
+    assert_failed(&state);
+    update(&mut state, started);
+    assert!(card(&state, stage).operation.is_pending());
+    update(&mut state, failed);
+    update(
+        &mut state,
+        Input::ViewLoaded(stage, Ok(failed_view("base"))),
+    );
+    assert_failed(&state);
+}
+
+/// A failure of the load before says nothing of the one the user just
+/// started, of another model.
+#[test]
+fn an_earlier_loads_failure_leaves_the_one_under_way() {
+    let stage = Stage::Transcription;
+    let mut state = staged();
+    update(&mut state, Input::Load(stage));
+    update(
+        &mut state,
+        Input::Ready {
+            stage,
+            loaded: false,
+            failure: Some(failure("tiny")),
+        },
+    );
+    assert!(card(&state, stage).operation.is_pending());
+}
+
+/// The user's own load that fails says the same, whichever comes first: the
+/// request's answer, the event, or the read. A post-processor's request even
+/// succeeds, since its choice was saved.
+#[test]
+fn the_users_failed_load_is_the_daemons_to_tell() {
+    let stage = Stage::Transcription;
+    let event = || Input::Ready {
+        stage,
+        loaded: false,
+        failure: Some(failure("base")),
+    };
+    let read = || Input::ViewLoaded(stage, Ok(failed_view("base")));
+    for answer in [Ok(()), Err("Model switch failed: no memory".to_string())] {
+        let done = || Input::Done(stage, Change::Load, answer.clone());
+        for inputs in [[event(), done(), read()], [done(), event(), read()]] {
+            let mut state = staged();
+            update(&mut state, Input::Load(stage));
+            for input in inputs {
+                update(&mut state, input);
+            }
+            assert_failed(&state);
+            // So once the daemon forgets it, the card does.
+            update(
+                &mut state,
+                Input::ViewLoaded(stage, Ok(view(Some("base"), false))),
+            );
+            assert!(!is_failed(&state));
+        }
+    }
+}
+
+/// The next dictation loads a failed model again, so a device picked for it
+/// is the daemon's to keep, as for an idle one: the way out of a GPU with too
+/// little memory.
+#[test]
+fn a_failed_models_device_is_set_for_its_next_load() {
+    let stage = Stage::Transcription;
+    let mut state = staged();
+    update(
+        &mut state,
+        Input::ViewLoaded(stage, Ok(failed_view("base"))),
+    );
+    assert_eq!(
+        update(&mut state, Input::PickDevice(stage, "gpu".into())).effects,
+        [Effect::SetDevice {
+            stage,
+            model: "base".into(),
+            device: "gpu".into(),
+            running: false,
+        }]
+    );
+    update(&mut state, Input::Done(stage, Change::Device, Ok(())));
+    assert_failed(&state);
+}
+
+/// An older daemon remembers nothing: a load the user saw fail stays failed
+/// on the card through the reads that follow, as before.
+#[test]
+fn an_older_daemons_failed_load_stays_on_the_card() {
+    let stage = Stage::Transcription;
+    let mut state = staged();
+    update(&mut state, Input::Load(stage));
+    update(
+        &mut state,
+        Input::Ready {
+            stage,
+            loaded: false,
+            failure: None,
+        },
+    );
+    update(
+        &mut state,
+        Input::Done(stage, Change::Load, Err("no memory".into())),
+    );
+    update(&mut state, Input::ViewLoaded(stage, Ok(idle_view("base"))));
+    assert_failed(&state);
+}
+
+/// Another model picked to load is a fresh start: the failure is the other
+/// one's, and shows again when that one is picked.
+#[test]
+fn another_pick_takes_the_failure_off_the_card() {
+    let stage = Stage::Transcription;
+    let mut state = staged();
+    update(
+        &mut state,
+        Input::ViewLoaded(stage, Ok(failed_view("base"))),
+    );
+    update(&mut state, Input::PickModel(stage, "cloud".into()));
+    update(
+        &mut state,
+        Input::ViewLoaded(stage, Ok(failed_view("base"))),
+    );
+    assert!(!is_failed(&state));
+    assert_eq!(
+        card(&state, stage).shown,
+        Shown::Staging {
+            model: Some("cloud".into())
+        }
+    );
+    update(&mut state, Input::PickModel(stage, "base".into()));
+    assert!(is_failed(&state));
 }
 
 /// An idle model shows as running, marked idle, and its device can still be

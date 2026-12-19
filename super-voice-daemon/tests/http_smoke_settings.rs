@@ -625,6 +625,45 @@ async fn settings_scope_endpoints() {
     )
     .await;
 
+    // --- GET /ready_notifications: on, where the config is the default one ---
+    let (s, body) = raw_get_json(
+        &http_socket,
+        "/settings/ready_notifications",
+        &settings_token,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "GET /ready_notifications: {body}");
+    assert_eq!(body["status"], "success");
+    assert_eq!(
+        body["ready_notifications"],
+        common::STARTS_WITH_READY_NOTIFICATIONS
+    );
+
+    // --- POST /ready_notifications: round-trip off ---
+    let (s, body) = raw_post_json(
+        &http_socket,
+        "/settings/ready_notifications",
+        &settings_token,
+        serde_json::json!({ "enabled": false }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "POST /ready_notifications: {body}");
+    let (_, body) = raw_get_json(
+        &http_socket,
+        "/settings/ready_notifications",
+        &settings_token,
+    )
+    .await;
+    assert_eq!(body["ready_notifications"], false);
+    // Restore.
+    let _ = raw_post_json(
+        &http_socket,
+        "/settings/ready_notifications",
+        &settings_token,
+        serde_json::json!({ "enabled": common::STARTS_WITH_READY_NOTIFICATIONS }),
+    )
+    .await;
+
     // --- GET /assistants_muted: off by default ---
     let (s, body) = raw_get_json(&http_socket, "/settings/assistants_muted", &settings_token).await;
     assert_eq!(s, StatusCode::OK, "GET /assistants_muted: {body}");

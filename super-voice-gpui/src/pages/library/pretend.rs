@@ -345,6 +345,7 @@ fn stages() -> Vec<(Stage, StageState)> {
         model: Some(model.into()),
         loaded: state == ModelState::Loaded,
         state,
+        load_failure: None,
         device: None,
     };
     vec![

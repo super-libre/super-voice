@@ -199,6 +199,10 @@ pub struct DaemonResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_beta_optin: Option<String>,
 
+    // Whether the user is told when the models are ready
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ready_notifications: Option<bool>,
+
     // Whether a shortcut dictation types a space to find the assistant
     // session the user is in
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -654,6 +658,12 @@ impl DaemonResponse {
     #[must_use]
     pub fn with_update_check_enabled(mut self, enabled: bool) -> Self {
         self.update_check_enabled = Some(enabled);
+        self
+    }
+
+    #[must_use]
+    pub fn with_ready_notifications(mut self, enabled: bool) -> Self {
+        self.ready_notifications = Some(enabled);
         self
     }
 

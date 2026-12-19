@@ -18,6 +18,7 @@ use log::{info, warn};
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 
 use crate::daemon::device_management::PipelineStage;
+use crate::daemon::ready_notices;
 use crate::daemon::types::SuperSTTDaemon;
 use super_engine_daemon::stage::{Load, ModelId, StageExt, Unload};
 
@@ -78,9 +79,12 @@ impl SuperSTTDaemon {
         // the load fails: post-processing then passes text through, the
         // best-effort policy the pipeline follows. The failure is reported in
         // the message rather than failing the call.
-        let switched = self
-            .stage(PipelineStage::PostProcessor)
-            .switch_to(ModelId::new(model.clone(), source.clone()))
+        let stage = self.stage(PipelineStage::PostProcessor);
+        let chosen = ModelId::new(model.clone(), source.clone());
+        let switched =
+            ready_notices::wait_for(self, PipelineStage::PostProcessor.position(), async move {
+                stage.switch_to(chosen).await
+            })
             .await;
         let load_note = match &switched {
             Load::Loaded { .. } | Load::Unchanged => String::new(),
@@ -109,6 +113,7 @@ impl SuperSTTDaemon {
         if let Some(resp) = self.guard_model_mutation("change the post-processor") {
             return resp;
         }
+        let _unloading = ready_notices::unloading(self, PipelineStage::PostProcessor.position());
         // Switched off as every stage is: after any load in flight, whose
         // model is the one unloaded, and persisted so a restart stays off.
         let message = match self.stage(PipelineStage::PostProcessor).unload().await {
@@ -155,6 +160,8 @@ impl SuperSTTDaemon {
         // the old one. `select_post_processor_backend` clears it in config; the
         // unload here makes the runtime match.
         let switching = self.config.read().await.post_processor.source != source;
+        let _unloading = switching
+            .then(|| ready_notices::unloading(self, PipelineStage::PostProcessor.position()));
         if switching {
             self.unload_post_processor_announced().await;
         }
@@ -179,6 +186,7 @@ impl SuperSTTDaemon {
         if let Some(resp) = self.guard_model_mutation("change the post-processor") {
             return resp;
         }
+        let _unloading = ready_notices::unloading(self, PipelineStage::PostProcessor.position());
         self.unload_post_processor_announced().await;
         let persist = self
             .set_config_field(crate::config::DaemonConfig::clear_post_processor_backend)

@@ -12,6 +12,10 @@ use crate::state::word_rows::Rows;
 pub struct SettingsState {
     /// How recording and speech failures reach the user.
     pub notification_method: NotificationMethod,
+    /// Whether a desktop notification says when the models are ready. `None`
+    /// until the daemon says, with one from before the setting, and on
+    /// Windows: the page has no switch for it then.
+    pub ready_notifications: Option<bool>,
     /// Seconds an unused model stays in memory; `0` keeps it there.
     pub idle_unload_secs: u64,
     /// Whether a dictation started with Super Voice's shortcut types a space
@@ -34,6 +38,7 @@ impl Default for SettingsState {
     fn default() -> Self {
         Self {
             notification_method: NotificationMethod::default(),
+            ready_notifications: None,
             idle_unload_secs: 0,
             type_space_to_find_session: true,
             menu_bar_item: None,

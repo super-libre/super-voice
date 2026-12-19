@@ -24,7 +24,7 @@ use std::collections::HashMap;
 
 use super_voice_shared::models::protocol::{GpuInfo, NotificationEvent};
 
-use crate::daemon::client::{self, Permissions, StageState};
+use crate::daemon::client::{self, ModelState, Permissions, StageState};
 use crate::pages::models;
 use crate::rules::status::{Dot, ModelStatus, stage_block_status};
 use crate::state::Stage;
@@ -270,8 +270,12 @@ fn heard(known: &mut ReadinessState, event: &NotificationEvent) -> Vec<Effect> {
                     },
                 );
             }
-            models::Input::Ready { stage, .. } if followed(stage) => {
+            models::Input::Ready { stage, failure, .. } if followed(stage) => {
                 known.operations.set_ready(stage);
+                // Said at once: the stage as last read was idle.
+                if let Some(view) = known.views.get_mut(&stage) {
+                    view.load_failure = failure;
+                }
                 effects.extend([Effect::ReadStage(stage), Effect::ReadGpus]);
             }
             models::Input::Changed(stage) | models::Input::DeviceSwitchFailed(stage, _)
@@ -351,6 +355,21 @@ pub fn model_readiness(known: &ReadinessState, feature: Feature) -> Readiness {
     }
 }
 
+/// Whether a request would have `feature`'s model to run: it is up, or the
+/// request loads it, trying again when its last load failed. What lets a note
+/// or a clip start, as a dictation does.
+#[must_use]
+pub fn can_run(known: &ReadinessState, feature: Feature) -> bool {
+    match model_readiness(known, feature) {
+        Readiness::Ready | Readiness::Idle => true,
+        Readiness::Failed => known
+            .views
+            .get(&feature.stage())
+            .is_some_and(|view| view.load_failure.is_some() && view.state == ModelState::Idle),
+        _ => false,
+    }
+}
+
 /// The model `feature` would load, when its stage has one set and it isn't
 /// up or on its way: what the palette's "Load large-v3-turbo" loads.
 #[must_use]
@@ -422,7 +441,6 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::daemon::client::ModelState;
 
     fn view(source: Option<&str>, loaded: bool, state: ModelState) -> StageState {
         StageState {
@@ -433,6 +451,7 @@ mod tests {
             model: source.map(|_| "large-v3-turbo".to_string()),
             loaded,
             state,
+            load_failure: None,
             device: None,
         }
     }
@@ -547,6 +566,74 @@ mod tests {
             readiness(&state, Feature::TextToSpeech),
             Readiness::NotLoaded
         );
+    }
+
+    /// A model whose load failed is not idle: it reads failed from the event
+    /// its load ends with, and from the daemon's answer when the app opens
+    /// after it. The next load reads as loading.
+    #[test]
+    fn a_failed_load_reads_as_failed_until_the_next_one() {
+        for (feature, name) in [
+            (Feature::SpeechToText, "stt"),
+            (Feature::TextToSpeech, "tts"),
+        ] {
+            let stage = feature.stage();
+            let idle = view(Some("w"), false, ModelState::Idle);
+            let mut failed = idle.clone();
+            failed.load_failure = Some(client::LoadFailure {
+                model: "large-v3-turbo".into(),
+                error: "no memory".into(),
+            });
+            let mut state = reached();
+            update(&mut state, Input::Viewed(stage, Ok(failed.clone())));
+            assert_eq!(readiness(&state, feature), Readiness::Failed);
+
+            let mut state = reached();
+            update(&mut state, Input::Viewed(stage, Ok(idle.clone())));
+            let heard = |state: &mut ReadinessState, mut data: Value| {
+                data["feature"] = name.into();
+                update(state, Input::Heard(event("daemon_status_changed", data)));
+            };
+            let loading = json!({"status": "loading_model", "new_model": "large-v3-turbo"});
+            heard(&mut state, loading.clone());
+            heard(
+                &mut state,
+                json!({
+                    "status": "ready", "model_loaded": false, "model_state": "idle",
+                    "load_failure": {"model": "large-v3-turbo", "error": "no memory"},
+                }),
+            );
+            assert_eq!(readiness(&state, feature), Readiness::Failed);
+            update(&mut state, Input::Viewed(stage, Ok(failed)));
+            assert_eq!(readiness(&state, feature), Readiness::Failed);
+            heard(&mut state, loading);
+            assert_eq!(readiness(&state, feature), Readiness::Loading);
+            // Up again, before the stage is read.
+            heard(&mut state, json!({"status": "ready", "model_loaded": true}));
+            assert_ne!(readiness(&state, feature), Readiness::Failed);
+            update(&mut state, Input::Viewed(stage, Ok(idle)));
+            assert_eq!(readiness(&state, feature), Readiness::Idle);
+        }
+    }
+
+    /// A failed model is tried again by the next request while models sleep
+    /// when idle, so a note or a clip may start. Not when nothing loads it.
+    #[test]
+    fn a_failed_model_may_be_tried_again() {
+        let stage = Stage::Transcription;
+        let mut state = reached();
+        for (asleep, expected) in [(ModelState::Idle, true), (ModelState::NotLoaded, false)] {
+            let mut failed = view(Some("w"), false, asleep);
+            update(&mut state, Input::Viewed(stage, Ok(failed.clone())));
+            assert_eq!(can_run(&state, Feature::SpeechToText), expected);
+            failed.load_failure = Some(client::LoadFailure {
+                model: "large-v3-turbo".into(),
+                error: "no memory".into(),
+            });
+            update(&mut state, Input::Viewed(stage, Ok(failed)));
+            assert_eq!(readiness(&state, Feature::SpeechToText), Readiness::Failed);
+            assert_eq!(can_run(&state, Feature::SpeechToText), expected);
+        }
     }
 
     #[test]

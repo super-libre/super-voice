@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::daemon::device_management::PipelineStage;
+use crate::daemon::ready_notices;
 use crate::daemon::types::{LoadedModel, SuperSTTDaemon};
 use log::{info, warn};
 use super_engine_daemon::stage::{Load, StageExt, Unload};
@@ -59,6 +60,7 @@ impl SuperSTTDaemon {
         self.events.publish_daemon_status(DaemonStatusEvent::Ready {
             model_loaded: true,
             model_state: ModelState::Loaded,
+            load_failure: None,
             model_name: Some(name.to_string()),
             actual_device: Some(actual_device.to_string()),
             preferred_device: None,
@@ -111,6 +113,7 @@ impl SuperSTTDaemon {
         if let Some(resp) = self.switch_guard() {
             return resp;
         }
+        let _unloading = ready_notices::unloading(self, PipelineStage::Transcription.position());
         let message = match self.stage(PipelineStage::Transcription).unload().await {
             Unload::Unloaded { model: Some(model) } => format!("Unloaded {model}"),
             Unload::Unloaded { model: None } => "Model unloaded".to_string(),

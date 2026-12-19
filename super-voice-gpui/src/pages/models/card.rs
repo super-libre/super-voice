@@ -271,7 +271,7 @@ impl ModelsPage {
         let shows = card
             .build
             .map(|build| words::build(&build.framework, self.registry.installs.get(&build.source)))
-            .or_else(|| words::progress(card.operation));
+            .or_else(|| words::progress(&card.operation));
         let pending = card.operation.is_pending() || card.build.is_some();
         let shown_progress = shows.is_some();
         if let Some(shows) = shows {
@@ -333,7 +333,7 @@ impl ModelsPage {
         cx: &mut Context<Self>,
     ) -> Card {
         let status = page::stage_status(&self.models, stage, &self.voice);
-        let pill = StatusPill::new(status.dot(), words::status(status, card.operation));
+        let pill = StatusPill::new(status.dot(), words::status(status, &card.operation));
         let view = self.models.view(stage);
         let name = card
             .backend

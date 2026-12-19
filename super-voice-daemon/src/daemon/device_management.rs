@@ -11,6 +11,7 @@
 //! means: for the model loaded in its stage it is a reload onto the new
 //! device, for any other it is a note for the next load.
 
+use crate::daemon::ready_notices;
 use crate::daemon::types::{SuperSTTDaemon, normalize_device};
 use crate::stt_models::ModelDefinition;
 use crate::stt_models::backends;
@@ -335,10 +336,12 @@ impl SuperSTTDaemon {
     ) -> DaemonResponse {
         let name = &target.definition.name;
         let model = ModelId::new(name.clone(), target.definition.source.clone());
-        let switched = self
-            .stage(stage)
-            .switch_device(model, device.to_string(), fallback.to_string())
-            .await;
+        let loads = self.stage(stage);
+        let (to, back_to) = (device.to_string(), fallback.to_string());
+        let switched = ready_notices::wait_for(self, stage.position(), async move {
+            loads.switch_device(model, to, back_to).await
+        })
+        .await;
         match switched {
             // Unloaded since the check: the choice is its next load's.
             DeviceSwitch::Recorded => {

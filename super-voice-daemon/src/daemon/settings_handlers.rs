@@ -518,6 +518,33 @@ impl SuperSTTDaemon {
         DaemonResponse::success().with_notification_method(method.to_string())
     }
 
+    /// Handle set ready-notifications command: whether a desktop notification
+    /// says when a feature's models are ready
+    /// ([`crate::daemon::ready_notices`]). The next one reads it.
+    pub async fn handle_set_ready_notifications(&self, enabled: bool) -> DaemonResponse {
+        let persist = self
+            .set_config_field(|c| c.ready_notifications = enabled)
+            .await;
+        // Both features' models are told of this way.
+        self.publish_shared_setting_changed("ready_notifications");
+        let message = format!(
+            "Saying when models are ready {}",
+            if enabled { "enabled" } else { "disabled" }
+        );
+        info!("{message}");
+        Self::settings_saved(
+            DaemonResponse::success().with_ready_notifications(enabled),
+            message,
+            persist,
+        )
+    }
+
+    /// Handle get ready-notifications command
+    pub async fn handle_get_ready_notifications(&self) -> DaemonResponse {
+        let enabled = self.config.read().await.ready_notifications;
+        DaemonResponse::success().with_ready_notifications(enabled)
+    }
+
     /// Handle set update-check-enabled command
     pub async fn handle_set_update_check_enabled(&self, enabled: bool) -> DaemonResponse {
         let persist = self

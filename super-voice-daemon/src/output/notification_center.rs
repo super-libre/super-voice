@@ -7,9 +7,10 @@
 //! still every request it makes through `UNUserNotificationCenter` fails as
 //! "not allowed" (`UNErrorDomain` 1), whatever the user has chosen, without
 //! `usernoted` logging anything about it. So the daemon runs the app's
-//! executable in notify mode, `super-voice-app --notify <title> <body>`, which
-//! posts as Super Voice and exits. The app handles the flag before anything
-//! else starts, in `super-voice-gpui/src/macos/notifier.rs`.
+//! executable in notify mode, `super-voice-app --notify <title> <body>
+//! [<banner>]`, which posts as Super Voice and exits. The app handles the
+//! flag before anything else starts, in
+//! `super-voice-gpui/src/macos/notifier.rs`.
 //! The banner carries the app's name and icon, a click opens the app, and a
 //! post the user has not allowed comes back as a failure.
 //!
@@ -52,7 +53,8 @@ pub(crate) fn notifier() -> Option<PathBuf> {
 }
 
 /// Post `summary` as the title and `body` as the text of a banner, through
-/// the app at `notifier`.
+/// the app at `notifier`. It replaces the one posted before it under the same
+/// `banner`, or with `None` under the app's own name for one.
 ///
 /// # Errors
 /// When the user has turned Super STT's notifications off or not yet
@@ -62,11 +64,17 @@ pub(crate) fn notifier() -> Option<PathBuf> {
 /// fall back to typing.
 ///
 /// [`NotificationMethod::Auto`]: super_voice_shared::models::notification_method::NotificationMethod::Auto
-pub(crate) async fn post(notifier: &Path, summary: &str, body: &str) -> Result<()> {
+pub(crate) async fn post(
+    notifier: &Path,
+    summary: &str,
+    body: &str,
+    banner: Option<&str>,
+) -> Result<()> {
     let child = tokio::process::Command::new(notifier)
         .arg(NOTIFY_FLAG)
         .arg(summary)
         .arg(body)
+        .args(banner)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())

@@ -9,12 +9,16 @@
 use crate::tts::daemon::types::{LoadTurn, LoadedModel, SuperTTSDaemon, normalize_device};
 use log::warn;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 use super_engine_daemon::model_slot::ModelSlot;
 use super_engine_daemon::stage::{ModelId, Stage, StageEvent, StageModel};
-use super_voice_shared::tts::models::protocol::{DaemonStatusEvent, ModelState};
+use super_voice_shared::tts::models::protocol::{
+    DaemonStatusEvent, LoadFailure, ModelState, SYNTHESIS_STAGE,
+};
 
 use crate::daemon::pipeline_handlers::model_state;
+use crate::daemon::ready_notices::{self, Feature, ReadyNotices, Running};
 
 impl StageModel for LoadedModel {
     fn id(&self) -> ModelId {
@@ -36,17 +40,35 @@ impl SuperTTSDaemon {
         TtsStage(self.clone())
     }
 
-    /// Announce that the synthesis stage runs no model, and whether the next
-    /// speak loads one.
-    fn announce_stage_empty(&self, loads_on_demand: bool) {
+    /// Announce that the synthesis stage runs no model, whether the next
+    /// speak loads one, and why its load failed when that is what left it
+    /// empty.
+    fn announce_stage_empty(&self, loads_on_demand: bool, load_failure: Option<LoadFailure>) {
         self.events
             .publish_synthesis_status(DaemonStatusEvent::Ready {
                 model_loaded: false,
                 model_state: model_state(false, loads_on_demand),
+                load_failure,
                 model_name: None,
                 actual_device: None,
                 preferred_device: None,
             });
+    }
+}
+
+impl Feature for SuperTTSDaemon {
+    const READY: &'static str = "Text to speech is ready";
+
+    fn ready_notices(&self) -> &ReadyNotices {
+        &self.ready
+    }
+
+    fn daemon_config(&self) -> &Arc<tokio::sync::RwLock<crate::config::DaemonConfig>> {
+        &self.config
+    }
+
+    async fn running(&self) -> Vec<Running> {
+        Running::in_stage(&self.stage()).await.into_iter().collect()
     }
 }
 
@@ -68,6 +90,10 @@ impl Stage for TtsStage {
         model: &ModelId,
         device: Option<&str>,
     ) -> anyhow::Result<LoadedModel> {
+        #[cfg(test)]
+        if let Some(load) = self.0.scripted_loads.next(&model.name) {
+            return load.await;
+        }
         let chosen = match device {
             Some(device) => Some(device.to_string()),
             None => self
@@ -101,19 +127,21 @@ impl Stage for TtsStage {
 
     fn announce(&self, event: StageEvent<'_>) {
         let daemon = &self.0;
+        ready_notices::heard(daemon, SYNTHESIS_STAGE, &event);
+        let load_failure = daemon.load_failures.heard(SYNTHESIS_STAGE, &event);
         match event {
             StageEvent::Loading { model } => daemon.broadcast_model_loading_status(&model.name),
             StageEvent::Loaded { model, device } => {
                 daemon.broadcast_model_active(&model.name, &model.source, device);
             }
             StageEvent::Unloaded { loads_on_demand } => {
-                daemon.announce_stage_empty(loads_on_demand);
+                daemon.announce_stage_empty(loads_on_demand, load_failure);
             }
             StageEvent::LoadFailed {
                 loads_on_demand, ..
             } => {
                 daemon.download_manager.clear_download(());
-                daemon.announce_stage_empty(loads_on_demand);
+                daemon.announce_stage_empty(loads_on_demand, load_failure);
             }
             StageEvent::SwitchingDevice { model, from, to } => {
                 daemon
@@ -155,6 +183,7 @@ impl Stage for TtsStage {
                     .publish_synthesis_status(DaemonStatusEvent::Ready {
                         model_loaded: true,
                         model_state: ModelState::Loaded,
+                        load_failure: None,
                         model_name: Some(model.name.clone()),
                         actual_device: Some(device.to_string()),
                         preferred_device: Some(preferred.to_string()),

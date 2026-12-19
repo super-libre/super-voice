@@ -28,6 +28,7 @@ pub(crate) mod preview_typing;
 pub(crate) mod pronunciations;
 pub(crate) mod read_aloud_hotkey;
 pub(crate) mod read_method;
+pub(crate) mod ready_notifications;
 pub(crate) mod recording_stop_mode;
 pub(crate) mod stop_after_silence;
 pub(crate) mod type_space_to_find_session;
@@ -87,6 +88,10 @@ pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
         .routes(routes!(
             notification_method::get_notification_method,
             notification_method::set_notification_method
+        ))
+        .routes(routes!(
+            ready_notifications::get_ready_notifications,
+            ready_notifications::set_ready_notifications
         ))
         .routes(routes!(
             preview_typing::get_preview_typing,

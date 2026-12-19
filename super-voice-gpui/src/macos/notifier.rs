@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! `super-voice-app --notify <title> <body>`: post one banner to Notification
-//! Center as Super Voice, then exit. The daemon runs this; see
+//! `super-voice-app --notify <title> <body> [<banner>]`: post one banner to
+//! Notification Center as Super Voice, then exit. The daemon runs this; see
 //! `super-voice-daemon/src/output/notification_center.rs`.
 //!
 //! Notification Center serves only an app bundle's own executable. The
@@ -32,9 +32,9 @@ use std::time::Duration;
 /// The flag that selects this mode. The daemon passes the same string.
 pub const FLAG: &str = "--notify";
 
-/// The identifier every banner is posted under. Reusing one replaces the
-/// banner already showing instead of stacking a new one beside it, as
-/// `replaces_id` does for the daemon on Linux.
+/// The identifier a banner is posted under when the command line names none.
+/// Reusing one replaces the banner already showing instead of stacking a new
+/// one beside it, as `replaces_id` does for the daemon on Linux.
 const REQUEST_ID: &str = "super-stt";
 
 /// How long to wait for each answer from Notification Center. A settings
@@ -56,18 +56,22 @@ pub fn run() -> ! {
         .skip(2)
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    let [title, body] = args.as_slice() else {
-        eprintln!("usage: super-voice-app {FLAG} <title> <body>");
-        std::process::exit(2)
+    let (title, body, banner) = match args.as_slice() {
+        [title, body] => (title, body, REQUEST_ID),
+        [title, body, banner] => (title, body, banner.as_str()),
+        _ => {
+            eprintln!("usage: super-voice-app {FLAG} <title> <body> [<banner>]");
+            std::process::exit(2)
+        }
     };
-    if let Err(e) = post(title, body) {
+    if let Err(e) = post(title, body, banner) {
         eprintln!("{e:#}");
         std::process::exit(1)
     }
     std::process::exit(0)
 }
 
-fn post(title: &str, body: &str) -> Result<()> {
+fn post(title: &str, body: &str, banner: &str) -> Result<()> {
     let mtm = MainThreadMarker::new().context("notify mode must run on the main thread")?;
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
@@ -87,7 +91,7 @@ fn post(title: &str, body: &str) -> Result<()> {
         }
         _ => {}
     }
-    add_request(&center, title, body)
+    add_request(&center, title, body, banner)
 }
 
 pub(crate) fn authorization_status(
@@ -112,12 +116,17 @@ fn request_authorization(center: &UNUserNotificationCenter) -> Result<bool> {
     reply(&rx, "asking to show notifications")?
 }
 
-fn add_request(center: &UNUserNotificationCenter, title: &str, body: &str) -> Result<()> {
+fn add_request(
+    center: &UNUserNotificationCenter,
+    title: &str,
+    body: &str,
+    banner: &str,
+) -> Result<()> {
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(title));
     content.setBody(&NSString::from_str(body));
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str(REQUEST_ID),
+        &NSString::from_str(banner),
         &content,
         None,
     );

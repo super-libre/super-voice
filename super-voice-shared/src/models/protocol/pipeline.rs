@@ -107,6 +107,22 @@ pub enum ModelState {
     NotLoaded,
 }
 
+/// Why a stage's last load failed: the model it was loading, and the reason.
+///
+/// A field beside [`ModelState`] rather than a value of it. A client reads the
+/// state as a closed set of words, so one it doesn't know would fail its whole
+/// payload, where a field it doesn't know is passed over. It also leaves the
+/// state saying what the next request does: a model that failed is still
+/// `idle` when the next request loads it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LoadFailure {
+    /// The model that did not load.
+    pub model: String,
+    /// Why, in the daemon's words.
+    pub error: String,
+}
+
 /// The model slot of one stage: what is selected, whether it is up, the device
 /// it runs on, and the load still in flight.
 ///
@@ -126,6 +142,12 @@ pub struct StageModelReport {
     /// Where that model stands: `loaded`, `idle` (out of memory until its next
     /// use loads it), or `not_loaded`. `loaded` is true exactly when this is.
     pub state: ModelState,
+    /// Why the last load of that model failed; `null` when it did not.
+    ///
+    /// It stays until the stage's next load starts, its model or backend
+    /// changes, or it is unloaded. A load the user cancelled is not one that
+    /// failed. Absent from a daemon older than the field.
+    pub load_failure: Option<LoadFailure>,
     /// The accelerator the selection runs on; `null` when nothing is selected.
     ///
     /// What it *could* run on is `GET /stt/pipeline/{stage}/model/{model}/device/list`,
@@ -222,6 +244,7 @@ mod tests {
             model: None,
             loaded: false,
             state: ModelState::NotLoaded,
+            load_failure: None,
             device: None,
             switch: None,
         }
@@ -391,6 +414,7 @@ mod tests {
             model: Some("s1-mini-q4_k_m".to_string()),
             loaded: false,
             state: ModelState::NotLoaded,
+            load_failure: None,
             device: Some(StageModelDevice {
                 preference: "cpu".to_string(),
                 resolved_accel: Some("cpu".to_string()),

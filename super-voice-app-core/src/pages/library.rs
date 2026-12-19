@@ -793,6 +793,8 @@ pub struct Use {
     /// The model the stage is pointed at, when one is picked.
     pub model: Option<String>,
     pub state: ModelState,
+    /// The last load of that model failed.
+    pub failed: bool,
 }
 
 /// A row of the Library's table and what its inspector shows: an installed
@@ -1179,6 +1181,7 @@ fn uses(library: &LibraryState, source: &str) -> Vec<Use> {
                 },
                 model: view.model.clone(),
                 state: view.state,
+                failed: view.load_failure.is_some(),
             })
         })
         .collect()
@@ -1602,7 +1605,7 @@ mod tests {
     }
 
     /// A backend a stage runs reads as in use, with the stage, its model and
-    /// where it stands; a missing key says more.
+    /// where it stands, failed or not; a missing key says more.
     #[test]
     fn a_backend_a_stage_runs_is_in_use() {
         let (mut registry, mut library) = library();
@@ -1615,6 +1618,7 @@ mod tests {
             model: Some(model.into()),
             loaded: state == ModelState::Loaded,
             state,
+            load_failure: None,
             device: None,
         };
         update(
@@ -1627,7 +1631,13 @@ mod tests {
                 ),
                 (
                     Stage::PostProcessing,
-                    view("github.com/x/openai", "OpenAI-model", ModelState::Idle),
+                    StageState {
+                        load_failure: Some(crate::daemon::client::LoadFailure {
+                            model: "OpenAI-model".into(),
+                            error: "no key".into(),
+                        }),
+                        ..view("github.com/x/openai", "OpenAI-model", ModelState::Idle)
+                    },
                 ),
             ]),
         );
@@ -1640,6 +1650,7 @@ mod tests {
                 kind: ModelKind::Transcription,
                 model: Some("Whisper-model".into()),
                 state: ModelState::Loaded,
+                failed: false,
             }]
         );
         assert_eq!(
@@ -1651,6 +1662,7 @@ mod tests {
         let openai = row(&registry, &library, "github.com/x/openai").expect("installed");
         assert_eq!(openai.state, RowState::NeedsKey);
         assert_eq!(openai.uses.len(), 1);
+        assert!(openai.uses[0].failed);
         let voxtral = row(&registry, &library, "github.com/x/voxtral").expect("catalog");
         assert!(voxtral.uses.is_empty());
     }

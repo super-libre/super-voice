@@ -409,6 +409,7 @@ fn a_response_carries_the_stage_model_slot_only_when_set() {
             model: Some("kokoro-82m".to_string()),
             loaded: false,
             state: super::ModelState::NotLoaded,
+            load_failure: None,
             device: Some(StageModelDevice {
                 preference: "gpu".to_string(),
                 resolved_accel: None,
