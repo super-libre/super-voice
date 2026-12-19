@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
 
@@ -106,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
 
@@ -160,7 +160,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
 
@@ -211,7 +211,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
 
@@ -258,7 +258,7 @@ jobs:
       - name: Install unzip
         run: choco install unzip --no-progress -y
 
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
 
@@ -305,7 +305,7 @@ jobs:
       - name: Install unzip
         run: choco install unzip --no-progress -y
 
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
 
@@ -338,7 +338,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
       - uses: dtolnay/rust-toolchain@stable
@@ -358,7 +358,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
       # Pinned to Claude Code's stable release: the kit is the engine's, so a
@@ -379,7 +379,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
       - uses: oven-sh/setup-bun@v2
@@ -399,7 +399,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
 
@@ -431,7 +431,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
 
@@ -545,7 +545,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: taiki-e/install-action@v2.90.17
+      - uses: taiki-e/install-action@v2.91.2
         with:
           tool: just,cargo-llvm-cov
 
