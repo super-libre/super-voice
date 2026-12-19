@@ -149,6 +149,13 @@ export default Plugin.define({
      * `context`, until their next prompt: the microphone stays closed after
      * it is read, and 0 only stops it. */
     const noAnswer = new Set<string>()
+    /** When each session's last reply began to be read aloud, while the
+     * microphone is to open after it, until the session's next prompt. The
+     * TUI part asks for it with `status`, and opens the microphone once it has
+     * been read: a `replied` event sent while OpenCode's background service
+     * restarts under a TUI is lost, as the TUI hears no events until it
+     * subscribes again. */
+    const replied = new Map<string, number>()
     /** What each session's prompt held when Super Voice said it holds what
      * the user just dictated, until the session's next prompt: that prompt
      * is spoken when it holds these words, sent by the TUI part's countdown
@@ -241,6 +248,7 @@ export default Plugin.define({
         reply: exchanges.get(event.sessionID)?.reply ?? '',
       })
       noAnswer.delete(event.sessionID)
+      replied.delete(event.sessionID)
       const isTalk = isSpoken(event.metadata)
       const heard = drafted.get(event.sessionID)
       drafted.delete(event.sessionID)
@@ -373,6 +381,10 @@ export default Plugin.define({
           // Code's plugin takes it.
           autosend: status.autosend !== false,
         }
+        const at = replied.get(sessionID)
+        if (at !== undefined) {
+          answered.replied = at
+        }
         return answered
       },
     })
@@ -392,6 +404,9 @@ export default Plugin.define({
       if (noAnswerNeeded === true) {
         noAnswer.add(event.sessionID)
       } else if (isRead === true) {
+        // Kept before the event goes, so the TUI part's next look finds it
+        // with the event, or without it.
+        replied.set(event.sessionID, Date.now())
         await rpc.events.emit('replied', { sessionID: event.sessionID })
       }
     })
@@ -501,6 +516,7 @@ export default Plugin.define({
         } else if (event.type === 'session.deleted') {
           spoken.delete(data.sessionID)
           noAnswer.delete(data.sessionID)
+          replied.delete(data.sessionID)
           drafted.delete(data.sessionID)
           titles.delete(data.sessionID)
           exchanges.delete(data.sessionID)

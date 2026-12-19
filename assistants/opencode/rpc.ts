@@ -27,9 +27,16 @@ export type DraftInput = { sessionID: string; text: string }
  * "say that again" does, what it did. */
 export type Drafted = { dictated: boolean; answered?: string }
 /** What this session's speech is doing, whether its turn under way was
- * spoken, whether the user shows Talk, and whether they let a prompt dictated
- * into it send by itself. */
-export type Status = { speaking: boolean; conversation: boolean; talk: boolean; autosend?: boolean }
+ * spoken, whether the user shows Talk, whether they let a prompt dictated
+ * into it send by itself, and when its last reply began to be read aloud,
+ * while the microphone is to open after it. */
+export type Status = {
+  speaking: boolean
+  conversation: boolean
+  talk: boolean
+  autosend?: boolean
+  replied?: number
+}
 
 const session = {
   type: 'object',
@@ -124,8 +131,11 @@ export const Voice = Rpc.define({
       output: { type: 'object', additionalProperties: false },
     },
     /** Whether the session's speech plays, whether its turn under way was
-     * spoken, whether the user shows Talk, and whether they let a prompt
-     * dictated into it send by itself. */
+     * spoken, whether the user shows Talk, whether they let a prompt
+     * dictated into it send by itself, and when its last reply began to be
+     * read aloud, in milliseconds since the epoch, while the microphone is to
+     * open after it: the `replied` event says so too, but one sent while
+     * OpenCode's background service restarts under a TUI never reaches it. */
     status: {
       input: session,
       output: {
@@ -135,6 +145,7 @@ export const Voice = Rpc.define({
           conversation: { type: 'boolean' },
           talk: { type: 'boolean' },
           autosend: { type: 'boolean' },
+          replied: { type: 'number' },
         },
         required: ['speaking', 'conversation', 'talk'],
         additionalProperties: false,
