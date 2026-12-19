@@ -299,9 +299,9 @@ impl Transcribe for SubprocessBackend {
     }
 
     /// Run one realtime session: a WebSocket to the backend's
-    /// `/v1/transcribe/realtime`, relayed to the recording loop. The headers are read
-    /// once, at session start, so a context edited mid-take applies to the next
-    /// session.
+    /// `/v1/transcribe/realtime`, relayed to the recording loop. The headers are
+    /// read once, at session start, so a context edited mid-take applies to the
+    /// next session.
     ///
     /// # Errors
     /// Returns an error if the backend cannot be dialed, or if the session ends

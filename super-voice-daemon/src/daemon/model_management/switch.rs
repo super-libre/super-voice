@@ -11,10 +11,8 @@ impl SuperSTTDaemon {
     /// flight, from the moment it is reserved. `action` names the operation for the human `message` (e.g.
     /// "change the backend", "switch models"); the machine-readable identity is
     /// always [`ErrorCode::RecordingInProgress`], so callers and clients never
-    /// depend on the wording. Real-time (WebSocket) sessions are guarded
-    /// separately — they hold the `model` read lock for their duration, so a
-    /// mutation's write-lock acquisition already serializes behind them.
-    /// Returns `None` when idle.
+    /// depend on the wording. A realtime session is part of its recording, so
+    /// this covers it too. Returns `None` when idle.
     pub(crate) fn guard_model_mutation(&self, action: &str) -> Option<DaemonResponse> {
         // A recording whose model is still loading counts: it transcribes with
         // whatever model the slot holds once that load finishes.

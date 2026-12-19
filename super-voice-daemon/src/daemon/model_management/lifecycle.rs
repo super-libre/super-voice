@@ -8,8 +8,7 @@ use super_voice_shared::models::protocol::{DaemonResponse, DaemonStatusEvent, Mo
 impl SuperSTTDaemon {
     /// Re-instantiate the currently-loaded model in place (same identity) so a
     /// changed secret or option takes effect. No-op when idle. Rejected during
-    /// an active recording. A real-time (WebSocket) session holds the `model`
-    /// read lock, so the reload waits for it.
+    /// an active recording, which a realtime session is always part of.
     pub async fn handle_reload_active_model(&self) -> DaemonResponse {
         if let Some(resp) = self.guard_model_mutation("reload the model") {
             return resp;
