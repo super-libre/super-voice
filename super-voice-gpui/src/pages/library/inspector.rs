@@ -6,7 +6,7 @@
 //! stages that run it; the frameworks it runs on, with the builds it can
 //! download; its models by kind; and the facts a person agrees to by
 //! installing it (how it runs, what it needs and reaches, its license and
-//! source).
+//! repository, and the folder it was installed from, when it was).
 //!
 //! The same parts beside the table, in a sheet, and on a page of their own.
 
@@ -30,7 +30,8 @@ use gpui_kit::{
 };
 use super_voice_app_core::daemon::client::ModelState;
 use super_voice_app_core::pages::add_backend::{Facts, RunsAs};
-use super_voice_app_core::pages::library::{Input, Installing, Row, RowState, Use};
+use super_voice_app_core::pages::assistants::shown_folder;
+use super_voice_app_core::pages::library::{Builds, Input, Installing, Row, RowState, Use};
 use super_voice_app_core::pages::readiness::Feature;
 use super_voice_app_core::rules::gpu::accel_name;
 use super_voice_app_core::rules::load::{Size, size};
@@ -40,12 +41,15 @@ use super::{LibraryPage, Msg, kind_words, phase_words};
 use crate::ui::status::{Dot, StatusPill};
 use crate::{t, t_with};
 
-/// The backend's tile, name and version (and the update ready), and its
-/// state when it needs saying. `large` beside the table and on a page;
-/// smaller as a sheet's title.
+/// The backend's tile, name and version (and that it came from a local
+/// folder, or the update ready), and its state when it needs saying. `large`
+/// beside the table and on a page; smaller as a sheet's title.
 pub fn heading(row: &Row, large: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let version = if row.installed {
+    let version = if row.local_path.is_some() {
+        let version = t_with("library-version", &[("version", &row.version)]);
+        format!("{version} · {}", t("local-folder")).into()
+    } else if row.installed {
         t_with("library-version", &[("version", &row.version)])
     } else {
         t_with(
@@ -170,12 +174,14 @@ pub fn actions(row: &Row, more_open: bool, this: &WeakEntity<LibraryPage>, cx: &
     .into_any_element()
 }
 
-/// The "…" beside Configure: Show in Models, and Uninstall….
+/// The "…" beside Configure: Show in Models, Switch to the published
+/// version… for a folder install that has one, and Uninstall….
 /// `open`: its menu is open, and the button shows pressed.
 fn more_menu(row: &Row, open: bool, this: &WeakEntity<LibraryPage>) -> impl IntoElement + use<> {
     let on_open = this.clone();
     let this = this.clone();
     let source = row.source.clone();
+    let published = row.published;
     let feature = models_feature(row);
     Button::new("library-more-actions")
         .outline()
@@ -191,6 +197,16 @@ fn more_menu(row: &Row, open: bool, this: &WeakEntity<LibraryPage>) -> impl Into
                         _ = show.update(cx, |page, cx| page.show_in_models(feature, window, cx));
                     }),
             )
+            .when(published, |menu| {
+                menu.item(
+                    PopupMenuItem::new(t("library-switch-to-published"))
+                        .icon(Lucide::Download)
+                        .on_click(LibraryPage::press(
+                            &this,
+                            Msg::Library(Input::AskPublished(source.clone())),
+                        )),
+                )
+            })
             .separator()
             .item(
                 PopupMenuItem::new(t("library-uninstall"))
@@ -459,7 +475,8 @@ pub fn size_words(bytes: u64) -> SharedString {
 
 /// What it runs on: the cloud, with the addresses it sends audio to; or each
 /// framework this computer can run, its build installed (a check) or one to
-/// download (a button with its size, which asks first).
+/// download (a button with its size, which asks first). A folder install and
+/// a preview only name theirs: there is nothing to pick.
 fn runs_on(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     if let Some(egress) = &row.capabilities.cloud {
@@ -486,6 +503,9 @@ fn runs_on(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> Option<AnyEle
     let chips =
         row.frameworks.iter().map(|framework| {
             let name = accel_name(&framework.accel);
+            if row.builds == Builds::Named {
+                return Tag::secondary().small().child(name).into_any_element();
+            }
             if framework.installed {
                 return tag(IconName::Check.into(), name.into()).into_any_element();
             }
@@ -548,7 +568,6 @@ fn facts(row: &Row, cx: &App) -> AnyElement {
         runs_as,
         needs,
         reaches,
-        built_for,
         license,
     } = &row.facts;
     let mono = |text: String| {
@@ -586,15 +605,16 @@ fn facts(row: &Row, cx: &App) -> AnyElement {
     } else {
         list.item(t("reaches"), mono(reaches.join(", ")), 1)
     };
-    if let Some(built_for) = built_for {
-        list = list.item(t("built-for"), mono(built_for.clone()), 1);
-    }
     if !license.is_empty() {
         list = list.item(t("license"), license.clone(), 1);
     }
+    if let Some(folder) = &row.local_path {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        list = list.item(t("source"), mono(shown_folder(folder, home.as_deref())), 1);
+    }
     let address = row.repository.clone();
     list = list.item(
-        t("source"),
+        t("library-repository"),
         Link::new(SharedString::from(format!("source-{}", row.source)))
             .href(address)
             .child(div().truncate().child(row.source.clone()))
@@ -673,7 +693,8 @@ fn progress(row: &Row, cx: &App) -> Option<AnyElement> {
         return None;
     };
     let theme = cx.theme();
-    let words = if row.installed {
+    // A folder install is replaced, not updated.
+    let words = if row.installed && row.local_path.is_none() {
         t_with(
             "update-backend-progress",
             &[("value0", &phase_words(*phase))],

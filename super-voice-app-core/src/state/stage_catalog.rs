@@ -100,6 +100,7 @@ mod tests {
             kind: "wasm".into(),
             allowed_hosts: Vec::new(),
             installed_accel: Vec::new(),
+            local_path: None,
             models,
             secrets: Vec::new(),
             options: Vec::new(),

@@ -184,8 +184,8 @@ fn preview(page: &LibraryPage, this: &WeakEntity<LibraryPage>, cx: &App) -> AnyE
                     .title(t("library-check-failed")),
             )
             .into_any_element(),
-        PreviewState::Ready(backend) => {
-            let mut row = page::preview_row(registry, backend);
+        PreviewState::Ready(preview) => {
+            let mut row = page::preview_row(registry, preview);
             // The sheet's install is keyed by what was pointed at.
             row.installing = page::installing(registry, &registry.add_key());
             frame

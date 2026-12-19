@@ -98,7 +98,12 @@ impl SuperTTSDaemon {
                 // backend's asset — correct for that record's own purpose, but
                 // it names a transport, not an accelerator, so it is filtered
                 // before publication (see `BackendInfo::installed_accel`).
-                let installed_accel: Vec<String> = crate::registry::installed::read(&b.dir)
+                let record = crate::registry::installed::read(&b.dir);
+                let local_path = record
+                    .as_ref()
+                    .and_then(|r| r.local_path.as_ref())
+                    .map(|path| path.display().to_string());
+                let installed_accel: Vec<String> = record
                     .map_or_default(|r| r.selected.accel)
                     .into_iter()
                     .filter(|a| a != "wasm")
@@ -118,6 +123,7 @@ impl SuperTTSDaemon {
                     kind: b.kind.clone(),
                     supports: crate::backend_supports::supports(b, &installed_accel),
                     installed_accel,
+                    local_path,
                     // The manifest's declared egress, and only that. A user-set
                     // `base_url` authorizes an endpoint beyond it, but it is the
                     // user's own value and does not belong in a field clients

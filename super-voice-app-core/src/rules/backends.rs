@@ -375,6 +375,7 @@ mod capability_tests {
             kind: "subprocess".to_string(),
             allowed_hosts: Vec::new(),
             installed_accel: Vec::new(),
+            local_path: None,
             models: per_model
                 .iter()
                 .enumerate()

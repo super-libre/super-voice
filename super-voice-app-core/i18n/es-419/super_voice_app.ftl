@@ -70,7 +70,6 @@ audio-level = Nivel de audio
 automatic = Automático
 browse = Explorar
 building-kernels = Compilando kernels
-built-for = Hecho para
 cancel = Cancelar
 catalog-not-loaded = Catálogo no cargado
 check = Comprobar
@@ -1163,6 +1162,10 @@ library-pick-framework = Elige uno para descargar su compilación.
 library-key-notice = Agrega tu clave de API de { $backend } en Configurar para usar sus modelos.
 library-version-ready = versión { $version } lista
 library-build-size = La descarga pesa { $size }.
+library-repository = Repositorio
+library-switch-to-published = Cambiar a la versión publicada…
+library-replace-local-build-question = ¿Reemplazar tu compilación local de { $backend } por la versión publicada?
+library-replace = Reemplazar
 
 # Clips: the player
 pause = Pausar

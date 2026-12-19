@@ -1183,6 +1183,80 @@ async fn a_framework_whose_build_is_not_installed_is_refused() {
     );
 }
 
+/// A build installed from a folder is the user's own, so the builds its
+/// `backend.toml` publishes are not offered: picking one would replace it.
+/// The published CPU build is not on the model's list, nor the backend's, and
+/// setting it is refused as a framework the backend does not have, not as a
+/// build to install.
+#[tokio::test]
+async fn a_folder_install_offers_no_published_build() {
+    let daemon = test_daemon().await;
+    let source = "github.com/super-tts/kokoro";
+    let folder = folder_with_builds(source, "kokoro-82m", "synthesis", r#""vulkan""#);
+    std::fs::write(
+        folder.path().join("installed.json"),
+        r#"{"selected":{"target":"x86_64-unknown-linux-gnu","accel":["vulkan"]},"local_path":"/home/me/fixture"}"#,
+    )
+    .expect("record");
+    seed_folder_backend(&daemon, source, folder.path()).await;
+
+    let model = daemon
+        .handle_list_model_devices("kokoro-82m".to_string())
+        .await
+        .available_devices
+        .expect("a list");
+    let backend = daemon
+        .handle_list_active_backend_devices()
+        .await
+        .available_devices
+        .expect("a list");
+    for offered in [model, backend] {
+        assert!(
+            offered.iter().all(|d| d == "vulkan"),
+            "only what its build runs on: {offered:?}"
+        );
+    }
+
+    let response = daemon
+        .handle_set_model_device("kokoro-82m".to_string(), "cpu".to_string())
+        .await;
+    assert_eq!(
+        response.error_code,
+        Some(ErrorCode::InvalidDevice),
+        "{:?}",
+        response.message
+    );
+}
+
+/// The list names the folder a backend was installed from, and says nothing
+/// of one for any other install.
+#[tokio::test]
+async fn the_catalog_names_the_folder_of_a_folder_install() {
+    let daemon = test_daemon().await;
+    let source = "github.com/super-tts/kokoro";
+    let folder = folder_with_builds(source, "kokoro-82m", "synthesis", r#""vulkan""#);
+    seed_folder_backend(&daemon, source, folder.path()).await;
+    let listed = daemon
+        .handle_list_backends()
+        .await
+        .backends
+        .expect("a list");
+    assert!(listed[0].get("local_path").is_none(), "{listed}");
+
+    std::fs::write(
+        folder.path().join("installed.json"),
+        r#"{"selected":{"target":"x86_64-unknown-linux-gnu","accel":["vulkan"]},"local_path":"/home/me/fixture"}"#,
+    )
+    .expect("record");
+    let listed = daemon
+        .handle_list_backends()
+        .await
+        .backends
+        .expect("a list");
+    assert_eq!(listed[0]["local_path"], "/home/me/fixture");
+    assert_eq!(listed[0]["installed_accel"], serde_json::json!(["vulkan"]));
+}
+
 /// A switch is from the framework the model is running on, not the one its
 /// setting names. After the Vulkan build was replaced by the CPU build, a
 /// model still running on Vulkan and switched to the CPU was announced as a

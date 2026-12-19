@@ -27,7 +27,8 @@ differently.
 `update_available` is the daemon's answer rather than the client's arithmetic: it \
 compares the installed `backend.toml` on disk against what the index offers, by \
 `source`, and refuses a downgrade. An entry with no `installed_version` is an install, \
-not an update.
+not an update. It is `false` for a backend installed from a folder, whose build is the \
+user's own.
 
 This is what is *available*; `GET /backend/list` is what is installed. The index is \
 cached and re-fetched on a schedule — `POST /registry/backend/refresh` forces that \

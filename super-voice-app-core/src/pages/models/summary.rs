@@ -127,6 +127,7 @@ mod tests {
             kind: "subprocess".into(),
             allowed_hosts: Vec::new(),
             installed_accel: Vec::new(),
+            local_path: None,
             models: vec![BackendModel {
                 name: "large".into(),
                 provider: String::new(),

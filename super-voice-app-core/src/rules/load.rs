@@ -109,6 +109,7 @@ mod tests {
             kind: String::new(),
             allowed_hosts: Vec::new(),
             installed_accel: Vec::new(),
+            local_path: None,
             models: vec![BackendModel {
                 name: model.to_string(),
                 provider: String::new(),

@@ -56,13 +56,22 @@ pub struct BackendInfo {
     /// `accel`, e.g. `["cuda", "cpu"]` or `["cpu"]`. A framework it lists is
     /// a switch away; one it does not takes installing that build first.
     ///
-    /// Empty for a backend imported from a local directory, where the
-    /// binary's accel is not knowable, and for a `wasm` backend: its
+    /// Empty for a backend installed from a folder with no `build.json`,
+    /// which does not say what it runs on, and for a `wasm` backend: its
     /// `installed.json` records `"wasm"` for its own purposes, but that is a
     /// transport, not a framework, so it is filtered before it reaches this
     /// field. Clients read an empty list as "no information".
     #[serde(default)]
     pub installed_accel: Vec<String>,
+    /// The folder the backend was installed from, when it was installed from
+    /// one: the build is the user's own. No update is offered for it, and it
+    /// runs only on the frameworks in `installed_accel`, when it names any.
+    /// Installing its `source` replaces it with the published build.
+    ///
+    /// Absent for every other install, for one made before the daemon
+    /// recorded the folder, and from a daemon older than the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
     /// Models this backend serves.
     pub models: Vec<BackendModel>,
     /// Sensitive values (API keys, etc.) stored in the daemon's secrets file.
@@ -253,6 +262,27 @@ impl BackendOption {
 #[cfg(test)]
 mod tests {
     use super::{BackendInfo, BackendModel, BackendOption};
+
+    /// The folder a backend was installed from is on the wire only for one
+    /// that was: a client that predates the key sees the payload it knows,
+    /// and a daemon that predates it reads as no folder.
+    #[test]
+    fn a_folder_install_names_its_folder_and_no_other_does() {
+        let json = serde_json::json!({
+            "source": "github.com/x/y", "name": "Y",
+            "models": [], "secrets": [], "options": [],
+        });
+        let mut backend: BackendInfo = serde_json::from_value(json).expect("an older payload");
+        assert_eq!(backend.local_path, None);
+        let sent = serde_json::to_value(&backend).expect("serializes");
+        assert!(sent.get("local_path").is_none(), "{sent}");
+
+        backend.local_path = Some("/home/me/y".into());
+        let sent = serde_json::to_value(&backend).expect("serializes");
+        assert_eq!(sent["local_path"], "/home/me/y");
+        let back: BackendInfo = serde_json::from_value(sent).expect("parses");
+        assert_eq!(back.local_path.as_deref(), Some("/home/me/y"));
+    }
 
     /// `GET /backends` must keep carrying `provider` on every model. Clients
     /// through v0.2.0 declare it a required `String`, so a payload without it

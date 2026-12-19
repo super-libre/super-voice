@@ -11,6 +11,8 @@
 //!   as the daemon remembers it (speech to text).
 //! - `no-fit`: its model needs more than the GPU has free.
 //! - `openai`: transcription is the `OpenAI` backend, its API key not set (speech to text).
+//! - `folder`: transcription is Voxtral, installed from a folder with a build
+//!   for CUDA alone (speech to text).
 //! - `configure`: the Configure sheet open over transcription's backend
 //!   (speech to text), or synthesis's (text to speech, as `configure-tts`).
 //! - `build`: asked whether to download Whisper's Vulkan build.
@@ -34,6 +36,7 @@ use super::ModelsPage;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 const WHISPER: &str = "github.com/super-libre/super-stt-whisper";
+const VOXTRAL: &str = "github.com/super-libre/super-stt-voxtral";
 const OPENAI: &str = "github.com/super-libre/super-stt-openai";
 const S1_MINI: &str = "github.com/super-libre/super-stt-s1-mini";
 const KOKORO: &str = "github.com/super-libre/super-tts-kokoro";
@@ -60,6 +63,19 @@ fn whisper() -> BackendInfo {
             { "name": "vad", "label": "Skip silence", "description": "Leave out the quiet parts before transcribing.",
               "type": "bool", "default": "true" },
         ],
+    }))
+}
+
+/// Voxtral installed from a folder, its build for CUDA alone.
+fn voxtral_from_a_folder() -> BackendInfo {
+    backend(json!({
+        "source": VOXTRAL, "name": "Voxtral", "version": "0.3.0",
+        "description": "Local Voxtral speech-to-text.",
+        "installed_accel": ["cuda"], "supports": ["gpu"],
+        "local_path": "/home/me/code/super-stt-voxtral/dist/voxtral",
+        "models": [{ "name": "voxtral-mini-3b-2507", "supported_devices": ["cuda"],
+                     "estimated_vram_bytes": 9_663_676_416_u64, "multilingual": true }],
+        "secrets": [], "options": [],
     }))
 }
 
@@ -308,6 +324,22 @@ fn speech_to_text(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
             vec![whisper(), openai()],
             view(OPENAI, "OpenAI", "gpt-4o-transcribe", false),
             "none",
+        );
+    } else if has("folder") {
+        fill(
+            page,
+            Stage::Transcription,
+            vec![whisper(), voxtral_from_a_folder()],
+            view(VOXTRAL, "Voxtral", "voxtral-mini-3b-2507", true),
+            "cuda",
+        );
+        take(
+            page,
+            Input::BackendDevicesLoaded {
+                stage: Stage::Transcription,
+                source: VOXTRAL.into(),
+                result: Ok(vec!["cuda".into()]),
+            },
         );
     } else {
         fill(
