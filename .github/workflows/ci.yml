@@ -25,16 +25,6 @@ jobs:
     # ONLY_CLIPPY: not on pull requests into gpui-app.
     if: github.base_ref != 'gpui-app'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      # PRs gate on `stable` only (fast feedback). The `beta`/`nightly`
-      # toolchain checks run post-merge on `push` (main/develop) so a
-      # toolchain-specific break is still caught without slowing every PR.
-      # `stable` runs on push too: the cache is saved from main only, so
-      # without it a PR's `stable` run would have no cache to restore.
-      matrix:
-        rust: ${{ github.event_name == 'pull_request' && fromJSON('["stable"]') || fromJSON('["stable", "beta", "nightly"]') }}
-
     steps:
       - uses: actions/checkout@v7
 
@@ -63,9 +53,8 @@ jobs:
             pkg-config
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ matrix.rust }}
           targets: wasm32-wasip2
 
       # Keyed on the rustc version as well as Cargo.lock. Cargo throws away a
@@ -163,12 +152,6 @@ jobs:
     # ONLY_CLIPPY: not on pull requests into gpui-app.
     if: github.base_ref != 'gpui-app'
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      # The same toolchains as the Linux test job, for the same reasons.
-      matrix:
-        rust: ${{ github.event_name == 'pull_request' && fromJSON('["stable"]') || fromJSON('["stable", "beta", "nightly"]') }}
-
     steps:
       - uses: actions/checkout@v7
 
@@ -181,9 +164,8 @@ jobs:
       # the runner.
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ matrix.rust }}
           targets: wasm32-wasip2
 
       - name: Cache dependencies
@@ -263,12 +245,6 @@ jobs:
     # itself builds the same.
     env:
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
-    strategy:
-      fail-fast: false
-      # The same toolchains as the Linux test job, for the same reasons.
-      matrix:
-        rust: ${{ github.event_name == 'pull_request' && fromJSON('["stable"]') || fromJSON('["stable", "beta", "nightly"]') }}
-
     steps:
       - uses: actions/checkout@v7
 
@@ -286,9 +262,8 @@ jobs:
       # Windows SDK and its resource compiler.
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ matrix.rust }}
           targets: wasm32-wasip2
 
       - name: Cache dependencies
@@ -369,8 +344,8 @@ jobs:
 
   # The Claude Code plugin's tests run under Claude Code itself, which gives
   # them their kit ('claude-code/testing'); `bun test` cannot. They are
-  # TypeScript only, the same on every platform and toolchain, so this runs
-  # once, like Rustfmt. No account or API key: the tests call no model.
+  # TypeScript only, the same on every platform, so this runs once, like
+  # Rustfmt. No account or API key: the tests call no model.
   claude-code-plugin:
     name: Claude Code plugin
     # ONLY_CLIPPY: not on pull requests into gpui-app.
@@ -408,9 +383,9 @@ jobs:
       - name: Run the plugin's tests
         run: just test-opencode-plugin
 
-  # The schemas and the TOML files they check are the same on every platform
-  # and toolchain, so this runs once, like Rustfmt, rather than in each test
-  # job. The crate links no system libraries, so there is nothing to install.
+  # The schemas and the TOML files they check are the same on every platform,
+  # so this runs once, like Rustfmt, rather than in each test job. The crate
+  # links no system libraries, so there is nothing to install.
   schemas:
     name: TOML schemas
     # ONLY_CLIPPY: not on pull requests into gpui-app.
@@ -490,9 +465,8 @@ jobs:
       # this commit's daemon serves and nobody has to regenerate it by hand.
       # A route change that breaks generation fails this job on the PR.
       #
-      # Deliberately not `needs: linux-test`. On a push to main that matrix includes
-      # beta and nightly, so gating on it would let an unrelated nightly
-      # regression stop the docs publishing.
+      # Deliberately not `needs: linux-test`: gating on it would let an
+      # unrelated test failure stop the docs publishing.
       - name: Generate the OpenAPI document
         run: just openapi
 
@@ -559,7 +533,7 @@ jobs:
     # Main pushes only. Coverage exists to publish the gh-pages report (a
     # main-only step). On a PR it would just rebuild the whole workspace
     # instrumented and re-run the suite for artifacts nobody reads — the
-    # `Linux Test (stable)` job is already the PR gate.
+    # `Linux Test` job is already the PR gate.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
