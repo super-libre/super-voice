@@ -27,13 +27,16 @@ use crate::stt_models::backends::manifest::{FileSpec, Manifest};
 use crate::stt_models::download::DownloadItem;
 use crate::stt_models::subprocess_realtime::{STOP_IDLE_TIMEOUT, relay};
 use crate::stt_models::transcribe::{
-    ModelInfo, ModelInfoData, ModelState, Transcribe, dictation_context,
+    ModelInfo, ModelInfoData, ModelState, NoAnswer, Transcribe, dictation_context,
 };
 use futures::{Sink, Stream, StreamExt as _};
 use super_engine_daemon::realtime::{ConsumerStreamTransport, WsFrame};
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
 
 const SAMPLE_RATE: u32 = 16000;
+
+/// How long [`SubprocessBackend::has_exited`] waits before it asks again.
+const EXIT_PROBE_INTERVAL: Duration = Duration::from_millis(50);
 
 /// How long a backend gets for what one that is stuck never does. Shorter in
 /// tests.
@@ -385,7 +388,8 @@ impl Transcribe for SubprocessBackend {
         let (status, resp) = self
             .backend
             .request("POST", "/v1/transcribe", &self.model_headers(extra), body)
-            .await?;
+            .await
+            .map_err(no_answer)?;
         crate::stt_models::v1::parse_transcribe_response(status, &resp)
     }
 
@@ -433,12 +437,42 @@ impl Transcribe for SubprocessBackend {
     /// refuses the connection. A backend that takes the connection is
     /// running, whether its ping answers in time or not, since one busy on a
     /// long decode may answer late, and stopping it would end that decode.
+    ///
+    /// One that takes the connection and hangs up may be on its way out: a
+    /// process that exits closes its sessions before the socket it listens on.
+    /// It is asked again until it answers, its socket is gone, or the time is
+    /// up.
     async fn has_exited(&self) -> bool {
-        let ping = self.backend.request("GET", "/v1/ping", &[], Vec::new());
-        match tokio::time::timeout(self.limits.exit_probe, ping).await {
-            Ok(Err(e)) => is_connection_failure(&e),
-            Ok(Ok(_)) | Err(_) => false,
-        }
+        let probe = async {
+            loop {
+                match self
+                    .backend
+                    .request("GET", "/v1/ping", &[], Vec::new())
+                    .await
+                {
+                    Ok(_) => return false,
+                    Err(e) if is_connection_failure(&e) => return true,
+                    Err(_) => tokio::time::sleep(EXIT_PROBE_INTERVAL).await,
+                }
+            }
+        };
+        tokio::time::timeout(self.limits.exit_probe, probe)
+            .await
+            .unwrap_or(false)
+    }
+}
+
+/// `error` of a request, as [`NoAnswer`] when the backend's process did not
+/// answer it: the connection could not be made, or it ended before a whole
+/// answer came.
+fn no_answer(error: anyhow::Error) -> anyhow::Error {
+    let hung_up = error
+        .chain()
+        .any(|cause| cause.is::<hyper::Error>() || cause.is::<std::io::Error>());
+    if hung_up {
+        error.context(NoAnswer)
+    } else {
+        error
     }
 }
 

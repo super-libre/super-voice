@@ -375,3 +375,68 @@ async fn a_session_that_stops_reading_ends_at_the_take_limit() {
     assert!(took < Duration::from_mins(2), "it took {took:?}");
     assert_eq!(notices.lock().unwrap().len(), 1, "notices of the limit");
 }
+
+/// A backend that closes its session and exits a moment later is still
+/// running when asked, so the one-shot transcription is what finds it gone.
+/// The take is transcribed by a fresh process.
+#[tokio::test]
+async fn a_backend_that_exits_after_its_session_is_replaced() {
+    let running = Process::exiting(Duration::from_millis(300));
+    let fresh = Process::new(Session::Closes, OneShot::Transcribes);
+    let daemon = daemon_with(&running, &[fresh]).await;
+
+    assert_eq!(take(&daemon).await.as_deref(), Ok(WORDS));
+}
+
+/// A take is tried again once, not until something answers.
+#[tokio::test]
+async fn a_take_is_retried_only_once() {
+    let hangs_up = Process::new(Session::Closes, OneShot::HangsUp);
+    let next = [hangs_up.clone(), hangs_up.clone()];
+    let daemon = daemon_with(&hangs_up.clone(), &next).await;
+
+    take(&daemon).await.expect_err("nothing transcribes it");
+    assert_eq!(loads_left(&daemon), 1, "loads of the model");
+}
+
+/// A backend that answers that the transcription failed is running, and its
+/// answer is the take's: the model is not loaded again and nothing is retried.
+#[tokio::test]
+async fn an_error_answer_is_not_retried() {
+    let running = Process::new(Session::Closes, OneShot::Refuses);
+    let fresh = Process::new(Session::Closes, OneShot::Transcribes);
+    let daemon = daemon_with(&running, &[fresh]).await;
+
+    assert_eq!(take(&daemon).await, Err("no such language".to_string()));
+    assert_eq!(loads_left(&daemon), 1, "the model was reloaded");
+}
+
+/// A backend that cannot be loaded again leaves the take with no model, and
+/// the take says so.
+#[tokio::test]
+async fn a_backend_that_cannot_start_again_is_reported() {
+    let running = Process::exiting(Duration::from_millis(300));
+    let daemon = daemon_with(&running, &[]).await;
+    daemon.scripted_loads.push(&realtime_model().name, async {
+        anyhow::bail!("out of memory")
+    });
+
+    let why = take(&daemon).await.expect_err("no backend runs");
+    assert!(
+        why.starts_with("no model: ") && why.contains("out of memory"),
+        "{why}"
+    );
+}
+
+/// An exiting process closes its session before it stops listening, so the
+/// first probes connect and are hung up on. It is asked until its socket is
+/// gone.
+#[tokio::test]
+async fn a_backend_that_hangs_up_on_its_probes_has_exited() {
+    let exiting = Process::new(Session::Closes, OneShot::HangsUp);
+    exiting.hangs_up_pings.store(3, Ordering::SeqCst);
+    assert!(instance(&exiting).has_exited().await);
+
+    let running = Process::new(Session::Closes, OneShot::Refuses);
+    assert!(!instance(&running).has_exited().await);
+}

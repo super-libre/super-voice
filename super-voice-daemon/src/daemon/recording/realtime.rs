@@ -153,7 +153,7 @@ impl SuperSTTDaemon {
             // The reload takes the slot's turn, which waits for this guard.
             drop(guard);
             if exited {
-                self.reload_exited_model().await;
+                self.reload_lost_model().await;
             }
             return None;
         }
@@ -161,19 +161,21 @@ impl SuperSTTDaemon {
     }
 
     /// Load the transcription model again after its backend's process exited
-    /// in a realtime session, so the take's one-shot fallback has a model to
-    /// run on. The reload is the stage's own, as an option change runs it:
-    /// the app sees the model loading, and a reload that fails leaves the
-    /// stage empty, which the fallback then reports.
-    async fn reload_exited_model(&self) {
-        warn!("The transcription backend exited during its realtime session; loading it again");
-        match self.stage(PipelineStage::Transcription).reload().await {
+    /// or got stuck during a take, so the take's one-shot transcription has a
+    /// model to run on. The reload is the stage's own, as an option change
+    /// runs it: the app sees the model loading, and a reload that fails leaves
+    /// the stage empty.
+    pub(super) async fn reload_lost_model(&self) -> Load {
+        warn!("The transcription backend was lost during the take; loading it again");
+        let load = self.stage(PipelineStage::Transcription).reload().await;
+        match &load {
             Load::Loaded { model, .. } => info!("Loaded {model} again for the take"),
             Load::Failed { model, error } => {
                 warn!("Could not load {model} again for the take: {error:#}");
             }
             _ => {}
         }
+        load
     }
 
     /// Feed captured audio into the session and forward what comes back.
@@ -774,10 +776,14 @@ pub(super) mod tests {
             }
         }
 
-        /// Run one take whose session fails, and return whether the model it
-        /// ran on is still the one in the slot afterwards.
-        async fn model_kept_after_failed_session(exited: bool) -> bool {
+        /// Run one take whose session fails, its backend `exited` or not.
+        /// Returns how many times the model was loaded again,
+        /// having checked that one whose backend runs is in the slot.
+        async fn loads_after_failed_session(exited: bool) -> usize {
             let daemon = test_daemon().await;
+            daemon
+                .scripted_loads
+                .push(MODEL, async { Ok(failing_model(false)) });
             put_model(&daemon.model, failing_model(exited)).await;
             let session = finished_take().await;
             let (sim, _screen) = crate::output::keyboard::Simulator::capture();
@@ -787,28 +793,23 @@ pub(super) mod tests {
                 .run_realtime_stream_loop(&session, &mut typer, false, None, None)
                 .await;
             assert_eq!(transcript, None, "a failed session falls back");
-            daemon.model.read().await.is_some()
+            let guard = daemon.model.read().await;
+            let model = guard.as_ref().expect("a model for the one-shot");
+            assert!(!model.instance.has_exited().await, "the model left is dead");
+            usize::from(daemon.scripted_loads.next(MODEL).is_none())
         }
 
-        /// The model is loaded again: here no backend is installed to build
-        /// it from, so the reload stops the dead one and leaves the slot
-        /// empty, as a reload that fails does.
+        /// The dead model is replaced by one that runs, not only unloaded.
         #[tokio::test]
         async fn an_exited_backend_is_loaded_again() {
-            assert!(
-                !model_kept_after_failed_session(true).await,
-                "the dead model was not reloaded"
-            );
+            assert_eq!(loads_after_failed_session(true).await, 1);
         }
 
         /// A backend that refused the session, or lost its client, still has
         /// its model loaded: nothing is reloaded.
         #[tokio::test]
         async fn a_running_backend_is_not_loaded_again() {
-            assert!(
-                model_kept_after_failed_session(false).await,
-                "a running model was reloaded"
-            );
+            assert_eq!(loads_after_failed_session(false).await, 0);
         }
     }
 

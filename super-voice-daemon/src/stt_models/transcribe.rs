@@ -144,6 +144,14 @@ pub fn dictation_context(
     Some(extra?.added_to(Some(user?)))
 }
 
+/// A transcription the backend's process gave no answer to: it could not be
+/// reached, hung up, or is stuck. Nothing is wrong with the audio, so a
+/// backend loaded again may transcribe it. An error the backend answered with
+/// is never this.
+#[derive(Debug, thiserror::Error)]
+#[error("the backend gave no answer")]
+pub struct NoAnswer;
+
 /// Common contract for any STT backend.
 ///
 /// Implementations drive an out-of-tree backend over the `/v1` contract
@@ -158,6 +166,9 @@ pub trait Transcribe: ModelState {
     ///
     /// `extra` is context for this dictation alone, added to the user's for
     /// this request, and only for a model that takes a context.
+    ///
+    /// # Errors
+    /// The backend's own error, or [`NoAnswer`] when its process gave none.
     async fn transcribe_audio(
         &mut self,
         audio: &[f32],
