@@ -4745,6 +4745,132 @@
         ]
       }
     },
+    "/v1/settings/ready_notifications": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read whether the user is told when models are ready (scope: settings)",
+        "description": "Answers with the current state, on by default. How failures are announced is `/settings/notification_method`, and neither setting affects the other.",
+        "operationId": "get_ready_notifications",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyNotificationsState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Turn the notification that models are ready on or off (scope: settings)",
+        "description": "When on, a desktop notification says when speech to text or text to speech is ready: after the daemon starts and loads the selected models, and after a model is loaded, switched or moved to another device. It is sent once per feature, when every selected stage is up, and names the models in memory. A model loaded on demand or reloaded in place is not announced, nor is a load that fails, nor a request for the model already loaded. It is only ever a desktop notification, whatever `/settings/notification_method` says, so nothing shows on Windows, which has none yet. On by default.",
+        "operationId": "set_ready_notifications",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadyNotificationsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyNotificationsState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/settings/recording_stop_mode": {
       "get": {
         "tags": [
@@ -14386,6 +14512,24 @@
           }
         }
       },
+      "LoadFailure": {
+        "type": "object",
+        "description": "Why a stage's last load failed: the model it was loading, and the reason.\n\nA field beside [`ModelState`] rather than a value of it. A client reads the\nstate as a closed set of words, so one it doesn't know would fail its whole\npayload, where a field it doesn't know is passed over. It also leaves the\nstate saying what the next request does: a model that failed is still\n`idle` when the next request loads it.",
+        "required": [
+          "model",
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Why, in the daemon's words."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model that did not load."
+          }
+        }
+      },
       "LoadProgress": {
         "type": "object",
         "description": "A backend's own account of its load in progress.",
@@ -14971,6 +15115,36 @@
           "read_method": {
             "type": "string",
             "example": "selection"
+          },
+          "status": {
+            "type": "string",
+            "example": "success"
+          }
+        }
+      },
+      "ReadyNotificationsBody": {
+        "type": "object",
+        "description": "Turn the notification that models are ready on or off",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the feature is on."
+          }
+        }
+      },
+      "ReadyNotificationsState": {
+        "type": "object",
+        "description": "Whether the user is told when the models are ready.",
+        "required": [
+          "status",
+          "ready_notifications"
+        ],
+        "properties": {
+          "ready_notifications": {
+            "type": "boolean"
           },
           "status": {
             "type": "string",
@@ -16020,6 +16194,17 @@
               {
                 "$ref": "#/components/schemas/StageModelDevice",
                 "description": "The accelerator the selection runs on; `null` when nothing is selected.\n\nWhat it *could* run on is `GET /stt/pipeline/{stage}/model/{model}/device/list`,\nkept out of here deliberately: that list costs a host probe, and a card\nfills its picker from it once rather than on every poll of this."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "load_failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LoadFailure",
+                "description": "Why the last load of that model failed; `null` when it did not.\n\nIt stays until the stage's next load starts, its model or backend\nchanges, or it is unloaded. A load the user cancelled is not one that\nfailed. Absent from a daemon older than the field."
               },
               {
                 "type": "null"
