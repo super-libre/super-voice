@@ -72,6 +72,17 @@ impl ModelOperationState {
     pub const fn is_pending(&self) -> bool {
         matches!(self, Self::Loading { .. } | Self::Provisioning { .. })
     }
+
+    /// The model on its way, while [`Self::is_pending`].
+    #[must_use]
+    pub fn target_model(&self) -> Option<&str> {
+        match self {
+            Self::Provisioning { target_model, .. } | Self::Loading { target_model, .. } => {
+                Some(target_model)
+            }
+            Self::Ready | Self::Error { .. } => None,
+        }
+    }
 }
 
 /// One stage's operation, plus the clock the stall watchdog reads.

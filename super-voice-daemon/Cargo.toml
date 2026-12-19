@@ -199,7 +199,7 @@
     # `test-util` enables `#[tokio::test(start_paused = true)]`, so tests covering
     # the notice key-release delay assert it without spending it in wall-clock time.
     tokio = { workspace = true, features = ["test-util"] }
-    # The realtime smoke tests speak WebSocket to the daemon.
+    # The speech stream's tests speak WebSocket to the daemon.
     tokio-tungstenite = {
         version = "0.29.0",
         default-features = false,

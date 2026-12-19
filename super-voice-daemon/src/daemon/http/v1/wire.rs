@@ -335,6 +335,23 @@ impl FromDaemon for UpdateCheckEnabledState {
     }
 }
 
+/// Whether the user is told when the models are ready.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct ReadyNotificationsState {
+    #[schema(example = "success")]
+    status: &'static str,
+    ready_notifications: bool,
+}
+
+impl FromDaemon for ReadyNotificationsState {
+    fn from_daemon(resp: DaemonResponse) -> Self {
+        Self {
+            status: "success",
+            ready_notifications: resp.ready_notifications.unwrap_or(true),
+        }
+    }
+}
+
 /// Whether a shortcut dictation types a space to find the assistant session
 /// the user is in.
 #[derive(Serialize, ToSchema)]

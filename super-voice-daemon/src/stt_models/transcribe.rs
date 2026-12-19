@@ -197,14 +197,14 @@ pub trait Transcribe: ModelState {
 
     /// Run a realtime streaming session, pumping frames between the
     /// consumer and an upstream until the session ends. Default:
-    /// unsupported. Only WASM backends serving a `realtime` model override
-    /// this.
+    /// unsupported. WASM and subprocess backends serving a `realtime` model
+    /// override this.
     ///
     /// `extra` is the dictation's own context, sent at the session's start, as
     /// for [`transcribe_audio`](Self::transcribe_audio).
     async fn realtime_session(
         &self,
-        transport: crate::stt_models::wasm::ws_host::ConsumerStreamTransport,
+        transport: super_engine_daemon::realtime::ConsumerStreamTransport,
         extra: Option<&ExtraContext>,
     ) -> Result<()> {
         let _ = (transport, extra);
@@ -236,6 +236,16 @@ pub trait Transcribe: ModelState {
     /// Default no-op, for a host that holds no such context.
     fn reconfigure(&self, context: BackendContext) {
         let _ = context;
+    }
+
+    /// Whether the process serving the model has exited, so nothing will
+    /// answer it until it is loaded again. Asked after a realtime session
+    /// fails, before the take falls back to a one-shot transcription.
+    ///
+    /// Default `false`: an in-process backend cannot exit apart from the
+    /// daemon.
+    async fn has_exited(&self) -> bool {
+        false
     }
 
     /// Release any external resources the backend holds. Default no-op.

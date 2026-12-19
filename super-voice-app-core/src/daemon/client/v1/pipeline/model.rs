@@ -16,7 +16,7 @@ use crate::daemon::client::internal::session::with_settings_token;
 use crate::daemon::client::internal::transport;
 use crate::state::Stage;
 use super_voice_shared::daemon::http_client::HttpResult;
-pub use super_voice_shared::models::protocol::ModelState;
+pub use super_voice_shared::models::protocol::{LoadFailure, ModelState};
 
 /// Which accelerator a stage's model runs on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -52,6 +52,10 @@ pub struct StageModel {
     /// next request loads the model.
     #[serde(default)]
     pub state: ModelState,
+    /// Why the last load of that model failed. `None` when it did not, and
+    /// from a daemon that predates the field.
+    #[serde(default)]
+    pub load_failure: Option<LoadFailure>,
     /// `None` when nothing is selected.
     #[serde(default)]
     pub device: Option<StageDevice>,
@@ -98,6 +102,8 @@ struct SlotPayload {
     #[serde(default)]
     state: ModelState,
     #[serde(default)]
+    load_failure: Option<LoadFailure>,
+    #[serde(default)]
     device: Option<StageDevice>,
     #[serde(default)]
     switch: Option<StageSwitch>,
@@ -143,6 +149,7 @@ pub async fn get_stage_model(stage: Stage) -> HttpResult<StageModel> {
             model: envelope.model.model,
             loaded: envelope.model.loaded,
             state: envelope.model.state,
+            load_failure: envelope.model.load_failure,
             device: envelope.model.device,
         })
     })

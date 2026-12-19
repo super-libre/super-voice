@@ -25,7 +25,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, HeadlessAppContext, WindowBounds, WindowOptions, px, size,
 };
-use super_voice_app_core::daemon::client::{ModelState, Permissions, StageState};
+use super_voice_app_core::daemon::client::{LoadFailure, ModelState, Permissions, StageState};
 use super_voice_app_core::pages::readiness::{Input, ReadinessState, update};
 use super_voice_app_core::pages::setup::{Input as SetupInput, Pane, SetupState};
 use super_voice_app_core::state::Stage;
@@ -385,6 +385,8 @@ fn pretend_can_type(scenes: &[&str]) -> Option<bool> {
 /// say.
 fn pretend_readiness(scenes: &[&str]) -> ReadinessState {
     let tts_ready = scenes.contains(&"tts-ready");
+    // Its model asleep, the last load of it failed.
+    let failed = scenes.contains(&"failed-transcription");
     let mut state = ReadinessState::default();
     update(&mut state, Input::Reached);
     update(
@@ -403,8 +405,16 @@ fn pretend_readiness(scenes: &[&str]) -> ReadinessState {
                 name: Some("Whisper".into()),
                 enabled: true,
                 model: Some("large-v3-turbo".into()),
-                loaded: true,
-                state: ModelState::Loaded,
+                loaded: !failed,
+                state: if failed {
+                    ModelState::Idle
+                } else {
+                    ModelState::Loaded
+                },
+                load_failure: failed.then(|| LoadFailure {
+                    model: "large-v3-turbo".into(),
+                    error: String::new(),
+                }),
                 device: None,
             }),
         ),
@@ -424,6 +434,7 @@ fn pretend_readiness(scenes: &[&str]) -> ReadinessState {
                 } else {
                     ModelState::NotLoaded
                 },
+                load_failure: None,
                 device: None,
             }),
         ),

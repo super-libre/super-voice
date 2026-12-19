@@ -23,7 +23,7 @@ pub mod voice;
 use crate::state::Stage;
 use super_voice_shared::daemon::http_client::HttpResult;
 
-pub use model::{ModelState, StageDevice};
+pub use model::{LoadFailure, ModelState, StageDevice};
 
 /// One pipeline stage as a card renders it.
 ///
@@ -51,6 +51,11 @@ pub struct StageState {
     /// Where that model stands, as the daemon says: loaded, idle (out of
     /// memory, and the next request that needs it loads it), or not loaded.
     pub state: ModelState,
+    /// Why the last load of that model failed, as the daemon remembers it:
+    /// until the stage's next load starts, its model or backend changes, or
+    /// it is unloaded. `None` when it did not fail, and from a daemon that
+    /// predates the field.
+    pub load_failure: Option<LoadFailure>,
     /// The device the selection runs on; `None` when nothing is selected.
     ///
     /// Read through [`Self::running_device`]. The value a device *picker*
@@ -95,6 +100,7 @@ pub async fn get_stage_view(stage: Stage) -> HttpResult<StageState> {
         name: backend.name,
         enabled: switched_on(stage, backend.enabled, model.loaded),
         state: model.state,
+        load_failure: model.load_failure,
         model: model.model,
         loaded: model.loaded,
         device: model.device,

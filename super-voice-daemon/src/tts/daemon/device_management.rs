@@ -13,6 +13,7 @@
 //! same `{ device, resolved_accel, available_devices }` body so a client never
 //! has to know which case it hit.
 
+use crate::daemon::ready_notices;
 use crate::tts::daemon::types::{SuperTTSDaemon, normalize_device};
 use crate::tts::tts_models::ModelDefinition;
 use crate::tts::tts_models::backends;
@@ -27,7 +28,7 @@ use super_engine_daemon::devices::{
 use super_engine_daemon::stage::{DeviceSwitch, ModelId, StageExt};
 use super_voice_registry_types::manifest::Device;
 use super_voice_shared::tts::models::protocol::{
-    Command, DaemonResponse, ErrorCode, StageModelDevice,
+    Command, DaemonResponse, ErrorCode, SYNTHESIS_STAGE, StageModelDevice,
 };
 
 /// The model a per-model device command resolved to: its definition, and the
@@ -272,10 +273,12 @@ impl SuperTTSDaemon {
     ) -> DaemonResponse {
         let name = &target.definition.name;
         let model = ModelId::new(name.clone(), target.definition.source.clone());
-        let switched = self
-            .stage()
-            .switch_device(model, device.to_string(), fallback.to_string())
-            .await;
+        let stage = self.stage();
+        let (to, back_to) = (device.to_string(), fallback.to_string());
+        let switched = ready_notices::wait_for(self, SYNTHESIS_STAGE, async move {
+            stage.switch_device(model, to, back_to).await
+        })
+        .await;
         match switched {
             // Unloaded since the check: the choice is its next load's.
             DeviceSwitch::Recorded => {

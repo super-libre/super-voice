@@ -7,6 +7,8 @@
 //!
 //! - `empty`: post-processing, or synthesis, has no backend.
 //! - `failed`: its last load failed.
+//! - `failed-transcription`: the last load of transcription's model failed,
+//!   as the daemon remembers it (speech to text).
 //! - `no-fit`: its model needs more than the GPU has free.
 //! - `openai`: transcription is the `OpenAI` backend, its API key not set (speech to text).
 //! - `configure`: the Configure sheet open over transcription's backend
@@ -22,7 +24,7 @@ use gpui_kit::{Context, Window};
 use serde_json::json;
 use super_voice_app_core::daemon::backends::BackendInfo;
 use super_voice_app_core::daemon::client::v1::contexts::ContextCatalog;
-use super_voice_app_core::daemon::client::{BackendContext, ModelState, StageState};
+use super_voice_app_core::daemon::client::{BackendContext, LoadFailure, ModelState, StageState};
 use super_voice_app_core::pages::model_language::{self as language, ModelKey};
 use super_voice_app_core::pages::models::{self as page, Input};
 use super_voice_app_core::pages::readiness::Feature;
@@ -133,6 +135,7 @@ fn view(source: &str, name: &str, model: &str, loaded: bool) -> StageState {
         } else {
             ModelState::NotLoaded
         },
+        load_failure: None,
         device: None,
     }
 }
@@ -303,6 +306,30 @@ fn measure(
     take(page, Input::MemoryMeasured(vec![used]));
 }
 
+/// Whisper's `large-v3-turbo`, out of memory until it is next used.
+fn idle_whisper() -> StageState {
+    StageState {
+        enabled: true,
+        state: ModelState::Idle,
+        ..view(WHISPER, "Whisper", "large-v3-turbo", false)
+    }
+}
+
+/// Whisper's `large-v3-turbo` as the daemon reports it after a load that
+/// stopped partway.
+fn failed_whisper() -> StageState {
+    StageState {
+        load_failure: Some(LoadFailure {
+            model: "large-v3-turbo".into(),
+            error: "backend Whisper stopped making progress: its load has not moved in 120 \
+                    seconds (Building kernels, at 40%). Its recent output:\n\
+                    building kernel 12 of 30"
+                .into(),
+        }),
+        ..idle_whisper()
+    }
+}
+
 fn speech_to_text(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
     if has("openai") {
         fill(
@@ -345,12 +372,16 @@ fn speech_to_text(page: &mut ModelsPage, has: &dyn Fn(&str) -> bool) {
             );
         }
         if has("idle") {
-            let idle = StageState {
-                enabled: true,
-                state: ModelState::Idle,
-                ..view(WHISPER, "Whisper", "large-v3-turbo", false)
-            };
-            take(page, Input::ViewLoaded(Stage::Transcription, Ok(idle)));
+            take(
+                page,
+                Input::ViewLoaded(Stage::Transcription, Ok(idle_whisper())),
+            );
+        }
+        if has("failed-transcription") {
+            take(
+                page,
+                Input::ViewLoaded(Stage::Transcription, Ok(failed_whisper())),
+            );
         }
     }
     let post = Stage::PostProcessing;

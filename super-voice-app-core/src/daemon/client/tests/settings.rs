@@ -7,9 +7,9 @@ use serde_json::json;
 use super::fake_daemon::{FakeDaemon, Reply};
 use crate::daemon::client::v1::settings::{
     assistants_muted, audio_theme, corrections, hotkey, idle_unload, language, notification_method,
-    preview_typing, pronunciations, read_method, recording_stop_mode, stop_after_silence,
-    type_space_to_find_session, update_beta_optin, update_check_enabled, voice_commands, volume,
-    write_method,
+    preview_typing, pronunciations, read_method, ready_notifications, recording_stop_mode,
+    stop_after_silence, type_space_to_find_session, update_beta_optin, update_check_enabled,
+    voice_commands, volume, write_method,
 };
 use crate::state::AudioTheme;
 use super_voice_shared::models::shortcuts::ShortcutId;
@@ -70,6 +70,9 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
     stop_after_silence::set_stop_after_silence(2500)
         .await
         .expect("stop after silence set");
+    ready_notifications::set_ready_notifications(false)
+        .await
+        .expect("ready notifications set");
     type_space_to_find_session::set_type_space_to_find_session(true)
         .await
         .expect("type space to find session set");
@@ -116,6 +119,10 @@ async fn each_generated_setter_posts_the_key_its_endpoint_reads() {
             (
                 "/settings/stop_after_silence".to_string(),
                 json!({ "after_ms": 2500 })
+            ),
+            (
+                "/settings/ready_notifications".to_string(),
+                json!({ "enabled": false })
             ),
             (
                 "/settings/type_space_to_find_session".to_string(),
@@ -186,6 +193,12 @@ async fn a_getter_whose_field_is_absent_falls_back_to_the_daemons_default() {
         "typing a space to find the session is on unless the daemon says otherwise"
     );
     assert!(
+        ready_notifications::get_ready_notifications()
+            .await
+            .expect("ready notifications"),
+        "the user is told when models are ready unless the daemon says otherwise"
+    );
+    assert!(
         !assistants_muted::get_assistants_muted()
             .await
             .expect("assistants muted"),
@@ -209,6 +222,47 @@ async fn muting_every_assistant_is_read_back() {
     assert_eq!(request.method, "GET");
     assert_eq!(request.path(), "/settings/assistants_muted");
     assert!(muted);
+}
+
+/// Whether the user is told when the models are ready is read off its own
+/// field, and a daemon from before the setting says nothing the page can show.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn telling_when_models_are_ready_is_read_back() {
+    use crate::pages::settings::{Input, run_load_ready_notifications};
+
+    let daemon = FakeDaemon::start().await;
+    daemon.reply(Reply::json(
+        &json!({ "status": "success", "ready_notifications": false }),
+    ));
+    assert_eq!(
+        run_load_ready_notifications().await,
+        Input::ReadyNotificationsLoaded(Some(false))
+    );
+    let request = daemon.request();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path(), "/settings/ready_notifications");
+
+    daemon.reply(Reply::raw(404, "text/plain", ""));
+    assert_eq!(
+        run_load_ready_notifications().await,
+        Input::ReadyNotificationsLoaded(None)
+    );
+}
+
+/// Windows has no desktop notifications yet, so there is nothing to switch
+/// there, and the daemon isn't asked.
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_has_no_ready_notifications_to_switch() {
+    use crate::pages::settings::{Input, run_load_ready_notifications};
+
+    let daemon = FakeDaemon::start().await;
+    assert_eq!(
+        run_load_ready_notifications().await,
+        Input::ReadyNotificationsLoaded(None)
+    );
+    assert!(daemon.requests().is_empty());
 }
 
 /// Whether a dictation types a space to find the session is read off its own

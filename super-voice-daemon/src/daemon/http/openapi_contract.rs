@@ -292,7 +292,7 @@ fn every_operation_carries_prose() {
 /// endpoint has slipped back to publishing "some JSON".
 ///
 /// Two documented exceptions, both because the payload is not a JSON body at
-/// all: the event stream and the `101` of the realtime upgrade.
+/// all: the event stream and the `101` of the speech stream's upgrade.
 #[test]
 fn every_response_names_a_real_shape() {
     let doc = document();

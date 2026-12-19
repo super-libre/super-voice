@@ -141,6 +141,13 @@ pub struct SuperSTTDaemon {
     // Desktop-notification channel for recording failures. Behind a mutex
     // because sending mutates the cached connection and the replaces-id.
     pub notifier: Arc<tokio::sync::Mutex<crate::output::notification::Notifier>>,
+    // Speech to text's notification that its models are ready.
+    pub(crate) ready: Arc<crate::daemon::ready_notices::ReadyNotices>,
+    // Why each stage's last load failed. See `crate::daemon::load_failures`.
+    pub(crate) load_failures: Arc<crate::daemon::load_failures::LoadFailures>,
+    /// Loads a test made up, taken in place of a backend's.
+    #[cfg(test)]
+    pub(crate) scripted_loads: crate::daemon::test_fixtures::ScriptedLoads<LoadedModel>,
     // Self-update check state: last completed check + notify-once
     // persistence. See `crate::self_update`.
     pub self_update: Arc<crate::self_update::SelfUpdateChecker>,
@@ -214,6 +221,11 @@ pub(crate) async fn test_daemon() -> SuperSTTDaemon {
         notifier: Arc::new(tokio::sync::Mutex::new(
             crate::output::notification::Notifier::fake(true).0,
         )),
+        ready: Arc::new(crate::daemon::ready_notices::ReadyNotices::new(
+            crate::output::notification::Notifier::fake(true).0,
+        )),
+        load_failures: Arc::default(),
+        scripted_loads: crate::daemon::test_fixtures::ScriptedLoads::default(),
         self_update: Arc::new(crate::self_update::checker()),
         shortcuts: Arc::new(crate::shortcuts::Shortcuts::default()),
         assistants: Arc::new(crate::assistants::Assistants::default()),

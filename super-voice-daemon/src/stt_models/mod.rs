@@ -15,6 +15,7 @@ pub mod download;
 pub mod model_definition;
 pub use model_definition::ModelDefinition;
 pub mod subprocess;
+pub(crate) mod subprocess_realtime;
 pub mod transcribe;
 pub mod v1;
 pub mod wasm;

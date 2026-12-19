@@ -146,6 +146,12 @@ impl SuperSTTDaemon {
             notifier: Arc::new(tokio::sync::Mutex::new(
                 crate::output::notification::Notifier::desktop(),
             )),
+            ready: Arc::new(crate::daemon::ready_notices::ReadyNotices::new(
+                crate::output::notification::Notifier::desktop_as("speech-to-text-ready"),
+            )),
+            load_failures: Arc::default(),
+            #[cfg(test)]
+            scripted_loads: crate::daemon::test_fixtures::ScriptedLoads::default(),
             self_update: Arc::new(crate::self_update::checker()),
             shortcuts: Arc::new(crate::shortcuts::Shortcuts::default()),
             assistants: Arc::new(crate::assistants::Assistants::with_timings(
@@ -283,7 +289,9 @@ impl SuperSTTDaemon {
     /// puts it to sleep once it has gone unused for its time, as after any
     /// use.
     pub(crate) async fn load_at_startup(&self) -> tokio::task::JoinHandle<()> {
-        use super_engine_daemon::stage::Stage as _;
+        use crate::daemon::ready_notices;
+        use super_engine_daemon::stage::{Stage as _, StageExt as _};
+        use super_voice_shared::tts::models::protocol::SYNTHESIS_STAGE;
         let mut selected = Vec::new();
         for stage in crate::daemon::device_management::PipelineStage::ALL {
             if let Ok(model) = self.stage(stage).selected().await {
@@ -306,8 +314,28 @@ impl SuperSTTDaemon {
                 None => info!("Loading at startup: {}", selected.join(", ")),
             }
         }
-        let stages = self.all_stages();
-        tokio::spawn(async move { stages.load_selected().await })
+        // Asked for all at once, before any load begins, so a feature waits
+        // for each of its stages from the start.
+        let loads = crate::daemon::device_management::PipelineStage::ALL.map(|stage| {
+            let ask = self.ready.ask(stage.position());
+            let (daemon, stage) = (self.clone(), self.stage(stage));
+            async move {
+                ready_notices::finish(&daemon, ask, async move { stage.load_selected().await })
+                    .await
+            }
+        });
+        let speech = {
+            let ask = self.tts.ready.ask(SYNTHESIS_STAGE);
+            let (daemon, stage) = (self.tts.clone(), self.tts.stage());
+            async move {
+                ready_notices::finish(&daemon, ask, async move { stage.load_selected().await })
+                    .await
+            }
+        };
+        // Each logs its own failure.
+        tokio::spawn(async move {
+            futures::future::join(futures::future::join_all(loads), speech).await;
+        })
     }
 
     /// Move the backends Super STT and Super TTS installed, and the voices

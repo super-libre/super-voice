@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::daemon::ready_notices;
 use crate::tts::daemon::types::SuperTTSDaemon;
 use crate::tts::tts_models::backends;
 use log::{debug, info, warn};
 use super_engine_daemon::stage::{Load, ModelId, StageExt};
-use super_voice_shared::tts::models::protocol::{DaemonResponse, DaemonStatusEvent, ErrorCode};
+use super_voice_shared::tts::models::protocol::{
+    DaemonResponse, DaemonStatusEvent, ErrorCode, SYNTHESIS_STAGE,
+};
 
 impl SuperTTSDaemon {
     /// Handle get current model command, and stage 1's model slot with it.
@@ -132,11 +135,13 @@ impl SuperTTSDaemon {
         // model (if any) is from the requested backend, otherwise the daemon
         // is idle. Same-source re-selects don't disturb a loaded model.
         let prev_dir = self.active_backend.read().await.clone();
-        let _unloaded = if prev_dir.as_deref() == Some(dir_name.as_str()) {
-            None
-        } else {
+        let changes = prev_dir.as_deref() != Some(dir_name.as_str());
+        let _unloading = changes.then(|| ready_notices::unloading(self, SYNTHESIS_STAGE));
+        let _unloaded = if changes {
             self.stop_speech_for("change the backend").await;
             self.unload_current_model().await
+        } else {
+            None
         };
 
         *self.active_backend.write().await = Some(dir_name.clone());
@@ -174,6 +179,7 @@ impl SuperTTSDaemon {
 
     /// Clear the active backend: unload any model and return to idle.
     pub async fn handle_clear_active_backend(&self) -> DaemonResponse {
+        let _unloading = ready_notices::unloading(self, SYNTHESIS_STAGE);
         self.stop_speech_for("deselect the backend").await;
         let _unloaded = self.unload_current_model().await;
         *self.active_backend.write().await = None;
@@ -251,10 +257,12 @@ impl SuperTTSDaemon {
 
         // The choice is recorded before the load, so one that fails leaves it
         // selected, as a failed start does.
-        let switched = self
-            .stage()
-            .switch_to(ModelId::new(model.clone(), backend_source))
-            .await;
+        let stage = self.stage();
+        let chosen = ModelId::new(model.clone(), backend_source);
+        let switched = ready_notices::wait_for(self, SYNTHESIS_STAGE, async move {
+            stage.switch_to(chosen).await
+        })
+        .await;
         if let Load::Loaded { .. } = &switched {
             info!("Switched to model: {model}");
         }

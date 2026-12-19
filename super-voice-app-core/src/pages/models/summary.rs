@@ -16,7 +16,7 @@ use crate::rules::status::{
 use crate::state::Stage;
 use crate::state::voice::VoiceState;
 
-use super::{ModelsState, Shown, card, idle_model, running_model};
+use super::{ModelsState, Shown, card, idle_model, operation, running_model};
 
 /// How ready `stage` is, as its card's pill says it: no backend, a backend
 /// not set up, nothing loaded (or loading), ready, idle, failed, or for
@@ -46,7 +46,7 @@ pub fn stage_status(cards: &ModelsState, stage: Stage, voice: &VoiceState) -> Mo
     let no_voice = stage == Stage::Synthesis && speaks_in_nothing(view, voice);
     crate::rules::status::stage_status(
         stage,
-        cards.operations.get(stage),
+        &operation(cards, stage),
         status,
         idle_model(cards, stage).is_some(),
         no_voice,
@@ -182,6 +182,7 @@ mod tests {
             model: stage_source.map(|_| "large".into()),
             loaded,
             state,
+            load_failure: None,
             device: None,
         }
     }

@@ -316,7 +316,8 @@ fn each_generation_names_the_release_that_shipped_it() {
     assert_eq!(Contract::V2.min_client(), "0.2.4-beta.1");
     assert_eq!(Contract::V3.min_client(), "0.3.0");
     assert_eq!(Contract::V4.min_client(), "0.3.0");
-    assert_eq!(Contract::LATEST, Contract::V4);
+    assert_eq!(Contract::V5.min_client(), "0.4.0-beta.1");
+    assert_eq!(Contract::LATEST, Contract::V5);
 }
 
 /// `VALID` with `contract` set to `contract` and `backend` lines in place of
@@ -746,4 +747,75 @@ fn rejects_the_reserved_streaming_input_capability() {
 #[test]
 fn the_menu_bar_helper_is_a_first_party_client() {
     assert!(SUPER_VOICE.clients.contains(&"super-voice-menu-bar"));
+}
+
+/// `[capabilities] websocket` and no model.
+const WEBSOCKET: &str = "\n[capabilities]\nwebsocket = true\n";
+
+/// A transcription model with `realtime = true` and no `[capabilities]`. The
+/// indexer never runs `validate_runtime`, so the parse itself must refuse it.
+const REALTIME_MODEL_WITHOUT_WEBSOCKET: &str = r#"
+    [[models]]
+    name = "m"
+    primary_language = "en"
+    supported_languages = ["en"]
+    supported_devices = ["cpu"]
+    realtime = true
+    "#;
+
+const WEBSOCKET_AND_REALTIME_MODEL: &str = r#"
+    [capabilities]
+    websocket = true
+
+    [[models]]
+    name = "m"
+    primary_language = "en"
+    supported_languages = ["en"]
+    supported_devices = ["cpu"]
+    realtime = true
+    "#;
+
+/// `VALID` as a subprocess backend of `contract`, with `tail` appended.
+fn subprocess(contract: &str, tail: &str) -> String {
+    let head = VALID
+        .replace("kind = \"wasm\"", "kind = \"subprocess\"")
+        .replace("entrypoint = \"y.wasm\"", "entrypoint = \"y\"")
+        .replace("contract = \"v4\"", &format!("contract = \"{contract}\""));
+    format!("{head}{tail}")
+}
+
+/// Older daemons cannot open the session, so they would list the backend and
+/// then fail its realtime model.
+#[test]
+fn subprocess_realtime_requires_v5() {
+    for contract in ["v3", "v4"] {
+        for tail in [WEBSOCKET, REALTIME_MODEL_WITHOUT_WEBSOCKET] {
+            let err = refusal(&subprocess(contract, tail));
+            assert!(
+                matches!(&err, VoiceManifestError::SubprocessRealtimeRequiresV5 { declared }
+                    if declared.to_string() == contract),
+                "{err:?}"
+            );
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "realtime on a subprocess backend requires `contract = \"v5\"`; this \
+                     manifest declares `contract = \"{contract}\"`"
+                )
+            );
+        }
+    }
+    assert!(Manifest::parse(&subprocess("v5", WEBSOCKET_AND_REALTIME_MODEL)).is_ok());
+}
+
+/// A WASM backend has always served realtime, under any generation.
+#[test]
+fn wasm_realtime_needs_no_new_generation() {
+    assert!(Manifest::parse(&format!("{VALID}{WEBSOCKET_AND_REALTIME_MODEL}")).is_ok());
+}
+
+#[test]
+fn only_v5_lets_a_subprocess_backend_serve_websocket() {
+    assert!(!Voice::subprocess_websocket(Contract::V4));
+    assert!(Voice::subprocess_websocket(Contract::V5));
 }

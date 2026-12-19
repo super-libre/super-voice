@@ -651,3 +651,40 @@ async fn a_stage_view_fails_whole_when_its_first_half_fails() {
     assert_eq!(error.to_string(), "no such stage");
     assert_eq!(daemon.requests().len(), 1, "the model slot is never asked");
 }
+
+/// A model slot says why its last load failed. One from a daemon that predates
+/// the field reads as no failure, with the rest as it was.
+#[tokio::test]
+async fn a_model_slot_says_why_its_load_failed() {
+    let slot = |failure: Option<serde_json::Value>| {
+        let mut slot = json!({
+            "stage": 1, "model": "whisper-1", "loaded": false, "state": "idle",
+            "device": null, "switch": null,
+        });
+        if let Some(failure) = failure {
+            slot["load_failure"] = failure;
+        }
+        Reply::json(&json!({ "status": "success", "model": slot }))
+    };
+    let daemon = FakeDaemon::start().await;
+    daemon
+        .reply(slot(Some(
+            json!({"model": "whisper-1", "error": "no memory"}),
+        )))
+        .reply(slot(Some(serde_json::Value::Null)))
+        .reply(slot(None));
+
+    let failed = model::get_stage_model(Stage::Transcription)
+        .await
+        .expect("slot read");
+    let failure = failed.load_failure.expect("a failure");
+    assert_eq!(failure.model, "whisper-1");
+    assert_eq!(failure.error, "no memory");
+    for _ in 0..2 {
+        let read = model::get_stage_model(Stage::Transcription)
+            .await
+            .expect("slot read");
+        assert_eq!(read.load_failure, None);
+        assert_eq!(read.state, model::ModelState::Idle);
+    }
+}

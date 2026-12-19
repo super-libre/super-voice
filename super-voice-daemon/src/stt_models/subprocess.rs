@@ -24,12 +24,20 @@ use super_voice_shared::utils::audio::{ResampleQuality, resample};
 use crate::backend_headers::{self, Feature};
 use crate::stt_models::backends::manifest::{FileSpec, Manifest};
 use crate::stt_models::download::DownloadItem;
+use crate::stt_models::subprocess_realtime::{STOP_IDLE_TIMEOUT, relay};
 use crate::stt_models::transcribe::{
     ModelInfo, ModelInfoData, ModelState, Transcribe, dictation_context,
 };
+use futures::StreamExt as _;
+use super_engine_daemon::realtime::ConsumerStreamTransport;
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
 
 const SAMPLE_RATE: u32 = 16000;
+
+/// How long [`SubprocessBackend::has_exited`] waits for a ping's answer. A
+/// backend that has not answered by then is running and busy: only a
+/// connection that fails means it has exited.
+const EXIT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A running, sandboxed subprocess backend usable as a [`Transcribe`] model.
 pub struct SubprocessBackend {
@@ -182,12 +190,20 @@ impl SubprocessBackend {
         self
     }
 
-    /// The headers a model request carries: the JSON body, which model it is
-    /// for, and a dictation's own context when it brought one. The engine
-    /// sends a header the request names in place of the instance's, so that
-    /// context replaces the user's for this request alone.
+    /// The headers a model request carries: the JSON body, then
+    /// [`Self::session_headers`].
     fn model_headers(&self, extra: Option<&ExtraContext>) -> Vec<(String, String)> {
         let mut headers = json_headers();
+        headers.extend(self.session_headers(extra));
+        headers
+    }
+
+    /// Which model a request is for, and a dictation's own context when it
+    /// brought one. The engine sends a header the request names in place of the
+    /// instance's, so that context replaces the user's for this request alone.
+    /// No content type: a realtime session has no body.
+    fn session_headers(&self, extra: Option<&ExtraContext>) -> Vec<(String, String)> {
+        let mut headers = Vec::new();
         backend_headers::push(
             &mut headers,
             Feature::SpeechToText,
@@ -285,6 +301,53 @@ impl Transcribe for SubprocessBackend {
             .await?;
         crate::stt_models::v1::parse_process_response(status, &resp)
     }
+
+    /// Run one realtime session: a WebSocket to the backend's
+    /// `/v1/transcribe/realtime`, relayed to the recording loop. The headers are
+    /// read once, at session start, so a context edited mid-take applies to the
+    /// next session.
+    ///
+    /// # Errors
+    /// Returns an error if the backend cannot be dialed, or if the session ends
+    /// any way but the backend's `done`.
+    async fn realtime_session(
+        &self,
+        transport: ConsumerStreamTransport,
+        extra: Option<&ExtraContext>,
+    ) -> Result<()> {
+        let socket = self
+            .backend
+            .websocket("/v1/transcribe/realtime", &self.session_headers(extra))
+            .await?;
+        let (to_backend, from_backend) = socket.split();
+        relay(to_backend, from_backend, transport, STOP_IDLE_TIMEOUT).await
+    }
+
+    /// Whether the backend's process has exited: its socket is gone, or
+    /// refuses the connection. A backend that takes the connection is
+    /// running, whether its ping answers in time or not, since one busy on a
+    /// long decode may answer late, and stopping it would end that decode.
+    async fn has_exited(&self) -> bool {
+        let ping = self.backend.request("GET", "/v1/ping", &[], Vec::new());
+        match tokio::time::timeout(EXIT_PROBE_TIMEOUT, ping).await {
+            Ok(Err(e)) => is_connection_failure(&e),
+            Ok(Ok(_)) | Err(_) => false,
+        }
+    }
+}
+
+/// Whether `error` is a connection to a backend that could not be made: no
+/// socket, or nothing listening on it. What a backend whose process has exited
+/// gives, at once.
+fn is_connection_failure(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            )
+        })
+    })
 }
 
 /// Stop backends left behind by a previous daemon run. See

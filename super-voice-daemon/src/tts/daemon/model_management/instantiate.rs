@@ -6,6 +6,7 @@ use crate::tts::tts_models::ModelDefinition;
 use crate::tts::tts_models::backends::{self, DiscoveredBackend};
 use crate::tts::tts_models::synthesize::Synthesize;
 use anyhow::{Result, anyhow, bail};
+use super_voice_shared::tts::models::protocol::SYNTHESIS_STAGE;
 
 impl SuperTTSDaemon {
     /// Build a running backend instance for `(name, source)` plus its
@@ -198,6 +199,9 @@ impl SuperTTSDaemon {
             match &result {
                 Ok(_) => t.mark_completed(),
                 Err(e) => t.mark_error(&format!("{e:#}")),
+            }
+            if result.is_err() && t.is_cancelled() {
+                self.load_failures.cancelled(SYNTHESIS_STAGE);
             }
             t.broadcast_progress();
             self.download_manager.clear_download(());

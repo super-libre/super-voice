@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::daemon::device_management::PipelineStage;
+use crate::daemon::ready_notices;
 use crate::daemon::types::{LoadedModel, SuperSTTDaemon};
 use log::{info, warn};
 use super_engine_daemon::stage::{Load, StageExt, Unload};
@@ -8,8 +9,7 @@ use super_voice_shared::models::protocol::{DaemonResponse, DaemonStatusEvent, Mo
 impl SuperSTTDaemon {
     /// Re-instantiate the currently-loaded model in place (same identity) so a
     /// changed secret or option takes effect. No-op when idle. Rejected during
-    /// an active recording. A real-time (WebSocket) session holds the `model`
-    /// read lock, so the reload waits for it.
+    /// an active recording, which a realtime session is always part of.
     pub async fn handle_reload_active_model(&self) -> DaemonResponse {
         if let Some(resp) = self.guard_model_mutation("reload the model") {
             return resp;
@@ -60,6 +60,7 @@ impl SuperSTTDaemon {
         self.events.publish_daemon_status(DaemonStatusEvent::Ready {
             model_loaded: true,
             model_state: ModelState::Loaded,
+            load_failure: None,
             model_name: Some(name.to_string()),
             actual_device: Some(actual_device.to_string()),
             preferred_device: None,
@@ -112,6 +113,7 @@ impl SuperSTTDaemon {
         if let Some(resp) = self.switch_guard() {
             return resp;
         }
+        let _unloading = ready_notices::unloading(self, PipelineStage::Transcription.position());
         let message = match self.stage(PipelineStage::Transcription).unload().await {
             Unload::Unloaded { model: Some(model) } => format!("Unloaded {model}"),
             Unload::Unloaded { model: None } => "Model unloaded".to_string(),

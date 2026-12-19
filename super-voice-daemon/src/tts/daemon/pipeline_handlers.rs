@@ -93,6 +93,7 @@ impl SuperTTSDaemon {
                 model: None,
                 loaded: false,
                 state: ModelState::NotLoaded,
+                load_failure: None,
                 device: None,
                 // Still reported: the very first load of a fresh install is in
                 // flight before anything has been selected, and a client with
@@ -107,11 +108,13 @@ impl SuperTTSDaemon {
             .await;
         let loaded = running.is_some();
         let on_demand = !loaded && self.stage().loads_on_demand().await;
+        let load_failure = self.load_failures.of(SYNTHESIS_STAGE, &model, &source);
         StageModelReport {
             stage: SYNTHESIS_STAGE,
             model: Some(model),
             loaded,
             state: model_state(loaded, on_demand),
+            load_failure,
             device: Some(device),
             switch: self.stage_switch().await,
         }

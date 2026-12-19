@@ -223,7 +223,7 @@ fn body(origin: Origin, detail: &str, fallback: &str) -> String {
 ///   choosing inside a notification wearing this daemon's name and icon. The
 ///   cost is that a literal `&` in a URL shows as `&amp;` on the servers that
 ///   do not render markup, which is the cheaper of the two failures.
-fn sanitize(detail: &str) -> String {
+pub(crate) fn sanitize(detail: &str) -> String {
     let flattened: String = detail
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

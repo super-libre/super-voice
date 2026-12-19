@@ -469,6 +469,35 @@ async fn type_space_to_find_session_is_on_and_round_trips_through_set_and_get() 
     );
 }
 
+/// The user hears that models are ready before any write, and a value
+/// round-trips through `set_ready_notifications` and
+/// `get_ready_notifications` into the config.
+#[tokio::test]
+async fn ready_notifications_are_on_and_round_trip_through_set_and_get() {
+    let daemon = test_daemon().await;
+    let said = |response: &DaemonResponse| {
+        serde_json::to_value(response).expect("a response serializes")["ready_notifications"]
+            .clone()
+    };
+    let default = daemon
+        .handle_command(make_request("get_ready_notifications"))
+        .await;
+    assert_eq!(said(&default), true, "{default:?}");
+
+    let mut set_request = make_request("set_ready_notifications");
+    set_request.enabled = Some(false);
+    let set_response = daemon.handle_command(set_request).await;
+    assert_eq!(set_response.status, "success");
+    assert_eq!(said(&set_response), false);
+
+    let get_response = daemon
+        .handle_command(make_request("get_ready_notifications"))
+        .await;
+    assert_eq!(said(&get_response), false);
+    let config = serde_json::to_value(&*daemon.config.read().await).expect("a config serializes");
+    assert_eq!(config["ready_notifications"], false);
+}
+
 /// Every assistant speaks before any write, and muting them all round-trips
 /// through `set_assistants_muted` and `get_assistants_muted` into the
 /// persisted config.
@@ -4110,6 +4139,9 @@ async fn every_settings_write_announces_itself() {
     let _ = daemon
         .handle_set_notification_method("desktop".to_string())
         .await;
+    let mut ready_off = make_request("set_ready_notifications");
+    ready_off.enabled = Some(false);
+    let _ = daemon.handle_command(ready_off).await;
     let _ = daemon.handle_set_write_method(WriteMethod::Auto).await;
     let _ = daemon.handle_set_preview_typing(true).await;
     let _ = daemon
@@ -4140,6 +4172,7 @@ async fn every_settings_write_announces_itself() {
         ("audio_theme", None),
         ("volume", None),
         ("notification_method", None),
+        ("ready_notifications", None),
         ("write_method", Some("stt")),
         ("preview_typing", Some("stt")),
         ("hotkey", Some("stt")),

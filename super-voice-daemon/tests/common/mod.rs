@@ -19,9 +19,33 @@ pub const DAEMON_BIN: &str = env!("CARGO_BIN_EXE_super-voice-daemon");
 
 /// A `super-voice-daemon` to start, in a home of its own named after `label`.
 /// See `super_engine_test_daemon` for the home and the test switches.
+///
+/// It gets no session bus, or it could put a notification or a dialog on the
+/// desktop of whoever runs the suite: it says so each time a mock model is
+/// loaded. A test with a bus of its own names it. macOS has no bus to take
+/// away, so there the daemon starts with those notifications off.
 pub fn daemon(label: &str) -> super_engine_test_daemon::Builder {
-    TestDaemon::build(&SUPER_VOICE, DAEMON_BIN, label)
+    let daemon = TestDaemon::build(&SUPER_VOICE, DAEMON_BIN, label)
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus");
+    if !STARTS_WITH_READY_NOTIFICATIONS {
+        let config = daemon.home().config.join("super-voice/daemon.ron");
+        std::fs::create_dir_all(config.parent().expect("a parent")).expect("mkdir config");
+        std::fs::write(
+            config,
+            r#"(
+    audio: (theme: "classic", volume: 100),
+    ready_notifications: false,
+    transcription: (preferred_model: ""),
+)"#,
+        )
+        .expect("write config");
+    }
+    daemon
 }
+
+/// Whether [`daemon`]'s config is the default one, with the notifications
+/// that models are ready on.
+pub const STARTS_WITH_READY_NOTIFICATIONS: bool = !cfg!(target_os = "macos");
 
 /// `method /v1{path}` on the daemon at `socket`. See
 /// `super_engine_test_daemon::request`.

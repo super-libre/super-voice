@@ -2,10 +2,10 @@
 //! Running a final transcript through the loaded post-processor.
 //!
 //! One funnel, called from both final-transcription paths (the one-shot
-//! `POST /stt/transcribe` and the push-to-talk recording flow). Previews and
-//! realtime sessions deliberately do not call it: a preview is rewritten again
-//! on the next pass, and both are latency paths where a second model round-trip
-//! is exactly what the user does not want.
+//! `POST /stt/transcribe` and the push-to-talk recording flow, a realtime
+//! session's transcript among it). Previews deliberately do not call it: a
+//! preview is rewritten again on the next pass, and it is a latency path where a
+//! second model round-trip is exactly what the user does not want.
 //!
 //! **Best-effort.** Every failure mode — nothing selected, nothing loaded, the
 //! processor erroring, the processor hanging, the processor running on past

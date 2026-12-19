@@ -19,6 +19,7 @@ pub mod notification_method;
 pub mod preview_typing;
 pub mod pronunciations;
 pub mod read_method;
+pub mod ready_notifications;
 pub mod recording_stop_mode;
 pub mod stop_after_silence;
 pub mod type_space_to_find_session;

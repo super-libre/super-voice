@@ -124,6 +124,13 @@ pub struct SuperTTSDaemon {
     // Desktop-notification channel for synthesis failures. Behind a mutex
     // because sending mutates the cached connection and the replaces-id.
     pub notifier: Arc<tokio::sync::Mutex<crate::tts::output::notification::Notifier>>,
+    // Text to speech's notification that its model is ready.
+    pub(crate) ready: Arc<crate::daemon::ready_notices::ReadyNotices>,
+    // Why each stage's last load failed. See `crate::daemon::load_failures`.
+    pub(crate) load_failures: Arc<crate::daemon::load_failures::LoadFailures>,
+    /// Loads a test made up, taken in place of a backend's.
+    #[cfg(test)]
+    pub(crate) scripted_loads: crate::daemon::test_fixtures::ScriptedLoads<LoadedModel>,
     // The speak path: owns the output device (opened lazily, on first
     // utterance) and the in-flight utterance. See `crate::tts::daemon::speech`.
     pub speech: Arc<crate::tts::daemon::speech::SpeechEngine>,
@@ -195,6 +202,11 @@ pub(crate) async fn test_daemon() -> SuperTTSDaemon {
         notifier: Arc::new(tokio::sync::Mutex::new(
             crate::tts::output::notification::Notifier::fake(true).0,
         )),
+        ready: Arc::new(crate::daemon::ready_notices::ReadyNotices::new(
+            crate::tts::output::notification::Notifier::fake(true).0,
+        )),
+        load_failures: Arc::default(),
+        scripted_loads: crate::daemon::test_fixtures::ScriptedLoads::default(),
         // Detached: the test daemon must never claim a real output device.
         // A path unique to this daemon, never created unless something
         // writes to it: a shared one would let two tests see each other's

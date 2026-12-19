@@ -33,7 +33,7 @@ use super_voice_app_core::clips::Clip;
 use super_voice_app_core::events::{self, Event};
 use super_voice_app_core::pages::clips::{self as page, Notice};
 use super_voice_app_core::pages::model_voice;
-use super_voice_app_core::pages::readiness::{Feature, Readiness};
+use super_voice_app_core::pages::readiness::Feature;
 use super_voice_app_core::state::VoiceState;
 use super_voice_app_core::state::clips::{ClipsState, Playing};
 
@@ -850,8 +850,11 @@ impl ClipsPage {
         if let Some(making) = &self.state.making {
             return self.making(making.started, cx);
         }
-        let readiness = self.shared.readiness.read(cx).of(Feature::TextToSpeech);
-        let ready = matches!(readiness, Readiness::Ready | Readiness::Idle);
+        let ready = self
+            .shared
+            .readiness
+            .read(cx)
+            .can_run(Feature::TextToSpeech);
         let words = super_voice_app_core::notes::words(&self.state.draft);
         let estimate: SharedString = if !ready {
             t("text-to-speech-is-not-ready")

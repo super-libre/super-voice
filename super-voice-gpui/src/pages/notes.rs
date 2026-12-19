@@ -34,7 +34,7 @@ use gpui_kit::{
 use super_voice_app_core::events::Event;
 use super_voice_app_core::notes::Note;
 use super_voice_app_core::pages::notes::{self as page, Effect, Input, Notice};
-use super_voice_app_core::pages::readiness::{Feature, Readiness as FeatureReadiness};
+use super_voice_app_core::pages::readiness::Feature;
 use super_voice_app_core::state::Microphone;
 use super_voice_app_core::state::notes::{NoteTake, NotesState, TakeTarget};
 
@@ -432,13 +432,12 @@ impl NotesPage {
             return Some(t("another-recording-is-running"));
         }
         // A note types nothing, so typing that needs setup doesn't stop it.
-        let readiness = self
+        let can_run = self
             .shared
             .readiness
             .read(cx)
-            .model_of(Feature::SpeechToText);
-        (!matches!(readiness, FeatureReadiness::Ready | FeatureReadiness::Idle))
-            .then(|| t("speech-to-text-is-not-ready"))
+            .can_run(Feature::SpeechToText);
+        (!can_run).then(|| t("speech-to-text-is-not-ready"))
     }
 
     fn can_record(&self, cx: &App) -> bool {
