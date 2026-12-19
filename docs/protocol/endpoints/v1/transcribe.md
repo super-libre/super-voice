@@ -1,10 +1,11 @@
 # `POST /stt/transcribe`
 
-> **Realtime models** — models with `realtime = true` in their backend
-> configuration — are driven over
-> [`GET /v1/stt/transcribe/realtime`](../../backend/contract.md#consumer-facing-endpoint)
-> (a WebSocket endpoint) rather than this route. `POST /v1/stt/transcribe` is for
-> non-realtime models only.
+> **Realtime models** (`realtime = true` in their backend configuration) are
+> served by this route too. Only the daemon records: when it records with a
+> realtime model, it streams the recording to the model at 16 kHz as it
+> captures it, and the model's own previews come back as `preview` frames with
+> `source: "stream"`. No client sends the daemon live audio. See
+> [backend/contract.md: Realtime transcription](../../backend/contract.md#realtime-transcription).
 
 Start a transcription. The same endpoint covers four use cases,
 dispatched on the request body:
@@ -217,6 +218,10 @@ then means no model is selected.
   `wait: false`.
 - **A request carrying `audio_data`** waits for the load and answers with the
   transcription.
+
+When the model gives no answer for a recording, because its backend hung up or
+exited, the daemon loads the model again and transcribes the recording once
+more before it reports a failure.
 
 A failure is also surfaced to the user according to the
 [`/settings/notification_method`](./settings/notification_method.md) setting. With the default,

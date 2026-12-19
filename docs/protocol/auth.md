@@ -381,7 +381,7 @@ endpoints leak no per-scope information.
 The endpoints and topics each scope unlocks live in the dedicated
 docs — those are the source of truth, not duplicated here:
 
-- `transcribe` — `/stt/transcribe`, `/stt/transcribe/stop`, `/stt/transcribe/realtime`, and the tool `listen` on [`/mcp`](./mcp.md); see [transcribe.md](./scopes/transcribe.md).
+- `transcribe` — `/stt/transcribe`, `/stt/transcribe/stop`, and the tool `listen` on [`/mcp`](./mcp.md); see [transcribe.md](./scopes/transcribe.md).
 - `speak` — `/tts/speak`, `/tts/speak/stop`, `/tts/speak/stream`, and the tool `speak` on [`/mcp`](./mcp.md), and a question asked with `listen`; see [speak.md](./scopes/speak.md).
 - `synthesize` — `/tts/synthesize`; see [synthesize.md](./scopes/synthesize.md).
 - `status` — `GET /status`; see [status.md](./scopes/status.md).

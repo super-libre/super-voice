@@ -233,9 +233,9 @@ on the primary subtag, so one listing `es` takes `es-MX`. When the language is
 not known — no setting, or `auto` — the post-processor runs as before.
 
 **What it applies to:** every final transcript — the daemon's own recording flow
-and [`POST /stt/transcribe`](./transcribe.md). It deliberately does **not** apply to
-preview text or to [realtime sessions](../../backend/contract.md#consumer-facing-endpoint): both are
-latency paths, and a preview is rewritten again on the next pass anyway.
+and [`POST /stt/transcribe`](./transcribe.md), a realtime model's included. It
+deliberately does **not** apply to preview text: a preview is on the latency
+path, and it is rewritten again on the next pass anyway.
 
 A post-processor is driven over
 [`POST /v1/process`](../../backend/contract.md#post-v1process); what it does with

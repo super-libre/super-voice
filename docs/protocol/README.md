@@ -57,8 +57,10 @@ What the protocol gives you:
   (`GET /events?topics=…`) to recording state, speaking state, playback
   progress, audio frequency bands, model/download status, and final
   transcription text. See [endpoints/v1/events.md](./endpoints/v1/events.md).
-- **Realtime transcription.** Realtime-capable models are driven over a
-  WebSocket session at `/stt/transcribe/realtime`.
+- **Realtime transcription.** With a realtime-capable model, the daemon
+  streams what it records to the model as it captures it. Its live text
+  reaches you as previews on `/stt/transcribe` and on the event stream. Only
+  the daemon records: no client sends it live audio.
 - **Streaming text in.** Send an LLM's reply as it is generated over a
   WebSocket at [`/tts/speak/stream`](./endpoints/v1/tts/speak/stream.md), and
   the daemon speaks each sentence as it completes.
@@ -124,7 +126,6 @@ knowing them means most paths can be guessed rather than looked up:
 |---|---|---|---|
 | `/v1/stt/transcribe` | `POST` | `transcribe` | [transcribe.md](./endpoints/v1/transcribe.md) |
 | `/v1/stt/transcribe/stop` | `POST` | `transcribe` | [transcribe/stop.md](./endpoints/v1/transcribe/stop.md) |
-| `/v1/stt/transcribe/realtime` | `GET` (WebSocket) | `transcribe` | [backend/contract.md](./backend/contract.md#consumer-facing-endpoint) |
 | `/v1/stt/context/list` | `GET` | `settings` | [context.md](./endpoints/v1/context.md#get-sttcontextlist) |
 | `/v1/stt/context/{id}` | `GET`, `POST`, `DELETE` | `settings` | [context.md](./endpoints/v1/context.md#get-sttcontextid) |
 | `/v1/stt/context/active` | `GET`, `POST` | `settings` | [context.md](./endpoints/v1/context.md#get-sttcontextactive) |

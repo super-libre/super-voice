@@ -51,7 +51,6 @@ graph TD
     %% Transcribe Endpoints
     R_Transcribe -.-> E3["POST /"]
     R_Transcribe -.-> E4["POST /stop"]
-    R_Transcribe -.-> E5["GET /realtime (WebSocket)"]
 
     %% Dictation context Endpoints
     R_Context -.-> E6["GET /list"]
