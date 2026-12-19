@@ -162,7 +162,7 @@ async fn settings_scope_endpoints() {
 
     // --- GET /audio_themes ---
     // Pin the wire values, not just the shape: they must be the documented
-    // snake_case tokens (docs/protocol/endpoints/v1/audio_themes.md), e.g.
+    // snake_case tokens (docs/protocol/endpoints/v1/settings/audio_theme/list.md), e.g.
     // `scifi` — not the PascalCase variant names.
     let (s, body) = raw_get_json(&http_socket, "/settings/audio_theme/list", &settings_token).await;
     assert_eq!(s, StatusCode::OK);

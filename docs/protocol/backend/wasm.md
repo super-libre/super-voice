@@ -22,8 +22,8 @@ The backend is compiled to a `wasm32-wasip2` component that **exports
 handing it the request — there is no socket and no separate process. The
 component implements the [`/v1` routes](./contract.md#the-v1-contract) by
 dispatching on the request path and method, returning the same payloads a
-subprocess backend would serve, including the SSE form of
-`POST /v1/transcribe` and the framed audio body of `POST /v1/synthesize`.
+subprocess backend would serve, including the framed audio body of
+`POST /v1/synthesize`.
 
 Because invocation is a direct in-process call, the WASM transport has no IPC
 overhead and no socket lifecycle. "Spawning" a backend is instantiating the
@@ -147,8 +147,9 @@ synthesis model loads but no client can reach it. See
 Declare `[capabilities] websocket = true` in `backend.toml` and mark at
 least one model with `realtime = true`. A backend that declares
 `websocket = true` without `realtime = true` on any model passes validation
-but the capability is never invoked. A `subprocess` backend may not declare
-`websocket = true`; it is rejected at discovery.
+but the capability is never invoked. A `subprocess` backend may declare
+`websocket = true` from contract `v5`; see
+[subprocess.md](./subprocess.md#implementation-checklist).
 
 ### WIT interfaces
 
@@ -187,11 +188,14 @@ handle: func(
 ) -> result<_, ws-error>;
 ```
 
-The daemon invokes `handle` once per consumer realtime session. `headers`
-carries the daemon-injected `x-voice-*` context (model name,
-secrets, options, and for speech to text the dictation context when the backend
-declares it) as UTF-8 key/value pairs. `consumer` is the host-owned consumer
-WebSocket.
+The daemon invokes `handle` once per realtime session, which is once per take
+it records with a realtime model. `headers` carries the daemon-injected
+`x-voice-*` context (model name, secrets, options, and for speech to text the
+dictation context when the backend declares it) as UTF-8 key/value pairs.
+`consumer` is the host-owned stream of the session's frames. The daemon's
+recording comes in on it at 16 kHz, and the guest's `preview`, `done` and
+`error` frames go back on it, unchanged both ways. No client opens it: only
+the daemon records.
 The component pumps frames between `consumer` and any upstream connection
 it opens, returning when the session ends.
 
@@ -229,10 +233,8 @@ resource. A guest must still call `recv` to take it.
 - Declare `kind = "wasm"`, an `entrypoint`, the `allowed_hosts` the backend
   needs, and any `[[secrets]]` or `[[options]]` in [backend.toml](./config.md).
 - Implement the [`/v1` routes](./contract.md#the-v1-contract) by dispatching
-  on method and path; stream `event: preview` / `event: done` for
-  `POST /v1/transcribe` when `options.stream_realtime` is set, and emit
-  `audio` frames from `POST /v1/synthesize` as they are produced rather than
-  buffering the whole utterance.
+  on method and path, and emit `audio` frames from `POST /v1/synthesize` as
+  they are produced rather than buffering the whole utterance.
 - Make all outbound calls through `wasi:http/outgoing-handler`; do not rely
   on raw sockets.
 - Read secrets and options from the injected `x-voice-secret-*` and

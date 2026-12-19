@@ -532,7 +532,8 @@ backend's `kind`.
 
 `[assets]` is required for registry publication (the indexer rejects a release
 without the table matching the backend's `kind`) and optional for backends
-installed locally — an imported directory has no release artifacts to declare.
+installed from a folder, which has no release artifacts to declare. A folder
+says what its build runs on in [`build.json`](#buildjson).
 
 Wasm backends declare a single file:
 
@@ -651,6 +652,32 @@ containing path-traversal entries (`..`, absolute paths) or symlinks that
 escape the archive root are rejected by the registry indexer and by the
 daemon's installer.
 
+### `build.json`
+
+A `subprocess` backend installed from a folder has no release asset to say
+which frameworks its build runs on. The build says it itself, in a `build.json`
+beside `backend.toml`. The step that builds the backend writes it.
+
+```json
+{ "target": "x86_64-unknown-linux-gnu", "accel": ["cuda", "cpu"], "cuda_major": 13 }
+```
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `target` | string | yes | Rust target triple of the build. |
+| `accel` | string or array of strings | yes | Every framework the build runs on, and only those: `"cpu"`, `"cuda"`, `"rocm"`, `"metal"` or `"vulkan"`. |
+| `cuda_major` | integer | no | As in [`[[assets.subprocess]]`](#assets). |
+| `cuda_sm` | integer | no | As in [`[[assets.subprocess]]`](#assets). |
+| `cudnn` | bool | no | As in [`[[assets.subprocess]]`](#assets). Defaults `false`. |
+
+The daemon records the file at install, and runs a model only on a framework
+the build lists and this machine has. Without the file, the daemon does not
+know what the build runs on, and offers every framework this machine has.
+
+A folder is refused with `422 manifest_invalid` when its `build.json` does not
+parse, misses a required field, has an empty `accel`, names an unknown
+framework or is a symlink. A `wasm` backend ignores the file.
+
 ## `[capabilities]`
 
 Optional feature flags that unlock transport extensions beyond the base `/v1`
@@ -695,7 +722,7 @@ processing_interval_ms = 1000
 | `supported_devices`      | array of string | yes      | Whether the model can use an accelerator at all — which accelerator an installed build actually targets is a property of the [asset](#assets), not the model. Non-empty, drawn from `["cpu", "gpu", "none"]`. `"cuda"` and `"metal"` are accepted input spellings for `"gpu"`; the daemon normalizes them and never emits them. `"none"` is the sentinel for remote/online models and must be the only entry when present. |
 | `estimated_vram_bytes`   | integer         | no       | Conservative GPU memory estimate. Default `0`; use `0` for cloud models. |
 | `processing_interval_ms` | integer         | no       | Suggested minimum interval between streaming passes, in ms.      |
-| `realtime`               | bool            | no       | When `true`, the model is driven over the consumer-facing WebSocket endpoint (`GET /v1/stt/transcribe/realtime`) rather than batch `POST /v1/transcribe`. Requires `[capabilities] websocket = true`. On a `subprocess` backend (from `v5`), the model is still served by `POST /v1/transcribe` as well. Default `false`. For a synthesis model it is **reserved**: the transport works, but no session payload is defined yet. |
+| `realtime`               | bool            | no       | When `true`, the daemon streams what it records to the model in a realtime session (see [contract.md: Realtime transcription](./contract.md#realtime-transcription)) rather than sending the take to batch `POST /v1/transcribe`. Requires `[capabilities] websocket = true`. On a `subprocess` backend (from `v5`), the model is still served by `POST /v1/transcribe` as well. Default `false`. For a synthesis model it is **reserved**: the transport works, but no session payload is defined yet. |
 | `force_preview_support`  | bool            | no       | **Speech to text only.** A `v2` field. Force live previews onto a model that has none of its own: while its microphone is open, the daemon re-transcribes a sliding window of the capture every `processing_interval_ms` and shows the result. Each pass is a full transcription the final pass repeats, and for an online model a billed request whose output is discarded, so it is off unless the manifest turns it on. Default `false`. Not consulted for a `realtime` model, which streams its own previews. See [previews](../endpoints/v1/transcribe.md#previews). |
 | `accepts_context`        | bool            | no       | **Speech to text only.** Hand this model the user's [dictation context](../endpoints/v1/context.md): an `x-voice-prompt` and an `x-voice-vocabulary` header on every `/v1` request for it (see [contract.md — Request headers](./contract.md#request-headers)). Said per model, because an upstream API may take a prompt for one of its models and not another. Declare it only on a model that reads the headers: a settings UI uses it to tell the user which models will hear a vocabulary they typed. Not transport-restricted, so a `subprocess` backend reads the headers exactly as a `wasm` one does, and not tied to a generation, like the `[capabilities] context` it replaces. Default `false`, which means neither header is sent. |
 | `max_input_chars`        | integer         | no       | **Text to speech only.** Longest `text` the model accepts in one `POST /v1/synthesize`. Absent means unbounded: the daemon sends whole utterances and never splits for length. When set, the daemon chunks on sentence boundaries to stay under it. Must be non-zero. |

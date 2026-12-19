@@ -54,6 +54,7 @@ Authorization: Bearer …64hex…
     "model":  "kokoro-82m",
     "loaded": true,
     "state":  "loaded",
+    "load_failure": null,
     "device": {
       "preference":     "gpu",
       "resolved_accel": "cuda"
@@ -79,10 +80,37 @@ time. `loaded` is what says whether it is up.
 A Speak button is live when `state` is `loaded` or `idle`: an `idle` model
 loads for the speak, which waits for it.
 
+`load_failure` says why the last load of that model failed, whoever asked for
+it: a client, the daemon's start, or a request that needed the model. It is
+`null` when there is no failure to report.
+
+```json
+"load_failure": {
+  "model": "kokoro-82m",
+  "error": "backend stopped making progress: its load has not moved in 120 seconds (Building kernels)."
+}
+```
+
+| Field   | Type   | Notes                                                                                   |
+|---------|--------|-----------------------------------------------------------------------------------------|
+| `model` | string | The model that did not load: the slot's `model`.                                        |
+| `error` | string | Why, for a person to read. It can be several lines long, with the backend's last output. |
+
+The daemon keeps it until the stage's next load starts, its model or backend
+changes, or the model is unloaded. A restart forgets it. A load the user
+cancelled is not a failure.
+
+`state` does not say that a load failed. With
+[idle unload](../../settings/idle_unload.md) on, it is `idle`, because the next
+request that needs the model tries to load it again. Otherwise it is `not_loaded`. So a
+client checks `load_failure` before it shows an `idle` stage as ready.
+
+A daemon older than the field leaves it out. Read that as `null`.
+
 An empty slot reports `null` rather than omitting the keys:
 
 ```json
-{ "stage": 1, "model": null, "loaded": false, "state": "not_loaded", "device": null, "switch": null }
+{ "stage": 1, "model": null, "loaded": false, "state": "not_loaded", "load_failure": null, "device": null, "switch": null }
 ```
 
 While a load is in flight, `switch` is populated and `model`/`loaded` still
@@ -154,8 +182,8 @@ load — a missing secret, a download that could not complete — the backend an
 the model stay selected and **no model is loaded**: the daemon does not
 silently restore the model that was running, because a client that asked for a
 switch and got a success would otherwise be speaking in the old voice without
-being told. The next start loads the selected model again, and with
-[idle unload](../../settings/idle_unload.md) on, so does the next speak.
+being told. `load_failure` says why. The next start loads the selected model
+again, and with [idle unload](../../settings/idle_unload.md) on, so does the next speak.
 
 Anything being spoken is stopped when the switch starts: the switch is the newer
 request, the same way a second [`POST /tts/speak`](../speak.md) supersedes the

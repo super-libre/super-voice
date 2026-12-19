@@ -51,6 +51,17 @@ host in the URL picks the adapter when it is absent.
 }
 ```
 
+For a `subprocess` backend, the answer also has `runs_on`. For a folder whose
+`build.json` lists `cuda` and `cpu`:
+
+```jsonc
+{
+  "backend": { "kind": "subprocess" /* … */ },
+  "warning": "unverified_source",
+  "runs_on": ["cuda", "cpu"]
+}
+```
+
 Status: `200 OK`.
 
 `backend` is a `RegistryBackend`, field-identical to a
@@ -60,6 +71,14 @@ exactly as the listing decides it.
 
 `warning` carries `unverified_source` for the custom-repo and local-import
 routes, matching the install response. It is absent for a registry `source`.
+
+`runs_on` names the frameworks the backend would run on once installed. For a
+folder, it is what the folder's
+[`build.json`](../../../backend/config.md#buildjson) lists. For a repository or
+a registry `source`, it is the frameworks this machine can run a build of the
+release on, best first. It is absent when there is nothing to name: a folder
+with no `build.json`, a release with no build for this machine, a `wasm`
+backend, or a daemon older than the field.
 
 **An incompatible host is not an error here.** `/registry/backend/install`
 answers `422 incompatible` because there is nothing it can do; a preview
@@ -90,6 +109,6 @@ Bodies are shortened to the code, as on
 |---|---|
 | `400` | Body has zero or more than one of `source` / `repo_url` / `local_path`. Body: `{"error":"bad_request"}`. For Custom-repo, `repo_url` not a `<host>/<owner>/<repo>` reference: `{"error":"bad_repo_url"}`; no forge adapter serves its host and no `forge` was sent: `{"error":"unsupported_forge"}`. For Import-from-dir, `local_path` not an absolute path: `{"error":"bad_local_path"}`. |
 | `404` | `source` not in the cached or refreshed index, or the repo has no published release, or `<local_path>` / its `backend.toml` / its entrypoint does not exist: `{"error":"not_found"}`. |
-| `422` | `backend.toml` invalid: `{"error":"manifest_invalid"}` or `{"error":"manifest_too_large"}`; a declared asset is missing from the release: `{"error":"asset_missing"}`; the manifest's `source` is not the repo it was fetched from (identity spoofing): `{"error":"source_mismatch"}`. |
+| `422` | `backend.toml` invalid: `{"error":"manifest_invalid"}` or `{"error":"manifest_too_large"}`; a folder's `build.json` cannot be used: `{"error":"manifest_invalid"}`; a declared asset is missing from the release: `{"error":"asset_missing"}`; the manifest's `source` is not the repo it was fetched from (identity spoofing): `{"error":"source_mismatch"}`. |
 | `502` | Custom-repo: forge API unreachable. Body: `{"error":"forge_unavailable"}`. |
 | `503` | Registry index unreachable and no cache. Body: `{"error":"registry_unavailable"}`. |

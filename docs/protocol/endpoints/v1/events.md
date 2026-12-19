@@ -219,9 +219,10 @@ subscriber "not speaking" during speech.
 
 | Topic                   | Scope           | Payload                                                                                                                                                                                                                                                                          |
 |-------------------------|-----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `daemon_status_changed` | `daemon_status` | Heterogeneous; the `status` field discriminates: `loading_model`, `ready` (carries `model_loaded`, `model_state` — `loaded`, `idle` (out of memory, and the next request that needs it loads it: what an idle unload leaves) or `not_loaded` (nothing loads it until a load: what an unload leaves), as [`GET /stt/pipeline/{stage}/model`](./pipeline/model.md) reports it, absent from a daemon older than the field — and optionally `actual_device` / `preferred_device` / `model_name`), `model_switched` (carries the full identity of the now-active model — `model_name`, `source`, `actual_device` — so a client can record it without prior state; emitted whenever a model becomes active: a user switch, the daemon's startup load of the persisted model, or an in-place reload to apply a changed secret/option, each immediately followed by the matching `ready`), `switching_device`, `loading_model_for_device`, `device_switch_error`, `active_backend_changed` (carries `source` — the active backend's repo id, or `null` when the backend is cleared), `settings_changed` (carries `setting` — the changed setting: the name of any `/settings/{name}` endpoint, such as `"write_method"` or `"volume"`, `"post_processor"`, `"contexts"`, `"voice"`, `"voices"`, `"options"` or `"secrets"`; signals clients to re-fetch that settings state, e.g. a per-model language that follows the global value, the [dictation contexts](./context.md) another app just edited, or a write method another client changed), `update_available` (carries `latest_version` — the candidate release's tag; emitted when a check newly finds an available update or the candidate version changes; clients should refetch [`GET /update`](./update.md) on receipt), `shortcuts_paused` and `shortcuts_resumed` (carry nothing else; a client began recording a shortcut's new keys, so the macOS shortcut listener lets go of its keys, and the pause ended, so it takes them again; see [`/shortcuts/pause`](./shortcuts.md#shortcutspause)). Always includes `timestamp`. The variants describing a stage running a model — `loading_model`, `loading_model_for_device`, `model_switched`, `ready`, `switching_device`, `device_switch_error` — also carry `stage`, the [`/stt/pipeline/{stage}`](./pipeline/stage.md) position whose model they are about: every stage reports its own lifecycle here, and these events are the only notice a client gets of a load it did not start (the daemon's startup load, or another client's). A payload without `stage` comes from a daemon older than the field and is stage 1's, the only stage that emitted them then. The daemon-wide facts — `settings_changed`, `update_available`, `active_backend_changed`, `shortcuts_paused`, `shortcuts_resumed` — carry no stage. |
+| `daemon_status_changed` | `daemon_status` | Heterogeneous; the `status` field discriminates: `loading_model`, `ready` (carries `model_loaded`, `model_state` — `loaded`, `idle` (out of memory, and the next request that needs it loads it: what an idle unload leaves) or `not_loaded` (nothing loads it until a load: what an unload leaves), as [`GET /stt/pipeline/{stage}/model`](./pipeline/model.md) reports it, absent from a daemon older than the field — and `load_failure`, only on the `ready` a failed load ends with (`model` and `error`: which model did not load, and why), and optionally `actual_device` / `preferred_device` / `model_name`), `model_switched` (carries the full identity of the now-active model — `model_name`, `source`, `actual_device` — so a client can record it without prior state; emitted whenever a model becomes active: a user switch, the daemon's startup load of the persisted model, or an in-place reload to apply a changed secret/option, each immediately followed by the matching `ready`), `switching_device`, `loading_model_for_device`, `device_switch_error`, `active_backend_changed` (carries `source` — the active backend's repo id, or `null` when the backend is cleared), `settings_changed` (carries `setting` — the changed setting: the name of any `/settings/{name}` endpoint, such as `"write_method"` or `"volume"`, `"post_processor"`, `"contexts"`, `"voice"`, `"voices"`, `"options"` or `"secrets"`; signals clients to re-fetch that settings state, e.g. a per-model language that follows the global value, the [dictation contexts](./context.md) another app just edited, or a write method another client changed), `update_available` (carries `latest_version` — the candidate release's tag; emitted when a check newly finds an available update or the candidate version changes; clients should refetch [`GET /update`](./update.md) on receipt), `shortcuts_paused` and `shortcuts_resumed` (carry nothing else; a client began recording a shortcut's new keys, so the macOS shortcut listener lets go of its keys, and the pause ended, so it takes them again; see [`/shortcuts/pause`](./shortcuts.md#shortcutspause)). Always includes `timestamp`. The variants describing a stage running a model — `loading_model`, `loading_model_for_device`, `model_switched`, `ready`, `switching_device`, `device_switch_error` — also carry `stage`, the [`/stt/pipeline/{stage}`](./pipeline/stage.md) position whose model they are about: every stage reports its own lifecycle here, and these events are the only notice a client gets of a load it did not start (the daemon's startup load, or another client's). A payload without `stage` comes from a daemon older than the field and is stage 1's, the only stage that emitted them then. The daemon-wide facts — `settings_changed`, `update_available`, `active_backend_changed`, `shortcuts_paused`, `shortcuts_resumed` — carry no stage. |
 | `download_progress`     | `daemon_status` | `{ "model_name", "source", "stage", "current_file", "file_index", "total_files", "bytes_downloaded", "total_bytes", "percentage", "status" ("verifying"/"downloading"/"loading_model"/"completed"/"cancelled"/"error"), "eta_seconds", "timestamp", "error"? }`. `bytes_downloaded`/`total_bytes`/`percentage` are per-file — all reset at each file boundary, so `percentage` (0–100) tracks the current file and the `file_index`/`total_files` counter conveys position in the set. Every load opens in `verifying`: each file already on disk is checked against its declared SHA-256 before anything is fetched, and when that check has to read the file (no verification stamp for these exact bytes) `bytes_downloaded` counts the bytes hashed so far, so a multi-GB checksum reports as a moving bar rather than a stall. A load whose files are all present goes `verifying` → `loading_model` without ever reporting `downloading` — a client must therefore take its wording from `status` and not assume a download is under way. `downloading` means bytes are coming off the network for the current file. `loading_model` is emitted once all files are on disk and the backend is loading weights into memory (an untracked phase); `percentage` pins to 100 for `loading_model` and `completed`. `error` is a human-readable failure detail present only on the terminal `status` = `"error"` tick (omitted otherwise), covering any switch failure — download, spawn, or weight-load — so a client can show why a switch failed without a second request. `source` is the backend serving `model_name` and `stage` the [`/stt/pipeline/{stage}`](./pipeline/stage.md) position the download is provisioning for — a model name alone does not say whose download it is, and both stages download through this tracker. A payload without `stage` comes from a daemon older than the field and is stage 1's. Throttled to ~1 % increments, plus an unthrottled publish on each file boundary and status change. |
 | `registry_install`      | `daemon_status` | Backend-registry install / refresh progress — a serialized registry event (`install.progress` / `install.completed` / `install.failed` / `refresh.completed` / `refresh.failed`). |
+| `backend_memory`        | `daemon_status` | `{ "backends": [{ "feature", "stage", "source", "model", "gpu_bytes"?, "ram_bytes"? }] }`: how much memory each loaded local backend is using, measured. See [Backend memory](#backend-memory). |
 
 Both features publish `daemon_status_changed` and `download_progress`. Each
 payload about a feature names it in `feature`: `"stt"` or `"tts"`. A client that
@@ -229,7 +230,7 @@ is about one feature ignores the other's — a speech model loading must not mov
 a dictation app's progress bar. The daemon's own news names no feature and is
 every client's: `update_available`, `shortcuts_paused` and `shortcuts_resumed`, and `settings_changed` for a setting that
 is the daemon's (the global `language`, `idle_unload`, `audio_theme`, `volume`,
-`notification_method`, `update_check_enabled`, `update_beta_optin`,
+`notification_method`, `ready_notifications`, `update_check_enabled`, `update_beta_optin`,
 `voice_commands`, `type_space_to_find_session`, `assistants_muted`), or a
 backend's, which can serve both features (`options`: one of a backend's
 [options](./backends/options.md) set or cleared; `secrets`: one of its
@@ -281,6 +282,51 @@ so pressing again cancels the preview that was about to play.
 the transcript and the recording itself stay behind the
 [`voices` scope](../../scopes/voices.md), which is granted separately from the
 `daemon_status` scope that carries this event.
+
+### Backend memory
+
+`backend_memory` says how much memory each loaded local backend is using, as
+measured, for both features.
+
+```
+event: backend_memory
+data: {"backends":[{"feature":"stt","stage":1,"source":"github.com/super-libre/super-stt-whisper","model":"large-v3-turbo","gpu_bytes":2791728742,"ram_bytes":734003200},{"feature":"tts","stage":1,"source":"github.com/super-libre/super-tts-kokoro","model":"kokoro-82m","gpu_bytes":0,"ram_bytes":785002496}]}
+```
+
+| Field       | Meaning |
+|-------------|---------|
+| `feature`   | `stt` or `tts`. |
+| `stage`     | The stage's number within its feature. |
+| `source`    | The backend's source. |
+| `model`     | The model it has loaded. |
+| `gpu_bytes` | The GPU memory the backend's process holds. `0` when it holds none. Absent when it can't be measured. |
+| `ram_bytes` | The RAM the backend's process holds for itself. A model file it maps rather than reads in is not counted. Absent when it can't be measured. |
+
+**Each event is the whole list.** It replaces the one before. A stage with no
+model in memory is not in it, and neither is an online model, which uses no
+memory on this computer. `{"backends":[]}` means no local model is loaded.
+
+**When an amount is absent.** The system may have no figure for a process. A
+`wasm` backend runs inside the daemon and has no process of its own, so a local
+model of one has neither amount.
+
+**Which amount to show.** Show `gpu_bytes` for a model loaded on a GPU
+framework, and `ram_bytes` for one loaded on the CPU. `device.resolved_accel`
+says which, on the stage's model slot
+([speech to text](./pipeline/model.md), [text to speech](./tts/pipeline/model.md)).
+Don't add the two together.
+
+**When it comes.** The current list comes right after `subscribed`, or as soon
+as it is measured for the first subscriber. After that, an event comes when a
+model is loaded or unloaded, and when an amount changes enough to show: by a
+tenth of a GiB, or by 10 MiB when it is under 0.1 GiB. The daemon measures after
+every load and unload, and every 5 seconds while a local model is loaded. It
+measures only while someone is subscribed, so subscribe only while you show the
+amounts.
+
+**A daemon older than this topic** refuses the whole subscription with
+`400 invalid_topic`. Open a stream of its own for this topic, so that your other
+topics still arrive.
 
 ### Assistants
 

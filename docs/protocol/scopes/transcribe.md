@@ -27,7 +27,6 @@ for the wire-level details (HTTP framing, SSE mechanics, example client code).
 |--------------------------------------------------------------|-----------|---------------------------------------------|
 | [`/stt/transcribe`](../endpoints/v1/transcribe.md)               | POST      | Start a transcription                       |
 | [`/stt/transcribe/stop`](../endpoints/v1/transcribe/stop.md)     | POST      | Stop an in-flight daemon-mic capture        |
-| `/stt/transcribe/realtime`                                       | GET (WS)  | Realtime WebSocket transcription session    |
 | [`/mcp`](../mcp.md)                                              | POST      | The MCP tool `listen`                       |
 
 [`/auth/request`](../endpoints/v1/auth/request.md),

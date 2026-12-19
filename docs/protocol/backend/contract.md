@@ -56,7 +56,7 @@ disambiguated by `source`. The daemon derives a model's `source` from the
 | Concern             | WASM backend                            | Subprocess backend                       |
 |---------------------|-----------------------------------------|------------------------------------------|
 | Use for             | Cloud / API models, light CPU work      | Local models, GPU inference              |
-| Delivery            | In-process component invocation         | HTTP/SSE over a pathname Unix socket     |
+| Delivery            | In-process component invocation         | HTTP over a pathname Unix socket, or a named pipe on Windows |
 | Contract exposure   | Exports `wasi:http/incoming-handler`    | Serves the `/v1` routes as an HTTP server |
 | Network egress      | `wasi:http/outgoing-handler`, allowlisted | None — the process is network-isolated  |
 | Sandbox             | wasmtime capability model               | systemd hardening + seccomp              |
@@ -64,7 +64,7 @@ disambiguated by `source`. The daemon derives a model's `source` from the
 
 Both deliver the same `/v1` request/response payloads. A WASM backend
 receives an HTTP `Request` by direct in-process invocation; a subprocess
-backend receives it over its socket. Nothing else about the contract
+backend receives it over its connection. Nothing else about the contract
 changes.
 
 ## The `/v1` contract
@@ -82,7 +82,8 @@ daemon's client-facing routes do.
 | GET    | `/v1/status`         | every model                       | Readiness state and load progress.                 |
 | GET    | `/v1/ping`           | every model                       | Liveness.                                          |
 | POST   | `/v1/cancel`         | `transcription`, `synthesis`      | Cancel an in-flight transcription or synthesis.    |
-| POST   | `/v1/transcribe`     | `transcription`                   | Transcribe audio; one-shot or streaming.           |
+| POST   | `/v1/transcribe`     | `transcription`                   | Transcribe audio.                                  |
+| GET    | `/v1/transcribe/realtime` | realtime models of subprocess backends (`v5`) | Stream one realtime session over WebSocket. |
 | POST   | `/v1/process`        | `post_processor`                  | Rewrite a finished transcript.                     |
 | POST   | `/v1/synthesize`     | `synthesis`                       | Synthesize speech; streams framed audio.           |
 | POST   | `/v1/voices`         | `synthesis`, cloned voices†       | Register a cloned voice's reference audio.         |
@@ -104,8 +105,9 @@ The rest of this section is shared by every role.
 The manifest's [`contract`](./config.md#contract-generations) names a
 *generation* of this agreement — which fields a `backend.toml` may declare
 and which routes exist to be served. Each generation extends the last: `v2` is
-`v1` plus `[[models]].role` and `POST /v1/process`, and `v4` adds
-`POST /v1/prepare` and text to speech. The table is in
+`v1` plus `[[models]].role` and `POST /v1/process`, `v4` adds
+`POST /v1/prepare` and text to speech, and `v5` lets a subprocess backend
+serve realtime sessions with `GET /v1/transcribe/realtime`. The table is in
 [contract generations](./config.md#contract-generations).
 
 A generation does not oblige a backend to serve all of it. What a backend must
@@ -207,7 +209,8 @@ The dictation context is speech to text's alone:
   running instance when the user edits a context, so the next request carries
   the new value. A realtime session is the exception, and only because of when
   it reads them: `ws-server.handle` is handed the headers once, at the start of
-  the session, so a context edited mid-recording applies to the next session
+  the session, and a subprocess backend reads them once from the upgrade
+  request, so a context edited mid-recording applies to the next session
   rather than the one in flight.
 
 ### `POST /v1/load`
@@ -243,7 +246,7 @@ Content-Type: application/json
 | Field      | Type   | Required | Notes                                                          |
 |------------|--------|----------|----------------------------------------------------------------|
 | `name`     | string | yes      | A model `name` the backend declares in its configuration.           |
-| `device`   | string | no       | The resolved accelerator for this load: `cpu`, `cuda`, `rocm`, `metal`, or `vulkan`. This is the accelerator the installed asset actually targets, not the user's `cpu`/`gpu` preference — the daemon resolves that preference against the asset it selected, so a build carrying more than one runtime is told which one to use. The same resolution is what external clients see as `resolved_accel` on a model's device, at [`/stt/pipeline/{stage}/model/{model}/device`](../endpoints/v1/pipeline/device.md#get-sttpipelinestagemodelmodeldevice) or [`/tts/pipeline/{stage}/model/{model}/device`](../endpoints/v1/tts/pipeline/device.md#get-ttspipelinestagemodelmodeldevice). **Absent** when the daemon has no record of which accelerator the installed build targets — an install performed from a local directory, for instance — in which case the backend selects for itself. The backend may still fall back; the actual device is reported by `GET /v1/status`. |
+| `device`   | string | no       | The resolved accelerator for this load: `cpu`, `cuda`, `rocm`, `metal`, or `vulkan`. This is the accelerator the installed asset actually targets, not the user's `cpu`/`gpu` preference — the daemon resolves that preference against the asset it selected, so a build carrying more than one runtime is told which one to use. The same resolution is what external clients see as `resolved_accel` on a model's device, at [`/stt/pipeline/{stage}/model/{model}/device`](../endpoints/v1/pipeline/device.md#get-sttpipelinestagemodelmodeldevice) or [`/tts/pipeline/{stage}/model/{model}/device`](../endpoints/v1/tts/pipeline/device.md#get-ttspipelinestagemodelmodeldevice). **Absent** when the daemon has no record of which accelerator the installed build targets, as for a folder install with no [`build.json`](./config.md#buildjson). The backend then selects for itself. The backend may still fall back; the actual device is reported by `GET /v1/status`. |
 | `provider` | string | no       | Present only when the model declares [`provider`](./config.md#models) in its configuration, echoed back verbatim. Carries no meaning to the daemon. |
 
 > **Compatibility.** `provider` was part of model identity before it became
@@ -436,8 +439,7 @@ Content-Type: application/json
 Cancel the in-flight transcription or synthesis, if any. The corresponding
 response terminates:
 
-1. A `/v1/transcribe` response ends, a streaming one with an `event: error` or
-   by closing.
+1. A `/v1/transcribe` response ends with an error or by closing.
 2. A `/v1/synthesize` response ends with an `error` frame if the body has
    already started, or by closing.
 
@@ -460,10 +462,7 @@ The routes a `transcription` or `post_processor` model serves.
 
 Transcribe audio the daemon has already captured. Backends never touch a
 microphone; the daemon owns capture and always passes samples in
-`audio_data`. The route returns a one-shot JSON result, or — when
-`options.stream_realtime` is `true` — a Server-Sent Events stream of
-`preview` frames followed by a final `done`, mirroring
-[transcribe.md](../endpoints/v1/transcribe.md).
+`audio_data`. The route returns a one-shot JSON result.
 
 **Request:**
 
@@ -471,12 +470,7 @@ microphone; the daemon owns capture and always passes samples in
 {
   "audio_data":  [0.012, -0.034, …],  // f32 PCM samples, required
   "sample_rate": 16000,               // Hz
-  "language":    "en",                // optional; must be in supported_languages
-  "options": {
-    // Emit incremental `event: preview` frames before the final
-    // `event: done`. Default: false.
-    "stream_realtime": true
-  }
+  "language":    "en"                 // optional; must be in supported_languages
 }
 ```
 
@@ -485,14 +479,13 @@ microphone; the daemon owns capture and always passes samples in
 | `audio_data`  | array   | yes      | f32 PCM samples.                                        |
 | `sample_rate` | number  | no       | Default `16000`.                                        |
 | `language`    | string  | no       | BCP-47 transcription language tag (e.g. `en`, `es-MX`, `es-419`) **or** the reserved `auto` (auto-detect). Permitted only for multilingual models; a non-`auto` tag must be one of the model's `supported_languages`. When omitted, the model's `primary_language` is used. |
-| `options`     | object  | no       | Per-request options; currently `stream_realtime`.       |
 
 The reserved value `language: "auto"` requests auto-detection: the backend maps
 it to its native mechanism (e.g. Deepgram `multi`, Whisper detect-from-audio)
 and falls back to the model's `primary_language` if it cannot. Backends MUST
 accept `auto` without error; it is never rejected with `unsupported_language`.
 
-**Response — one-shot (200):**
+**Response (200):**
 
 ```http
 HTTP/1.1 200 OK
@@ -500,15 +493,6 @@ Content-Type: application/json
 
 { "status": "success", "transcription": "hello world" }
 ```
-
-**Response — streaming (200):** a `text/event-stream` carrying zero or more
-`preview` frames then one `done`:
-
-| `event:`  | `data:` payload                      | When                                              |
-|-----------|--------------------------------------|---------------------------------------------------|
-| `preview` | `{ "text": "hello wor…" }`           | Incremental result while decoding continues.      |
-| `done`    | `{ "transcription": "hello world" }` | Final transcription; the stream closes after it.  |
-| `error`   | `{ "message": "..." }`               | Fatal error before `done`; the stream then closes. |
 
 **Errors:**
 
@@ -518,9 +502,6 @@ Content-Type: application/json
 | 400  | `unsupported_language`  | `language` is not in the model's `supported_languages`.       |
 | 409  | `not_ready`             | No model is loaded; check `GET /v1/status`.                   |
 | 500  | `inference_failed`      | The backend failed during inference.                          |
-
-Once a streaming response has started, late errors arrive as an in-stream
-`event: error` frame followed by the connection closing.
 
 ### `POST /v1/process`
 
@@ -587,49 +568,111 @@ the user's original text, which is never worse. See
 
 ### Realtime transcription
 
-Realtime models use a WebSocket endpoint rather than batch `POST /v1/transcribe`.
+Realtime models use a WebSocket session rather than batch `POST /v1/transcribe`.
 A model is realtime when `[[models]] realtime = true` is set in its backend
-configuration (see [config.md](./config.md#models)). The batch route is for
-non-realtime models only.
+configuration (see [config.md](./config.md#models)). A WASM realtime model
+serves only the WebSocket session. A subprocess realtime model also serves
+`POST /v1/transcribe`. The daemon uses it when a realtime session fails, and
+for whole clips.
 
-#### Consumer-facing endpoint
+Only the daemon records. No client sends it live audio: a client with a
+finished recording sends that to
+[`POST /v1/stt/transcribe`](../endpoints/v1/transcribe.md), and live text
+reaches clients through the daemon's [events](../endpoints/v1/events.md).
+While the daemon records with a realtime model, it streams the recording to
+the backend at 16 kHz as it captures it, one session per take:
 
-```
-GET /v1/stt/transcribe/realtime
-```
-
-The daemon serves this endpoint. It is **not** part of the backend-facing `/v1`
-contract above — the daemon bridges consumer WebSocket frames directly into the
-backend's `ws-server.handle` export (see
-[wasm.md — Realtime](./wasm.md#realtime-websocket)). The JSON control protocol
-below is interpreted by the backend guest, not by the daemon.
-
-**Auth:** same scope and bearer token as the daemon's `POST /v1/stt/transcribe`
-(the `transcribe` scope). The token must appear in the HTTP
-upgrade request's `Authorization: Bearer <token>` header.
+1. For a WASM backend, the daemon hands the frames to the backend's
+   `ws-server.handle` export (see
+   [wasm.md: Realtime](./wasm.md#realtime-websocket)). The backend guest
+   interprets the JSON control protocol below.
+2. For a subprocess backend, the daemon opens a WebSocket to the backend's own
+   [`GET /v1/transcribe/realtime`](#backend-facing-route-subprocess) and
+   relays the frames over it.
 
 #### Frame protocol
 
-The daemon is a pure relay: it shuttles WebSocket frames between the consumer
-and the backend guest without inspecting or rewriting the payload.
+The frames are the same for both transports.
 
 | Direction | Frame type | Payload |
 |-----------|-----------|---------|
-| Client → server | text | `{"type":"start","sample_rate":16000,"language":"en"}` — first frame; `language` is optional. |
-| Client → server | binary | Raw little-endian 16-bit PCM mono audio at the declared `sample_rate`. |
-| Client → server | text | `{"type":"stop"}` — optional explicit end; a WebSocket Close also ends the session. |
-| Server → client | text | `{"type":"preview","text":"…"}` — incremental partial transcript. |
-| Server → client | text | `{"type":"done","transcription":"…"}` — final transcript; the backend then closes. |
-| Server → client | text | `{"type":"error","message":"…"}` — fatal error; the backend then closes. |
+| Daemon → backend | text | `{"type":"start","sample_rate":16000,"language":"en"}`. The first frame. `language` is absent when no language is set, and for `auto`. |
+| Daemon → backend | binary | Raw little-endian 16-bit PCM mono audio at the `sample_rate` in `start`. Every frame holds whole samples. |
+| Daemon → backend | text | `{"type":"stop"}`. There is no more audio. A WebSocket Close also ends the session. |
+| Backend → daemon | text | `{"type":"preview","text":"…"}`. The transcript so far: all of it, not only what was added. |
+| Backend → daemon | text | `{"type":"done","transcription":"…"}`. The final transcript. The backend then closes. |
+| Backend → daemon | text | `{"type":"error","message":"…"}`. A fatal error. The backend then closes. |
+
+While the daemon records, it sends audio about every 100 ms, and one frame
+holds at most one second: 16,000 samples, 32,000 bytes. A take can start while
+its model loads. What was said meanwhile is then sent at once when the session
+opens, in frames of at most one second.
 
 #### Session lifecycle
 
-- The daemon holds the active model for the session's entire duration; a
-  model switch initiated while a session is open waits until the session ends.
-- A consumer disconnect ends the session promptly — the daemon detects the
-  close on the next relay write.
-- An idle session (no consumer frame arriving for 60 seconds) is aborted by
-  the daemon, releasing the model hold.
+1. The daemon holds the active model for the whole session. A model switch
+   started while a session is open waits until the session ends.
+2. The session lasts as long as the take. The take's time limit ends it, as
+   it ends any take.
+3. The daemon publishes each `preview` as a live preview in its events, and
+   takes `done` as the take's transcript.
+4. Once the recording has ended, a session that takes no frame for 30 seconds
+   has failed.
+5. When a session fails, the daemon transcribes the whole take another way. A
+   subprocess backend gets it through `POST /v1/transcribe`. A WASM backend
+   gets it in a new session that sends the whole take at once, without
+   `language`, in frames of at most 32,768 bytes. A clip that a client sends
+   for a WASM realtime model arrives the same way.
+
+#### Backend-facing route (subprocess)
+
+```
+GET /v1/transcribe/realtime
+```
+
+A subprocess backend serves this route next to its others, for each model that
+declares `realtime = true`. It needs contract `v5` and
+`[capabilities] websocket = true`. The daemon opens one WebSocket per session.
+
+1. The upgrade request carries the same headers as
+   [`POST /v1/transcribe`](#post-v1transcribe), including `x-voice-model` and
+   the dictation context headers. The backend reads them once, at the start of
+   the session.
+2. The backend has 10 seconds to accept the upgrade.
+3. After `stop`, the backend sends one `done`, then a WebSocket Close. On a
+   fatal failure it sends one `error`, then a WebSocket Close. The daemon
+   treats the session as over at `done` or `error`, without waiting for the
+   WebSocket Close.
+4. When the daemon ends a session without `stop`, it sends a WebSocket Close,
+   and the backend ends the session.
+5. A backend refuses a session it cannot serve with an `error` frame.
+
+The session fails when any of these happens:
+
+| What happens | Limit |
+|---|---|
+| The WebSocket does not open | 10 seconds |
+| The backend sends `error`, or the connection ends before `done` | none |
+| The backend does not read a frame the daemon sends | 30 seconds for each frame |
+| The backend sends nothing after `stop` | 30 seconds, counted again from each frame it sends |
+
+There is no limit on the backend's silence before `stop`.
+
+After a failed session, the daemon sends the whole take to
+`POST /v1/transcribe`:
+
+1. If the backend process has exited, the daemon starts it and loads the model
+   again first.
+2. The backend has 60 seconds plus twice the length of the audio to answer. A
+   `POST /v1/transcribe` that does not follow a failed session has no limit.
+
+When the transcription of a take gets no answer, because the backend hung up,
+cannot be reached or ran past that limit, the daemon loads the model again and
+sends the take once more. It does so only once, for realtime models and others
+alike. An error the backend answers with is final.
+
+The mock backend, `super-voice-daemon/src/bin/mock_backend.rs`, is a working
+example.
 
 ## Text to speech
 

@@ -31,7 +31,7 @@ need, and the user approves that set.
 | `recording_events`      | Subscribe to recording lifecycle events on `/events`                        | [recording_events](./scopes/recording_events.md)   |
 | `audio_visualization`   | Subscribe to frequency-band visualization data on `/events`                 | [audio_visualization](./scopes/audio_visualization.md) |
 | `global_transcriptions` | Subscribe to **every** app's live + final transcription text on `/events`   | [global_transcriptions](./scopes/global_transcriptions.md) |
-| `daemon_status`         | Subscribe to model/device/download/registry status on `/events`             | [daemon_status](./scopes/daemon_status.md)         |
+| `daemon_status`         | Subscribe to model/device/download/registry/memory status on `/events`      | [daemon_status](./scopes/daemon_status.md)         |
 | `speak`                 | Play synthesized speech; stop speech, including another app's               | [speak](./scopes/speak.md)                         |
 | `synthesize`            | Make spoken audio of any text and take it away as a WAV file                 | [synthesize](./scopes/synthesize.md)               |
 | `voices`                | Add, list, play back, rename, and delete cloned-voice recordings            | [voices](./scopes/voices.md)                       |
@@ -381,7 +381,7 @@ endpoints leak no per-scope information.
 The endpoints and topics each scope unlocks live in the dedicated
 docs — those are the source of truth, not duplicated here:
 
-- `transcribe` — `/stt/transcribe`, `/stt/transcribe/stop`, `/stt/transcribe/realtime`, and the tool `listen` on [`/mcp`](./mcp.md); see [transcribe.md](./scopes/transcribe.md).
+- `transcribe` — `/stt/transcribe`, `/stt/transcribe/stop`, and the tool `listen` on [`/mcp`](./mcp.md); see [transcribe.md](./scopes/transcribe.md).
 - `speak` — `/tts/speak`, `/tts/speak/stop`, `/tts/speak/stream`, and the tool `speak` on [`/mcp`](./mcp.md), and a question asked with `listen`; see [speak.md](./scopes/speak.md).
 - `synthesize` — `/tts/synthesize`; see [synthesize.md](./scopes/synthesize.md).
 - `status` — `GET /status`; see [status.md](./scopes/status.md).

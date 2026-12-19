@@ -83,6 +83,7 @@ scope and asked for `daemon_status_changed` or `download_progress`.
 | [`/settings/write_method`](../endpoints/v1/settings/write_method.md)          | POST, GET  | Keyboard simulation method (auto / built_in / xdg_desktop_portal / ydotool)                   |
 | [`/settings/write_method/test`](../endpoints/v1/settings/write_method/test.md) | POST      | Type a test string with the configured method; reports the backend it resolved to                     |
 | [`/settings/notification_method`](../endpoints/v1/settings/notification_method.md) | POST, GET  | How recording and synthesis failures are surfaced (auto / desktop / typed / off)                      |
+| [`/settings/ready_notifications`](../endpoints/v1/settings/ready_notifications.md) | POST, GET  | Whether a desktop notification says when a feature's models are ready                                |
 | [`/settings/pronunciations`](../endpoints/v1/settings/pronunciations.md) | POST, GET | How to say words, applied to every text spoken |
 | [`/settings/read_method`](../endpoints/v1/settings/read_method.md)            | POST, GET  | Where `/tts/speak/read` reads from (selection / clipboard)                                            |
 | [`/backend/list`](../endpoints/v1/backends.md)                  | GET, DELETE | List installed backends; uninstall a backend                                                  |

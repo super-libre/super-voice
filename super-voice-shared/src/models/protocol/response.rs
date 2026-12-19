@@ -44,7 +44,7 @@ pub struct DaemonResponse {
     /// `"cpu"` when the preference itself is `"cpu"` (nothing to resolve);
     /// `"cuda"`/`"rocm"`/`"metal"`/`"vulkan"` once a local model has loaded
     /// onto a `"gpu"` preference; JSON `null` when the preference is `"gpu"`
-    /// but nothing has loaded yet. See `docs/protocol/endpoints/v1/active_device.md`.
+    /// but nothing has loaded yet. See `docs/protocol/endpoints/v1/pipeline/device.md`.
     ///
     /// Doubly `Option`: the outer layer is "irrelevant to this response"
     /// (omitted, as for every other field here); the inner layer is the
@@ -86,18 +86,18 @@ pub struct DaemonResponse {
     pub daemon_config: Option<Value>,
 
     // Installed-backends catalog (GET /backend/list): array of backend objects
-    // with their models, secrets, and options. See docs/protocol/endpoints/v1/backend/list.md.
+    // with their models, secrets, and options. See docs/protocol/endpoints/v1/backends.md.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backends: Option<Value>,
 
     // Per-backend secret list (GET /backend/{source}/secret): array of
     // `{name, label, required, configured}` objects.
-    // See docs/protocol/endpoints/v1/backend/list.md.
+    // See docs/protocol/endpoints/v1/backends.md.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secrets: Option<Value>,
 
     // Active backend (GET /active_backend): `{ source, name, model_loaded }`,
-    // or absent when idle. See docs/protocol/endpoints/v1/active_backend.md.
+    // or absent when idle. See docs/protocol/endpoints/v1/pipeline/stage.md.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_backend: Option<Value>,
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! `/backend/list` — the backends installed on this machine.
 //!
-//! Contract: `docs/protocol/endpoints/v1/backend/list.md`.
+//! Contract: `docs/protocol/endpoints/v1/backends.md`.
 //!
 //! The catalog and one backend's removal are here, at the paths they answer on;
 //! the sub-resources each get their own module — [`options`] for

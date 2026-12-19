@@ -17,6 +17,9 @@ This setting controls the additional, human-facing notice.
 | `typed`   | Type a fixed notice into the focused window.                                                   |
 | `off`     | Log the failure only; never surface it.                                                        |
 
+This setting is about failures only. Whether the user is told that models are
+ready is [`/settings/ready_notifications`](./ready_notifications.md).
+
 `desktop` was called `dbus` before macOS support; the name now describes what
 the user sees rather than one platform's transport for it. Neither this
 endpoint nor the config file accepts the old token.

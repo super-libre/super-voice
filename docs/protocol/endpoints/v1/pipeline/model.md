@@ -38,6 +38,7 @@ Content-Type: application/json
     "model":  "whisper-large-v3",
     "loaded": true,
     "state":  "loaded",
+    "load_failure": null,
     "device": {
       "preference":     "gpu",
       "resolved_accel": "cuda"
@@ -61,13 +62,41 @@ time. `loaded` is what says whether it is up. Both stages answer this way; stage
 | `idle`       | out of memory, and the next request that needs it loads it: [idle unload](../settings/idle_unload.md) is on, and the stage is on with a model selected. What an idle unload leaves. |
 | `not_loaded` | out of memory, and nothing loads it until a [load](#post-sttpipelinestagemodel): no model is selected, the stage is switched off, or idle unload is off. |
 
-A client shows an `idle` stage as ready: a recording starts capturing at once
-while the model loads, and only its transcript can wait for the load.
+A client shows an `idle` stage with no `load_failure` as ready: a recording
+starts capturing at once while the model loads, and only its transcript can wait
+for the load.
+
+`load_failure` says why the last load of that model failed, whoever asked for
+it: a client, the daemon's start, or a request that needed the model. It is
+`null` when there is no failure to report.
+
+```json
+"load_failure": {
+  "model": "whisper-large-v3",
+  "error": "backend stopped making progress: its load has not moved in 120 seconds (Building kernels)."
+}
+```
+
+| Field   | Type   | Notes                                                                                   |
+|---------|--------|-----------------------------------------------------------------------------------------|
+| `model` | string | The model that did not load: the slot's `model`.                                        |
+| `error` | string | Why, for a person to read. It can be several lines long, with the backend's last output. |
+
+The daemon keeps it until the stage's next load starts, its model or backend
+changes, or the model is unloaded. A restart forgets it. A load the user
+cancelled is not a failure.
+
+`state` does not say that a load failed. With
+[idle unload](../settings/idle_unload.md) on, it is `idle`, because the next
+request that needs the model tries to load it again. Otherwise it is `not_loaded`. So a
+client checks `load_failure` before it shows an `idle` stage as ready.
+
+A daemon older than the field leaves it out. Read that as `null`.
 
 An empty slot reports `null` rather than omitting the keys:
 
 ```json
-{ "stage": 2, "model": null, "loaded": false, "state": "not_loaded", "device": null, "switch": null }
+{ "stage": 2, "model": null, "loaded": false, "state": "not_loaded", "load_failure": null, "device": null, "switch": null }
 ```
 
 **Errors:** `404 unknown_stage`, plus the auth errors below.
@@ -106,9 +135,10 @@ than costing the user their words.
 
 Every stage records the model as its selection before loading it. A load that
 fails leaves that model selected and not loaded, rather than the model it
-replaced, and publishes `ready` with `model_loaded: false`: the next start
-loads it again, and with [idle unload](../settings/idle_unload.md) on, so does
-the next request that needs it.
+replaced, and publishes `ready` with `model_loaded: false` and `load_failure`:
+the next start loads it again, and with
+[idle unload](../settings/idle_unload.md) on, so does the next request that
+needs it.
 
 **Errors:**
 

@@ -7,7 +7,7 @@ This directory holds custom WIT package definitions that are part of the Super V
 Defines two interfaces a wasm backend uses for realtime (WebSocket-based) sessions, such as streaming transcription:
 
 - `ws` — outgoing WebSocket client. The backend imports this to reach an upstream realtime API (e.g. Mistral's `wss://api.mistral.ai/v1/audio/transcriptions/realtime`). The daemon enforces the backend's `[network].allowed_hosts` and SSRF resolver.
-- `ws-server` — incoming WebSocket server. The backend exports this so the daemon can hand it a consumer WebSocket session.
+- `ws-server` — incoming WebSocket server. The backend exports this so the daemon can hand it a realtime session: the audio the daemon records, at 16 kHz, and a way back for previews and the transcript. No client sends the daemon live audio.
 
 A backend that needs realtime support:
 - Declares `[capabilities] websocket = true` in `backend.toml`.

@@ -39,4 +39,4 @@ Bodies are shortened to the code, as on
 | Status | Cause |
 |---|---|
 | `404` | Source not installed, or not in the registry. |
-| `409` | Update already in flight. |
+| `409` | Update already in flight: `{"error":"update_in_progress"}`. The backend was installed from a folder, so an update would replace the user's own build: `{"error":"installed_from_folder"}`, whichever version is installed. Installing its `source` with [`install`](./install.md) replaces it. |

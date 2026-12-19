@@ -34,7 +34,7 @@ pub(in crate::daemon) fn with_apply_warning(base: String, warning: Option<String
 impl SuperSTTDaemon {
     /// Handle list backends command — the installed-backend catalog with each
     /// backend's models, declared secrets, and options (with effective values).
-    /// Drives the settings UI; see `docs/protocol/endpoints/v1/backend/list.md`.
+    /// Drives the settings UI; see `docs/protocol/endpoints/v1/backends.md`.
     ///
     /// Every installed backend, whichever feature it serves, with all its
     /// models: each model's `role` says its feature.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! `/v1/voice` — the cloned-voice library.
 //!
-//! Contract: `docs/protocol/endpoints/v1/voice.md`.
+//! Contract: `docs/protocol/endpoints/v1/tts/voice.md`.
 //!
 //! A voice is a reference recording plus the id (`voice:<uuid>`) that names it
 //! on [`POST /speak`](super::speak). These endpoints own the recording; the
