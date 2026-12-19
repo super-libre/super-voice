@@ -42,6 +42,7 @@ const LIMITS: Limits = Limits {
     open: Duration::from_millis(100),
     idle: Duration::from_millis(100),
     exit_probe: Duration::from_millis(500),
+    after_failed_session: Duration::from_millis(200),
 };
 
 /// What the backend does with a realtime session.
@@ -374,6 +375,33 @@ async fn a_session_that_stops_reading_ends_at_the_take_limit() {
     let took = started.elapsed();
     assert!(took < Duration::from_mins(2), "it took {took:?}");
     assert_eq!(notices.lock().unwrap().len(), 1, "notices of the limit");
+}
+
+/// A backend stuck in its session answers nothing else either: the one-shot
+/// transcription is given up on, and a fresh process transcribes the take.
+#[tokio::test]
+async fn a_backend_stuck_for_good_is_replaced() {
+    let running = Process::new(Session::GoesSilent, OneShot::NeverAnswers);
+    let fresh = Process::new(Session::GoesSilent, OneShot::Transcribes);
+    let daemon = daemon_with(&running, &[fresh]).await;
+
+    assert_eq!(take(&daemon).await.as_deref(), Ok(WORDS));
+    assert!(running.has_exited(), "the stuck backend still runs");
+}
+
+/// Only the transcription after a failed session has a limit: any other may
+/// rightly take as long as it needs, as a slow machine's does.
+#[tokio::test]
+async fn an_ordinary_transcription_has_no_limit() {
+    let running = Process::new(Session::GoesSilent, OneShot::NeverAnswers);
+    let mut backend = instance(&running);
+
+    let answer = tokio::time::timeout(
+        Duration::from_secs(2),
+        backend.transcribe_audio(&[0.1; 1600], 16000, None, None),
+    )
+    .await;
+    assert!(answer.is_err(), "it was given up on: {answer:?}");
 }
 
 /// A backend that closes its session and exits a moment later is still

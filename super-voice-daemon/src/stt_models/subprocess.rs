@@ -12,6 +12,7 @@
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -52,6 +53,11 @@ pub(crate) struct Limits {
     /// not answered by then is running and busy: only a connection that fails
     /// means it has exited.
     pub(crate) exit_probe: Duration,
+    /// For a one-shot transcription after a session that failed, on top of
+    /// twice the audio's length. A backend stuck in the session never answers
+    /// it, and the model is held meanwhile. Generous: a slow backend is cut
+    /// off here too, and its model then loaded again for nothing.
+    pub(crate) after_failed_session: Duration,
 }
 
 impl Default for Limits {
@@ -60,6 +66,7 @@ impl Default for Limits {
             open: Duration::from_secs(10),
             idle: STOP_IDLE_TIMEOUT,
             exit_probe: Duration::from_secs(2),
+            after_failed_session: Duration::from_mins(1),
         }
     }
 }
@@ -142,6 +149,11 @@ pub struct SubprocessBackend {
     model_id: String,
     info: ModelInfoData,
     limits: Limits,
+    /// Whether the last realtime session ended without its transcript, and
+    /// nothing has been answered since: the backend may be stuck in it. An
+    /// ordinary transcription may rightly take as long as it needs, so only
+    /// one after such a session has a limit.
+    session_failed: AtomicBool,
     /// The user's dictation context, whose headers the engine adds to every
     /// request, kept whole so a dictation's own can be added to it. `None`
     /// when the model takes no context.
@@ -284,6 +296,7 @@ impl SubprocessBackend {
             model_id: info.name.clone(),
             info,
             limits,
+            session_failed: AtomicBool::new(false),
             user_context: parking_lot::RwLock::new(None),
         }
     }
@@ -385,11 +398,25 @@ impl Transcribe for SubprocessBackend {
         // The daemon owns resampling; backends receive 16 kHz.
         let audio16 = resample(audio, sample_rate, SAMPLE_RATE, ResampleQuality::Fast)?;
         let body = crate::stt_models::v1::build_transcribe_body(&audio16, SAMPLE_RATE, language)?;
-        let (status, resp) = self
+        let headers = self.model_headers(extra);
+        let request = self
             .backend
-            .request("POST", "/v1/transcribe", &self.model_headers(extra), body)
-            .await
-            .map_err(no_answer)?;
+            .request("POST", "/v1/transcribe", &headers, body);
+        let answer = if self.session_failed.load(Ordering::Relaxed) {
+            let seconds = u32::try_from(audio16.len()).unwrap_or(u32::MAX) / SAMPLE_RATE;
+            let limit = self.limits.after_failed_session + Duration::from_secs(2) * seconds;
+            // The limit is on the request itself: the caller holds the model
+            // for as long as this runs.
+            tokio::time::timeout(limit, request)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(anyhow!("it is stuck: nothing came in {limit:?}").context(NoAnswer))
+                })
+        } else {
+            request.await
+        };
+        let (status, resp) = answer.map_err(no_answer)?;
+        self.session_failed.store(false, Ordering::Relaxed);
         crate::stt_models::v1::parse_transcribe_response(status, &resp)
     }
 
@@ -421,6 +448,9 @@ impl Transcribe for SubprocessBackend {
         transport: ConsumerStreamTransport,
         extra: Option<&ExtraContext>,
     ) -> Result<()> {
+        // Until the session gives its transcript. Set here and not where one
+        // fails, so one dropped part-way counts too.
+        self.session_failed.store(true, Ordering::Relaxed);
         let headers = self.session_headers(extra);
         let opening = self
             .backend
@@ -430,7 +460,9 @@ impl Transcribe for SubprocessBackend {
             .await
             .with_context(|| format!("the backend did not open the session in {limit:?}"))?;
         let (to_backend, from_backend) = opened?;
-        relay(to_backend, from_backend, transport, self.limits.idle).await
+        relay(to_backend, from_backend, transport, self.limits.idle).await?;
+        self.session_failed.store(false, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Whether the backend's process has exited: its socket is gone, or
