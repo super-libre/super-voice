@@ -47,6 +47,11 @@ const STREAM_POLL: Duration = Duration::from_millis(100);
 /// to, and a backend needing something else converts on its own side.
 const TARGET_RATE: u32 = 16000;
 
+/// The most audio one frame carries: a second. What was said while the model
+/// loaded is sent at once, and past half a minute it would be more than the
+/// 1 MiB many WebSocket servers take in one message.
+const FRAME_SAMPLES: usize = 16_000;
+
 /// How long the session gets to take one frame once capture has ended. One
 /// that takes none for this long is stuck, and the take goes on without it.
 const STUCK_AFTER: Duration = Duration::from_secs(30);
@@ -344,8 +349,15 @@ impl SuperSTTDaemon {
             "Streaming {} samples to the realtime session",
             samples.len()
         );
-        self.send_frame(feed, WsFrame::Binary(to_pcm16(&samples)))
-            .await
+        for samples in samples.chunks(FRAME_SAMPLES) {
+            if !self
+                .send_frame(feed, WsFrame::Binary(to_pcm16(samples)))
+                .await?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Route one frame from the guest: previews go where every preview goes,

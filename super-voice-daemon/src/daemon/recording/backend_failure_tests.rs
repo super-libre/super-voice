@@ -416,6 +416,33 @@ async fn a_backend_that_exits_after_its_session_is_replaced() {
     assert_eq!(take(&daemon).await.as_deref(), Ok(WORDS));
 }
 
+/// What was said while the model loaded goes to the session a second at a
+/// time, all of it and in order: many WebSocket servers refuse a message over
+/// 1 MiB, which is half a minute of audio.
+#[tokio::test]
+async fn a_long_catch_up_is_sent_in_small_frames() {
+    let running = Process::new(Session::GoesSilent, OneShot::Transcribes);
+    let daemon = daemon_with(&running, &[]).await;
+    // 40.5 s, every second at a level of its own.
+    let levels =
+        (0..41u8).flat_map(|second| std::iter::repeat_n(f32::from(second) / 100.0, 16_000));
+
+    assert_eq!(
+        take_of(&daemon, levels.take(648_000).collect())
+            .await
+            .as_deref(),
+        Ok(WORDS)
+    );
+    let audio = running.audio.lock().unwrap();
+    let sizes: Vec<usize> = audio.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [vec![32_000; 40], vec![16_000]].concat());
+    let heard: Vec<i16> = audio
+        .iter()
+        .map(|frame| i16::from_le_bytes([frame[0], frame[1]]))
+        .collect();
+    assert!(heard.is_sorted() && heard[40] > heard[39], "{heard:?}");
+}
+
 /// A take is tried again once, not until something answers.
 #[tokio::test]
 async fn a_take_is_retried_only_once() {
