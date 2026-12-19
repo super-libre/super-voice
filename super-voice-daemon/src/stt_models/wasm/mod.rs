@@ -238,6 +238,7 @@ impl WasmBackend {
         &self,
         audio: &[f32],
         sample_rate: u32,
+        language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> Result<String> {
         use ws_host::{CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame};
@@ -254,8 +255,9 @@ impl WasmBackend {
         // Pre-build the consumer frames: start, the audio as PCM16 binary chunks,
         // then stop. The guest breaks on `stop`, so no further consumer recv.
         let mut frames = Vec::with_capacity(audio.len() / FRAME_SAMPLES + 2);
-        frames.push(WsFrame::Text(format!(
-            "{{\"type\":\"start\",\"sample_rate\":{sample_rate}}}"
+        frames.push(WsFrame::Text(crate::stt_models::v1::build_start_frame(
+            sample_rate,
+            language,
         )));
         for chunk in audio.chunks(FRAME_SAMPLES) {
             let mut pcm = Vec::with_capacity(chunk.len() * 2);
@@ -358,7 +360,7 @@ impl Transcribe for WasmBackend {
         // session and return only the final transcript.
         if self.realtime {
             return self
-                .transcribe_via_realtime(audio, sample_rate, extra)
+                .transcribe_via_realtime(audio, sample_rate, language, extra)
                 .await;
         }
         // Each step is timed into the log: a slow cloud take is otherwise one
