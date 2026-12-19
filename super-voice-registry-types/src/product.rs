@@ -13,7 +13,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use super_engine_protocol::ProductSpec;
 use super_engine_spec::index::IndexModel;
-use super_engine_spec::manifest::{ContractField, FieldRule, Manifest, ManifestError, ModelEntry};
+use super_engine_spec::manifest::{
+    ContractField, FieldRule, Kind, Manifest, ManifestError, ModelEntry,
+};
 pub use super_engine_spec::product::{Generation, Product};
 use super_engine_spec::product::{SchemaNames, generation_from_str};
 
@@ -126,11 +128,15 @@ pub enum Contract {
     /// speech starts here: `role = "synthesis"`, its model keys, and
     /// `POST /v1/synthesize`.
     V4,
+    /// v4 plus realtime sessions on a subprocess backend: `[capabilities]
+    /// websocket` and `[[models]] realtime`, served at
+    /// `GET /v1/transcribe/realtime`. A WASM backend has always served them.
+    V5,
 }
 
 impl Generation for Contract {
-    const ALL: &'static [Self] = &[Self::V1, Self::V2, Self::V3, Self::V4];
-    const LATEST: Self = Self::V4;
+    const ALL: &'static [Self] = &[Self::V1, Self::V2, Self::V3, Self::V4, Self::V5];
+    const LATEST: Self = Self::V5;
 
     /// A new row is a forecast until its release ships, and nothing can check
     /// it: the version that introduces a generation is by definition not yet
@@ -146,6 +152,8 @@ impl Generation for Contract {
             // v4 ships in the same release as v3. There is no 0.2.5: the
             // release after 0.2.4 is 0.3.0, the first Super Voice release.
             Self::V3 | Self::V4 => "0.3.0",
+            // v5 ships in Super Voice 0.4.0, first as a beta.
+            Self::V5 => "0.4.0-beta.1",
         }
     }
 }
@@ -157,6 +165,7 @@ impl fmt::Display for Contract {
             Self::V2 => write!(f, "v2"),
             Self::V3 => write!(f, "v3"),
             Self::V4 => write!(f, "v4"),
+            Self::V5 => write!(f, "v5"),
         }
     }
 }
@@ -518,6 +527,11 @@ pub enum VoiceManifestError {
          manifest declares `contract = \"{declared}\"`"
     )]
     SynthesisRequiresV4 { model: String, declared: Contract },
+    #[error(
+        "realtime on a subprocess backend requires `contract = \"v5\"`; this manifest \
+         declares `contract = \"{declared}\"`"
+    )]
+    SubprocessRealtimeRequiresV5 { declared: Contract },
     #[error("model `{model}` has role = {role}, which does not take `{key}`")]
     FieldNotForRole {
         model: String,
@@ -655,6 +669,10 @@ impl Product for Voice {
         registry_title: "Super Voice backend registry",
     };
 
+    fn subprocess_websocket(contract: Contract) -> bool {
+        contract >= Contract::V5
+    }
+
     fn validate(manifest: &Manifest<Self>) -> Result<(), ManifestError> {
         // The shared parser requires the key but takes any string, and `""`
         // satisfies it. The Library and the manual-install preview put this
@@ -669,6 +687,17 @@ impl Product for Voice {
         // backend that silently never receives incremental text.
         if manifest.capabilities.product.streaming_input {
             return Err(VoiceManifestError::StreamingInputReserved.into());
+        }
+        // Older daemons cannot open the session, so they would list the
+        // backend and then fail its realtime model.
+        if manifest.backend.kind == Kind::Subprocess
+            && (manifest.capabilities.websocket || manifest.models.iter().any(|m| m.realtime))
+            && !Self::subprocess_websocket(manifest.backend.contract)
+        {
+            return Err(VoiceManifestError::SubprocessRealtimeRequiresV5 {
+                declared: manifest.backend.contract,
+            }
+            .into());
         }
         for model in &manifest.models {
             if model.product.role.is_synthesis() {

@@ -138,8 +138,8 @@ pub struct BackendModel {
     /// The model's built-in default language (BCP-47 tag).
     #[serde(default)]
     pub primary_language: String,
-    /// Whether the model is driven over the realtime WebSocket path rather than
-    /// batch `POST /v1/transcribe`.
+    /// Whether the model hears a recording as it is made, through one realtime
+    /// session, rather than in one request once it ends.
     #[serde(default)]
     pub realtime: bool,
     /// What the model is for: `"transcription"` (the default) or

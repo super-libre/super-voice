@@ -10,7 +10,6 @@ use crate::daemon::http::internal::helpers::responses::{
 use crate::daemon::http::state::AppState;
 use crate::daemon::http::wire::{Ack, ErrorEnvelope, ReasonEnvelope};
 use crate::daemon::types::PreviewFrame;
-use crate::daemon::types::SuperSTTDaemon;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -18,208 +17,6 @@ use axum::response::Response;
 use std::sync::Arc;
 use super_engine_daemon::stage::StageExt;
 use super_voice_shared::models::protocol::{Command, DaemonResponse, ErrorCode};
-
-/// Abort a realtime session whose consumer has sent no frame for this long.
-/// During an active session the client streams audio continuously, so an idle
-/// gap this large means the connection is dead (half-open TCP, etc.). Aborting
-/// drops the session future and releases the model read lock.
-const REALTIME_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(1);
-
-/// Maximum concurrent realtime WS sessions. Each holds the model read lock and a
-/// bounded input buffer; without a cap, any authorized transcribe-scope client
-/// could open sessions without limit (memory + lock pressure). A new connection
-/// beyond this is rejected with `503` before the upgrade (audit 2 Tier 1 #7).
-const MAX_REALTIME_SESSIONS: usize = 4;
-
-/// Permits for [`MAX_REALTIME_SESSIONS`]. `try_acquire` in the handler rejects
-/// excess connections rather than queueing them.
-static REALTIME_SESSIONS: tokio::sync::Semaphore =
-    tokio::sync::Semaphore::const_new(MAX_REALTIME_SESSIONS);
-
-#[utoipa::path(
-    get,
-    path = "/transcribe/realtime",
-    tag = "transcribe",
-    summary = "Open a realtime transcription session (WebSocket)",
-    description = "\
-An HTTP/1.1 upgrade to a WebSocket, bridged to the loaded model's realtime \
-session. Send audio frames, receive transcript frames as they form.
-
-Only realtime-capable models serve this. The daemon caps concurrent sessions and \
-answers `503` rather than queueing beyond it; a session with no incoming frame for \
-a minute is treated as dead and dropped.
-
-Being a WebSocket, the frame protocol is not describable in OpenAPI — see \
-`docs/protocol/wit/realtime.wit` for the message shapes.",
-    security(("session_token" = ["transcribe"])),
-    responses(
-        (status = 101, description = "Upgraded; the realtime session is open."),
-        (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
-        (status = 403, description = "The token lacks the `transcribe` scope.", body = ErrorEnvelope),
-        (status = 409, description = "No model is loaded, or the loaded model has no realtime session.", body = ErrorEnvelope),
-        (status = 503, description = "Too many concurrent realtime sessions.", body = ErrorEnvelope),
-    ),
-)]
-/// `GET /v1/stt/transcribe/realtime` — upgrade the connection and bridge it to the
-/// active model's realtime session.
-pub(crate) async fn realtime_ws_handler(
-    ws: axum::extract::ws::WebSocketUpgrade,
-    State(state): State<AppState>,
-) -> Response {
-    // Claim a session permit before upgrading so an over-cap client gets a clean
-    // `503` instead of an upgraded socket that's immediately closed. The permit
-    // is moved into the session task and released when it ends (audit 2 Tier 1 #7).
-    let Ok(permit) = REALTIME_SESSIONS.try_acquire() else {
-        log::warn!(
-            "realtime WS rejected: {MAX_REALTIME_SESSIONS} concurrent sessions already active"
-        );
-        return (StatusCode::SERVICE_UNAVAILABLE, "realtime_sessions_busy").into_response();
-    };
-    let daemon = Arc::clone(&state.daemon);
-    ws.on_upgrade(move |socket| run_realtime_session(socket, daemon, permit))
-}
-
-/// Drive one realtime session: split the consumer socket, bridge each half to
-/// the guest's consumer-stream channels, and invoke `realtime_session` while
-/// holding the model read lock.
-async fn run_realtime_session(
-    socket: axum::extract::ws::WebSocket,
-    daemon: Arc<SuperSTTDaemon>,
-    // Held for the session's lifetime; dropping it frees a `REALTIME_SESSIONS`
-    // permit for the next connection (audit 2 Tier 1 #7).
-    _permit: tokio::sync::SemaphorePermit<'static>,
-) {
-    use crate::stt_models::wasm::ws_host::{
-        CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame,
-    };
-    use axum::extract::ws::Message;
-    use futures::{SinkExt, StreamExt};
-    use tokio::sync::mpsc;
-
-    // Channels bridging the consumer socket and the guest's consumer-stream.
-    // incoming: consumer -> guest (bounded, so a fast client applies backpressure
-    // instead of growing memory) ; outgoing: guest -> consumer (unbounded — the
-    // guest produces bounded output and we never want to stall it).
-    let (incoming_tx, incoming_rx) = mpsc::channel::<WsFrame>(CONSUMER_INCOMING_CAPACITY);
-    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<WsFrame>();
-    let transport = ConsumerStreamTransport {
-        incoming: incoming_rx,
-        outgoing: outgoing_tx,
-    };
-
-    let (mut sink, mut stream) = socket.split();
-
-    // Shared timestamp updated by relay_in every time a consumer frame arrives.
-    // The idle watchdog below reads it to detect half-open TCP connections.
-    let last_activity = std::sync::Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
-    let last_activity_in = std::sync::Arc::clone(&last_activity);
-
-    // Relay A: consumer socket -> incoming_tx (guest input). Ends when the
-    // socket closes; dropping incoming_tx makes the guest's recv return Closed.
-    let relay_in = tokio::spawn(async move {
-        while let Some(Ok(msg)) = stream.next().await {
-            *last_activity_in.lock().unwrap() = std::time::Instant::now();
-            let frame = match msg {
-                Message::Text(t) => WsFrame::Text(t.to_string()),
-                Message::Binary(b) => WsFrame::Binary(b.into()),
-                Message::Close(_) => break,
-                // Ping/Pong are answered by axum automatically; ignore them.
-                Message::Ping(_) | Message::Pong(_) => continue,
-            };
-            // Bounded send: awaits when the guest is behind, so we stop reading
-            // the socket and the client's TCP send blocks — backpressure instead
-            // of unbounded buffering (audit 2 Tier 1 #7).
-            if incoming_tx.send(frame).await.is_err() {
-                break;
-            }
-        }
-        // incoming_tx drops here, so the guest's recv sees `Closed`.
-    });
-
-    // Relay B: outgoing_rx (guest output) -> consumer socket. Ends when the
-    // guest drops outgoing_tx (session over), flushing any final `done` frame.
-    let relay_out = tokio::spawn(async move {
-        while let Some(frame) = outgoing_rx.recv().await {
-            let msg = match frame {
-                WsFrame::Text(s) => Message::Text(s.into()),
-                WsFrame::Binary(b) => Message::Binary(b.into()),
-                WsFrame::Close(cf) => {
-                    let _ = sink
-                        .send(Message::Close(Some(axum::extract::ws::CloseFrame {
-                            code: cf.code,
-                            reason: cf.reason.into(),
-                        })))
-                        .await;
-                    break;
-                }
-            };
-            if sink.send(msg).await.is_err() {
-                break;
-            }
-        }
-        let _ = sink.close().await;
-    });
-
-    // Run the session holding the model read lock for its whole duration.
-    // An idle watchdog races against the session future: if no consumer frame
-    // arrives for REALTIME_IDLE_TIMEOUT the watchdog wins, the select! drops
-    // the session future, and the read lock is released — preventing a
-    // half-open TCP connection from wedging model switches indefinitely.
-    // A load that fails is logged; the session reports the missing model.
-    // A real-time session transcribes only: its text is not post-processed.
-    let _ = daemon
-        .stage(PipelineStage::Transcription)
-        .ensure_loaded()
-        .await;
-    {
-        let guard = daemon.model.read().await;
-        match guard.as_ref() {
-            Some(loaded) if loaded.definition.realtime => {
-                // A client's own session starts with the user's context
-                // alone: it brings no context of its own.
-                let session = loaded.instance.realtime_session(transport, None);
-                let idle_watchdog = async {
-                    loop {
-                        let idle = last_activity.lock().unwrap().elapsed();
-                        if idle >= REALTIME_IDLE_TIMEOUT {
-                            return;
-                        }
-                        tokio::time::sleep(REALTIME_IDLE_TIMEOUT.saturating_sub(idle)).await;
-                    }
-                };
-                tokio::select! {
-                    res = session => {
-                        if let Err(e) = res {
-                            log::warn!("realtime session ended with error: {e:#}");
-                        }
-                    }
-                    () = idle_watchdog => {
-                        log::info!(
-                            "realtime session idle for {}s; aborting and releasing model lock",
-                            REALTIME_IDLE_TIMEOUT.as_secs()
-                        );
-                        // Dropping `session` (via select! completing on this arm)
-                        // aborts the in-flight guest call and releases the read lock.
-                    }
-                }
-            }
-            Some(_) => {
-                drop(guard);
-                log::debug!("realtime WS rejected: active model is not a realtime model");
-            }
-            None => {
-                drop(guard);
-                log::debug!("realtime WS rejected: no active model loaded");
-            }
-        }
-    }
-
-    // Session done: the guest dropped outgoing_tx (or we errored and dropped
-    // `transport`), so relay_out finishes on its own. Make sure relay_in stops
-    // even if the consumer is still sending.
-    relay_in.abort();
-    let _ = relay_out.await;
-}
 
 /// One SSE frame for a `serde_json::Value` payload — the unbounded
 /// `/stt/transcribe` stream ([`emit_sse_event`]) holds `Value`s. The framing is
@@ -780,7 +577,7 @@ pub(crate) async fn transcribe_stop(State(s): State<AppState>) -> Response {
 /// transcribe` sends a file.
 pub(crate) const MAX_TRANSCRIBE_BODY_BYTES: usize = 64 * 1024 * 1024;
 
-/// Client-scope transcription routes, the realtime WebSocket among them.
+/// Client-scope transcription routes.
 pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
     R::new()
         .routes(routes!(transcribe))
@@ -788,5 +585,4 @@ pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
             MAX_TRANSCRIBE_BODY_BYTES,
         ))
         .routes(routes!(transcribe_stop))
-        .routes(routes!(realtime_ws_handler))
 }

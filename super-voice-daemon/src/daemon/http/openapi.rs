@@ -226,7 +226,7 @@ pub(crate) fn annotate_scopes(openapi: &mut utoipa::openapi::OpenApi) {
             let note = scope_note(operation.security.as_ref());
             // Test against the note itself, not against a trailing `)`: a
             // summary may legitimately end in a parenthetical of its own, and
-            // `GET /stt/transcribe/realtime` ("… session (WebSocket)") is one — a
+            // `GET /tts/speak/stream` ("… as it is produced (WebSocket)") is one — a
             // looser check silently left the one endpoint whose summary already
             // had a suffix as the only one without its scope.
             if let Some(summary) = operation.summary.as_mut()

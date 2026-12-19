@@ -12,6 +12,7 @@
 mod common;
 
 use std::path::Path;
+use super_engine_daemon::realtime::{CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame};
 use super_voice_daemon::stt_models::subprocess::SubprocessBackend;
 use super_voice_daemon::stt_models::transcribe::Transcribe;
 
@@ -52,10 +53,13 @@ name = "Mock"
 version = "0.0.0"
 kind = "subprocess"
 entrypoint = "mock-backend"
-contract = "v4"
+contract = "v5"
 product = "super-voice"
 id = "app.super-stt.mock"
 description = "Test backend."
+
+[capabilities]
+websocket = true
 
 [[models]]
 name = "mock"
@@ -99,6 +103,45 @@ supported_devices = ["cpu"]
 [[models]]
 name = "mock-reconfigure"
 role = "post_processor"
+multilingual = false
+primary_language = "en"
+supported_languages = ["en"]
+supported_devices = ["cpu"]
+
+# Realtime models: one streams a session through, one refuses it, one exits
+# partway through the session, as a crash would end it, and one refuses it and
+# then stops answering pings for a while, as a backend busy on its GPU would.
+[[models]]
+name = "mock-realtime"
+role = "transcription"
+realtime = true
+multilingual = false
+primary_language = "en"
+supported_languages = ["en"]
+supported_devices = ["cpu"]
+
+[[models]]
+name = "mock-realtime-fails"
+role = "transcription"
+realtime = true
+multilingual = false
+primary_language = "en"
+supported_languages = ["en"]
+supported_devices = ["cpu"]
+
+[[models]]
+name = "mock-realtime-crashes"
+role = "transcription"
+realtime = true
+multilingual = false
+primary_language = "en"
+supported_languages = ["en"]
+supported_devices = ["cpu"]
+
+[[models]]
+name = "mock-realtime-busy"
+role = "transcription"
+realtime = true
 multilingual = false
 primary_language = "en"
 supported_languages = ["en"]
@@ -620,5 +663,192 @@ async fn a_backend_that_dies_preparing_is_started_again() {
         .await
         .expect("transcribe");
     assert_eq!(text, "mock transcription");
+    backend.shutdown().await.expect("clean shutdown");
+}
+
+/// Run a realtime session against `backend` with the client sending `frames`,
+/// and return the session's result with every frame the client received.
+async fn run_realtime(
+    backend: &SubprocessBackend,
+    frames: Vec<WsFrame>,
+) -> (anyhow::Result<()>, Vec<serde_json::Value>) {
+    let (client_tx, incoming) = tokio::sync::mpsc::channel(CONSUMER_INCOMING_CAPACITY);
+    let (outgoing, mut client_rx) = tokio::sync::mpsc::unbounded_channel();
+    for frame in frames {
+        client_tx.send(frame).await.unwrap();
+    }
+    let result = backend
+        .realtime_session(ConsumerStreamTransport { incoming, outgoing }, None)
+        .await;
+    drop(client_tx);
+    let mut seen = Vec::new();
+    while let Ok(frame) = client_rx.try_recv() {
+        if let WsFrame::Text(text) = frame {
+            seen.push(serde_json::from_str(&text).unwrap());
+        }
+    }
+    (result, seen)
+}
+
+fn text(value: serde_json::Value) -> WsFrame {
+    WsFrame::Text(value.to_string())
+}
+
+#[tokio::test]
+async fn a_realtime_session_against_mock() {
+    if std::env::var("SUPER_VOICE_TEST_SUBPROCESS").is_err() {
+        return; // needs a systemd --user session
+    }
+    install_crypto_provider();
+    let (dir, _cleanup) = seed_backend_dir("realtime");
+    let mut backend = SubprocessBackend::spawn(&dir, "mock-realtime", "cpu", None, Vec::new())
+        .await
+        .expect("spawn + load mock backend");
+
+    // What the recording loop sends: 16 kHz, 100 ms a frame.
+    let chunk = vec![0u8; 1600 * 2];
+    let (result, seen) = run_realtime(
+        &backend,
+        vec![
+            text(serde_json::json!({"type": "start", "sample_rate": 16000, "language": "en"})),
+            WsFrame::Binary(chunk.clone()),
+            WsFrame::Binary(chunk.clone()),
+            WsFrame::Binary(chunk),
+            text(serde_json::json!({"type": "stop"})),
+        ],
+    )
+    .await;
+    result.expect("the session");
+    assert!(
+        seen.iter().any(|f| f["type"] == "preview"),
+        "no preview in {seen:?}"
+    );
+    let done = seen.iter().find(|f| f["type"] == "done").expect("done");
+    assert_eq!(
+        done["transcription"],
+        "mock realtime: 4800 samples at 16000 Hz, model mock-realtime"
+    );
+
+    let text = backend
+        .transcribe_audio(&vec![0.0f32; 1600], 16000, None, None)
+        .await
+        .expect("transcribe");
+    assert_eq!(text, "mock transcription");
+    backend.shutdown().await.expect("clean shutdown");
+}
+
+#[tokio::test]
+async fn a_failed_realtime_session_leaves_one_shot_working() {
+    if std::env::var("SUPER_VOICE_TEST_SUBPROCESS").is_err() {
+        return; // needs a systemd --user session
+    }
+    install_crypto_provider();
+    let (dir, _cleanup) = seed_backend_dir("realtime-fails");
+    let mut backend =
+        SubprocessBackend::spawn(&dir, "mock-realtime-fails", "cpu", None, Vec::new())
+            .await
+            .expect("spawn + load mock backend");
+
+    let (result, seen) = run_realtime(
+        &backend,
+        vec![
+            text(serde_json::json!({"type": "start", "sample_rate": 16000})),
+            text(serde_json::json!({"type": "stop"})),
+        ],
+    )
+    .await;
+    let err = result.expect_err("the backend refused");
+    assert!(
+        format!("{err:#}").contains("mock refused the session"),
+        "{err:#}"
+    );
+    assert!(
+        seen.iter()
+            .any(|f| f["type"] == "error" && f["message"] == "mock refused the session"),
+        "no error frame in {seen:?}"
+    );
+    assert!(
+        !backend.has_exited().await,
+        "a backend that refused a session is still running, and is not loaded again"
+    );
+
+    let text = backend
+        .transcribe_audio(&vec![0.0f32; 1600], 16000, None, None)
+        .await
+        .expect("transcribe");
+    assert_eq!(text, "mock transcription");
+    backend.shutdown().await.expect("clean shutdown");
+}
+
+/// A backend that exits in the middle of a realtime session is taken for
+/// exited, and the load the daemon then runs, the stage's reload, gives the
+/// take's one-shot fallback its text.
+#[tokio::test]
+async fn a_backend_that_dies_in_a_realtime_session_is_started_again() {
+    if std::env::var("SUPER_VOICE_TEST_SUBPROCESS").is_err() {
+        return; // needs a systemd --user session
+    }
+    install_crypto_provider();
+    let (dir, _cleanup) = seed_backend_dir("realtime-crashes");
+    let mut backend =
+        SubprocessBackend::spawn(&dir, "mock-realtime-crashes", "cpu", None, Vec::new())
+            .await
+            .expect("spawn + load mock backend");
+
+    let (result, _) = run_realtime(
+        &backend,
+        vec![
+            text(serde_json::json!({"type": "start", "sample_rate": 16000})),
+            WsFrame::Binary(vec![0u8; 1600 * 2]),
+            WsFrame::Binary(vec![0u8; 1600 * 2]),
+            text(serde_json::json!({"type": "stop"})),
+        ],
+    )
+    .await;
+    result.expect_err("the backend exited mid-session");
+    assert!(backend.has_exited().await, "the crashed backend is exited");
+
+    // What the reload does: the slot stops the model it holds, then builds
+    // the same model again.
+    backend.shutdown().await.expect("stop the exited backend");
+    drop(backend);
+    let mut backend =
+        SubprocessBackend::spawn(&dir, "mock-realtime-crashes", "cpu", None, Vec::new())
+            .await
+            .expect("the model loads again after its backend crashed");
+    let text = backend
+        .transcribe_audio(&vec![0.0f32; 1600], 16000, None, None)
+        .await
+        .expect("transcribe");
+    assert_eq!(text, "mock transcription");
+    backend.shutdown().await.expect("clean shutdown");
+}
+
+/// A backend that does not answer its ping in time is busy, not exited: only
+/// a refused connection or a missing socket means its process is gone.
+#[tokio::test]
+async fn a_backend_too_busy_to_answer_is_not_taken_for_exited() {
+    if std::env::var("SUPER_VOICE_TEST_SUBPROCESS").is_err() {
+        return; // needs a systemd --user session
+    }
+    install_crypto_provider();
+    let (dir, _cleanup) = seed_backend_dir("realtime-busy");
+    let mut backend = SubprocessBackend::spawn(&dir, "mock-realtime-busy", "cpu", None, Vec::new())
+        .await
+        .expect("spawn + load mock backend");
+
+    let (result, _) = run_realtime(
+        &backend,
+        vec![
+            text(serde_json::json!({"type": "start", "sample_rate": 16000})),
+            text(serde_json::json!({"type": "stop"})),
+        ],
+    )
+    .await;
+    result.expect_err("the backend refused the session");
+    assert!(
+        !backend.has_exited().await,
+        "a backend that is slow to answer is still running"
+    );
     backend.shutdown().await.expect("clean shutdown");
 }
