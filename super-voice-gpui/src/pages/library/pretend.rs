@@ -11,7 +11,9 @@
 //! `library-mistral` Mistral (two kinds, online), `library-three-kinds`
 //! adds and picks Sample, a made-up online backend with all three kinds
 //! (with `library-key`, `OpenAI` is picked instead), `library-build` asks
-//! about S1-mini's Vulkan build, `library-add` opens "Install manually"
+//! about S1-mini's Vulkan build, `library-every-build` picks S1-mini with a
+//! build for every framework Linux has (with `library-add`, what was checked
+//! runs on them all), `library-add` opens "Install manually"
 //! with a repository checked (`library-add-folder`, a folder whose build
 //! runs on CUDA; `library-add-folder-bare`, one with no `build.json`),
 //! `library-empty` searches for what isn't there, `library-uninstall` asks
@@ -188,6 +190,13 @@ const VOXTRAL_MODELS: &[(&str, &str)] = &[
 const S1_MINI_DESCRIPTION: &str = "S1-mini by Superwhisper, a small local model that cleans up \
     dictated text. Removes fillers, resolves corrections, fixes punctuation and casing, and \
     writes out numbers and dates. English only.";
+/// S1-mini's builds, one for each framework Linux has.
+const EVERY_BUILD: &[(&str, u64, bool)] = &[
+    ("cuda", 0, true),
+    ("rocm", 48, false),
+    ("vulkan", 31, false),
+    ("cpu", 0, true),
+];
 const KOKORO_DESCRIPTION: &str = "Kokoro-82M local text-to-speech, 24 kHz, 54 preset voices.";
 
 /// The backends installed.
@@ -421,6 +430,9 @@ impl LibraryPage {
             return;
         }
         self.registry.backends = catalog();
+        if scenes.contains(&"library-every-build") {
+            self.pretend_every_build();
+        }
         if scenes.contains(&"library-three-kinds") {
             // First of those not installed, so a short window shows it.
             let at = self
@@ -492,6 +504,16 @@ impl LibraryPage {
         self.pretend_rest(scenes, window, cx);
     }
 
+    /// S1-mini with a build for every framework.
+    fn pretend_every_build(&mut self) {
+        let builds = entry(S1_MINI, "", "", "", EVERY_BUILD, &[]).builds;
+        for entry in &mut self.registry.backends {
+            if entry.source == S1_MINI {
+                entry.builds.clone_from(&builds);
+            }
+        }
+    }
+
     /// Voxtral, 38% through its download.
     fn pretend_download(&mut self) {
         for msg in [
@@ -550,7 +572,14 @@ impl LibraryPage {
             [
                 add::Input::Source(AddSource::Repository),
                 add::Input::Url("https://github.com/super-libre/super-stt-qwen-asr".into()),
-                previewed(backend, &["cuda", "vulkan", "cpu"]),
+                previewed(
+                    backend,
+                    if scenes.contains(&"library-every-build") {
+                        &["cuda", "rocm", "vulkan", "cpu"]
+                    } else {
+                        &["cuda", "vulkan", "cpu"]
+                    },
+                ),
             ]
         } else {
             return;
@@ -568,7 +597,10 @@ impl LibraryPage {
         let layout = width::inspector(width::content(window));
         let pick = if scenes.contains(&"library-installing") || from_a_folder(scenes) {
             Some(VOXTRAL)
-        } else if scenes.contains(&"library-s1") || scenes.contains(&"library-build") {
+        } else if ["library-s1", "library-build", "library-every-build"]
+            .iter()
+            .any(|scene| scenes.contains(scene))
+        {
             Some(S1_MINI)
         } else if scenes.contains(&"library-key") {
             Some(OPENAI)

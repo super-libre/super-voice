@@ -31,7 +31,7 @@ use super_voice_app_core::pages::model_language::{
 use super_voice_app_core::pages::model_voice::{self as voice, DefaultVoice, VoiceWarning};
 use super_voice_app_core::pages::models::{self as page, Card as StageCard, Memory, Shown};
 use super_voice_app_core::rules::backends::{backend_is_online, stage_device_support};
-use super_voice_app_core::rules::gpu::accel_name;
+use super_voice_app_core::rules::gpu::{accel_long_name, accel_name};
 use super_voice_app_core::state::Stage;
 use super_voice_app_core::state::language::ModelLanguages;
 use super_voice_app_core::state::voice::VoiceState;
@@ -754,7 +754,7 @@ fn fields(
     if let Some(devices) = card.devices.filter(|d| !d.is_empty()) {
         let items: Vec<Choice> = devices
             .iter()
-            .map(|d| Choice::new(d.clone(), accel_name(d)))
+            .map(|d| Choice::new(d.clone(), accel_long_name(d)))
             .collect();
         let picker = pickers.get(
             &PickerKey::Device(stage),
@@ -767,6 +767,7 @@ fn fields(
         fields.push(field(
             t("runs-on"),
             Select::new(&picker)
+                .id(SharedString::from(format!("device-{stage}")))
                 .w_full()
                 .placeholder(t("select"))
                 .accessibility_label(t("runs-on"))

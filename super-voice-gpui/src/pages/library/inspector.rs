@@ -33,7 +33,7 @@ use super_voice_app_core::pages::add_backend::{Facts, RunsAs};
 use super_voice_app_core::pages::assistants::shown_folder;
 use super_voice_app_core::pages::library::{Builds, Input, Installing, Row, RowState, Use};
 use super_voice_app_core::pages::readiness::Feature;
-use super_voice_app_core::rules::gpu::accel_name;
+use super_voice_app_core::rules::gpu::accel_long_name;
 use super_voice_app_core::rules::load::{Size, size};
 
 use super::table::{kind_icon, state_cell, tiles};
@@ -502,7 +502,7 @@ fn runs_on(row: &Row, this: &WeakEntity<LibraryPage>, cx: &App) -> Option<AnyEle
     let mut downloads = false;
     let chips =
         row.frameworks.iter().map(|framework| {
-            let name = accel_name(&framework.accel);
+            let name = accel_long_name(&framework.accel);
             if row.builds == Builds::Named {
                 return Tag::secondary().small().child(name).into_any_element();
             }
