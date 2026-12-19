@@ -324,3 +324,54 @@ async fn a_session_that_never_opens_is_given_up_on() {
     assert_eq!(take(&daemon).await.as_deref(), Ok(WORDS));
     assert!(!running.has_exited(), "a running backend was stopped");
 }
+
+/// A session that stops taking the audio does not hold the take past its
+/// limit: capture is stopped then, the user is told once, and the session is
+/// given up on soon after.
+#[tokio::test(start_paused = true)]
+async fn a_session_that_stops_reading_ends_at_the_take_limit() {
+    let running = Process::new(Session::NeverOpens, OneShot::Transcribes);
+    let mut daemon = daemon_with(&running, &[]).await;
+    let patient = Limits {
+        open: Duration::from_hours(10),
+        ..LIMITS
+    };
+    let loaded = LoadedModel {
+        definition: realtime_model(),
+        instance: instance_with(&running, patient),
+    };
+    put_model(&daemon.model, loaded).await;
+    let (notifier, notices) = crate::output::notification::Notifier::fake(false);
+    daemon.notifier = Arc::new(tokio::sync::Mutex::new(notifier));
+
+    // A recorder that captures 0.1 s at a time until it is told to stop.
+    let recording = Arc::clone(&daemon.recording);
+    let (claim, _cancelled) = recording.reserve().expect("nothing records");
+    let mut stop = claim.start().expect("not cancelled");
+    let mut session = finished_take().await;
+    session.take_limit = Duration::from_mins(1);
+    let buffer = Arc::clone(&session.preview_buffer);
+    session.recorder_handle = tokio::spawn(async move {
+        while stop.try_recv().is_err() {
+            buffer.lock().extend([0.1; 1600]);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(Vec::new())
+    });
+    let (sim, _screen) = crate::output::keyboard::Simulator::capture();
+    let mut typer = crate::output::typer::Typer::new(sim);
+
+    let started = tokio::time::Instant::now();
+    let streamed = tokio::time::timeout(
+        Duration::from_hours(1),
+        daemon.run_realtime_stream_loop(&session, &mut typer, false, None, None),
+    )
+    .await
+    .expect("the take hangs");
+
+    assert_eq!(streamed, None, "the one-shot transcription takes over");
+    assert!(session.recorder_handle.is_finished(), "it still records");
+    let took = started.elapsed();
+    assert!(took < Duration::from_mins(2), "it took {took:?}");
+    assert_eq!(notices.lock().unwrap().len(), 1, "notices of the limit");
+}

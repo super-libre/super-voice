@@ -47,6 +47,20 @@ const STREAM_POLL: Duration = Duration::from_millis(100);
 /// to, and a backend needing something else converts on its own side.
 const TARGET_RATE: u32 = 16000;
 
+/// How long the session gets to take one frame once capture has ended. One
+/// that takes none for this long is stuck, and the take goes on without it.
+const STUCK_AFTER: Duration = Duration::from_secs(30);
+
+/// A take's audio on its way into the session.
+struct Feed<'a> {
+    session: &'a RecordingSession,
+    incoming_tx: &'a tokio::sync::mpsc::Sender<WsFrame>,
+    /// How much of the take's buffer the session has been handed.
+    sent_samples: usize,
+    /// The take ran past its limit and was stopped.
+    limit_reached: bool,
+}
+
 impl SuperSTTDaemon {
     /// Capture on while the transcription model loads, until it is in, its
     /// load fails, or capture ends.
@@ -125,9 +139,15 @@ impl SuperSTTDaemon {
             &incoming_tx,
             &mut outgoing_rx,
         );
-        let (session_result, transcript) = tokio::join!(session_fut, pump);
+        // A session that stopped taking the audio is dropped with the pump's
+        // error: it may never end by itself.
+        let ended = tokio::try_join!(async { anyhow::Ok(session_fut.await) }, pump);
+        let (result, transcript) = match ended {
+            Ok((result, transcript)) => (result, transcript),
+            Err(stuck) => (Err(stuck), None),
+        };
 
-        if let Err(e) = session_result {
+        if let Err(e) = result {
             warn!("realtime streaming session ended with error: {e:#}");
             let exited = loaded.instance.has_exited().await;
             // The reload takes the slot's turn, which waits for this guard.
@@ -158,6 +178,9 @@ impl SuperSTTDaemon {
 
     /// Feed captured audio into the session and forward what comes back.
     /// Returns the transcript carried by the session's `done` frame.
+    ///
+    /// # Errors
+    /// The session stopped taking the audio: see [`Self::send_frame`].
     async fn pump_take(
         &self,
         session: &RecordingSession,
@@ -166,24 +189,28 @@ impl SuperSTTDaemon {
         language: Option<&str>,
         incoming_tx: &tokio::sync::mpsc::Sender<WsFrame>,
         outgoing_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsFrame>,
-    ) -> Option<String> {
+    ) -> anyhow::Result<Option<String>> {
+        let mut feed = Feed {
+            session,
+            incoming_tx,
+            sent_samples: 0,
+            limit_reached: false,
+        };
         let mut start = serde_json::json!({ "type": "start", "sample_rate": TARGET_RATE });
         // `auto` is the reserved "detect it" value, which the contract spells as
         // an absent field.
         if let Some(language) = language.filter(|l| *l != "auto") {
             start["language"] = Value::String(language.to_string());
         }
-        if incoming_tx
-            .send(WsFrame::Text(start.to_string()))
-            .await
-            .is_err()
+        if !self
+            .send_frame(&mut feed, WsFrame::Text(start.to_string()))
+            .await?
         {
             warn!("realtime session ended before the start frame was accepted");
-            return None;
+            return Ok(None);
         }
 
         let mut transcript = None;
-        let mut sent_samples = 0usize;
         loop {
             // Anything the guest has already emitted, without blocking the feed.
             while let Ok(frame) = outgoing_rx.try_recv() {
@@ -199,24 +226,19 @@ impl SuperSTTDaemon {
             // The same limit as the sliding-window loop: the recorder's stop
             // channel ends capture and the audio so far is returned, rather
             // than streaming forever.
-            if self.stop_at_take_limit(session).await {
+            if self.take_limit_reached(&mut feed).await {
                 break;
             }
 
-            if !self
-                .feed_new_audio(session, &mut sent_samples, incoming_tx)
-                .await
-            {
+            if !self.feed_new_audio(&mut feed).await? {
                 break; // the session is gone; stop feeding it
             }
         }
 
         // Whatever landed between the last poll and the recorder stopping.
-        self.feed_new_audio(session, &mut sent_samples, incoming_tx)
-            .await;
-        let _ = incoming_tx
-            .send(WsFrame::Text(r#"{"type":"stop"}"#.to_string()))
-            .await;
+        self.feed_new_audio(&mut feed).await?;
+        self.send_frame(&mut feed, WsFrame::Text(r#"{"type":"stop"}"#.to_string()))
+            .await?;
 
         // Drain to completion: the guest drops its sender when the session ends,
         // which is what closes this loop.
@@ -224,31 +246,67 @@ impl SuperSTTDaemon {
             self.handle_stream_frame(&frame, session, typer, write_mode, &mut transcript)
                 .await;
         }
-        transcript
+        Ok(transcript)
+    }
+
+    /// [`Self::stop_at_take_limit`], told to the user once in a session.
+    async fn take_limit_reached(&self, feed: &mut Feed<'_>) -> bool {
+        if !feed.limit_reached {
+            feed.limit_reached = self.stop_at_take_limit(feed.session).await;
+        }
+        feed.limit_reached
+    }
+
+    /// Hand the session one frame. Returns `false` when the session is gone.
+    ///
+    /// A session that is slow to take the audio makes this wait, and the take
+    /// still ends at its limit meanwhile.
+    ///
+    /// # Errors
+    /// Capture has ended, and the session did not take the frame for
+    /// [`STUCK_AFTER`].
+    async fn send_frame(&self, feed: &mut Feed<'_>, frame: WsFrame) -> anyhow::Result<bool> {
+        let incoming_tx = feed.incoming_tx;
+        let sending = incoming_tx.send(frame);
+        tokio::pin!(sending);
+        let mut capture_ended = None;
+        loop {
+            tokio::select! {
+                biased;
+                sent = &mut sending => return Ok(sent.is_ok()),
+                () = tokio::time::sleep(STREAM_POLL) => {}
+            }
+            if self.take_limit_reached(feed).await || feed.session.recorder_handle.is_finished() {
+                let ended = *capture_ended.get_or_insert_with(tokio::time::Instant::now);
+                anyhow::ensure!(
+                    ended.elapsed() < STUCK_AFTER,
+                    "the session took none of the take's audio for {} s",
+                    STUCK_AFTER.as_secs()
+                );
+            }
+        }
     }
 
     /// Hand the session every sample captured since the last call. Returns
     /// `false` once the session is no longer accepting audio.
-    async fn feed_new_audio(
-        &self,
-        session: &RecordingSession,
-        sent_samples: &mut usize,
-        incoming_tx: &tokio::sync::mpsc::Sender<WsFrame>,
-    ) -> bool {
+    ///
+    /// # Errors
+    /// The session stopped taking the audio: see [`Self::send_frame`].
+    async fn feed_new_audio(&self, feed: &mut Feed<'_>) -> anyhow::Result<bool> {
         // The take's buffer is cleared at the start and drained at the end, and
         // nothing evicts from the front, so a running index into it is stable.
         let new_samples: Vec<f32> = {
-            let buffer = session.preview_buffer.lock();
+            let buffer = feed.session.preview_buffer.lock();
             let total = buffer.len();
-            if total <= *sent_samples {
-                return true;
+            if total <= feed.sent_samples {
+                return Ok(true);
             }
-            let taken = buffer.range(*sent_samples..).copied().collect();
-            *sent_samples = total;
+            let taken = buffer.range(feed.sent_samples..).copied().collect();
+            feed.sent_samples = total;
             taken
         };
 
-        let device_rate = session.device_sample_rate;
+        let device_rate = feed.session.device_sample_rate;
         let samples = if device_rate == TARGET_RATE {
             new_samples
         } else {
@@ -268,26 +326,24 @@ impl SuperSTTDaemon {
                 Ok(Ok(resampled)) => resampled,
                 Ok(Err(e)) => {
                     warn!("Failed to resample streaming audio: {e}");
-                    return true;
+                    return Ok(true);
                 }
                 Err(e) => {
                     warn!("Streaming resample task panicked: {e}");
-                    return true;
+                    return Ok(true);
                 }
             }
         };
         if samples.is_empty() {
-            return true;
+            return Ok(true);
         }
 
         trace!(
             "Streaming {} samples to the realtime session",
             samples.len()
         );
-        incoming_tx
-            .send(WsFrame::Binary(to_pcm16(&samples)))
+        self.send_frame(feed, WsFrame::Binary(to_pcm16(&samples)))
             .await
-            .is_ok()
     }
 
     /// Route one frame from the guest: previews go where every preview goes,
