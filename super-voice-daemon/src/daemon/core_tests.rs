@@ -276,7 +276,7 @@ async fn a_failed_take_frees_the_microphone() {
     );
 }
 
-/// An unknown theme name is a client error: `docs/protocol/endpoints/v1/audio_theme.md`
+/// An unknown theme name is a client error: `docs/protocol/endpoints/v1/settings/audio_theme.md`
 /// documents `400 invalid_audio_theme`. The daemon must reject it (not silently
 /// apply the default theme and report success).
 #[tokio::test]
@@ -370,7 +370,7 @@ async fn a_request_that_does_not_parse_is_a_400() {
 }
 
 /// An unknown notification method is a client error:
-/// `docs/protocol/endpoints/v1/notification_method.md` documents `400
+/// `docs/protocol/endpoints/v1/settings/notification_method.md` documents `400
 /// invalid_notification_method`. The daemon must reject it (not silently
 /// apply the default and report success), and the config must not be
 /// mutated by a rejected wire set.
@@ -552,7 +552,7 @@ async fn set_update_beta_optin_round_trips_through_set_and_get() {
 }
 
 /// An unknown `update_beta_optin` value is a client error:
-/// `docs/protocol/endpoints/v1/update_beta_optin.md` documents `400
+/// `docs/protocol/endpoints/v1/settings/update_beta_optin.md` documents `400
 /// invalid_update_beta_optin`. The daemon must reject it (not silently
 /// apply the default and report success), and the config must not be
 /// mutated by the rejected wire set.

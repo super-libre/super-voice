@@ -17,7 +17,7 @@ use super_voice_shared::models::write_method::WriteMethod;
 
 impl SuperSTTDaemon {
     /// What `POST /write_method/test` types. Fixed and documented in
-    /// `docs/protocol/endpoints/v1/write_method/test.md`, so a client can tell
+    /// `docs/protocol/endpoints/v1/settings/write_method/test.md`, so a client can tell
     /// the user what to expect; kept ASCII so a pass means the common case
     /// works rather than exercising high-keysym paths a backend may not map.
     const WRITE_METHOD_TEST_TEXT: &str = "Super Voice input test 123";
@@ -423,7 +423,7 @@ impl SuperSTTDaemon {
 
     /// Handle test write method command: type a fixed string with the
     /// configured method so the user can see whether it reaches their focused
-    /// window. Contract: `docs/protocol/endpoints/v1/write_method/test.md`.
+    /// window. Contract: `docs/protocol/endpoints/v1/settings/write_method/test.md`.
     pub async fn handle_test_write_method(&self) -> DaemonResponse {
         if self.recording.is_busy() {
             return DaemonResponse::error_with_code(
@@ -487,7 +487,7 @@ impl SuperSTTDaemon {
 
     /// Handle set notification method command. An unknown method name is
     /// rejected with `invalid_notification_method` (HTTP 400) per
-    /// `docs/protocol/endpoints/v1/notification_method.md`, rather than
+    /// `docs/protocol/endpoints/v1/settings/notification_method.md`, rather than
     /// silently applying the default and reporting success.
     pub async fn handle_set_notification_method(&self, method_str: String) -> DaemonResponse {
         let Ok(method) = method_str.parse::<NotificationMethod>() else {
@@ -674,7 +674,7 @@ impl SuperSTTDaemon {
 
     /// Handle set update-beta-optin command. An unknown value is rejected
     /// with `invalid_update_beta_optin` (HTTP 400) per
-    /// `docs/protocol/endpoints/v1/update_beta_optin.md`, rather than
+    /// `docs/protocol/endpoints/v1/settings/update_beta_optin.md`, rather than
     /// silently applying the default and reporting success.
     pub async fn handle_set_update_beta_optin(&self, value: String) -> DaemonResponse {
         let Ok(optin) = value.parse::<UpdateBetaOptIn>() else {

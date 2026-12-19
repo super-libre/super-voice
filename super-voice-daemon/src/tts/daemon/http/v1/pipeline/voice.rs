@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! `/pipeline/{stage}/model/{model}/voice` — the voice a model speaks in.
 //!
-//! Contract: `docs/protocol/endpoints/v1/pipeline/voice.md`.
+//! Contract: `docs/protocol/endpoints/v1/tts/pipeline/voice.md`.
 //!
 //! The sibling of [`super::language`] and [`super::device`], addressed the same
 //! way for the same reason: all three are per-`(source, model)` preferences

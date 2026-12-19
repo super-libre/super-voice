@@ -10,7 +10,7 @@ use super_voice_shared::theme::AudioTheme;
 impl SuperSTTDaemon {
     /// Handle set audio theme command. An unknown theme name is rejected with
     /// `invalid_audio_theme` (HTTP 400) per
-    /// `docs/protocol/endpoints/v1/audio_theme.md`, rather than silently
+    /// `docs/protocol/endpoints/v1/settings/audio_theme.md`, rather than silently
     /// applying the default and reporting success.
     #[must_use]
     pub fn handle_set_audio_theme(&self, theme_str: String) -> DaemonResponse {

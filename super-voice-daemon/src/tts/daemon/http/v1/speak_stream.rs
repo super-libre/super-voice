@@ -10,7 +10,7 @@
 //! in-flight synthesis, drop the queue, flush the ring **and** tell the client
 //! to stop generating. A one-way append API makes that last part awkward.
 //!
-//! Contract: `docs/protocol/endpoints/v1/speak/stream.md`, which is where the
+//! Contract: `docs/protocol/endpoints/v1/tts/speak/stream.md`, which is where the
 //! frame protocol is written down — a WebSocket's messages are not describable
 //! in `OpenAPI`, so the published operation documents only the upgrade.
 
@@ -114,7 +114,7 @@ Deltas are appended to a streaming normalizer, so a delta may split a markup \
 construct in half without the markers being spoken.
 
 Being a WebSocket, the frame protocol is not describable in OpenAPI — the message \
-shapes are in `docs/protocol/endpoints/v1/speak/stream.md`. Four concurrent sessions \
+shapes are in `docs/protocol/endpoints/v1/tts/speak/stream.md`. Four concurrent sessions \
 are allowed; beyond that the upgrade is refused rather than queued, and a session \
 that sends no frame for two minutes is treated as dead and torn down.",
     // `speak` is what the router enforces; `settings` is required only for a
