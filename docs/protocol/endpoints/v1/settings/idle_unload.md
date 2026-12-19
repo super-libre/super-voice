@@ -29,7 +29,10 @@ With a value set:
   is counted from when it ends. The unload is reported as a `ready` event with
   `model_loaded: false` and `model_state: "idle"` on
   [`daemon_status_changed`](../events.md), carrying the stage it is about. An
-  explicit unload's `ready` carries `model_state: "not_loaded"` instead.
+  explicit unload's `ready` carries `model_state: "not_loaded"` instead. A load
+  that fails ends with `model_state: "idle"` too, because the next request
+  tries again. Its `ready` also carries `load_failure`, which tells the two
+  apart.
 
 One value covers every stage of both features: transcription,
 post-processing and synthesis.

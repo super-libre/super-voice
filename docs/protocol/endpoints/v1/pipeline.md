@@ -124,6 +124,8 @@ Every stage answers it with the same shape and the same meanings.
 | `stage`  | int     | The position whose slot this is.                                         |
 | `model`  | string? | Wire name of the selected model; `null` when none is picked. This is the **selection**, and it survives an unload — so a client can offer to load the same model again without the user re-picking it. |
 | `loaded` | bool    | Whether that selection is running right now.                             |
+| `state`  | string  | `loaded`, `idle` or `not_loaded`: where that model stands. See [`GET …/model`](./pipeline/model.md#get-sttpipelinestagemodel). |
+| `load_failure` | object? | Why the last load of `model` failed, as `{ model, error }`, or `null`. See [`GET …/model`](./pipeline/model.md#get-sttpipelinestagemodel). Absent from a daemon older than the field. |
 | `device` | object? | Which accelerator it runs on; `null` when nothing is selected. See below.|
 | `switch` | object? | The load this stage has in flight, or `null` when it has none. Scoped to the stage: a post-processor's download never appears under stage 1. It can be present while `model` is still `null` — that is a stage's very first load. |
 
@@ -249,7 +251,8 @@ Every stage reports its own model lifecycle on
 carries the `stage` it is about — a client watching one stage must not read the
 other's load as its own. Loading a model publishes `loading_model`, then
 `model_switched` and `ready` once it is running; unloading, or a load that
-fails, publishes `ready` with `model_loaded: false`. A load that downloads also publishes
+fails, publishes `ready` with `model_loaded: false`. A failed load's `ready`
+carries `load_failure` too. A load that downloads also publishes
 [`download_progress`](./events.md#daemon-status) ticks, which carry the same
 `stage` (and the `source` serving the model), so progress lands on the stage
 that asked for it.

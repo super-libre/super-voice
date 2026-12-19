@@ -34,7 +34,7 @@ and read only the fields for that variant; unknown variants should be ignored.
 | `loading_model`            | `new_model` (string), `stage` (int)                                                         |
 | `loading_model_for_device` | `model` (string), `target_device` (string), `stage` (int)                                   |
 | `model_switched`           | `model_name` (string), `source` (string), `actual_device` (string), `stage` (int)            |
-| `ready`                    | `model_loaded` (bool), `stage` (int); optional `model_name`, `actual_device`, `preferred_device` (strings) |
+| `ready`                    | `model_loaded` (bool), `model_state` (`loaded` / `idle` / `not_loaded`), `stage` (int); optional `model_name`, `actual_device`, `preferred_device` (strings); `load_failure` (`{ model, error }`) when a load failed |
 | `switching_device`         | `from_device` (string), `target_device` (string), `model` (string), `stage` (int)             |
 | `device_switch_error`      | `error` (string), `failed_device` (string), `model` (string), `stage` (int)                  |
 | `active_backend_changed`   | `source` (string, or `null` when the active backend was cleared)                            |

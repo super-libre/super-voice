@@ -131,7 +131,9 @@ One stage's model slot, from
 |----------|---------|-------------------------------------------------------------------------|
 | `stage`  | int     | The position whose slot this is.                                        |
 | `model`  | string? | Wire name of the selected model; `null` when none is picked. This is the **selection**, and it survives an unload — so a client can offer to load the same model again without the user re-picking it. |
-| `loaded` | bool    | Whether that selection is running right now. This is what [`POST /tts/speak`](./speak.md) needs: a stage whose `loaded` is `false` refuses an utterance. |
+| `loaded` | bool    | Whether that selection is running right now. This is what [`POST /tts/speak`](./speak.md) needs: a stage whose `loaded` is `false` refuses an utterance, unless its `state` is `idle`. |
+| `state`  | string  | `loaded`, `idle` or `not_loaded`: where that model stands. See [`GET …/model`](./pipeline/model.md#get-ttspipelinestagemodel). |
+| `load_failure` | object? | Why the last load of `model` failed, as `{ model, error }`, or `null`. See [`GET …/model`](./pipeline/model.md#get-ttspipelinestagemodel). Absent from a daemon older than the field. |
 | `device` | object? | Which accelerator it runs on; `null` when nothing is selected. See below. |
 | `switch` | object? | The load this stage has in flight, or `null` when it has none. Scoped to the stage. It can be present while `model` is still `null` — that is a stage's very first load. |
 
@@ -257,7 +259,8 @@ pipeline's shape gets it from the error rather than from a second request.
 The stage reports its model lifecycle on
 [`daemon_status_changed`](../events.md). Loading a model publishes
 `loading_model`, then `model_switched` and `ready` once it is running;
-unloading, or a load that fails, publishes `ready` with `model_loaded: false`. A load that downloads
+unloading, or a load that fails, publishes `ready` with `model_loaded: false`. A
+failed load's `ready` carries `load_failure` too. A load that downloads
 also publishes `download_progress` ticks, which carry the `source` serving the
 model.
 
