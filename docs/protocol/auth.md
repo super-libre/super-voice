@@ -31,7 +31,7 @@ need, and the user approves that set.
 | `recording_events`      | Subscribe to recording lifecycle events on `/events`                        | [recording_events](./scopes/recording_events.md)   |
 | `audio_visualization`   | Subscribe to frequency-band visualization data on `/events`                 | [audio_visualization](./scopes/audio_visualization.md) |
 | `global_transcriptions` | Subscribe to **every** app's live + final transcription text on `/events`   | [global_transcriptions](./scopes/global_transcriptions.md) |
-| `daemon_status`         | Subscribe to model/device/download/registry status on `/events`             | [daemon_status](./scopes/daemon_status.md)         |
+| `daemon_status`         | Subscribe to model/device/download/registry/memory status on `/events`      | [daemon_status](./scopes/daemon_status.md)         |
 | `speak`                 | Play synthesized speech; stop speech, including another app's               | [speak](./scopes/speak.md)                         |
 | `synthesize`            | Make spoken audio of any text and take it away as a WAV file                 | [synthesize](./scopes/synthesize.md)               |
 | `voices`                | Add, list, play back, rename, and delete cloned-voice recordings            | [voices](./scopes/voices.md)                       |

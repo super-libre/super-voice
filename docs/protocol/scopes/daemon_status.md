@@ -1,8 +1,8 @@
 # daemon_status scope
 
 > Scope: **daemon_status** (subscribe, read-only, to model/device transition
-> status, model-download progress, and backend-registry install progress on
-> [`GET /events`](../endpoints/v1/events.md)).
+> status, model-download progress, backend-registry install progress, and how much
+> memory each loaded backend is using, on [`GET /events`](../endpoints/v1/events.md)).
 
 A Settings UI uses this scope to drive progress bars without polling: it sees a
 model switch move through `loading_model` → download ticks → `ready`, and it sees
@@ -21,6 +21,7 @@ Settings UI also shows. Scopes are composable — see [auth.md](../auth.md).
 | `daemon_status_changed` | A discriminated union keyed on `status` (schema per variant [below](#daemon_status_changed-variants)). Every event also carries `timestamp` (RFC 3339).                          |
 | `download_progress`     | Per-file model-download tick — `{ model_name, source, stage, current_file, file_index, total_files, percentage, status, eta_seconds, timestamp, error?, … }`. `source` is the backend serving the model and `stage` the pipeline position being provisioned, so a client can tell a post-processor's download from a transcription model's. `error` carries the failure detail on the terminal `status` = `"error"` tick (omitted otherwise). |
 | `registry_install`      | Backend-registry install / refresh progress — a serialized registry event (`install.progress` / `install.completed` / `install.failed` / `refresh.completed` / `refresh.failed`). |
+| `backend_memory`        | How much GPU memory and RAM each loaded local backend is using: `{ backends: [{ feature, stage, source, model, gpu_bytes?, ram_bytes? }] }`. Measured only while someone is subscribed. See [Backend memory](../endpoints/v1/events.md#backend-memory). |
 
 ### `daemon_status_changed` variants
 
