@@ -18,6 +18,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Backtraces keep their files and lines. The rest of the debug information
+  # is for a debugger, which CI never runs, and it makes the saved builds
+  # bigger. The test profile inherits this. rust-cache puts every CARGO
+  # variable in its key, so a change here starts new caches.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   linux-test:
