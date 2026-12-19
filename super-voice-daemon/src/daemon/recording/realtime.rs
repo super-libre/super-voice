@@ -368,7 +368,7 @@ fn to_pcm16(samples: &[f32]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{StreamEvent, WsFrame, classify_frame, to_pcm16};
 
     fn text(frame: &str) -> WsFrame {
@@ -456,7 +456,7 @@ mod tests {
         assert!(to_pcm16(&[]).is_empty());
     }
 
-    mod start_language {
+    pub(in crate::daemon::recording) mod start_language {
         use super::super::super::RecordingSession;
         use crate::daemon::types::{LoadedModel, put_model, test_daemon};
         use crate::stt_models::ModelDefinition;
@@ -545,7 +545,7 @@ mod tests {
         }
 
         /// A take whose capture has already ended, with nothing captured.
-        pub(super) async fn finished_take() -> RecordingSession {
+        pub(in crate::daemon::recording) async fn finished_take() -> RecordingSession {
             let recorder_handle = tokio::spawn(async { anyhow::Ok(Vec::<f32>::new()) });
             while !recorder_handle.is_finished() {
                 tokio::task::yield_now().await;

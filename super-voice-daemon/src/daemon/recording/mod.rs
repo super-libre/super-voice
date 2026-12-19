@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(test)]
+mod backend_failure_tests;
 mod keep_listening;
 mod preview;
 mod realtime;
