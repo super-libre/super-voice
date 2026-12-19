@@ -8900,68 +8900,6 @@
         ]
       }
     },
-    "/v1/stt/transcribe/realtime": {
-      "get": {
-        "tags": [
-          "transcribe"
-        ],
-        "summary": "Open a realtime transcription session (WebSocket) (scope: transcribe)",
-        "description": "An HTTP/1.1 upgrade to a WebSocket, bridged to the loaded model's realtime session. Send audio frames, receive transcript frames as they form.\n\nOnly realtime-capable models serve this. The daemon caps concurrent sessions and answers `503` rather than queueing beyond it; a session with no incoming frame for a minute is treated as dead and dropped.\n\nBeing a WebSocket, the frame protocol is not describable in OpenAPI — see `docs/protocol/wit/realtime.wit` for the message shapes.",
-        "operationId": "stt_realtime_ws_handler",
-        "responses": {
-          "101": {
-            "description": "Upgraded; the realtime session is open."
-          },
-          "401": {
-            "description": "Token unknown, expired, or its binary changed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReasonEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The token lacks the `transcribe` scope.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "No model is loaded, or the loaded model has no realtime session.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Too many concurrent realtime sessions.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "session_token": [
-              "transcribe"
-            ]
-          }
-        ]
-      }
-    },
     "/v1/stt/transcribe/stop": {
       "post": {
         "tags": [
@@ -13145,7 +13083,7 @@
           },
           "realtime": {
             "type": "boolean",
-            "description": "Whether the model is driven over the realtime WebSocket path rather than\nbatch `POST /v1/transcribe`."
+            "description": "Whether the model hears a recording as it is made, through one realtime\nsession, rather than in one request once it ends."
           },
           "role": {
             "type": "string",
