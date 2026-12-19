@@ -84,6 +84,10 @@ pub(crate) trait BackendProcess: Send + Sync {
     /// Device label the backend reported at load time (e.g. `"cuda"`).
     fn device(&self) -> String;
 
+    /// The process's id while it runs, for what memory it uses. `None` once
+    /// it has exited.
+    fn pid(&self) -> Option<u32>;
+
     /// Replace the secret and option headers every request carries.
     fn set_context_headers(&self, headers: Vec<(String, String)>);
 
@@ -113,6 +117,10 @@ pub(crate) trait BackendProcess: Send + Sync {
 impl BackendProcess for engine::SubprocessBackend {
     fn device(&self) -> String {
         Self::device(self).to_string()
+    }
+
+    fn pid(&self) -> Option<u32> {
+        Self::pid(self)
     }
 
     fn set_context_headers(&self, headers: Vec<(String, String)>) {
