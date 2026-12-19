@@ -47,6 +47,25 @@ const STREAM_POLL: Duration = Duration::from_millis(100);
 /// to, and a backend needing something else converts on its own side.
 const TARGET_RATE: u32 = 16000;
 
+/// The most audio one frame carries: a second. What was said while the model
+/// loaded is sent at once, and past half a minute it would be more than the
+/// 1 MiB many WebSocket servers take in one message.
+const FRAME_SAMPLES: usize = 16_000;
+
+/// How long the session gets to take one frame once capture has ended. One
+/// that takes none for this long is stuck, and the take goes on without it.
+const STUCK_AFTER: Duration = Duration::from_secs(30);
+
+/// A take's audio on its way into the session.
+struct Feed<'a> {
+    session: &'a RecordingSession,
+    incoming_tx: &'a tokio::sync::mpsc::Sender<WsFrame>,
+    /// How much of the take's buffer the session has been handed.
+    sent_samples: usize,
+    /// The take ran past its limit and was stopped.
+    limit_reached: bool,
+}
+
 impl SuperSTTDaemon {
     /// Capture on while the transcription model loads, until it is in, its
     /// load fails, or capture ends.
@@ -125,15 +144,21 @@ impl SuperSTTDaemon {
             &incoming_tx,
             &mut outgoing_rx,
         );
-        let (session_result, transcript) = tokio::join!(session_fut, pump);
+        // A session that stopped taking the audio is dropped with the pump's
+        // error: it may never end by itself.
+        let ended = tokio::try_join!(async { anyhow::Ok(session_fut.await) }, pump);
+        let (result, transcript) = match ended {
+            Ok((result, transcript)) => (result, transcript),
+            Err(stuck) => (Err(stuck), None),
+        };
 
-        if let Err(e) = session_result {
+        if let Err(e) = result {
             warn!("realtime streaming session ended with error: {e:#}");
             let exited = loaded.instance.has_exited().await;
             // The reload takes the slot's turn, which waits for this guard.
             drop(guard);
             if exited {
-                self.reload_exited_model().await;
+                self.reload_lost_model().await;
             }
             return None;
         }
@@ -141,23 +166,28 @@ impl SuperSTTDaemon {
     }
 
     /// Load the transcription model again after its backend's process exited
-    /// in a realtime session, so the take's one-shot fallback has a model to
-    /// run on. The reload is the stage's own, as an option change runs it:
-    /// the app sees the model loading, and a reload that fails leaves the
-    /// stage empty, which the fallback then reports.
-    async fn reload_exited_model(&self) {
-        warn!("The transcription backend exited during its realtime session; loading it again");
-        match self.stage(PipelineStage::Transcription).reload().await {
+    /// or got stuck during a take, so the take's one-shot transcription has a
+    /// model to run on. The reload is the stage's own, as an option change
+    /// runs it: the app sees the model loading, and a reload that fails leaves
+    /// the stage empty.
+    pub(super) async fn reload_lost_model(&self) -> Load {
+        warn!("The transcription backend was lost during the take; loading it again");
+        let load = self.stage(PipelineStage::Transcription).reload().await;
+        match &load {
             Load::Loaded { model, .. } => info!("Loaded {model} again for the take"),
             Load::Failed { model, error } => {
                 warn!("Could not load {model} again for the take: {error:#}");
             }
             _ => {}
         }
+        load
     }
 
     /// Feed captured audio into the session and forward what comes back.
     /// Returns the transcript carried by the session's `done` frame.
+    ///
+    /// # Errors
+    /// The session stopped taking the audio: see [`Self::send_frame`].
     async fn pump_take(
         &self,
         session: &RecordingSession,
@@ -166,24 +196,28 @@ impl SuperSTTDaemon {
         language: Option<&str>,
         incoming_tx: &tokio::sync::mpsc::Sender<WsFrame>,
         outgoing_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsFrame>,
-    ) -> Option<String> {
+    ) -> anyhow::Result<Option<String>> {
+        let mut feed = Feed {
+            session,
+            incoming_tx,
+            sent_samples: 0,
+            limit_reached: false,
+        };
         let mut start = serde_json::json!({ "type": "start", "sample_rate": TARGET_RATE });
         // `auto` is the reserved "detect it" value, which the contract spells as
         // an absent field.
         if let Some(language) = language.filter(|l| *l != "auto") {
             start["language"] = Value::String(language.to_string());
         }
-        if incoming_tx
-            .send(WsFrame::Text(start.to_string()))
-            .await
-            .is_err()
+        if !self
+            .send_frame(&mut feed, WsFrame::Text(start.to_string()))
+            .await?
         {
             warn!("realtime session ended before the start frame was accepted");
-            return None;
+            return Ok(None);
         }
 
         let mut transcript = None;
-        let mut sent_samples = 0usize;
         loop {
             // Anything the guest has already emitted, without blocking the feed.
             while let Ok(frame) = outgoing_rx.try_recv() {
@@ -199,24 +233,19 @@ impl SuperSTTDaemon {
             // The same limit as the sliding-window loop: the recorder's stop
             // channel ends capture and the audio so far is returned, rather
             // than streaming forever.
-            if self.stop_at_take_limit(session).await {
+            if self.take_limit_reached(&mut feed).await {
                 break;
             }
 
-            if !self
-                .feed_new_audio(session, &mut sent_samples, incoming_tx)
-                .await
-            {
+            if !self.feed_new_audio(&mut feed).await? {
                 break; // the session is gone; stop feeding it
             }
         }
 
         // Whatever landed between the last poll and the recorder stopping.
-        self.feed_new_audio(session, &mut sent_samples, incoming_tx)
-            .await;
-        let _ = incoming_tx
-            .send(WsFrame::Text(r#"{"type":"stop"}"#.to_string()))
-            .await;
+        self.feed_new_audio(&mut feed).await?;
+        self.send_frame(&mut feed, WsFrame::Text(r#"{"type":"stop"}"#.to_string()))
+            .await?;
 
         // Drain to completion: the guest drops its sender when the session ends,
         // which is what closes this loop.
@@ -224,31 +253,67 @@ impl SuperSTTDaemon {
             self.handle_stream_frame(&frame, session, typer, write_mode, &mut transcript)
                 .await;
         }
-        transcript
+        Ok(transcript)
+    }
+
+    /// [`Self::stop_at_take_limit`], told to the user once in a session.
+    async fn take_limit_reached(&self, feed: &mut Feed<'_>) -> bool {
+        if !feed.limit_reached {
+            feed.limit_reached = self.stop_at_take_limit(feed.session).await;
+        }
+        feed.limit_reached
+    }
+
+    /// Hand the session one frame. Returns `false` when the session is gone.
+    ///
+    /// A session that is slow to take the audio makes this wait, and the take
+    /// still ends at its limit meanwhile.
+    ///
+    /// # Errors
+    /// Capture has ended, and the session did not take the frame for
+    /// [`STUCK_AFTER`].
+    async fn send_frame(&self, feed: &mut Feed<'_>, frame: WsFrame) -> anyhow::Result<bool> {
+        let incoming_tx = feed.incoming_tx;
+        let sending = incoming_tx.send(frame);
+        tokio::pin!(sending);
+        let mut capture_ended = None;
+        loop {
+            tokio::select! {
+                biased;
+                sent = &mut sending => return Ok(sent.is_ok()),
+                () = tokio::time::sleep(STREAM_POLL) => {}
+            }
+            if self.take_limit_reached(feed).await || feed.session.recorder_handle.is_finished() {
+                let ended = *capture_ended.get_or_insert_with(tokio::time::Instant::now);
+                anyhow::ensure!(
+                    ended.elapsed() < STUCK_AFTER,
+                    "the session took none of the take's audio for {} s",
+                    STUCK_AFTER.as_secs()
+                );
+            }
+        }
     }
 
     /// Hand the session every sample captured since the last call. Returns
     /// `false` once the session is no longer accepting audio.
-    async fn feed_new_audio(
-        &self,
-        session: &RecordingSession,
-        sent_samples: &mut usize,
-        incoming_tx: &tokio::sync::mpsc::Sender<WsFrame>,
-    ) -> bool {
+    ///
+    /// # Errors
+    /// The session stopped taking the audio: see [`Self::send_frame`].
+    async fn feed_new_audio(&self, feed: &mut Feed<'_>) -> anyhow::Result<bool> {
         // The take's buffer is cleared at the start and drained at the end, and
         // nothing evicts from the front, so a running index into it is stable.
         let new_samples: Vec<f32> = {
-            let buffer = session.preview_buffer.lock();
+            let buffer = feed.session.preview_buffer.lock();
             let total = buffer.len();
-            if total <= *sent_samples {
-                return true;
+            if total <= feed.sent_samples {
+                return Ok(true);
             }
-            let taken = buffer.range(*sent_samples..).copied().collect();
-            *sent_samples = total;
+            let taken = buffer.range(feed.sent_samples..).copied().collect();
+            feed.sent_samples = total;
             taken
         };
 
-        let device_rate = session.device_sample_rate;
+        let device_rate = feed.session.device_sample_rate;
         let samples = if device_rate == TARGET_RATE {
             new_samples
         } else {
@@ -268,26 +333,31 @@ impl SuperSTTDaemon {
                 Ok(Ok(resampled)) => resampled,
                 Ok(Err(e)) => {
                     warn!("Failed to resample streaming audio: {e}");
-                    return true;
+                    return Ok(true);
                 }
                 Err(e) => {
                     warn!("Streaming resample task panicked: {e}");
-                    return true;
+                    return Ok(true);
                 }
             }
         };
         if samples.is_empty() {
-            return true;
+            return Ok(true);
         }
 
         trace!(
             "Streaming {} samples to the realtime session",
             samples.len()
         );
-        incoming_tx
-            .send(WsFrame::Binary(to_pcm16(&samples)))
-            .await
-            .is_ok()
+        for samples in samples.chunks(FRAME_SAMPLES) {
+            if !self
+                .send_frame(feed, WsFrame::Binary(to_pcm16(samples)))
+                .await?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Route one frame from the guest: previews go where every preview goes,
@@ -368,7 +438,7 @@ fn to_pcm16(samples: &[f32]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{StreamEvent, WsFrame, classify_frame, to_pcm16};
 
     fn text(frame: &str) -> WsFrame {
@@ -456,7 +526,7 @@ mod tests {
         assert!(to_pcm16(&[]).is_empty());
     }
 
-    mod start_language {
+    pub(in crate::daemon::recording) mod start_language {
         use super::super::super::RecordingSession;
         use crate::daemon::types::{LoadedModel, put_model, test_daemon};
         use crate::stt_models::ModelDefinition;
@@ -545,7 +615,7 @@ mod tests {
         }
 
         /// A take whose capture has already ended, with nothing captured.
-        pub(super) async fn finished_take() -> RecordingSession {
+        pub(in crate::daemon::recording) async fn finished_take() -> RecordingSession {
             let recorder_handle = tokio::spawn(async { anyhow::Ok(Vec::<f32>::new()) });
             while !recorder_handle.is_finished() {
                 tokio::task::yield_now().await;
@@ -718,10 +788,14 @@ mod tests {
             }
         }
 
-        /// Run one take whose session fails, and return whether the model it
-        /// ran on is still the one in the slot afterwards.
-        async fn model_kept_after_failed_session(exited: bool) -> bool {
+        /// Run one take whose session fails, its backend `exited` or not.
+        /// Returns how many times the model was loaded again,
+        /// having checked that one whose backend runs is in the slot.
+        async fn loads_after_failed_session(exited: bool) -> usize {
             let daemon = test_daemon().await;
+            daemon
+                .scripted_loads
+                .push(MODEL, async { Ok(failing_model(false)) });
             put_model(&daemon.model, failing_model(exited)).await;
             let session = finished_take().await;
             let (sim, _screen) = crate::output::keyboard::Simulator::capture();
@@ -731,28 +805,23 @@ mod tests {
                 .run_realtime_stream_loop(&session, &mut typer, false, None, None)
                 .await;
             assert_eq!(transcript, None, "a failed session falls back");
-            daemon.model.read().await.is_some()
+            let guard = daemon.model.read().await;
+            let model = guard.as_ref().expect("a model for the one-shot");
+            assert!(!model.instance.has_exited().await, "the model left is dead");
+            usize::from(daemon.scripted_loads.next(MODEL).is_none())
         }
 
-        /// The model is loaded again: here no backend is installed to build
-        /// it from, so the reload stops the dead one and leaves the slot
-        /// empty, as a reload that fails does.
+        /// The dead model is replaced by one that runs, not only unloaded.
         #[tokio::test]
         async fn an_exited_backend_is_loaded_again() {
-            assert!(
-                !model_kept_after_failed_session(true).await,
-                "the dead model was not reloaded"
-            );
+            assert_eq!(loads_after_failed_session(true).await, 1);
         }
 
         /// A backend that refused the session, or lost its client, still has
         /// its model loaded: nothing is reloaded.
         #[tokio::test]
         async fn a_running_backend_is_not_loaded_again() {
-            assert!(
-                model_kept_after_failed_session(false).await,
-                "a running model was reloaded"
-            );
+            assert_eq!(loads_after_failed_session(false).await, 0);
         }
     }
 

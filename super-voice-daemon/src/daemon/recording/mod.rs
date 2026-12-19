@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(test)]
+mod backend_failure_tests;
 mod keep_listening;
 mod preview;
 mod realtime;
@@ -15,12 +17,14 @@ use crate::daemon::take_context::{Take, TakeFor};
 use crate::daemon::types::SuperSTTDaemon;
 use crate::output::notice;
 use crate::output::typer::{NotTyped, Untyped};
+use crate::stt_models::transcribe::NoAnswer;
 use crate::{audio::recorder::DaemonAudioRecorder, output::typer::Typer};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use log::{error, info, warn};
 use std::collections::VecDeque;
 use std::sync::Arc;
+use super_engine_daemon::stage::Load;
 use super_voice_shared::models::assistants::AssistantId;
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
@@ -716,6 +720,12 @@ impl SuperSTTDaemon {
     /// [`transcribe_final`](Self::transcribe_final), once the transcription
     /// model is in: a take may end before its load does, and the rest of the
     /// load is the one wait left to the user.
+    ///
+    /// A backend whose process is gone or stuck gives no answer, and asking
+    /// first whether it runs cannot tell: it may exit a moment later. So the
+    /// model is then loaded again, and the take, still in memory, transcribed
+    /// once more. Only once, and never after an error the backend answered
+    /// with.
     async fn transcribe_final_once_loaded(
         &self,
         load: PipelineLoad,
@@ -724,9 +734,25 @@ impl SuperSTTDaemon {
         extra: Option<&ExtraContext>,
     ) -> std::result::Result<String, Undecoded> {
         load.wait().await.map_err(Undecoded::NoModel)?;
-        self.transcribe_final(audio, request_language, extra)
-            .await
-            .map_err(Undecoded::Failed)
+        let failure = match self.transcribe_final(audio, request_language, extra).await {
+            Ok(text) => return Ok(text),
+            Err(failure) => failure,
+        };
+        if !failure.error.is::<NoAnswer>() {
+            return Err(Undecoded::Failed(failure));
+        }
+        match self.reload_lost_model().await {
+            // Superseded: another model is taking its place, which the retry
+            // then waits for.
+            Load::Loaded { .. } | Load::Superseded => self
+                .transcribe_final(audio, request_language, extra)
+                .await
+                .map_err(Undecoded::Failed),
+            Load::Failed { model, error } => Err(Undecoded::NoModel(format!(
+                "{model} did not load: {error:#}"
+            ))),
+            Load::Unchanged | Load::Cancelled => Err(Undecoded::Failed(failure)),
+        }
     }
 
     /// End a take whose transcription model failed to load: it cannot be

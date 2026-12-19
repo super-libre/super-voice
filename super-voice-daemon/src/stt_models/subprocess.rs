@@ -10,7 +10,9 @@
 //! backend itself is fully self-contained and shares no code with the daemon.
 
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -26,24 +28,132 @@ use crate::stt_models::backends::manifest::{FileSpec, Manifest};
 use crate::stt_models::download::DownloadItem;
 use crate::stt_models::subprocess_realtime::{STOP_IDLE_TIMEOUT, relay};
 use crate::stt_models::transcribe::{
-    ModelInfo, ModelInfoData, ModelState, Transcribe, dictation_context,
+    ModelInfo, ModelInfoData, ModelState, NoAnswer, Transcribe, dictation_context,
 };
-use futures::StreamExt as _;
-use super_engine_daemon::realtime::ConsumerStreamTransport;
+use futures::{Sink, Stream, StreamExt as _};
+use super_engine_daemon::realtime::{ConsumerStreamTransport, WsFrame};
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
 
 const SAMPLE_RATE: u32 = 16000;
 
-/// How long [`SubprocessBackend::has_exited`] waits for a ping's answer. A
-/// backend that has not answered by then is running and busy: only a
-/// connection that fails means it has exited.
-const EXIT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long [`SubprocessBackend::has_exited`] waits before it asks again.
+const EXIT_PROBE_INTERVAL: Duration = Duration::from_millis(50);
+
+/// How long a backend gets for what one that is stuck never does. Shorter in
+/// tests.
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    /// For a realtime session to open. A backend answers the upgrade before it
+    /// does any work, so this only has to outlast a busy machine.
+    pub(crate) open: Duration,
+    /// For its next frame once a session's client sent `stop`, and to read
+    /// each one it is sent. See [`relay`].
+    pub(crate) idle: Duration,
+    /// For a ping, in [`SubprocessBackend::has_exited`]. A backend that has
+    /// not answered by then is running and busy: only a connection that fails
+    /// means it has exited.
+    pub(crate) exit_probe: Duration,
+    /// For a one-shot transcription after a session that failed, on top of
+    /// twice the audio's length. A backend stuck in the session never answers
+    /// it, and the model is held meanwhile. Generous: a slow backend is cut
+    /// off here too, and its model then loaded again for nothing.
+    pub(crate) after_failed_session: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            open: Duration::from_secs(10),
+            idle: STOP_IDLE_TIMEOUT,
+            exit_probe: Duration::from_secs(2),
+            after_failed_session: Duration::from_mins(1),
+        }
+    }
+}
+
+/// What the daemon sends a backend in a realtime session.
+pub(crate) type SessionSink = Pin<Box<dyn Sink<WsFrame, Error = anyhow::Error> + Send>>;
+
+/// What a backend sends the daemon in a realtime session.
+pub(crate) type SessionStream = Pin<Box<dyn Stream<Item = Result<WsFrame>> + Send>>;
+
+/// The process behind a [`SubprocessBackend`], as a request reaches it: the
+/// engine's sandboxed backend, or a test's stand-in for one.
+#[async_trait]
+pub(crate) trait BackendProcess: Send + Sync {
+    /// Device label the backend reported at load time (e.g. `"cuda"`).
+    fn device(&self) -> String;
+
+    /// Replace the secret and option headers every request carries.
+    fn set_context_headers(&self, headers: Vec<(String, String)>);
+
+    /// One HTTP request, with its status and whole body. An error is no
+    /// answer: the backend could not be reached, or hung up before its answer
+    /// was whole.
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: Vec<u8>,
+    ) -> Result<(u16, Vec<u8>)>;
+
+    /// Open a realtime session at `path`.
+    async fn open_session(
+        &self,
+        path: &str,
+        headers: &[(String, String)],
+    ) -> Result<(SessionSink, SessionStream)>;
+
+    /// Stop the process.
+    async fn shutdown(&mut self);
+}
+
+#[async_trait]
+impl BackendProcess for engine::SubprocessBackend {
+    fn device(&self) -> String {
+        Self::device(self).to_string()
+    }
+
+    fn set_context_headers(&self, headers: Vec<(String, String)>) {
+        Self::set_context_headers(self, headers);
+    }
+
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: Vec<u8>,
+    ) -> Result<(u16, Vec<u8>)> {
+        Self::request(self, method, path, headers, body).await
+    }
+
+    async fn open_session(
+        &self,
+        path: &str,
+        headers: &[(String, String)],
+    ) -> Result<(SessionSink, SessionStream)> {
+        let (to_backend, from_backend) = self.websocket(path, headers).await?.split();
+        Ok((Box::pin(to_backend), Box::pin(from_backend)))
+    }
+
+    async fn shutdown(&mut self) {
+        Self::shutdown(self).await;
+    }
+}
 
 /// A running, sandboxed subprocess backend usable as a [`Transcribe`] model.
 pub struct SubprocessBackend {
-    backend: engine::SubprocessBackend,
+    backend: Box<dyn BackendProcess>,
     model_id: String,
     info: ModelInfoData,
+    limits: Limits,
+    /// Whether the last realtime session ended without its transcript, and
+    /// nothing has been answered since: the backend may be stuck in it. An
+    /// ordinary transcription may rightly take as long as it needs, so only
+    /// one after such a session has a limit.
+    session_failed: AtomicBool,
     /// The user's dictation context, whose headers the engine adds to every
     /// request, kept whole so a dictation's own can be added to it. `None`
     /// when the model takes no context.
@@ -172,12 +282,23 @@ impl SubprocessBackend {
             interval,
         );
 
-        Ok(Self {
+        Ok(Self::over(Box::new(backend), info, Limits::default()))
+    }
+
+    /// The model `info` describes, loaded in `backend`.
+    pub(crate) fn over(
+        backend: Box<dyn BackendProcess>,
+        info: ModelInfoData,
+        limits: Limits,
+    ) -> Self {
+        Self {
             backend,
-            model_id: model_name.to_string(),
+            model_id: info.name.clone(),
             info,
+            limits,
+            session_failed: AtomicBool::new(false),
             user_context: parking_lot::RwLock::new(None),
-        })
+        }
     }
 
     /// The user's dictation context the model was loaded with, which a
@@ -239,7 +360,7 @@ impl ModelInfo for SubprocessBackend {
 impl ModelState for SubprocessBackend {
     /// Device label the backend reported at load time (e.g. `"cuda"`).
     fn device(&self) -> String {
-        self.backend.device().to_string()
+        self.backend.device()
     }
 }
 
@@ -277,10 +398,25 @@ impl Transcribe for SubprocessBackend {
         // The daemon owns resampling; backends receive 16 kHz.
         let audio16 = resample(audio, sample_rate, SAMPLE_RATE, ResampleQuality::Fast)?;
         let body = crate::stt_models::v1::build_transcribe_body(&audio16, SAMPLE_RATE, language)?;
-        let (status, resp) = self
+        let headers = self.model_headers(extra);
+        let request = self
             .backend
-            .request("POST", "/v1/transcribe", &self.model_headers(extra), body)
-            .await?;
+            .request("POST", "/v1/transcribe", &headers, body);
+        let answer = if self.session_failed.load(Ordering::Relaxed) {
+            let seconds = u32::try_from(audio16.len()).unwrap_or(u32::MAX) / SAMPLE_RATE;
+            let limit = self.limits.after_failed_session + Duration::from_secs(2) * seconds;
+            // The limit is on the request itself: the caller holds the model
+            // for as long as this runs.
+            tokio::time::timeout(limit, request)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(anyhow!("it is stuck: nothing came in {limit:?}").context(NoAnswer))
+                })
+        } else {
+            request.await
+        };
+        let (status, resp) = answer.map_err(no_answer)?;
+        self.session_failed.store(false, Ordering::Relaxed);
         crate::stt_models::v1::parse_transcribe_response(status, &resp)
     }
 
@@ -304,31 +440,71 @@ impl Transcribe for SubprocessBackend {
     /// next session.
     ///
     /// # Errors
-    /// Returns an error if the backend cannot be dialed, or if the session ends
-    /// any way but the backend's `done`.
+    /// Returns an error if the backend cannot be dialed or does not open the
+    /// session in time, or if the session ends any way but the backend's
+    /// `done`.
     async fn realtime_session(
         &self,
         transport: ConsumerStreamTransport,
         extra: Option<&ExtraContext>,
     ) -> Result<()> {
-        let socket = self
+        // Until the session gives its transcript. Set here and not where one
+        // fails, so one dropped part-way counts too.
+        self.session_failed.store(true, Ordering::Relaxed);
+        let headers = self.session_headers(extra);
+        let opening = self
             .backend
-            .websocket("/v1/transcribe/realtime", &self.session_headers(extra))
-            .await?;
-        let (to_backend, from_backend) = socket.split();
-        relay(to_backend, from_backend, transport, STOP_IDLE_TIMEOUT).await
+            .open_session("/v1/transcribe/realtime", &headers);
+        let limit = self.limits.open;
+        let opened = tokio::time::timeout(limit, opening)
+            .await
+            .with_context(|| format!("the backend did not open the session in {limit:?}"))?;
+        let (to_backend, from_backend) = opened?;
+        relay(to_backend, from_backend, transport, self.limits.idle).await?;
+        self.session_failed.store(false, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Whether the backend's process has exited: its socket is gone, or
     /// refuses the connection. A backend that takes the connection is
     /// running, whether its ping answers in time or not, since one busy on a
     /// long decode may answer late, and stopping it would end that decode.
+    ///
+    /// One that takes the connection and hangs up may be on its way out: a
+    /// process that exits closes its sessions before the socket it listens on.
+    /// It is asked again until it answers, its socket is gone, or the time is
+    /// up.
     async fn has_exited(&self) -> bool {
-        let ping = self.backend.request("GET", "/v1/ping", &[], Vec::new());
-        match tokio::time::timeout(EXIT_PROBE_TIMEOUT, ping).await {
-            Ok(Err(e)) => is_connection_failure(&e),
-            Ok(Ok(_)) | Err(_) => false,
-        }
+        let probe = async {
+            loop {
+                match self
+                    .backend
+                    .request("GET", "/v1/ping", &[], Vec::new())
+                    .await
+                {
+                    Ok(_) => return false,
+                    Err(e) if is_connection_failure(&e) => return true,
+                    Err(_) => tokio::time::sleep(EXIT_PROBE_INTERVAL).await,
+                }
+            }
+        };
+        tokio::time::timeout(self.limits.exit_probe, probe)
+            .await
+            .unwrap_or(false)
+    }
+}
+
+/// `error` of a request, as [`NoAnswer`] when the backend's process did not
+/// answer it: the connection could not be made, or it ended before a whole
+/// answer came.
+fn no_answer(error: anyhow::Error) -> anyhow::Error {
+    let hung_up = error
+        .chain()
+        .any(|cause| cause.is::<hyper::Error>() || cause.is::<std::io::Error>());
+    if hung_up {
+        error.context(NoAnswer)
+    } else {
+        error
     }
 }
 
