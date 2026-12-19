@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The status bar: whether the daemon answers, each feature's readiness in
-//! words where the sidebar's headings don't show it, and the GPU's memory.
+//! words where the sidebar's panels don't show it, and the GPU's memory.
 //!
 //! - Wide: the daemon, the GPU's name and memory; the version on the right.
-//!   The sidebar's headings carry each feature's readiness.
+//!   The sidebar's panels carry each feature's readiness.
 //! - Compact: the daemon, then each feature with its dot and word (the rail
 //!   has only the dots); the GPU's memory on the right.
 //! - Narrow: each feature's icon, dot and word; the GPU's memory.

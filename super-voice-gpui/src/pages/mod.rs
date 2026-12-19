@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The app's pages, as the sidebar lists them: each feature's own under its
-//! heading, then what the app has once.
+//! The app's pages, as the sidebar lists them: each feature's own in its
+//! panel, then what the app has once.
 //!
 //! # Adding a page
 //!
@@ -398,7 +398,7 @@ pub fn next_to_catch_up(pages: impl IntoIterator<Item = (Page, bool)>) -> Option
         .find_map(|(page, stale)| stale.then_some(page))
 }
 
-/// A heading in the sidebar.
+/// A group of pages in the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     /// Finish setup, above the features, with no heading, and only while
@@ -406,35 +406,40 @@ pub enum Section {
     Setup,
     SpeechToText,
     TextToSpeech,
+    /// What both features use, under them, with no heading.
     General,
+    /// What the app has for itself, at the foot of the sidebar, with no
+    /// heading.
+    Footer,
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Setup,
         Self::SpeechToText,
         Self::TextToSpeech,
         Self::General,
+        Self::Footer,
     ];
 
-    /// The heading's message key.
+    /// Its name's message key: a feature's heading, and the first word of
+    /// each of its pages' breadcrumbs.
     #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
-            // No heading of its own; its page is General's, in a breadcrumb.
-            Self::Setup | Self::General => "general",
+            Self::Setup | Self::General | Self::Footer => "general",
             Self::SpeechToText => "speech-to-text",
             Self::TextToSpeech => "text-to-speech",
         }
     }
 
-    /// The feature the section is, `None` for General.
+    /// The feature the section is, `None` for the others.
     #[must_use]
     pub const fn feature(self) -> Option<Feature> {
         match self {
             Self::SpeechToText => Some(Feature::SpeechToText),
             Self::TextToSpeech => Some(Feature::TextToSpeech),
-            Self::Setup | Self::General => None,
+            Self::Setup | Self::General | Self::Footer => None,
         }
     }
 
@@ -493,7 +498,7 @@ impl Page {
         Self::About,
     ];
 
-    /// The heading the page is listed under.
+    /// The group the page is listed in.
     #[must_use]
     pub const fn section(self) -> Section {
         match self {
@@ -504,12 +509,8 @@ impl Page {
             Self::TtsModels | Self::Clips | Self::Voices | Self::TtsBehavior => {
                 Section::TextToSpeech
             }
-            Self::Library
-            | Self::Shortcuts
-            | Self::Assistants
-            | Self::Settings
-            | Self::Updates
-            | Self::About => Section::General,
+            Self::Library | Self::Shortcuts | Self::Assistants => Section::General,
+            Self::Settings | Self::Updates | Self::About => Section::Footer,
         }
     }
 
@@ -603,14 +604,15 @@ impl Page {
     }
 
     /// The page's full name, with its feature's: "Text to speech › Models",
-    /// where the sidebar's headings don't show. A page of General is its
-    /// name alone.
+    /// where the sidebar's headings don't show. A page of neither feature is
+    /// its name alone.
     #[must_use]
     pub fn full_name(self) -> SharedString {
-        match self.section() {
-            Section::Setup | Section::General => crate::t(self.key()),
-            section => format!("{} › {}", crate::t(section.key()), crate::t(self.key())).into(),
+        let section = self.section();
+        if section.feature().is_none() {
+            return crate::t(self.key());
         }
+        format!("{} › {}", crate::t(section.key()), crate::t(self.key())).into()
     }
 
     /// The page's icon in the sidebar.
@@ -639,7 +641,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_page_is_under_one_heading_and_named_once() {
+    fn every_page_is_in_one_group_and_named_once() {
         let listed: Vec<Page> = Section::ALL.into_iter().flat_map(Section::pages).collect();
         assert_eq!(listed, Page::ALL);
         for page in Page::ALL {

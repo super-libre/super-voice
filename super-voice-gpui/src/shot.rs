@@ -14,7 +14,8 @@
 //! page's in its `PageView::pretend`. `scenes`, comma-separated, pick
 //! states: the shell's (`palette`, `drawer`, `refused`, `stopped`) and any a
 //! page draws (`dictating`). A page's `<page>-keys` scene gives its list the
-//! keyboard's focus, and the shot presses Down once. `step-menu` opens the
+//! keyboard's focus, and the shot presses Down once; `pages-keys` does the
+//! same for the list of pages. `step-menu` opens the
 //! first step's "…" menu on a Models page. `just app-shot` runs this.
 
 use std::path::PathBuf;
@@ -58,6 +59,9 @@ const FRAME: std::time::Duration = std::time::Duration::from_millis(60);
 /// `typing-failed` and `typing-failed-secure` (the toast for a dictation that
 /// went to the clipboard); `scroll-typed` (Models scrolled to the Typed step);
 /// `tall` (a window [`TALL`] high, for a page longer than the usual window);
+/// `short` (the smallest window's height), with `pages-end` for the list of
+/// pages scrolled to its end; `no-backend` (neither feature has one);
+/// `pages-keys` (the list of pages with the keyboard's focus);
 /// `hover:<element>` (the pointer over the element of that name, for its
 /// tooltip, after the tooltip's delay).
 const SHELL_SCENES: &[&str] = &[
@@ -76,6 +80,10 @@ const SHELL_SCENES: &[&str] = &[
     "typing-failed-secure",
     "scroll-typed",
     "tall",
+    "short",
+    "pages-keys",
+    "pages-end",
+    "no-backend",
 ];
 
 /// How long the pointer rests on an element before the shot.
@@ -178,6 +186,8 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
     let down = status != DaemonStatus::Connected;
     let height = if scenes.contains(&"tall") {
         TALL
+    } else if scenes.contains(&"short") {
+        crate::ui::width::MIN_WINDOW.1
     } else {
         crate::WINDOW_SIZE.1
     };
@@ -407,6 +417,12 @@ fn pretend_readiness(scenes: &[&str]) -> ReadinessState {
     let failed = scenes.contains(&"failed-transcription");
     let mut state = ReadinessState::default();
     update(&mut state, Input::Reached);
+    if scenes.contains(&"no-backend") {
+        for stage in [Stage::Transcription, Stage::Synthesis] {
+            update(&mut state, Input::Viewed(stage, Ok(StageState::default())));
+        }
+        return state;
+    }
     update(
         &mut state,
         Input::PermissionsRead(Ok(Permissions {

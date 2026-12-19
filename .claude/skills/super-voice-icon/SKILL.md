@@ -119,7 +119,7 @@ Be precise about what each platform allows (`reference/apple-layered-icons.md`).
   - give `NSDockTile` a custom `contentView` that draws the stack, and call `display()` each tick;
   - pre-render the frames and the bands at tile size, then composite them;
   - play it while listening or speaking, and return to the rest frame when idle.
-- **The app (GPUI, `super-voice-gpui/`, on Linux and macOS).** It draws the still icon today: `src/assets.rs` serves the scalable hicolor SVG as `APP_ICON`, for the sidebar header, the About page and the title bar. To animate it, stack the layers clipped to the rounded square (radius `size * 112 / 512`), drive the offsets and frame index from one clock, redraw only while visible, and respect reduced motion.
+- **The app (GPUI, `super-voice-gpui/`, on Linux and macOS).** It draws the still icon today: `src/assets.rs` serves the scalable hicolor SVG as `APP_ICON`, for the drawer's header, the About page and the title bar. To animate it, stack the layers clipped to the rounded square (radius `size * 112 / 512`), drive the offsets and frame index from one clock, redraw only while visible, and respect reduced motion.
 - **Web, README and video.** Use `player.html`, or export a loop (below). GitHub READMEs don't run scripts, so use a GIF, APNG or WebP there.
 - **Linux app icon, installer and tray.** These are static. Use the platform files above.
 

@@ -10,7 +10,7 @@
 //!   header), and a search button for the palette.
 //!
 //! In full screen on macOS, the traffic lights are hidden. A wide window's
-//! bar then holds nothing the sidebar doesn't show, so it goes ([`shown`]);
+//! bar then holds only the app's icon and name, so it goes ([`shown`]);
 //! a narrower one keeps it for its buttons, at the window's edge, without
 //! the room kept for the traffic lights.
 

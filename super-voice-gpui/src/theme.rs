@@ -9,8 +9,8 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::{Theme, ThemeRegistry};
-use gpui_kit::{App, Window};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeRegistry};
+use gpui_kit::{App, Hsla, Window};
 
 /// The theme for a light appearance.
 pub const LIGHT: &str = "Super Voice Light";
@@ -19,6 +19,9 @@ pub const DARK: &str = "Super Voice Dark";
 
 /// The folder of theme files to follow, when set.
 pub const THEMES_DIR_VAR: &str = "SUPER_VOICE_THEMES_DIR";
+
+/// How much of the selected row's colour a feature's panel has.
+const PANEL_OPACITY: f32 = 0.4;
 
 const BUILT_IN: &str = include_str!("../themes/super-voice.json");
 
@@ -55,6 +58,14 @@ fn use_ours(cx: &mut App) {
     theme.dark_theme = dark;
     let mode = theme.mode;
     Theme::change(mode, None, cx);
+}
+
+/// The colour of a feature's panel in the sidebar: the selected row's, at
+/// 40%. The kit has no token for it, and one worked out from the selected
+/// row's keeps the two apart in every theme.
+#[must_use]
+pub fn feature_panel(cx: &App) -> Hsla {
+    cx.theme().sidebar_accent.opacity(PANEL_OPACITY)
 }
 
 /// Light or dark, as the system has it now.

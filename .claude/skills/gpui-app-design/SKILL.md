@@ -181,14 +181,18 @@ microphone).
 
 The mock is https://claude.ai/artifact/TFczQGpa59GKkT6vvtAuLH, source in
 `~/.cache/super-voice-design/gpui-mock-narrow/`.
-- 960 px and wider: the wide layout.
-- 600–959 px: the sidebar collapses to a 48 px icon rail (`Sidebar`
-  `collapsible(Icon)`); a feature's status is a bare `Badge` dot on its Models
+- 960 px and wider: the sidebar. Each feature is a soft panel
+  (`theme::feature_panel`) holding its name, its status pill and its pages.
+  Library, Shortcuts and Assistants follow with no heading. Settings, Updates
+  and About stay at the foot, under a line, while the rest scrolls (approved
+  by the owner 2026-12-18).
+- 600–959 px: the sidebar collapses to a 48 px icon rail, with the same
+  panels and foot; a feature's status is a bare `Badge` dot on its Models
   icon, its words move to the status bar; tooltips name the feature
-  ("Text to speech › Models") since group labels hide; the palette's field
+  ("Text to speech › Models") since the names hide; the palette's field
   moves into the title bar.
 - Under 600 px: the sidebar is a 280 px left `Sheet` drawer behind a title-bar
-  button; the title bar names the page; list and detail show one pane at a
+  button, with the app's name and version at its top; the title bar names the page; list and detail show one pane at a
   time with a back button (ghost `Button`, Alt+Left).
 - Minimum window 360 × 520. Inside a page, rules follow the content width:
   Notes in two panes from 640 px; the Library inspector beside the table from
