@@ -17,6 +17,7 @@ use super_voice_daemon::stt_models::wasm::WasmBackend;
 use super_voice_daemon::stt_models::wasm::ws_host::{
     CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame,
 };
+use super_voice_shared::word_confidence::WordConfidence;
 
 /// Path to the prebuilt mock realtime component
 /// (`just build-mock-wasm-realtime-backend`).
@@ -165,4 +166,42 @@ async fn whole_recording_session_is_told_the_language() {
             .expect("realtime-routed transcribe should succeed");
         assert_eq!(text, expected, "language {language:?}");
     }
+}
+
+/// The whole-recording session asks for words in its `start` frame and gives
+/// back the ones in its `done` frame. Not asked, it has none.
+#[tokio::test]
+async fn whole_recording_session_gives_its_words() {
+    let Some(path) = mock_component() else {
+        eprintln!(
+            "skipping: mock realtime component not built (run `just build-mock-wasm-realtime-backend`)"
+        );
+        return;
+    };
+
+    let mut backend = WasmBackend::new_realtime(&path, Vec::new(), "mock".to_string(), Vec::new())
+        .expect("load mock realtime backend")
+        .with_realtime();
+    let audio = [0.0_f32; 1600];
+
+    let heard = backend
+        .transcribe_words(&audio, 16000, None, None, WordConfidence::Raw)
+        .await
+        .expect("realtime-routed transcribe should succeed");
+    let words = heard.words.expect("asked, the words come back");
+    assert_eq!(words.heard_by.kind, WordConfidence::Raw);
+    assert!(words.aligns_with(&heard.text));
+    assert!(
+        words
+            .words
+            .iter()
+            .all(|w| (w.confidence - 0.5).abs() < f64::EPSILON)
+    );
+
+    let quiet = backend
+        .transcribe_words(&audio, 16000, None, None, WordConfidence::None)
+        .await
+        .expect("realtime-routed transcribe should succeed");
+    assert_eq!(quiet.text, heard.text);
+    assert!(quiet.words.is_none(), "not asked, none");
 }

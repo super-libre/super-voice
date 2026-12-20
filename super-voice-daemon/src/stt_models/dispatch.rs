@@ -18,8 +18,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use super_voice_shared::models::contexts::ExtraContext;
+use super_voice_shared::word_confidence::{Transcript, WordConfidence};
 
-use crate::daemon::types::SharedLoadedModel;
+use crate::daemon::types::{LoadedModel, SharedLoadedModel};
 
 /// Why a single transcription dispatch did not produce text.
 pub(crate) enum DispatchError {
@@ -48,6 +49,30 @@ pub(crate) async fn dispatch_transcription(
     language: Option<String>,
     extra: Option<ExtraContext>,
 ) -> Result<String, DispatchError> {
+    dispatch_transcript(
+        model,
+        processed_audio,
+        sample_rate,
+        language,
+        extra,
+        WordConfidence::None,
+    )
+    .await
+    .map(|t| t.text)
+}
+
+/// [`dispatch_transcription`], asking the backend for per-word confidence as
+/// `words` says, and returning the words it sent beside the text. Only a final
+/// pass whose post-processor reads words asks; every other pass is
+/// [`dispatch_transcription`].
+pub(crate) async fn dispatch_transcript(
+    model: &SharedLoadedModel,
+    processed_audio: Vec<f32>,
+    sample_rate: u32,
+    language: Option<String>,
+    extra: Option<ExtraContext>,
+    words: WordConfidence,
+) -> Result<Transcript, DispatchError> {
     let waiting = Instant::now();
     let is_online = {
         let guard = model.read().await;
@@ -63,13 +88,15 @@ pub(crate) async fn dispatch_transcription(
         let Some(loaded) = guard.get_mut() else {
             return Err(DispatchError::NotLoaded);
         };
+        let words = words_from(loaded, words);
         loaded
             .instance
-            .transcribe_audio(
+            .transcribe_words(
                 &processed_audio,
                 sample_rate,
                 language.as_deref(),
                 extra.as_ref(),
+                words,
             )
             .await
             .map_err(DispatchError::Failed)
@@ -84,17 +111,30 @@ pub(crate) async fn dispatch_transcription(
             let Some(loaded) = guard.get_mut() else {
                 return Err(DispatchError::NotLoaded);
             };
+            let words = words_from(loaded, words);
             handle
-                .block_on(loaded.instance.transcribe_audio(
+                .block_on(loaded.instance.transcribe_words(
                     &processed_audio,
                     sample_rate,
                     language.as_deref(),
                     extra.as_ref(),
+                    words,
                 ))
                 .map_err(DispatchError::Failed)
         })
         .await
         .map_err(DispatchError::Join)?
+    }
+}
+
+/// The words to ask `loaded` for: `words`, unless another model with another
+/// kind took the slot since they were decided. Its numbers would pass for what
+/// they are not.
+pub(crate) fn words_from(loaded: &LoadedModel, words: WordConfidence) -> WordConfidence {
+    if loaded.definition.product.word_confidence == words {
+        words
+    } else {
+        WordConfidence::None
     }
 }
 
@@ -400,6 +440,22 @@ mod tests {
             "the resolved language must reach the backend unchanged"
         );
         assert_eq!(*seen_len.lock().unwrap(), Some(1234));
+    }
+
+    /// A model that took the slot since the words were decided is not asked for
+    /// another model's kind of them.
+    #[tokio::test]
+    async fn words_are_asked_only_of_a_model_that_reports_that_kind() {
+        let (model, _, _) = loaded(true, Outcome::Ok("ok".to_string())).await;
+        let mut guard = model.write().await;
+        let loaded = guard.get_mut().unwrap();
+        loaded.definition.product.word_confidence = WordConfidence::Raw;
+        let raw = words_from(loaded, WordConfidence::Raw);
+        let calibrated = words_from(loaded, WordConfidence::Calibrated);
+        assert_eq!(
+            (raw, calibrated),
+            (WordConfidence::Raw, WordConfidence::None)
+        );
     }
 
     /// A dictation's own context reaches both stages, as the language does.

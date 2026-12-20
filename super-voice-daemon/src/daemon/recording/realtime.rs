@@ -203,7 +203,11 @@ impl SuperSTTDaemon {
             sent_samples: 0,
             limit_reached: false,
         };
-        let start = crate::stt_models::v1::build_start_frame(TARGET_RATE, language);
+        let start = crate::stt_models::v1::build_start_frame(
+            TARGET_RATE,
+            language,
+            super_voice_shared::word_confidence::WordConfidence::None,
+        );
         if !self.send_frame(&mut feed, WsFrame::Text(start)).await? {
             warn!("realtime session ended before the start frame was accepted");
             return Ok(None);
