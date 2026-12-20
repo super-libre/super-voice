@@ -39,6 +39,7 @@ use crate::stt_models::dispatch::{DispatchError, dispatch_post_process};
 use super_engine_daemon::stage::StageExt;
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::voice_commands::{self, VoiceCommand};
+use super_voice_shared::word_confidence::Transcript;
 
 /// How long a post-processing pass may take before the raw transcript is used
 /// instead.
@@ -65,22 +66,40 @@ fn runs_on(raw: &str, processed: &str) -> bool {
 }
 
 impl SuperSTTDaemon {
-    /// Rewrite a final transcript with the loaded post-processor, falling back
-    /// to `text` unchanged on any failure.
-    ///
-    /// `language` is the tag the transcript was produced in, forwarded so the
-    /// processor punctuates in the right language.
+    /// [`post_process_transcript`](Self::post_process_transcript) for a
+    /// transcript without words: what every caller sent before words existed.
+    #[cfg(test)]
     pub(crate) async fn post_process_final(
         &self,
         text: String,
         language: Option<String>,
         extra: Option<&ExtraContext>,
     ) -> String {
+        self.post_process_transcript(Transcript::text(text), language, extra)
+            .await
+    }
+
+    /// Rewrite a final transcript with the loaded post-processor, falling back
+    /// to its text unchanged on any failure.
+    ///
+    /// `language` is the tag the transcript was produced in, forwarded so the
+    /// processor punctuates in the right language.
+    ///
+    /// The backend's words, when the transcript carries them, follow the text
+    /// through the user's corrections, and a post-processor that reads words
+    /// gets them (see [`super::word_confidence`]).
+    pub(crate) async fn post_process_transcript(
+        &self,
+        transcript: Transcript,
+        language: Option<String>,
+        extra: Option<&ExtraContext>,
+    ) -> String {
+        let Transcript { text, words } = transcript;
         // Whole, and before any early return: this is the one line that says
         // what the model heard, whether or not a processor rewrites it.
         info!("Raw transcript: '{text}'");
         // A command, matched on what the user said: kept as heard (see the
-        // module).
+        // module). Nothing is processed, so its words go nowhere.
         let repeats = self.voice_command_phrases(VoiceCommand::Repeat).await;
         if voice_commands::is_only(&text, &repeats) {
             info!("The transcript is a repeat phrase; keeping it as heard");
@@ -88,8 +107,9 @@ impl SuperSTTDaemon {
         }
         // The user's corrections go in first, so the processor works on the
         // words the user meant, and every caller gets them whether or not a
-        // processor runs.
+        // processor runs. The words follow.
         let text = self.correct_final(text).await;
+        let words = words.and_then(|w| w.realign(&text));
         // Empty input covers "no speech": there is nothing to clean up, and a
         // processor handed an empty string tends to invent one.
         if text.trim().is_empty() {
@@ -116,11 +136,24 @@ impl SuperSTTDaemon {
             return text;
         }
 
+        // Checked only now, against the processor the text is about to reach.
+        let words = match words {
+            Some(words) if self.post_processor_reads_words().await => Some(words),
+            _ => None,
+        };
+        if let Some(words) = &words {
+            debug!(
+                "{} words with {:?} confidence",
+                words.words.len(),
+                words.heard_by.kind
+            );
+        }
+
         let start = std::time::Instant::now();
         let raw = text.clone();
         match tokio::time::timeout(
             POST_PROCESS_TIMEOUT,
-            dispatch_post_process(&self.post_processor, text, language, extra.cloned()),
+            dispatch_post_process(&self.post_processor, text, language, extra.cloned(), words),
         )
         .await
         {

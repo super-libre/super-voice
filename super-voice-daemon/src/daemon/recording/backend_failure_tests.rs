@@ -20,14 +20,16 @@ use hyper::body::{Bytes, Incoming};
 use hyper_util::rt::TokioIo;
 use super_engine_daemon::realtime::WsFrame;
 use super_engine_daemon::stage::ModelId;
-use super_voice_registry_types::manifest::Device;
+use super_voice_registry_types::manifest::{Device, ModelRole, VoiceModel};
+use super_voice_shared::word_confidence::{HeardBy, Transcript, WordConfidence, Words};
 use tokio::sync::watch;
 
 use super::Undecoded;
 use super::realtime::tests::start_language::finished_take;
 use crate::daemon::backend_memory::{Held, LocalStage as _};
 use crate::daemon::device_management::PipelineStage;
-use crate::daemon::test_fixtures::transcription_model;
+use crate::daemon::events::Topic;
+use crate::daemon::test_fixtures::{install_backends, openai_backend, transcription_model};
 use crate::daemon::types::{LoadedModel, SuperSTTDaemon, put_model, test_daemon};
 use crate::stt_models::ModelDefinition;
 use crate::stt_models::subprocess::{
@@ -57,6 +59,9 @@ enum Session {
     GoesSilent,
     /// Opens it, then closes it at the take's first frame.
     Closes,
+    /// Previews the take at its `stop`, with words no preview should carry,
+    /// then gives the transcript, with words when `start` asked for them.
+    Finishes,
 }
 
 /// What the backend does with a one-shot transcription.
@@ -84,6 +89,9 @@ struct Process {
     exited: Arc<watch::Sender<bool>>,
     /// The audio frames its session was sent.
     audio: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// What it was asked for words, at each `start` frame and each one-shot
+    /// request: what the field said, `null` with no field.
+    asked: Arc<Mutex<Vec<serde_json::Value>>>,
 }
 
 impl Process {
@@ -95,7 +103,21 @@ impl Process {
             hangs_up_pings: Arc::default(),
             exited: Arc::new(watch::Sender::new(false)),
             audio: Arc::default(),
+            asked: Arc::default(),
         }
+    }
+
+    /// The take's transcript as `result`, with its words when `asked`.
+    fn transcript(&self, mut result: serde_json::Value, asked: &serde_json::Value) -> String {
+        result["transcription"] = WORDS.into();
+        if *asked == true {
+            let words = WORDS.split(' ');
+            result["words"] = words
+                .map(|w| serde_json::json!({ "text": w, "confidence": 0.5 }))
+                .collect();
+        }
+        self.asked.lock().unwrap().push(asked.clone());
+        result.to_string()
     }
 
     /// One that exits `after` its session closes, and until then answers
@@ -116,11 +138,12 @@ impl Process {
         &self,
         request: hyper::Request<Incoming>,
     ) -> Result<hyper::Response<Full<Bytes>>> {
-        let answer = |status: u16, body: serde_json::Value| {
+        let reply = |status: u16, body: String| {
             Ok(hyper::Response::builder()
                 .status(status)
-                .body(Full::new(Bytes::from(body.to_string())))?)
+                .body(Full::new(Bytes::from(body)))?)
         };
+        let answer = |status: u16, body: serde_json::Value| reply(status, body.to_string());
         if request.uri().path() == "/v1/ping" {
             let left = self.hangs_up_pings.load(Ordering::SeqCst);
             if left == 0 {
@@ -132,9 +155,13 @@ impl Process {
             }
             anyhow::bail!("exiting");
         }
-        request.into_body().collect().await?;
+        let request = request.into_body().collect().await?.to_bytes();
         match self.one_shot {
-            OneShot::Transcribes => answer(200, serde_json::json!({ "transcription": WORDS })),
+            OneShot::Transcribes => {
+                let request: serde_json::Value = serde_json::from_slice(&request)?;
+                let asked = &request["options"]["words"];
+                reply(200, self.transcript(serde_json::json!({}), asked))
+            }
             OneShot::Refuses => answer(500, serde_json::json!({ "message": "no such language" })),
             OneShot::NeverAnswers => std::future::pending().await,
             OneShot::HangsUp => {
@@ -205,9 +232,26 @@ impl BackendProcess for Process {
         let (said, from_backend) = mpsc::unbounded::<Result<WsFrame>>();
         let process = self.clone();
         tokio::spawn(async move {
-            let _said = said;
-            let _ = heard.next().await;
-            if process.session == Session::GoesSilent {
+            let start = heard.next().await;
+            if process.session == Session::Finishes {
+                let Some(WsFrame::Text(start)) = start else {
+                    return;
+                };
+                let start: serde_json::Value = serde_json::from_str(&start).unwrap();
+                while !matches!(heard.next().await, Some(WsFrame::Text(_)) | None) {}
+                let preview = serde_json::json!({
+                    "type": "preview",
+                    "text": "the words",
+                    "words": [
+                        { "text": "the", "confidence": 0.9 },
+                        { "text": "words", "confidence": 0.9 }
+                    ]
+                });
+                let _ = said.unbounded_send(Ok(WsFrame::Text(preview.to_string())));
+                let done = serde_json::json!({ "type": "done" });
+                let done = process.transcript(done, &start["words"]);
+                let _ = said.unbounded_send(Ok(WsFrame::Text(done)));
+            } else if process.session == Session::GoesSilent {
                 while let Some(frame) = heard.next().await {
                     if let WsFrame::Binary(pcm) = frame {
                         process.audio.lock().unwrap().push(pcm);
@@ -237,6 +281,7 @@ fn realtime_model() -> ModelDefinition {
     let mut model = transcription_model("github.com/x/local-realtime");
     model.supported_devices = vec![Device::Cpu];
     model.realtime = true;
+    model.product.word_confidence = WordConfidence::Calibrated;
     model
 }
 
@@ -252,7 +297,8 @@ fn instance_with(process: &Process, limits: Limits) -> Box<dyn Transcribe> {
         model.is_multilingual,
         false,
         model.processing_interval,
-    );
+    )
+    .with_backend_id(Some("app.x.local-realtime".to_string()));
     Box::new(SubprocessBackend::over(
         Box::new(process.clone()),
         info,
@@ -281,6 +327,44 @@ async fn daemon_with(running: &Process, next: &[Process]) -> SuperSTTDaemon {
     daemon
 }
 
+/// [`daemon_with`], with a post-processor selected that reads words.
+async fn daemon_that_reads_words(running: &Process, next: &[Process]) -> SuperSTTDaemon {
+    let daemon = daemon_with(running, next).await;
+    let source = "github.com/x/cleanup";
+    let mut cleanup = transcription_model(source);
+    cleanup.name = "cleanup".to_string();
+    cleanup.product = VoiceModel {
+        reads_word_confidence: true,
+        ..VoiceModel::new(ModelRole::PostProcessor)
+    };
+    install_backends(&daemon, vec![openai_backend(source, vec![cleanup], None)]).await;
+    let mut config = daemon.config.write().await;
+    config.post_processor.enabled = true;
+    config.post_processor.source = source.to_string();
+    config.post_processor.model = "cleanup".to_string();
+    drop(config);
+    daemon
+}
+
+/// `heard` has the whole take's words, as the model under test sent them.
+fn assert_has_its_words(heard: &Transcript) {
+    assert_eq!(heard.text, WORDS);
+    let words: &Words = heard.words.as_ref().expect("the take's words");
+    assert!(words.aligns_with(WORDS));
+    assert!(
+        words
+            .words
+            .iter()
+            .all(|w| w.confidence.to_bits() == 0.5_f64.to_bits())
+    );
+    let heard_by = HeardBy {
+        kind: WordConfidence::Calibrated,
+        backend: "app.x.local-realtime".to_string(),
+        model: realtime_model().name,
+    };
+    assert_eq!(words.heard_by, heard_by);
+}
+
 /// How many of the loads a daemon was made with it has not run.
 fn loads_left(daemon: &SuperSTTDaemon) -> usize {
     let name = realtime_model().name;
@@ -296,6 +380,14 @@ async fn take(daemon: &SuperSTTDaemon) -> std::result::Result<String, String> {
 /// its realtime session, then the one-shot transcription when that gave no
 /// transcript. What it ends with, or why it has no text.
 async fn take_of(daemon: &SuperSTTDaemon, audio: Vec<f32>) -> std::result::Result<String, String> {
+    transcript_of(daemon, audio).await.map(|heard| heard.text)
+}
+
+/// [`take_of`], with the words the backend sent beside the text.
+async fn transcript_of(
+    daemon: &SuperSTTDaemon,
+    audio: Vec<f32>,
+) -> std::result::Result<Transcript, String> {
     let load = daemon.load_for_recording().await.expect("a model");
     let session = finished_take().await;
     session.preview_buffer.lock().extend(&audio);
@@ -306,7 +398,7 @@ async fn take_of(daemon: &SuperSTTDaemon, audio: Vec<f32>) -> std::result::Resul
             .run_realtime_stream_loop(&session, &mut typer, false, None, None)
             .await;
         match streamed {
-            Some(text) => Ok(text),
+            Some(heard) => Ok(heard),
             None => {
                 daemon
                     .transcribe_final_once_loaded(load, &audio, None, None)
@@ -467,6 +559,72 @@ async fn a_long_catch_up_is_sent_in_small_frames() {
         .map(|frame| i16::from_le_bytes([frame[0], frame[1]]))
         .collect();
     assert!(heard.is_sorted() && heard[40] > heard[39], "{heard:?}");
+}
+
+/// A live session is asked for words in its `start`, and gives them in its
+/// `done`.
+#[tokio::test]
+async fn a_session_gives_the_takes_words() {
+    let running = Process::new(Session::Finishes, OneShot::Refuses);
+    let daemon = daemon_that_reads_words(&running, &[]).await;
+
+    let heard = transcript_of(&daemon, vec![0.1; 1600]).await.unwrap();
+    assert_has_its_words(&heard);
+    let asked = running.asked.lock().unwrap().clone();
+    assert_eq!(asked, [true]);
+}
+
+/// Only `done` carries words. A client gets a preview's text alone, and the
+/// take's words, which the post-processor reads, are the `done` frame's.
+#[tokio::test]
+async fn a_preview_never_carries_words() {
+    let running = Process::new(Session::Finishes, OneShot::Refuses);
+    let daemon = daemon_that_reads_words(&running, &[]).await;
+    let mut previews = daemon.events.subscribe(Topic::PartialStt);
+
+    let heard = transcript_of(&daemon, vec![0.1; 1600]).await.unwrap();
+    assert_has_its_words(&heard);
+    let (_, preview) = previews.recv_json().await.expect("a live preview");
+    assert_eq!(preview["text"], "The words", "{preview}");
+    assert!(preview.get("words").is_none(), "{preview}");
+}
+
+/// The one-shot transcription that takes a failed session's place asks for
+/// words too.
+#[tokio::test]
+async fn a_failed_sessions_one_shot_gives_the_takes_words() {
+    let running = Process::new(Session::NeverOpens, OneShot::Transcribes);
+    let daemon = daemon_that_reads_words(&running, &[]).await;
+
+    let heard = transcript_of(&daemon, vec![0.1; 1600]).await.unwrap();
+    assert_has_its_words(&heard);
+}
+
+/// So does the one retry, on the process loaded in place of a stuck one.
+#[tokio::test]
+async fn the_retry_gives_the_takes_words() {
+    let running = Process::new(Session::GoesSilent, OneShot::NeverAnswers);
+    let fresh = Process::new(Session::GoesSilent, OneShot::Transcribes);
+    let daemon = daemon_that_reads_words(&running, std::slice::from_ref(&fresh)).await;
+
+    let heard = transcript_of(&daemon, vec![0.1; 1600]).await.unwrap();
+    assert_has_its_words(&heard);
+    let asked = fresh.asked.lock().unwrap().clone();
+    assert_eq!(asked, [true]);
+}
+
+/// With no post-processor to read them, neither a session nor a one-shot
+/// transcription is asked for words, even of a model that has them.
+#[tokio::test]
+async fn words_nothing_reads_are_not_asked_for() {
+    for session in [Session::Finishes, Session::NeverOpens] {
+        let running = Process::new(session, OneShot::Transcribes);
+        let daemon = daemon_with(&running, &[]).await;
+
+        let heard = transcript_of(&daemon, vec![0.1; 1600]).await.unwrap();
+        assert_eq!(heard, Transcript::text(WORDS));
+        assert_eq!(*running.asked.lock().unwrap(), [serde_json::Value::Null]);
+    }
 }
 
 /// A take is tried again once, not until something answers.

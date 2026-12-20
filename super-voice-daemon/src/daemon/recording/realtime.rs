@@ -28,12 +28,15 @@ use serde_json::Value;
 use super_engine_daemon::stage::{Load, StageExt};
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::PreviewSource;
+use super_voice_shared::word_confidence::Transcript;
 
 use super::RecordingSession;
 use crate::daemon::device_management::PipelineStage;
 use crate::daemon::model_management::idle::PipelineLoad;
 use crate::daemon::types::SuperSTTDaemon;
 use crate::output::typer::Typer;
+use crate::stt_models::dispatch::words_from;
+use crate::stt_models::v1::{Asked, build_start_frame, read_json, transcript_of};
 use crate::stt_models::wasm::ws_host::{
     CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame,
 };
@@ -106,13 +109,16 @@ impl SuperSTTDaemon {
         write_mode: bool,
         request_language: Option<&str>,
         extra: Option<&ExtraContext>,
-    ) -> Option<String> {
+    ) -> Option<Transcript> {
         // The language the take is transcribed in, resolved as the batch path
         // resolves it: the take's own, else the one picked for the model, else
         // the primary language. Resolved before the guard below is taken,
         // because resolving reads the model slot too, and a second read while
-        // holding one can wait forever behind a queued writer.
+        // holding one can wait forever behind a queued writer. The words the
+        // session's `done` should carry are decided before it for the same
+        // reason.
         let language = self.resolve_active_language(request_language).await;
+        let words = self.words_wanted().await;
 
         // Held for the session's lifetime: the model must not be swapped
         // mid-stream.
@@ -136,11 +142,16 @@ impl SuperSTTDaemon {
         // The guest's session and our pump run concurrently on this task: the
         // pump feeds audio and drains frames, the session drives the backend.
         let session_fut = loaded.instance.realtime_session(transport, extra);
+        let asked = Asked {
+            model: loaded.instance.info(),
+            words: words_from(loaded, words),
+        };
         let pump = self.pump_take(
             session,
             typer,
             write_mode,
             language.as_deref(),
+            &asked,
             &incoming_tx,
             &mut outgoing_rx,
         );
@@ -184,30 +195,29 @@ impl SuperSTTDaemon {
     }
 
     /// Feed captured audio into the session and forward what comes back.
-    /// Returns the transcript carried by the session's `done` frame.
+    /// Returns the transcript carried by the session's `done` frame, with the
+    /// words it carries when they were `asked` for.
     ///
     /// # Errors
     /// The session stopped taking the audio: see [`Self::send_frame`].
+    #[allow(clippy::too_many_arguments)]
     async fn pump_take(
         &self,
         session: &RecordingSession,
         typer: &mut Typer,
         write_mode: bool,
         language: Option<&str>,
+        asked: &Asked<'_>,
         incoming_tx: &tokio::sync::mpsc::Sender<WsFrame>,
         outgoing_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsFrame>,
-    ) -> anyhow::Result<Option<String>> {
+    ) -> anyhow::Result<Option<Transcript>> {
         let mut feed = Feed {
             session,
             incoming_tx,
             sent_samples: 0,
             limit_reached: false,
         };
-        let start = crate::stt_models::v1::build_start_frame(
-            TARGET_RATE,
-            language,
-            super_voice_shared::word_confidence::WordConfidence::None,
-        );
+        let start = build_start_frame(TARGET_RATE, language, asked.words);
         if !self.send_frame(&mut feed, WsFrame::Text(start)).await? {
             warn!("realtime session ended before the start frame was accepted");
             return Ok(None);
@@ -217,8 +227,15 @@ impl SuperSTTDaemon {
         loop {
             // Anything the guest has already emitted, without blocking the feed.
             while let Ok(frame) = outgoing_rx.try_recv() {
-                self.handle_stream_frame(&frame, session, typer, write_mode, &mut transcript)
-                    .await;
+                self.handle_stream_frame(
+                    &frame,
+                    session,
+                    typer,
+                    write_mode,
+                    asked,
+                    &mut transcript,
+                )
+                .await;
             }
 
             if session.recorder_handle.is_finished() {
@@ -246,7 +263,7 @@ impl SuperSTTDaemon {
         // Drain to completion: the guest drops its sender when the session ends,
         // which is what closes this loop.
         while let Some(frame) = outgoing_rx.recv().await {
-            self.handle_stream_frame(&frame, session, typer, write_mode, &mut transcript)
+            self.handle_stream_frame(&frame, session, typer, write_mode, asked, &mut transcript)
                 .await;
         }
         Ok(transcript)
@@ -365,18 +382,19 @@ impl SuperSTTDaemon {
         session: &RecordingSession,
         typer: &mut Typer,
         write_mode: bool,
-        transcript: &mut Option<String>,
+        asked: &Asked<'_>,
+        transcript: &mut Option<Transcript>,
     ) {
-        match classify_frame(frame) {
+        match classify_frame(frame, asked) {
             Some(StreamEvent::Preview(text)) => {
                 self.emit_preview(&text, PreviewSource::Stream, session, typer, write_mode)
                     .await;
             }
-            Some(StreamEvent::Done(text)) => {
-                // The transcript itself is logged by `post_process_final`,
+            Some(StreamEvent::Done(done)) => {
+                // The transcript itself is logged by `post_process_transcript`,
                 // next to what the processor makes of it.
                 info!("Realtime session finished");
-                *transcript = Some(text);
+                *transcript = Some(done);
             }
             Some(StreamEvent::Error(message)) => {
                 warn!("Realtime session reported an error: {message}");
@@ -389,31 +407,34 @@ impl SuperSTTDaemon {
 /// What one consumer-protocol frame means. Split from the effects so the
 /// parsing — the part with edge cases — is unit-testable without a daemon, a
 /// recorder, or a microphone.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum StreamEvent {
     Preview(String),
-    Done(String),
+    /// The final transcript, with the words the backend sent beside it,
+    /// checked as a one-shot response's are.
+    Done(Transcript),
     Error(String),
 }
 
 /// Classify a frame from the guest, or `None` for anything the protocol does
 /// not define in this direction (binary, non-JSON, unknown or missing `type`).
-fn classify_frame(frame: &WsFrame) -> Option<StreamEvent> {
+fn classify_frame(frame: &WsFrame, asked: &Asked<'_>) -> Option<StreamEvent> {
     // The consumer protocol is JSON text guest -> daemon; binary only goes the
     // other way.
     let WsFrame::Text(text) = frame else {
         return None;
     };
-    let event: Value = serde_json::from_str(text).ok()?;
+    let event = read_json(text.as_bytes()).ok()?;
     let field = |name: &str| event.get(name).and_then(Value::as_str).map(str::to_string);
     match event.get("type").and_then(Value::as_str)? {
         // A preview with no text says nothing; there is no preview to publish.
         "preview" => field("text").map(StreamEvent::Preview),
         // A `done` without a transcription is still the end of the take: an
         // empty transcript, not a missing one.
-        "done" => Some(StreamEvent::Done(
-            field("transcription").unwrap_or_default(),
-        )),
+        "done" => {
+            let text = field("transcription").unwrap_or_default();
+            Some(StreamEvent::Done(transcript_of(&event, &text, asked)))
+        }
         "error" => Some(StreamEvent::Error(
             field("message").unwrap_or_else(|| "unknown error".to_string()),
         )),
@@ -435,7 +456,24 @@ fn to_pcm16(samples: &[f32]) -> Vec<u8> {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{StreamEvent, WsFrame, classify_frame, to_pcm16};
+    use super::{Asked, StreamEvent, Transcript, WsFrame, to_pcm16};
+    use super_voice_shared::word_confidence::WordConfidence;
+
+    /// [`super::classify_frame`], in a session that was asked for words.
+    fn classify_frame(frame: &WsFrame) -> Option<StreamEvent> {
+        let model = crate::stt_models::transcribe::ModelInfoData::new(
+            "asr",
+            "github.com/x/asr",
+            false,
+            false,
+            std::time::Duration::from_secs(1),
+        );
+        let asked = Asked {
+            model: &model,
+            words: WordConfidence::Raw,
+        };
+        super::classify_frame(frame, &asked)
+    }
 
     fn text(frame: &str) -> WsFrame {
         WsFrame::Text(frame.to_string())
@@ -450,7 +488,7 @@ pub(super) mod tests {
         );
         assert_eq!(
             classify_frame(&text(r#"{"type":"done","transcription":"hello world"}"#)),
-            Some(StreamEvent::Done("hello world".to_string()))
+            Some(StreamEvent::Done(Transcript::text("hello world")))
         );
         assert_eq!(
             classify_frame(&text(r#"{"type":"error","message":"upstream refused"}"#)),
@@ -466,12 +504,36 @@ pub(super) mod tests {
             classify_frame(&text(
                 r#"{"type":"done","transcription":"line\none \"quoted\""}"#
             )),
-            Some(StreamEvent::Done("line\none \"quoted\"".to_string()))
+            Some(StreamEvent::Done(Transcript::text("line\none \"quoted\"")))
         );
         // Non-ASCII survives too; a transcript is arbitrary UTF-8.
         assert_eq!(
             classify_frame(&text(r#"{"type":"preview","text":"café — naïve"}"#)),
             Some(StreamEvent::Preview("café — naïve".to_string()))
+        );
+    }
+
+    /// A preview is its text, whatever else the backend put in the frame.
+    #[test]
+    fn a_previews_words_are_not_read() {
+        assert_eq!(
+            classify_frame(&text(
+                r#"{"type":"preview","text":"hi","words":[{"text":"hi","confidence":0.9}]}"#
+            )),
+            Some(StreamEvent::Preview("hi".to_string()))
+        );
+    }
+
+    /// A word's confidence Python wrote as a bare `NaN` is not JSON. It costs
+    /// the take its words, not its transcript.
+    #[test]
+    fn a_nan_confidence_never_loses_the_transcript() {
+        assert_eq!(
+            classify_frame(&text(
+                r#"{"type":"done","transcription":"hi",
+                    "words":[{"text":"hi","confidence":NaN}]}"#
+            )),
+            Some(StreamEvent::Done(Transcript::text("hi")))
         );
     }
 
@@ -481,7 +543,7 @@ pub(super) mod tests {
     fn classify_frame_handles_missing_payloads() {
         assert_eq!(
             classify_frame(&text(r#"{"type":"done"}"#)),
-            Some(StreamEvent::Done(String::new()))
+            Some(StreamEvent::Done(Transcript::text("")))
         );
         assert_eq!(
             classify_frame(&text(r#"{"type":"error"}"#)),
@@ -651,7 +713,11 @@ pub(super) mod tests {
                 .run_realtime_stream_loop(&session, &mut typer, false, request_language, None)
                 .await;
 
-            assert_eq!(transcript.as_deref(), Some(""), "the take streamed");
+            assert_eq!(
+                transcript.map(|t| t.text).as_deref(),
+                Some(""),
+                "the take streamed"
+            );
             start
                 .lock()
                 .unwrap()
@@ -898,7 +964,7 @@ pub(super) mod tests {
             )
             .await
             .expect("the take ended");
-            assert_eq!(transcript.as_deref(), Some(MOCK_TRANSCRIPT));
+            assert_eq!(transcript.map(|t| t.text).as_deref(), Some(MOCK_TRANSCRIPT));
 
             let (_, partial) = tokio::time::timeout(Duration::from_secs(5), partials.recv_json())
                 .await

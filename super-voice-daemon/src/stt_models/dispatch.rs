@@ -18,7 +18,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use super_voice_shared::models::contexts::ExtraContext;
-use super_voice_shared::word_confidence::{Transcript, WordConfidence};
+use super_voice_shared::word_confidence::{Transcript, WordConfidence, Words};
 
 use crate::daemon::types::{LoadedModel, SharedLoadedModel};
 
@@ -61,8 +61,8 @@ pub(crate) async fn dispatch_transcription(
     .map(|t| t.text)
 }
 
-/// [`dispatch_transcription`], asking the backend for per-word confidence as
-/// `words` says, and returning the words it sent beside the text. Only a final
+/// [`dispatch_transcription`], asking the backend for per-word confidence of
+/// the kind `words` names, and returning the words it sent beside the text. Only a final
 /// pass whose post-processor reads words asks; every other pass is
 /// [`dispatch_transcription`].
 pub(crate) async fn dispatch_transcript(
@@ -154,12 +154,16 @@ fn log_model_wait(waited: Duration) {
 ///
 /// Returns the rewritten text, or a [`DispatchError`] the caller maps to its
 /// own policy. The daemon's policy is best-effort: see
-/// [`SuperSTTDaemon::post_process_final`](crate::daemon::types::SuperSTTDaemon).
+/// [`SuperSTTDaemon::post_process_transcript`](crate::daemon::types::SuperSTTDaemon).
+///
+/// `words` is the transcript's words and what their confidence is, for a
+/// post-processor that reads them; `None` sends the text alone.
 pub(crate) async fn dispatch_post_process(
     post_processor: &SharedLoadedModel,
     text: String,
     language: Option<String>,
     extra: Option<ExtraContext>,
+    words: Option<Words>,
 ) -> Result<String, DispatchError> {
     let is_online = {
         let guard = post_processor.read().await;
@@ -175,7 +179,7 @@ pub(crate) async fn dispatch_post_process(
         };
         loaded
             .instance
-            .process_text(&text, language.as_deref(), extra.as_ref())
+            .process_words(&text, language.as_deref(), extra.as_ref(), words.as_ref())
             .await
             .map_err(DispatchError::Failed)
     } else {
@@ -187,11 +191,12 @@ pub(crate) async fn dispatch_post_process(
                 return Err(DispatchError::NotLoaded);
             };
             handle
-                .block_on(
-                    loaded
-                        .instance
-                        .process_text(&text, language.as_deref(), extra.as_ref()),
-                )
+                .block_on(loaded.instance.process_words(
+                    &text,
+                    language.as_deref(),
+                    extra.as_ref(),
+                    words.as_ref(),
+                ))
                 .map_err(DispatchError::Failed)
         })
         .await
@@ -380,7 +385,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn online_post_processor_returns_processed_text() {
         let (model, _, _) = loaded(true, Outcome::Ok("clean".to_string())).await;
-        let out = dispatch_post_process(&model, "um hello".to_string(), None, None).await;
+        let out = dispatch_post_process(&model, "um hello".to_string(), None, None, None).await;
         assert!(
             matches!(out, Ok(ref t) if t == "clean:um hello"),
             "online path should return the processor's text"
@@ -392,21 +397,21 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn local_post_processor_returns_processed_text() {
         let (model, _, _) = loaded(false, Outcome::Ok("clean".to_string())).await;
-        let out = dispatch_post_process(&model, "um hello".to_string(), None, None).await;
+        let out = dispatch_post_process(&model, "um hello".to_string(), None, None, None).await;
         assert!(matches!(out, Ok(ref t) if t == "clean:um hello"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn post_processor_error_maps_to_failed() {
         let (model, _, _) = loaded(true, Outcome::Err).await;
-        let out = dispatch_post_process(&model, "hi".to_string(), None, None).await;
+        let out = dispatch_post_process(&model, "hi".to_string(), None, None, None).await;
         assert!(matches!(out, Err(DispatchError::Failed(_))));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn no_post_processor_loaded_maps_to_not_loaded() {
         let model: SharedLoadedModel = Arc::default();
-        let out = dispatch_post_process(&model, "hi".to_string(), None, None).await;
+        let out = dispatch_post_process(&model, "hi".to_string(), None, None, None).await;
         assert!(matches!(out, Err(DispatchError::NotLoaded)));
     }
 
@@ -415,8 +420,14 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn language_is_forwarded_to_the_post_processor() {
         let (model, seen_lang, _) = loaded(true, Outcome::Ok("clean".to_string())).await;
-        let _ = dispatch_post_process(&model, "hola".to_string(), Some("es-MX".to_string()), None)
-            .await;
+        let _ = dispatch_post_process(
+            &model,
+            "hola".to_string(),
+            Some("es-MX".to_string()),
+            None,
+            None,
+        )
+        .await;
         assert_eq!(
             seen_lang.lock().unwrap().clone(),
             Some(Some("es-MX".to_string()))
@@ -471,7 +482,7 @@ mod tests {
         assert!(matches!(heard.as_deref(), Ok("open it [agy]")));
         let (processor, _, _) = loaded(false, Outcome::Ok("clean".to_string())).await;
         let processed =
-            dispatch_post_process(&processor, "open it".to_string(), None, Some(extra)).await;
+            dispatch_post_process(&processor, "open it".to_string(), None, Some(extra), None).await;
         assert!(matches!(processed.as_deref(), Ok("clean:open it [agy]")));
     }
 }

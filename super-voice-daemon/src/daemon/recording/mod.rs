@@ -30,6 +30,7 @@ use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use super_voice_shared::models::recording_stop_mode::RecordingStopMode;
 use super_voice_shared::theme::AudioTheme;
+use super_voice_shared::word_confidence::Transcript;
 use tokio::time::Instant;
 
 /// How a take records: what ends it, whether its previews are typed, the
@@ -604,7 +605,7 @@ impl SuperSTTDaemon {
         // `transcribing_stopped` `finalize_recording_session` sends.
         self.emit_transcribing_started();
         let raw_transcript = match streamed {
-            Some(text) => text,
+            Some(transcript) => transcript,
             None => match self
                 .transcribe_final_once_loaded(
                     load,
@@ -614,7 +615,7 @@ impl SuperSTTDaemon {
                 )
                 .await
             {
-                Ok(text) => text,
+                Ok(transcript) => transcript,
                 Err(Undecoded::NoModel(detail)) => {
                     return Ok(self
                         .end_take_without_model(claim, typer, write_mode, &detail)
@@ -657,7 +658,7 @@ impl SuperSTTDaemon {
         // previews in `emit_preview`.
         let language = self.resolve_active_language(request_language).await;
         let transcription_result = self
-            .post_process_final(raw_transcript, language, extra)
+            .post_process_transcript(raw_transcript, language, extra)
             .await;
 
         // Phase 5: write the final transcript: into the prompt box of the
@@ -732,7 +733,7 @@ impl SuperSTTDaemon {
         audio: &[f32],
         request_language: Option<&str>,
         extra: Option<&ExtraContext>,
-    ) -> std::result::Result<String, Undecoded> {
+    ) -> std::result::Result<Transcript, Undecoded> {
         load.wait().await.map_err(Undecoded::NoModel)?;
         let failure = match self.transcribe_final(audio, request_language, extra).await {
             Ok(text) => return Ok(text),

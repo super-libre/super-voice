@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::daemon::types::SuperSTTDaemon;
-use crate::stt_models::dispatch::{DispatchError, dispatch_transcription};
+use crate::stt_models::dispatch::{DispatchError, dispatch_transcript};
 use log::{debug, error, info, warn};
 use super_voice_shared::models::contexts::ExtraContext;
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
@@ -136,25 +136,31 @@ impl SuperSTTDaemon {
     ) -> Result<Result<(String, std::time::Duration), RunTranscriptionError>, tokio::task::JoinError>
     {
         let language = self.resolve_active_language(request_language).await;
+        // The one pass of an upload is its final one: it asks for the words
+        // the post-processor will read, if it reads any.
+        let words = self.words_wanted().await;
         let start_time = std::time::Instant::now();
 
-        match dispatch_transcription(
+        match dispatch_transcript(
             &self.model,
             processed_audio,
             16000,
             language.clone(),
             extra.cloned(),
+            words,
         )
         .await
         {
-            Ok(text) => {
+            Ok(transcript) => {
                 let duration = start_time.elapsed();
                 info!("Transcription completed in {duration:?}");
                 // Post-processing is part of producing the final transcript, so
                 // it lands inside the reported duration. Best-effort: this
                 // returns the raw text unchanged when it is off or fails. It
                 // also logs the raw text and the processed one side by side.
-                let text = self.post_process_final(text, language, extra).await;
+                let text = self
+                    .post_process_transcript(transcript, language, extra)
+                    .await;
                 Ok(Ok((text, start_time.elapsed())))
             }
             // A real backend failure is surfaced, not masked as empty success —

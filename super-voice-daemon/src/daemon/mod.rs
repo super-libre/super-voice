@@ -31,3 +31,4 @@ pub(crate) mod test_fixtures;
 pub mod theme_handlers;
 pub mod transcription;
 pub mod types;
+pub(crate) mod word_confidence;
