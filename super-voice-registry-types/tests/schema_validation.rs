@@ -166,6 +166,24 @@ fn the_schema_takes_every_role_and_none() {
     assert!(v.is_valid(&v1), "v1 without a role validates");
 }
 
+/// The schema offers the kinds of word confidence there are, so an editor
+/// flags a misspelled one, which the parser reads as none.
+#[test]
+fn the_schema_takes_the_kinds_of_word_confidence() {
+    let v = backend_validator();
+    let takes = |value: Value| {
+        let mut manifest = wasm_base();
+        let mut m = model("transcription");
+        m["word_confidence"] = value;
+        manifest["models"] = json!([m]);
+        v.is_valid(&manifest)
+    };
+    assert!(takes(json!("calibrated")) && takes(json!("raw")));
+    for wrong in [json!("scores"), json!(true), json!({})] {
+        assert!(!takes(wrong.clone()), "{wrong}");
+    }
+}
+
 /// `[backend].product` takes `super-voice`, or `super-stt`, which it
 /// continues, and nothing else, and v4 requires it. The schema half of `Manifest::parse`'s `OtherProduct` and
 /// `FieldRequiredByContract`.

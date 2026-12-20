@@ -594,6 +594,7 @@ fn the_index_entry_lists_what_its_models_do() {
             role: "transcription".to_string(),
             accepts_context,
             clones_voices,
+            word_confidence: "none".to_string(),
         },
     };
     assert!(Voice::index_supports(&[]).is_empty());
@@ -818,4 +819,110 @@ fn wasm_realtime_needs_no_new_generation() {
 fn only_v5_lets_a_subprocess_backend_serve_websocket() {
     assert!(!Voice::subprocess_websocket(Contract::V4));
     assert!(Voice::subprocess_websocket(Contract::V5));
+}
+
+/// A transcription model says what the numbers on its words are, and one that
+/// says nothing reports none.
+#[test]
+fn a_transcription_model_declares_its_word_confidence() {
+    use super::WordConfidence;
+    for (body, kind) in [
+        (
+            "word_confidence = \"calibrated\"",
+            WordConfidence::Calibrated,
+        ),
+        ("word_confidence = \"raw\"", WordConfidence::Raw),
+        ("", WordConfidence::None),
+    ] {
+        let m = Manifest::parse(&model("transcription", body))
+            .unwrap_or_else(|e| panic!("{body}: {e}"));
+        assert_eq!(m.models[0].product.word_confidence, kind, "{body}");
+    }
+}
+
+/// A wrong value is a manifest error, as for every other key. The message says
+/// which key it is about, which the parser's own does not.
+#[test]
+fn a_wrong_word_confidence_value_is_refused_by_name() {
+    for (role, key, value) in [
+        ("transcription", "word_confidence", "\"entropy\""),
+        (
+            "transcription",
+            "word_confidence",
+            "{ reports = \"alternatives\" }",
+        ),
+        ("transcription", "word_confidence", "true"),
+        ("post_processor", "reads_word_confidence", "\"yes\""),
+    ] {
+        let error = Manifest::parse(&model(role, &format!("{key} = {value}")))
+            .expect_err(value)
+            .to_string();
+        assert!(error.contains(&format!("`{key}`: ")), "{error}");
+    }
+}
+
+/// Each key belongs to one stage: words come from a transcription model and
+/// go to a post-processor. Text to speech takes neither.
+#[test]
+fn word_confidence_keys_are_refused_on_other_roles() {
+    const REPORTS: &str = "word_confidence = \"raw\"";
+    const READS: &str = "reads_word_confidence = true";
+    for (role, body, key) in [
+        ("post_processor", REPORTS, "word_confidence"),
+        ("synthesis", REPORTS, "word_confidence"),
+        ("transcription", READS, "reads_word_confidence"),
+        ("synthesis", READS, "reads_word_confidence"),
+    ] {
+        match refusal(&model(role, body)) {
+            VoiceManifestError::FieldNotForRole { key: refused, .. } => {
+                assert_eq!(refused, key, "{role}: {body}");
+            }
+            other => panic!("{role} with {key} must be refused, got {other:?}"),
+        }
+    }
+    let m = Manifest::parse(&model("post_processor", READS)).expect("a post-processor reads words");
+    assert!(m.models[0].product.reads_word_confidence);
+    let m = Manifest::parse(&model("post_processor", "")).expect("parses");
+    assert!(!m.models[0].product.reads_word_confidence);
+}
+
+/// The keys are not tied to a generation, as `accepts_context` is not: a
+/// backend adding them needs no newer daemon.
+#[test]
+fn word_confidence_is_not_tied_to_a_generation() {
+    let m = Manifest::parse(&at("v1", "", "word_confidence = \"raw\""))
+        .expect("word_confidence under v1 parses");
+    assert_eq!(
+        m.models[0].product.word_confidence,
+        super::WordConfidence::Raw
+    );
+}
+
+/// The index says what each model reports, and the entry lists word confidence
+/// when any model reports it. A model of an index from before the field reads
+/// as reporting none.
+#[test]
+fn the_index_says_which_models_report_word_confidence() {
+    let m = Manifest::parse(&model("transcription", "word_confidence = \"raw\"")).expect("parses");
+    let indexed = Voice::index_model(&m.capabilities.product, &m.models[0]);
+    assert_eq!(
+        serde_json::to_value(&indexed).unwrap()["word_confidence"],
+        "raw"
+    );
+    let before = serde_json::from_str::<IndexModel>(r#"{"name":"m","supported_devices":["cpu"]}"#)
+        .expect("parses");
+    assert_eq!(before.product.word_confidence, "none");
+
+    let entry = crate::index::IndexBackend::from_manifest(
+        "y".to_string(),
+        m,
+        "1.0.0".to_string(),
+        "v1.0.0".to_string(),
+        crate::index::IndexAssets::default(),
+        None,
+    );
+    assert_eq!(
+        entry.supports,
+        ["cpu", crate::index::supports::WORD_CONFIDENCE]
+    );
 }

@@ -6,7 +6,7 @@
 //! reads the same before and after it is installed.
 
 use super_voice_registry_types::index::supports;
-use super_voice_registry_types::manifest::Device;
+use super_voice_registry_types::manifest::{Device, WordConfidence};
 
 use crate::stt_models::backends::DiscoveredBackend;
 
@@ -35,12 +35,17 @@ pub(crate) fn supports(backend: &DiscoveredBackend, installed_accel: &[String]) 
         .iter()
         .any(|m| m.product.takes_context(&backend.capabilities.product));
     let cloning = backend.models.iter().any(|m| m.product.clones_voices());
+    let words = backend
+        .models
+        .iter()
+        .any(|m| m.product.word_confidence != WordConfidence::None);
     [
         (supports::GPU, gpu),
         (supports::CPU, any_device(Device::Cpu)),
         (supports::ONLINE, any_device(Device::None)),
         (supports::DICTATION_CONTEXT, context),
         (supports::VOICE_CLONING, cloning),
+        (supports::WORD_CONFIDENCE, words),
     ]
     .into_iter()
     .filter(|(_, listed)| *listed)
@@ -50,12 +55,13 @@ pub(crate) fn supports(backend: &DiscoveredBackend, installed_accel: &[String]) 
 
 #[cfg(test)]
 mod tests {
-    use super::supports;
+    use super::{WordConfidence, supports};
     use crate::daemon::test_fixtures::{openai_backend, transcription_model};
     use super_voice_registry_types::manifest::{Device, ModelRole, VoiceKind, VoiceModel};
 
     /// A backend's list follows its models: an online model lists `online`,
-    /// and one taking a context and one cloning add their entries.
+    /// and one taking a context, one cloning and one reporting word confidence
+    /// add their entries.
     #[test]
     fn the_list_follows_the_models() {
         let source = "github.com/x/y";
@@ -67,10 +73,16 @@ mod tests {
         };
         let mut listens = transcription_model(source);
         listens.product.accepts_context = true;
+        listens.product.word_confidence = WordConfidence::Raw;
         let backend = openai_backend(source, vec![listens, speaks], None);
         assert_eq!(
             supports(&backend, &[]),
-            ["online", "dictation_context", "voice_cloning"]
+            [
+                "online",
+                "dictation_context",
+                "voice_cloning",
+                "word_confidence"
+            ]
         );
     }
 

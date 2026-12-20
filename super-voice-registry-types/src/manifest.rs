@@ -8,6 +8,7 @@ pub use super_engine_spec::manifest::*;
 use crate::product::Voice;
 pub use crate::product::{
     Contract, ModelRole, VoiceCapabilities, VoiceEntry, VoiceKind, VoiceManifestError, VoiceModel,
+    WordConfidence,
 };
 
 /// A Super Voice backend's `backend.toml`.
