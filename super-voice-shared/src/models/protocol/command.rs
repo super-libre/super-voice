@@ -291,6 +291,19 @@ pub enum Command {
         source: String,
         model: String,
     },
+    /// Read what the word confidence of a specific `(source, model)` is, and
+    /// whether a raw one is used.
+    GetModelWordConfidence {
+        source: String,
+        model: String,
+    },
+    /// Set whether the raw word confidence of a specific `(source, model)` is
+    /// used.
+    SetModelWordConfidence {
+        source: String,
+        model: String,
+        use_raw: bool,
+    },
     /// List installed backends with their models, secrets, and options.
     ListBackends,
     /// Re-instantiate the active model in place to apply changed secrets/options.

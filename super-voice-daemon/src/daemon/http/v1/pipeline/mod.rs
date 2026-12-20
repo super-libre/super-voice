@@ -5,8 +5,8 @@
 //!
 //! The modules mirror the paths: [`stage`] serves `/stt/pipeline/{stage}`,
 //! [`backend`] the menu that fills it, [`model`] serves
-//! `/stt/pipeline/{stage}/model` and its verbs, [`device`] and [`language`] serve
-//! the two per-model preferences. `GET /stt/pipeline`, the whole report, is here at
+//! `/stt/pipeline/{stage}/model` and its verbs, [`device`], [`language`]
+//! and [`word_confidence`] serve the per-model preferences. `GET /stt/pipeline`, the whole report, is here at
 //! the root because that is where the path is.
 //!
 //! Every stage answers the same verbs — select a backend, deselect it, run a
@@ -21,6 +21,7 @@ pub(crate) mod device;
 pub(crate) mod language;
 pub(crate) mod model;
 pub(crate) mod stage;
+pub(crate) mod word_confidence;
 
 use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::internal::helpers::dispatch::{build_request, dispatch, narrowed};
@@ -193,4 +194,5 @@ pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
         .routes(routes!(device::get_model_device, device::set_model_device))
         .routes(routes!(device::list_model_devices))
         .merge(language::routes())
+        .merge(word_confidence::routes())
 }

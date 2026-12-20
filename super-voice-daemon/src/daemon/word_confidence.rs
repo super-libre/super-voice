@@ -4,22 +4,26 @@
 //!
 //! Words are asked for only on a take's final pass, and only when they will be
 //! used: post-processing is on, the selected post-processor declares
-//! `reads_word_confidence`, and the transcription model declares a
-//! `word_confidence`. Previews never ask. A take that does not ask sends every
-//! backend exactly the request it always did.
+//! `reads_word_confidence`, the transcription model declares a
+//! `word_confidence`, and the user has not turned off a raw one. Previews never
+//! ask. A take that does not ask sends every backend exactly the request it
+//! always did.
 //!
 //! The words then follow the transcript through the daemon's own edits (see
 //! [`super_voice_shared::word_confidence`]), and go to the post-processor with
 //! the kind of confidence the model declares. Nothing here logs a word.
 
-use super_voice_shared::word_confidence::WordConfidence;
+use log::warn;
+use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
+use super_voice_shared::word_confidence::{ModelWordConfidence, WordConfidence};
 
 use crate::daemon::types::SuperSTTDaemon;
 
 impl SuperSTTDaemon {
     /// The confidence a take's final pass asks the loaded transcription model
     /// to put on each word: the kind it reports, when post-processing is on and
-    /// the selected post-processor reads words; otherwise none.
+    /// the selected post-processor reads words; otherwise none. A raw one is
+    /// left out when the user turned it off for this model.
     ///
     /// Reads the model slot, so a caller holding a guard on it must ask first.
     pub(crate) async fn words_wanted(&self) -> WordConfidence {
@@ -28,10 +32,20 @@ impl SuperSTTDaemon {
         {
             return WordConfidence::None;
         }
-        let guard = self.model.read().await;
-        guard.as_ref().map_or(WordConfidence::None, |loaded| {
-            loaded.definition.product.word_confidence
-        })
+        let (kind, source, model) = {
+            let guard = self.model.read().await;
+            let Some(loaded) = guard.as_ref() else {
+                return WordConfidence::None;
+            };
+            let def = &loaded.definition;
+            let kind = def.product.word_confidence;
+            (kind, def.source.clone(), def.name.clone())
+        };
+        let config = self.config.read().await;
+        if kind == WordConfidence::Raw && !config.uses_raw_word_confidence(&source, &model) {
+            return WordConfidence::None;
+        }
+        kind
     }
 
     /// Whether the selected post-processor declares that it reads words.
@@ -45,6 +59,56 @@ impl SuperSTTDaemon {
             .await
             .is_some_and(|def| def.product.reads_word_confidence)
     }
+
+    /// What a model's word confidence is, and whether a raw one is used. Like
+    /// the per-model language, it answers for any installed model, loaded or
+    /// not.
+    pub async fn handle_get_model_word_confidence(
+        &self,
+        source: &str,
+        model: &str,
+    ) -> DaemonResponse {
+        let Some(def) = self.find_model_definition(source, model).await else {
+            return DaemonResponse::error_with_code(ErrorCode::InvalidModel, "unknown_model");
+        };
+        let kind = def.product.word_confidence;
+        let use_raw = match kind {
+            WordConfidence::Raw => {
+                let config = self.config.read().await;
+                Some(config.uses_raw_word_confidence(source, model))
+            }
+            WordConfidence::Calibrated | WordConfidence::None => None,
+        };
+        DaemonResponse::success().with_word_confidence(ModelWordConfidence { kind, use_raw })
+    }
+
+    /// Set whether a model's raw word confidence is used. Refused for a model
+    /// whose confidence is not raw, which has nothing to set.
+    pub async fn handle_set_model_word_confidence(
+        &self,
+        source: String,
+        model: String,
+        use_raw: bool,
+    ) -> DaemonResponse {
+        let Some(def) = self.find_model_definition(&source, &model).await else {
+            return DaemonResponse::error_with_code(ErrorCode::InvalidModel, "unknown_model");
+        };
+        if def.product.word_confidence != WordConfidence::Raw {
+            return DaemonResponse::error_with_code(
+                ErrorCode::InvalidValue,
+                &format!("`{model}` reports no raw word confidence, so there is nothing to set"),
+            );
+        }
+        {
+            let mut config = self.config.write().await;
+            config.update_raw_word_confidence(source.clone(), model.clone(), use_raw);
+        }
+        if let Err(e) = self.persist_config().await {
+            warn!("Failed to persist config after word confidence change: {e}");
+        }
+        self.publish_settings_changed("word_confidence");
+        self.handle_get_model_word_confidence(&source, &model).await
+    }
 }
 
 #[cfg(test)]
@@ -54,9 +118,10 @@ mod tests {
 
     use super_voice_registry_types::manifest::{Device, ModelRole, VoiceModel};
     use super_voice_shared::models::contexts::ExtraContext;
+    use super_voice_shared::models::protocol::ErrorCode;
     use super_voice_shared::models::word_rules::CorrectionRule;
     use super_voice_shared::word_confidence::{
-        HeardBy, Transcript, Word, WordConfidence, Words,
+        HeardBy, ModelWordConfidence, Transcript, Word, WordConfidence, Words,
     };
 
     use crate::daemon::types::{LoadedModel, SuperSTTDaemon, put_model, test_daemon};
@@ -274,6 +339,56 @@ mod tests {
             let (daemon, _) = setup_daemon(&setup).await;
             assert_eq!(daemon.words_wanted().await, asked);
         }
+    }
+
+    /// With a raw model's confidence turned off, it is not asked for words, so
+    /// none reach the post-processor. Turned on again, it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn raw_confidence_turned_off_is_not_asked_for() {
+        let (daemon, _) = setup_daemon(&ALL).await;
+        let set = async |use_raw| {
+            let (source, model) = (ASR.to_string(), "asr".to_string());
+            let said = daemon
+                .handle_set_model_word_confidence(source, model, use_raw)
+                .await;
+            assert_eq!(said.word_confidence.unwrap().use_raw, Some(use_raw));
+        };
+        set(false).await;
+        assert_eq!(daemon.words_wanted().await, WordConfidence::None);
+        set(true).await;
+        assert_eq!(daemon.words_wanted().await, WordConfidence::Raw);
+    }
+
+    /// An "off" stored while the model was raw does nothing once it is
+    /// calibrated, and there is no setting to change.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_calibrated_model_is_always_used() {
+        let (daemon, _) = setup_daemon(&Setup {
+            reports: WordConfidence::Calibrated,
+            ..ALL
+        })
+        .await;
+        daemon.config.write().await.update_raw_word_confidence(
+            ASR.to_string(),
+            "asr".to_string(),
+            false,
+        );
+        assert_eq!(daemon.words_wanted().await, WordConfidence::Calibrated);
+        let said = daemon.handle_get_model_word_confidence(ASR, "asr").await;
+        let kind = WordConfidence::Calibrated;
+        assert_eq!(
+            said.word_confidence,
+            Some(ModelWordConfidence {
+                kind,
+                use_raw: None
+            })
+        );
+        let refused = daemon
+            .handle_set_model_word_confidence(ASR.to_string(), "asr".to_string(), true)
+            .await;
+        assert_eq!(refused.error_code, Some(ErrorCode::InvalidValue));
+        let config = daemon.config.read().await;
+        assert!(!config.uses_raw_word_confidence(ASR, "asr"), "unchanged");
     }
 
     /// A post-processor that reads words gets the model's own numbers and what

@@ -3,8 +3,8 @@
 //!
 //! Mirrors the daemon's `v1/pipeline/` tree: [`stage`] wraps `/stt/pipeline/{stage}`,
 //! [`backend`] the menu that fills it, [`model`] wraps
-//! `/stt/pipeline/{stage}/model` and its verbs, [`device`] and [`language`] wrap the
-//! two per-model preferences.
+//! `/stt/pipeline/{stage}/model` and its verbs, [`device`], [`language`] and
+//! [`word_confidence`] wrap the per-model preferences.
 //!
 //! [`StageState`] sits here, above them, because it is the one thing that
 //! belongs to no single path: a card draws a stage's backend and its model
@@ -19,6 +19,7 @@ pub mod language;
 pub mod model;
 pub mod stage;
 pub mod voice;
+pub mod word_confidence;
 
 use crate::state::Stage;
 use super_voice_shared::daemon::http_client::HttpResult;

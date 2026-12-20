@@ -511,6 +511,12 @@ pub struct ModelSettings {
     /// model whose `voice_kinds` do not include `cloned`.
     #[serde(default)]
     pub voice: Option<String>,
+    /// Whether the raw confidence this model puts on each word is used, or
+    /// `None` for the default, which is that it is. Only a model declaring
+    /// `word_confidence = "raw"` has the setting: a value kept from before the
+    /// model became calibrated does nothing.
+    #[serde(default)]
+    pub raw_word_confidence: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1300,6 +1306,29 @@ impl DaemonConfig {
             .and_then(|m| m.get(model))
             .and_then(|s| s.language.as_deref())
     }
+
+    /// Set whether a model's raw word confidence is used.
+    pub fn update_raw_word_confidence(&mut self, source: String, model: String, used: bool) {
+        self.backends
+            .models
+            .entry(source)
+            .or_default()
+            .entry(model)
+            .or_default()
+            .raw_word_confidence = Some(used);
+    }
+
+    /// Whether a model's raw word confidence is used: yes, unless the user
+    /// turned it off.
+    #[must_use]
+    pub fn uses_raw_word_confidence(&self, source: &str, model: &str) -> bool {
+        self.backends
+            .models
+            .get(source)
+            .and_then(|m| m.get(model))
+            .and_then(|s| s.raw_word_confidence)
+            .unwrap_or(true)
+    }
 }
 
 #[cfg(test)]
@@ -1328,6 +1357,27 @@ mod language_config_tests {
             Some("fr")
         );
         assert_eq!(back.model_language("github.com/x/whisper", "absent"), None);
+    }
+
+    /// A model's raw word confidence is used until the user turns it off, and
+    /// that survives the file. A file from before the setting has it on.
+    #[test]
+    fn raw_word_confidence_is_on_until_turned_off() {
+        let mut cfg = DaemonConfig::default();
+        assert!(cfg.uses_raw_word_confidence("s", "m"));
+        cfg.update_model_language("s".into(), "m".into(), Some("fr".into()));
+        assert!(cfg.uses_raw_word_confidence("s", "m"));
+
+        cfg.update_raw_word_confidence("s".into(), "m".into(), false);
+        let written = super_engine_daemon::config::to_string(&cfg).expect("serialize");
+        let (mut back, reset) = DaemonConfig::parse_or_reset(&written);
+        assert!(!reset);
+        assert!(!back.uses_raw_word_confidence("s", "m"));
+        assert!(back.uses_raw_word_confidence("s", "other"));
+        assert_eq!(back.model_language("s", "m"), Some("fr"));
+
+        back.update_raw_word_confidence("s".into(), "m".into(), true);
+        assert!(back.uses_raw_word_confidence("s", "m"));
     }
 
     #[test]

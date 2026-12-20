@@ -169,6 +169,7 @@ mod tests {
                 role: "transcription".into(),
                 accepts_context: false,
                 clones_voices: false,
+                word_confidence: "none".into(),
             }],
             secrets: Vec::new(),
             options: Vec::new(),

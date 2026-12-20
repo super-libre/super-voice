@@ -232,6 +232,11 @@ const RESPONSE_KEYS: &[(&str, &str, &[&str])] = &[
         &["available_languages"],
     ),
     (
+        "/v1/stt/pipeline/{stage}/model/{model}/word_confidence",
+        "get",
+        &["word_confidence"],
+    ),
+    (
         "/v1/settings/language/list",
         "get",
         &["available_languages"],

@@ -56,6 +56,7 @@ fn backend_with_builds(models: &[(&str, &[&str])], installed: &[&str]) -> Backen
                 role: "transcription".into(),
                 accepts_context: false,
                 clones_voices: false,
+                word_confidence: "none".into(),
             })
             .collect(),
         secrets: Vec::new(),

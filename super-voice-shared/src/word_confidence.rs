@@ -17,7 +17,7 @@
 //!
 //! See `docs/protocol/backend/contract.md`, "Word confidence".
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use super_voice_registry_types::manifest::WordConfidence;
 
@@ -117,6 +117,19 @@ impl Word {
             alternatives: Vec::new(),
         }
     }
+}
+
+/// One model's word confidence, and whether the user lets a raw one be used:
+/// `GET /stt/pipeline/{stage}/model/{model}/word_confidence`.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelWordConfidence {
+    /// What the confidence the model puts on each word is.
+    pub kind: WordConfidence,
+    /// Whether the model's raw confidence is used. Present only for a raw
+    /// model: a calibrated one has no such setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_raw: Option<bool>,
 }
 
 /// Why a backend's word list was dropped. The transcript is kept either way.

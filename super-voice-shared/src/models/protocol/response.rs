@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::pipeline::{StageModelReport, StageReport};
 use crate::models::theme::AudioTheme;
+use crate::word_confidence::ModelWordConfidence;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -225,6 +226,11 @@ pub struct DaemonResponse {
     // docs/protocol/endpoints/v1/{language,backends/model-language}.md.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<Value>,
+
+    /// One model's word confidence, on
+    /// `GET`/`POST /stt/pipeline/{stage}/model/{model}/word_confidence`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word_confidence: Option<ModelWordConfidence>,
 }
 
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -548,6 +554,12 @@ impl DaemonResponse {
             ShortcutId::Dictate => self.hotkey.as_deref(),
             ShortcutId::ReadAloud => self.read_aloud_hotkey.as_deref(),
         }
+    }
+
+    #[must_use]
+    pub fn with_word_confidence(mut self, word_confidence: ModelWordConfidence) -> Self {
+        self.word_confidence = Some(word_confidence);
+        self
     }
 
     #[must_use]

@@ -119,6 +119,8 @@ impl TryFrom<DaemonRequest> for Command {
             "get_model_language" => cmd_get_model_language(&request),
             "clear_model_language" => cmd_clear_model_language(&request),
             "list_model_languages" => cmd_list_model_languages(&request),
+            "get_model_word_confidence" => cmd_get_model_word_confidence(&request),
+            "set_model_word_confidence" => cmd_set_model_word_confidence(&request),
             "list_backends" => Ok(Command::ListBackends),
             "list_transcription_backends" => Ok(Command::ListTranscriptionBackends),
             "list_post_processor_backends" => Ok(Command::ListPostProcessorBackends),
@@ -745,12 +747,9 @@ fn cmd_set_primary_language(request: &DaemonRequest) -> Result<Command, String> 
     Ok(Command::SetPrimaryLanguage { language })
 }
 
-/// Extract the `(source, model)` pair every per-model language command carries
-/// in `data`. Both are required.
-fn model_language_target(
-    request: &DaemonRequest,
-    command: &str,
-) -> Result<(String, String), String> {
+/// Extract the `(source, model)` pair every per-model command carries in
+/// `data`. Both are required.
+fn model_target(request: &DaemonRequest, command: &str) -> Result<(String, String), String> {
     let data = request.data.as_ref();
     let source = data
         .and_then(|d| d.get("source"))
@@ -766,7 +765,7 @@ fn model_language_target(
 }
 
 fn cmd_set_model_language(request: &DaemonRequest) -> Result<Command, String> {
-    let (source, model) = model_language_target(request, "set_model_language")?;
+    let (source, model) = model_target(request, "set_model_language")?;
     let language = request
         .data
         .as_ref()
@@ -782,16 +781,36 @@ fn cmd_set_model_language(request: &DaemonRequest) -> Result<Command, String> {
 }
 
 fn cmd_get_model_language(request: &DaemonRequest) -> Result<Command, String> {
-    let (source, model) = model_language_target(request, "get_model_language")?;
+    let (source, model) = model_target(request, "get_model_language")?;
     Ok(Command::GetModelLanguage { source, model })
 }
 
 fn cmd_clear_model_language(request: &DaemonRequest) -> Result<Command, String> {
-    let (source, model) = model_language_target(request, "clear_model_language")?;
+    let (source, model) = model_target(request, "clear_model_language")?;
     Ok(Command::ClearModelLanguage { source, model })
 }
 
 fn cmd_list_model_languages(request: &DaemonRequest) -> Result<Command, String> {
-    let (source, model) = model_language_target(request, "list_model_languages")?;
+    let (source, model) = model_target(request, "list_model_languages")?;
     Ok(Command::ListModelLanguages { source, model })
+}
+
+fn cmd_get_model_word_confidence(request: &DaemonRequest) -> Result<Command, String> {
+    let (source, model) = model_target(request, "get_model_word_confidence")?;
+    Ok(Command::GetModelWordConfidence { source, model })
+}
+
+fn cmd_set_model_word_confidence(request: &DaemonRequest) -> Result<Command, String> {
+    let (source, model) = model_target(request, "set_model_word_confidence")?;
+    let use_raw = request
+        .data
+        .as_ref()
+        .and_then(|data| data.get("use_raw"))
+        .and_then(serde_json::Value::as_bool)
+        .ok_or("Missing use_raw for set_model_word_confidence command")?;
+    Ok(Command::SetModelWordConfidence {
+        source,
+        model,
+        use_raw,
+    })
 }
