@@ -19,6 +19,7 @@ pub mod sign_in_task;
 pub mod tts;
 pub mod utils;
 pub mod validation;
+pub mod word_confidence;
 
 pub use product::SUPER_VOICE;
 pub use super_engine_protocol::sandbox;
