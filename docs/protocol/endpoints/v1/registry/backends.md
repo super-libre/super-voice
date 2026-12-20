@@ -58,7 +58,7 @@ GET /registry/backend/list?include_incompatible=false&kind=wasm&online=true&q=op
         { "name": "voxtral-mini", "provider": "",
           "supported_devices": ["cpu", "gpu"],
           "role": "transcription", "accepts_context": false,
-          "clones_voices": false }
+          "clones_voices": false, "word_confidence": "none" }
       ],
       "secrets": [],
       "options": [],
@@ -119,6 +119,13 @@ every model of an index published before the field existed.
 user [cloned](../tts/voice.md). It is `false` for every other model, and for
 every model of an index published before the field existed.
 
+`models[].word_confidence` is what the confidence a transcription model puts on
+each word is, as its
+[`word_confidence`](../../../backend/config.md#word-confidence) declares:
+`calibrated` or `raw`. It is `none` for every other model, and for every model
+of an index published before the field existed. Read a kind you do not know as
+`none`.
+
 `supports` lists what the backend can do, so a client reads it from one field
 rather than walking the models or reading a flag per fact:
 
@@ -129,6 +136,7 @@ rather than walking the models or reading a flag per fact:
 | `online`            | A model runs remotely, as `online` says.                       |
 | `dictation_context` | A model takes the user's dictation context (`models[].accepts_context`). |
 | `voice_cloning`     | A model speaks in cloned voices (`models[].clones_voices`).    |
+| `word_confidence`   | A model returns per-word confidence (`models[].word_confidence`). |
 
 It is worked out from the models, never declared. `online`, `supports_gpu` and
 `supports_cpu` stay beside it for clients from before the list. Read it as

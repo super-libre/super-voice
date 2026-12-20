@@ -205,6 +205,7 @@ path needs the `settings` scope:
 | `/pipeline/{stage}/model/{model}/device/list` | `GET` | [pipeline/device.md](./endpoints/v1/pipeline/device.md#get-sttpipelinestagemodelmodeldevicelist) | [tts/pipeline/device.md](./endpoints/v1/tts/pipeline/device.md#get-ttspipelinestagemodelmodeldevicelist) |
 | `/pipeline/{stage}/model/{model}/language` | `GET`, `POST`, `DELETE` | [pipeline/language.md](./endpoints/v1/pipeline/language.md) | [tts/pipeline/language.md](./endpoints/v1/tts/pipeline/language.md) |
 | `/pipeline/{stage}/model/{model}/language/list` | `GET` | [pipeline/language.md](./endpoints/v1/pipeline/language.md#get-sttpipelinestagemodelmodellanguagelist) | [tts/pipeline/language.md](./endpoints/v1/tts/pipeline/language.md#get-ttspipelinestagemodelmodellanguagelist) |
+| `/pipeline/{stage}/model/{model}/word_confidence` | `GET`, `POST` | [pipeline/word_confidence.md](./endpoints/v1/pipeline/word_confidence.md) | — |
 | `/pipeline/{stage}/model/{model}/voice` | `GET`, `POST`, `DELETE` | — | [tts/pipeline/voice.md](./endpoints/v1/tts/pipeline/voice.md) |
 | `/pipeline/{stage}/model/{model}/voice/list` | `GET` | — | [tts/pipeline/voice.md](./endpoints/v1/tts/pipeline/voice.md#get-ttspipelinestagemodelmodelvoicelist) |
 

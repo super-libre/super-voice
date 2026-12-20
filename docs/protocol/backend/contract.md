@@ -470,7 +470,12 @@ microphone; the daemon owns capture and always passes samples in
 {
   "audio_data":  [0.012, -0.034, …],  // f32 PCM samples, required
   "sample_rate": 16000,               // Hz
-  "language":    "en"                 // optional; must be in supported_languages
+  "language":    "en",                // optional; must be in supported_languages
+  "options": {                        // optional
+    // Send the transcript's words with their confidence. See "Word
+    // confidence" below.
+    "words": true
+  }
 }
 ```
 
@@ -479,6 +484,7 @@ microphone; the daemon owns capture and always passes samples in
 | `audio_data`  | array   | yes      | f32 PCM samples.                                        |
 | `sample_rate` | number  | no       | Default `16000`.                                        |
 | `language`    | string  | no       | BCP-47 transcription language tag (e.g. `en`, `es-MX`, `es-419`) **or** the reserved `auto` (auto-detect). Permitted only for multilingual models; a non-`auto` tag must be one of the model's `supported_languages`. When omitted, the model's `primary_language` is used. |
+| `options`     | object  | no       | Per-request options. The one there is, `words`, asks for [word confidence](#word-confidence). The daemon leaves `options` out when it asks for none. |
 
 The reserved value `language: "auto"` requests auto-detection: the backend maps
 it to its native mechanism (e.g. Deepgram `multi`, Whisper detect-from-audio)
@@ -493,6 +499,9 @@ Content-Type: application/json
 
 { "status": "success", "transcription": "hello world" }
 ```
+
+The result may also carry `words` beside `transcription`, when the request
+asked for them (see [Word confidence](#word-confidence)).
 
 **Errors:**
 
@@ -526,13 +535,22 @@ declared through its [`[[options]]` and `[[secrets]]`](./config.md#options).
 ```jsonc
 {
   "text":     "um so i think we should uh ship it",  // required
-  "language": "en"                                   // optional
+  "language": "en",                                  // optional
+  // Only for a model declaring `reads_word_confidence`, and only when the
+  // daemon has words for the transcript. See "Words for a post-processor".
+  "word_confidence": "calibrated",                   // or "raw"
+  "transcription_backend": "app.super-voice.whisper",
+  "transcription_model": "whisper-large-v3-turbo",
+  "words": [ { "text": "um", "confidence": 0.97 }, … ]
 }
 ```
 
 | Field      | Type   | Required | Notes                                                                  |
 |------------|--------|----------|------------------------------------------------------------------------|
 | `text`     | string | yes      | The transcript to rewrite. Never empty — the daemon skips the call for an empty transcript. |
+| `words`    | array  | no       | The transcript's words with their confidence. Sent only to a model declaring [`reads_word_confidence = true`](./config.md#models). See [Words for a post-processor](#words-for-a-post-processor). |
+| `word_confidence` | string | no | What that confidence is, `"calibrated"` or `"raw"`. Sent with `words`, and only with them. |
+| `transcription_backend`, `transcription_model` | string | no | The model that transcribed them. Sent with `words`, and only with them. |
 | `language` | string | no       | BCP-47 tag the transcript was produced in, so the backend punctuates in the right language. Resolved the same way as on `/v1/transcribe`; omitted when the daemon has none. A transcript in a language the model does not declare is never sent: the daemon delivers it as transcribed (see [pipeline.md](../endpoints/v1/pipeline.md#post-processing-behavior)). |
 
 **Response (200):**
@@ -566,6 +584,203 @@ therefore fail loudly rather than return something degraded: the fallback is
 the user's original text, which is never worse. See
 [`/stt/pipeline`](../endpoints/v1/pipeline.md).
 
+### Word confidence
+
+A transcription model may return, beside its transcript, each word with how sure
+it is of it, from 0 to 1. The model's manifest says what that number is, in
+[`word_confidence`](./config.md#word-confidence):
+
+- `"calibrated"`: the measured chance that the word is right. The backend
+  converts the model's own numbers itself.
+- `"raw"`: the model's own number. Higher means surer.
+
+The daemon converts nothing. It checks the words, carries them through its own
+edits to the text, and hands them to a post-processor that reads them, with the
+kind beside them. Everything here is optional on both sides:
+
+- An old backend never sends `words`; the daemon then behaves as before.
+- An old daemon never asks, and reads only `transcription`.
+- A post-processor gets words only when its model declares
+  `reads_word_confidence`, so an old one never sees them.
+- The manifest keys are tied to no contract generation: a daemon that does not
+  know them ignores them.
+
+#### Asking for words
+
+A one-shot request asks with `options.words: true`, and a realtime session with
+`words: true` in its `start` frame, which it answers in its `done` frame. Its
+`preview` frames never carry words. A request that does not ask leaves the field
+out, and is the request every backend has always been sent.
+
+The daemon asks only when all of these hold:
+
+1. It is the final pass of a take or a clip, never a preview.
+2. Post-processing is on, and its model declares `reads_word_confidence`.
+3. The transcription model declares a `word_confidence`.
+4. For a `"raw"` model, the user has not
+   [turned its confidence off](../endpoints/v1/pipeline/word_confidence.md).
+
+When a session fails, the daemon asks again in the request or session that
+transcribes the whole take in its place.
+
+A backend that does not know the field ignores it. One may send `words` when not
+asked, if they cost it nothing; the daemon does not read them then.
+
+**`"raw"`, for calibration only.** `words` may also be the string `"raw"`, in
+both places. It asks a calibrated model for the numbers it would have converted:
+the backend skips its table, returns them as `confidence`, and puts
+`"word_confidence": "raw"` beside `words` in its answer, so nobody can mistake
+them for calibrated ones. A `"raw"` model treats it as `true`. The daemon never
+sends it: it is for the tool that measures a table, which must refuse a
+calibrated model's answer without that mark.
+
+#### The `words` list
+
+```jsonc
+{
+  "status": "success",
+  "transcription": "Ship the Kokoro build on Friday.",
+  "words": [
+    { "text": "Ship",    "confidence": 0.99 },
+    { "text": "the",     "confidence": 0.99 },
+    { "text": "Kokoro",  "confidence": 0.31, "alternatives": ["cocoa", "Corolla"] },
+    { "text": "build",   "confidence": 0.95 },
+    { "text": "on",      "confidence": 0.99 },
+    { "text": "Friday.", "confidence": 0.90 }
+  ]
+}
+```
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `words` | array | no | Absent means "no word information". An empty array is valid only when `transcription` has no words. |
+| `words[].text` | string | yes | The word exactly as it appears in `transcription`, punctuation attached. |
+| `words[].confidence` | number | yes | How sure the model is of this word, from 0 to 1, of the kind its manifest declares. Higher means surer, in both kinds. |
+| `words[].alternatives` | array of string | no | The model's other guesses for this word, likeliest first, at most 3. Each is a whole word in the same spelling conventions as `text`, without the punctuation `text` carries, and never `text` itself in another case. A guess the backend cannot complete to a whole word, such as one it has only the first token of, is left out. |
+
+The one-shot result and the realtime `done` frame carry the same `words`.
+
+**How words line up.** The `text` of the words, in order, is exactly
+`transcription` split at whitespace (in Rust,
+`words.iter().map(|w| &w.text).eq(transcription.split_whitespace())`).
+
+- Punctuation stays attached to its word. A word made only of punctuation is a
+  word, and gets the confidence of its own tokens.
+- Scripts without spaces (Chinese, Japanese, Thai) get no `words` in this
+  revision: a "word" there would be a whole clause.
+- A backend that edits its decoded text builds its words from the final text.
+  A word an edit merged gets the lowest confidence of the words it came from. A
+  backend that cannot trace a word's origin sends no `words` for that
+  transcript.
+
+**What to return as a raw number.** The probability, under the model's own
+softmax at temperature 1, of the word's least likely token is a good one, with
+tokens that are only punctuation or whitespace left out unless the word has no
+others. For an online model, return the number the provider documents.
+
+**What the daemon checks.** Words are advisory: they never fail a transcription.
+The daemon drops the whole list for that result, with one warning naming the
+model and its backend, when:
+
+1. `words` is not an array of objects, each with a `text` and a `confidence`
+   that is a number. JSON has no `NaN` or `Infinity`, but some languages write
+   them, Python's `json` among them. The daemon reads them as `null`, so they
+   cost the words and never the transcript;
+2. the words do not line up with `transcription`;
+3. there are more than 10,000 words.
+
+A confidence outside 0 to 1 is clamped. The daemon keeps at most 3 alternatives
+for a word, without empty ones, repeats, or the word itself.
+
+#### Calibrating
+
+A calibrated model's backend keeps a table of its own and maps each raw number
+through it before answering. A short list of points, raw number to the share of
+words that were right, with straight lines between them, is enough.
+
+- **A table belongs to one build of one model**, not to the backend. Other
+  weights, another quantization or another way of working out the raw number
+  needs its own.
+- **Declare `"calibrated"` only when every build of the model that the backend
+  ships has been measured.** The declaration is per model, and the table is per
+  build. Until then, declare `"raw"` and return raw numbers on every build.
+- Measure on speech the model was not trained on, passed through the daemon's own
+  audio chain, with the rooms, noise and voices it will meet.
+- An upstream provider that retrains its model changes the numbers, so measure
+  again when it does.
+- Next to each table in the backend's source, note how it was measured: the
+  tool and its version, the date, and how many words. Nothing of this goes in
+  the answer.
+
+#### Words for a post-processor
+
+`POST /v1/process` carries `words`, what their confidence is and the model that
+transcribed them only for a model declaring `reads_word_confidence = true`, and
+only when the daemon has words for the transcript:
+
+```jsonc
+{
+  "text": "Ship the Kokoro build on Friday.",
+  "language": "en",
+  "word_confidence": "raw",
+  "transcription_backend": "app.super-voice.whisper",
+  "transcription_model": "whisper-large-v3-turbo",
+  "words": [
+    { "text": "Ship",    "confidence": 0.998 },
+    { "text": "the",     "confidence": 0.999 },
+    { "text": "Kokoro",  "confidence": 0.41, "alternatives": ["cocoa", "Corolla"] },
+    { "text": "build",   "confidence": 0.97 },
+    { "text": "on",      "confidence": 0.995 },
+    { "text": "Friday.", "confidence": 0.93 }
+  ]
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `word_confidence` | string | `"calibrated"` or `"raw"`: what every `confidence` in `words` is, as the transcription model's manifest declares. |
+| `transcription_backend` | string | The `[backend].id` of the backend that transcribed this transcript, as its `backend.toml` declares it. Its `[backend].source` when an old manifest has no `id`. |
+| `transcription_model` | string | The model's `name` in that `backend.toml`. A name is unique only inside its backend, so read the two together. |
+| `words` | array | The shape a transcription backend sends, lined up with `text` by the same rule, after the daemon's own edits: the user's corrections, a keep-listening phrase cut off, parts joined. |
+| `words[].confidence` | number | As the backend sent it. A word the user's correction wrote gets `1.0`: the user said how it is spelled. |
+| `words[].alternatives` | array of string | Likeliest first, at most 3. Absent when none. |
+
+The two name the model that gave this transcript, even when the user has
+switched to another since. A take of several parts has words only when every part
+came with them from the same model.
+
+**Use both kinds.** A post-processor that declares `reads_word_confidence` is
+expected to use calibrated and raw confidence alike. It may treat raw numbers
+differently, for example with another cutoff, but it should not ignore them:
+whether a model's raw confidence is used is the user's choice, made with
+[the model's setting](../endpoints/v1/pipeline/word_confidence.md), and with that
+off the post-processor gets no `words` at all.
+
+**Raw numbers mean different things per model.** A post-processor may use
+`transcription_backend` and `transcription_model` to pick its cutoff for raw
+confidence. It must handle a model it does not know, by using a default cutoff
+rather than ignoring the words: new models appear without the post-processor
+hearing of them.
+
+**The cutoff is the post-processor's.** The daemon sends every word's confidence
+and never decides which words to mark. A post-processor that marks unsure words
+declares its cutoff as an ordinary float [option](./config.md#options), so the
+user can tune it:
+
+```toml
+[[options]]
+  name        = "unsure_below"
+  label       = "Flag words the recognizer is unsure of"
+  description = "Words heard with less than this confidence are shown to the model as unsure. 0 turns flagging off."
+  type        = "float"
+  min         = 0.0
+  max         = 0.95
+  step        = 0.05
+  default     = 0.6
+```
+
+A post-processor's response (`{ "text" }`) and the failure policy do not change.
+
 ### Realtime transcription
 
 Realtime models use a WebSocket session rather than batch `POST /v1/transcribe`.
@@ -596,11 +811,11 @@ The frames are the same for both transports.
 
 | Direction | Frame type | Payload |
 |-----------|-----------|---------|
-| Daemon → backend | text | `{"type":"start","sample_rate":16000,"language":"en"}`. The first frame. `language` is absent when no language is set, and for `auto`. |
+| Daemon → backend | text | `{"type":"start","sample_rate":16000,"language":"en"}`. The first frame. `language` is absent when no language is set, and for `auto`. `words`, beside them, asks for [word confidence](#word-confidence): `true`, as in `options.words`. It is absent when the daemon asks for none. |
 | Daemon → backend | binary | Raw little-endian 16-bit PCM mono audio at the `sample_rate` in `start`. Every frame holds whole samples. |
 | Daemon → backend | text | `{"type":"stop"}`. There is no more audio. A WebSocket Close also ends the session. |
 | Backend → daemon | text | `{"type":"preview","text":"…"}`. The transcript so far: all of it, not only what was added. |
-| Backend → daemon | text | `{"type":"done","transcription":"…"}`. The final transcript. The backend then closes. |
+| Backend → daemon | text | `{"type":"done","transcription":"…"}`. The final transcript. The backend then closes. It may carry `words` when `start` asked for them. |
 | Backend → daemon | text | `{"type":"error","message":"…"}`. A fatal error. The backend then closes. |
 
 While the daemon records, it sends audio about every 100 ms, and one frame
