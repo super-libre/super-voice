@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::{HeardBy, MAX_WORDS, Rejected, Scale, Word, Words, aligns, realign};
+use super::{HeardBy, LogOddsSums, MAX_WORDS, Rejected, Scale, Word, Words, aligns, realign};
 
 fn heard_by() -> HeardBy {
     HeardBy {
@@ -12,7 +12,7 @@ fn heard_by() -> HeardBy {
     }
 }
 
-/// Qwen3-ASR 1.7B's scale, as the daemon's table has it.
+/// The scale the research measured for Qwen3-ASR 1.7B.
 const QWEN_1_7B: Scale = Scale::new(7.744, 2.643);
 
 /// [`super::read_words`] from the model [`heard_by`] names.
@@ -286,4 +286,53 @@ fn realign_gives_up_on_a_huge_edit() {
     let old: Vec<Word> = (0..1100).map(|i| sure(&format!("a{i}"), 0.5)).collect();
     let text: Vec<String> = (0..1100).map(|i| format!("b{i}")).collect();
     assert_eq!(realign(&old, &text.join(" ")), None);
+}
+
+/// A model's scale is the mean and the standard deviation of the clipped
+/// log-odds of its numbers, worked out from running sums: here by hand.
+///
+/// 0.5, e / (1 + e) and 1 / (1 + e^3) have log-odds 0, 1 and -3: mean -2/3,
+/// and variance (0 + 1 + 9) / 3 - 4/9 = 26/9, so spread sqrt(26) / 3. 0 and 1
+/// are clipped to 1e-4 and 1 - 1e-4, whose log-odds are -ln(9999) and
+/// ln(9999): mean 0, spread ln(9999).
+#[test]
+fn a_scale_is_worked_out_from_running_sums() {
+    let e = std::f64::consts::E;
+    for (numbers, centre, spread) in [
+        (
+            vec![0.5, e / (1.0 + e), 1.0 / (1.0 + e.powi(3))],
+            -2.0 / 3.0,
+            26f64.sqrt() / 3.0,
+        ),
+        (vec![0.0, 1.0], 0.0, 9999f64.ln()),
+    ] {
+        let mut sums = LogOddsSums::default();
+        for number in &numbers {
+            sums.add(*number);
+        }
+        assert_eq!(sums.count, numbers.len() as u64);
+        let scale = sums.scale().expect("a scale");
+        assert!((scale.centre - centre).abs() < 1e-12, "{scale:?}");
+        assert!((scale.spread - spread).abs() < 1e-12, "{scale:?}");
+    }
+}
+
+/// Sums that cannot make a scale give none: no words, one word, or words
+/// that are all equally sure, which have no spread to divide by.
+#[test]
+fn too_few_numbers_make_no_scale() {
+    for numbers in [vec![], vec![0.9], vec![0.7, 0.7, 0.7]] {
+        let mut sums = LogOddsSums::default();
+        for number in &numbers {
+            sums.add(*number);
+        }
+        assert_eq!(sums.scale(), None, "{numbers:?}");
+    }
+}
+
+/// On [`Scale::LOG_ODDS`] a number is its own clipped log-odds.
+#[test]
+fn the_log_odds_scale_leaves_log_odds_alone() {
+    assert!((Scale::LOG_ODDS.scaled(0.5)).abs() < 1e-12);
+    assert!((Scale::LOG_ODDS.scaled(1.0) - 9999f64.ln()).abs() < 1e-12);
 }

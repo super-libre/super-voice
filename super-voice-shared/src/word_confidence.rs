@@ -81,6 +81,10 @@ impl Scale {
     /// and 1 are infinite.
     pub const CLIP: f64 = 1e-4;
 
+    /// The scale on which a number is its own clipped log-odds: what the
+    /// daemon asks a model's words on while it measures the model.
+    pub const LOG_ODDS: Self = Self::new(0.0, 1.0);
+
     /// The scale of a model whose log-odds have this `centre` and `spread`.
     #[must_use]
     pub const fn new(centre: f64, spread: f64) -> Self {
@@ -90,8 +94,54 @@ impl Scale {
     /// `confidence`, the model's own number, on the shared scale.
     #[must_use]
     pub fn scaled(self, confidence: f64) -> f64 {
-        let p = confidence.clamp(Self::CLIP, 1.0 - Self::CLIP);
-        ((p / (1.0 - p)).ln() - self.centre) / self.spread
+        (log_odds(confidence) - self.centre) / self.spread
+    }
+}
+
+/// The log-odds of `confidence`, clipped to [`Scale::CLIP`] and `1 - CLIP`.
+fn log_odds(confidence: f64) -> f64 {
+    let p = confidence.clamp(Scale::CLIP, 1.0 - Scale::CLIP);
+    (p / (1.0 - p)).ln()
+}
+
+/// Running sums of the clipped log-odds of a model's numbers: all that
+/// measuring a model keeps. Never the words.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LogOddsSums {
+    /// How many numbers were added.
+    pub count: u64,
+    /// The sum of their log-odds.
+    pub sum: f64,
+    /// The sum of the squares of their log-odds.
+    pub sum_of_squares: f64,
+}
+
+impl LogOddsSums {
+    /// Add `confidence`, a model's own number for one word.
+    pub fn add(&mut self, confidence: f64) {
+        let z = log_odds(confidence);
+        self.count += 1;
+        self.sum += z;
+        self.sum_of_squares += z * z;
+    }
+
+    /// The model's scale: the mean of the log-odds as its `centre`, and their
+    /// standard deviation as its `spread`. `None` with fewer than two numbers,
+    /// or numbers that are all alike, which have no spread to divide by.
+    #[must_use]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a count of words is far below 2^52"
+    )]
+    pub fn scale(&self) -> Option<Scale> {
+        if self.count < 2 {
+            return None;
+        }
+        let n = self.count as f64;
+        let centre = self.sum / n;
+        let variance = (self.sum_of_squares / n - centre * centre).max(0.0);
+        let spread = variance.sqrt();
+        (spread.is_finite() && spread > 1e-9).then_some(Scale::new(centre, spread))
     }
 }
 
