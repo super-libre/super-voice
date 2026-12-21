@@ -19,6 +19,7 @@ use super_voice_shared::word_confidence::{ModelWordConfidence, Scale};
 
 use crate::daemon::types::{LoadedModel, SuperSTTDaemon};
 
+mod reference;
 mod scales;
 pub(crate) use scales::word_scale;
 

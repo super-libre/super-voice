@@ -10,6 +10,10 @@
 *.flac
 *.ogg
 !backends/whisper/tests/data/*.wav
+# The public speech the daemon measures each model's word confidence on, and
+# the tiny file its decoder is tested on.
+!super-voice-daemon/assets/word-confidence/*.flac
+!super-voice-daemon/tests/fixtures/word-confidence/*.flac
 
 .claude/worktrees/
 .claude/scheduled_tasks.lock
