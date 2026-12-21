@@ -457,7 +457,6 @@ fn to_pcm16(samples: &[f32]) -> Vec<u8> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::{Asked, StreamEvent, Transcript, WsFrame, to_pcm16};
-    use super_voice_shared::word_confidence::WordConfidence;
 
     /// [`super::classify_frame`], in a session that was asked for words.
     fn classify_frame(frame: &WsFrame) -> Option<StreamEvent> {
@@ -470,7 +469,7 @@ pub(super) mod tests {
         );
         let asked = Asked {
             model: &model,
-            words: WordConfidence::Raw,
+            words: true,
         };
         super::classify_frame(frame, &asked)
     }

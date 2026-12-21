@@ -166,20 +166,20 @@ fn the_schema_takes_every_role_and_none() {
     assert!(v.is_valid(&v1), "v1 without a role validates");
 }
 
-/// The schema offers the kinds of word confidence there are, so an editor
-/// flags a misspelled one, which the parser reads as none.
+/// The schema takes `reports_word_confidence` as a bool, so an editor flags a
+/// value of the key it replaced.
 #[test]
-fn the_schema_takes_the_kinds_of_word_confidence() {
+fn the_schema_takes_reports_word_confidence_as_a_bool() {
     let v = backend_validator();
     let takes = |value: Value| {
         let mut manifest = wasm_base();
         let mut m = model("transcription");
-        m["word_confidence"] = value;
+        m["reports_word_confidence"] = value;
         manifest["models"] = json!([m]);
         v.is_valid(&manifest)
     };
-    assert!(takes(json!("calibrated")) && takes(json!("raw")));
-    for wrong in [json!("scores"), json!(true), json!({})] {
+    assert!(takes(json!(true)) && takes(json!(false)));
+    for wrong in [json!("raw"), json!("calibrated"), json!({})] {
         assert!(!takes(wrong.clone()), "{wrong}");
     }
 }

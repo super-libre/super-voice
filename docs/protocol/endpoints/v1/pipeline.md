@@ -22,7 +22,7 @@ so a client learns one shape and applies it anywhere in the pipeline:
 | Read a model's language | [`GET /stt/pipeline/{stage}/model/{model}/language`](./pipeline/language.md) | The language one of that backend's models transcribes in |
 | Set it           | [`POST /stt/pipeline/{stage}/model/{model}/language`](./pipeline/language.md#post-sttpipelinestagemodelmodellanguage) | Pin it, overriding the global setting |
 | List a model's languages | [`GET /stt/pipeline/{stage}/model/{model}/language/list`](./pipeline/language.md#get-sttpipelinestagemodelmodellanguagelist) | What that model can be pinned to |
-| Read whether a model's raw word confidence is used | [`GET /stt/pipeline/{stage}/model/{model}/word_confidence`](./pipeline/word_confidence.md) | The kind of confidence it puts on words, and the setting |
+| Read whether a model's word confidence is used | [`GET /stt/pipeline/{stage}/model/{model}/word_confidence`](./pipeline/word_confidence.md) | Whether it reports confidence on each word, and the setting |
 | Set it           | [`POST /stt/pipeline/{stage}/model/{model}/word_confidence`](./pipeline/word_confidence.md#post-sttpipelinestagemodelmodelword_confidence) | Use it, or leave it out |
 | Stop it          | [`DELETE /stt/pipeline/{stage}/model`](./pipeline/model.md#delete-sttpipelinestagemodel) | Unload, keeping the backend selected      |
 | Read a model's device | [`GET /stt/pipeline/{stage}/model/{model}/device`](./pipeline/device.md#get-sttpipelinestagemodelmodeldevice)  | Where one of that backend's models runs |

@@ -66,7 +66,7 @@ scope and asked for `daemon_status_changed` or `download_progress`.
 | [`/stt/pipeline/{stage}/model/{model}/device/list`](../endpoints/v1/pipeline/device.md#get-sttpipelinestagemodelmodeldevicelist) | GET | The devices this install can run one of a stage's models on                     |
 | [`/stt/pipeline/{stage}/device/list`](../endpoints/v1/pipeline/device.md#get-sttpipelinestagedevicelist) | GET | The devices this install can run a stage's backend on                                 |
 | [`/stt/pipeline/{stage}/model/{model}/language`](../endpoints/v1/pipeline/language.md) | GET, POST, DELETE | Per-model language override + resolved effective language |
-| [`/stt/pipeline/{stage}/model/{model}/word_confidence`](../endpoints/v1/pipeline/word_confidence.md) | GET, POST | Whether a model's raw word confidence is used |
+| [`/stt/pipeline/{stage}/model/{model}/word_confidence`](../endpoints/v1/pipeline/word_confidence.md) | GET, POST | Whether a model's word confidence is used |
 | [`/tts/pipeline`](../endpoints/v1/tts/pipeline.md)                  | GET        | The stages an utterance passes through. Stage 1 is synthesis, and the only stage                      |
 | [`/tts/pipeline/{stage}`](../endpoints/v1/tts/pipeline/stage.md)    | GET, POST, DELETE | Read / select / clear the backend filling one stage                                            |
 | [`/tts/pipeline/{stage}/backend/list`](../endpoints/v1/tts/pipeline/backend-list.md) | GET | The backends that can fill this stage                                              |

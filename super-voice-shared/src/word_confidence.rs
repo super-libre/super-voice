@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Per-word confidence, from a transcription backend to a post-processor.
 //!
-//! A backend may send `words` beside its transcript: each word's text, how sure
-//! the model is of it as a `confidence` from 0 to 1, and maybe the model's
-//! other guesses. What the number is, the model's manifest says
-//! ([`WordConfidence`]): the measured chance that the word is right, or the
-//! model's own number. The daemon passes the words on as they came, with that
-//! kind and the model they came from, and converts nothing:
+//! A backend whose model declares `reports_word_confidence` may send `words`
+//! beside its transcript: each word's text, the model's own number for how sure
+//! it is of it as a `confidence` from 0 to 1, and maybe the model's other
+//! guesses. The daemon passes the words on with the model they came from:
 //!
 //! 1. [`read_words`] checks what the backend sent, and refuses the whole list
 //!    when it is malformed or does not line up with the transcript (the words,
@@ -19,7 +17,6 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub use super_voice_registry_types::manifest::WordConfidence;
 
 /// The most words one response may carry. A take is never this long, and the
 /// limit bounds what a broken backend can make the daemon hold.
@@ -48,13 +45,9 @@ impl Transcript {
     }
 }
 
-/// The model that heard a transcript's words, and what it declares their
-/// confidence to be.
+/// The model that heard a transcript's words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HeardBy {
-    /// What each word's number is.
-    #[serde(rename = "word_confidence")]
-    pub kind: WordConfidence,
     /// The backend's `[backend].id`.
     #[serde(rename = "transcription_backend")]
     pub backend: String,
@@ -119,17 +112,18 @@ impl Word {
     }
 }
 
-/// One model's word confidence, and whether the user lets a raw one be used:
-/// `GET /stt/pipeline/{stage}/model/{model}/word_confidence`.
+/// Whether a model reports word confidence, and whether the user lets it be
+/// used: `GET /stt/pipeline/{stage}/model/{model}/word_confidence`.
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelWordConfidence {
-    /// What the confidence the model puts on each word is.
-    pub kind: WordConfidence,
-    /// Whether the model's raw confidence is used. Present only for a raw
-    /// model: a calibrated one has no such setting.
+    /// Whether the model reports word confidence: its manifest declares
+    /// `reports_word_confidence`.
+    pub reported: bool,
+    /// Whether the model's word confidence is used. Present only for a model
+    /// that reports it: another has no such setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub use_raw: Option<bool>,
+    pub enabled: Option<bool>,
 }
 
 /// Why a backend's word list was dropped. The transcript is kept either way.

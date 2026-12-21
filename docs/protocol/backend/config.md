@@ -725,8 +725,8 @@ processing_interval_ms = 1000
 | `realtime`               | bool            | no       | When `true`, the daemon streams what it records to the model in a realtime session (see [contract.md: Realtime transcription](./contract.md#realtime-transcription)) rather than sending the take to batch `POST /v1/transcribe`. Requires `[capabilities] websocket = true`. On a `subprocess` backend (from `v5`), the model is still served by `POST /v1/transcribe` as well. Default `false`. For a synthesis model it is **reserved**: the transport works, but no session payload is defined yet. |
 | `force_preview_support`  | bool            | no       | **Speech to text only.** A `v2` field. Force live previews onto a model that has none of its own: while its microphone is open, the daemon re-transcribes a sliding window of the capture every `processing_interval_ms` and shows the result. Each pass is a full transcription the final pass repeats, and for an online model a billed request whose output is discarded, so it is off unless the manifest turns it on. Default `false`. Not consulted for a `realtime` model, which streams its own previews. See [previews](../endpoints/v1/transcribe.md#previews). |
 | `accepts_context`        | bool            | no       | **Speech to text only.** Hand this model the user's [dictation context](../endpoints/v1/context.md): an `x-voice-prompt` and an `x-voice-vocabulary` header on every `/v1` request for it (see [contract.md — Request headers](./contract.md#request-headers)). Said per model, because an upstream API may take a prompt for one of its models and not another. Declare it only on a model that reads the headers: a settings UI uses it to tell the user which models will hear a vocabulary they typed. Not transport-restricted, so a `subprocess` backend reads the headers exactly as a `wasm` one does, and not tied to a generation, like the `[capabilities] context` it replaces. Default `false`, which means neither header is sent. |
-| `word_confidence`        | string          | no       | **Transcription only.** What the confidence this model can put on each word of its transcript is: `"calibrated"`, the measured chance that the word is right, or `"raw"`, the model's own number. See [Word confidence](#word-confidence). Absent: the model reports none, and is never asked for words. Not tied to a generation, like `accepts_context`. |
-| `reads_word_confidence`  | bool            | no       | **Post-processors only.** Hand this model the transcript's words with their confidence on [`POST /v1/process`](./contract.md#words-for-a-post-processor), and whether it is calibrated or raw. Default `false`, which means no `words` are sent. Not tied to a generation. |
+| `reports_word_confidence` | bool           | no       | **Transcription only.** The backend can return each word of this model's transcript with the model's own number for how sure it is of it. See [Word confidence](#word-confidence). Default `false`, which means the model is never asked for words. Not tied to a generation, like `accepts_context`. |
+| `reads_word_confidence`  | bool            | no       | **Post-processors only.** Hand this model the transcript's words with their confidence on [`POST /v1/process`](./contract.md#words-for-a-post-processor). Default `false`, which means no `words` are sent. Not tied to a generation. |
 | `max_input_chars`        | integer         | no       | **Text to speech only.** Longest `text` the model accepts in one `POST /v1/synthesize`. Absent means unbounded: the daemon sends whole utterances and never splits for length. When set, the daemon chunks on sentence boundaries to stay under it. Must be non-zero. |
 | `output_sample_rate`      | integer         | no       | **Text to speech only.** Native output rate in Hz, e.g. `24000`. **Advisory** — the authoritative rate is the `x-voice-sample-rate` response header on each synthesis, since a manifest cannot know what a cloud provider will actually return. It lets the settings UI show a rate and the daemon pre-size buffers before the first response. Must be 8000–192000. |
 | `default_voice`          | string          | no       | **Text to speech only.** Voice used when a request omits `voice`. **Required** when `voices` is non-empty, and must name one of them. |
@@ -774,9 +774,9 @@ A model takes the keys of its own feature. The text-to-speech keys
 (`max_input_chars`, `output_sample_rate`, `default_voice`, `voice_kinds`,
 `clone_ref_seconds`, `clone_needs_transcript`, `voices`) are refused on a
 speech-to-text model, and `force_preview_support`, `accepts_context`,
-`word_confidence` and `reads_word_confidence` on a synthesis model. Within
-speech to text, `word_confidence` is refused on a post-processor and
-`reads_word_confidence` on a transcription model. Each would mean nothing
+`reports_word_confidence` and `reads_word_confidence` on a synthesis model.
+Within speech to text, `reports_word_confidence` is refused on a post-processor
+and `reads_word_confidence` on a transcription model. Each would mean nothing
 there, so declaring one is a manifest bug.
 
 ```
@@ -823,17 +823,17 @@ language = "en"
 <a id="word-confidence"></a>
 ### Word confidence
 
-A transcription model whose backend can say how sure it is of each word says in
-`word_confidence` what that number is. The daemon then asks for the words when a
-post-processor will read them, and passes them on as they came, with this kind
-beside them. It converts nothing. The requests and answers are in
-[contract.md: Word confidence](./contract.md#word-confidence).
+A transcription model whose backend can say how sure the model is of each word
+declares `reports_word_confidence = true`. The daemon then asks for the words
+when a post-processor will read them. The backend returns the model's own number
+for each word, a probability from 0 to 1, and nothing else. The requests and
+answers are in [contract.md: Word confidence](./contract.md#word-confidence).
 
 ```toml
 [[models]]
-name            = "qwen3-asr-1.7b"
-role            = "transcription"
-word_confidence = "raw"
+name                    = "qwen3-asr-1.7b"
+role                    = "transcription"
+reports_word_confidence = true
 # ...
 
 [[models]]
@@ -843,19 +843,16 @@ reads_word_confidence = true
 # ...
 ```
 
-| `word_confidence` | What each number is |
-|---|---|
-| `"calibrated"` | The measured chance that the word is right, from 0 to 1. Of the words given 0.8, about 8 in 10 are right. It means the same from every model, so one cutoff fits all of them. The backend does the converting, with a table it measured (see [Calibrating](./contract.md#calibrating)). |
-| `"raw"` | The model's own number, from 0 to 1. Higher means surer, but 0.8 from one model is not 0.8 from another. |
+`word_confidence`, the key `reports_word_confidence` replaced, is refused:
 
-**Declare `"calibrated"` only when every build of the model that the backend
-ships has been measured.** The key belongs to the model, and the table to one
-build of it: the same model quantized, or on another framework, gives other
-numbers. Until every build has its table, declare `"raw"` and return raw
-numbers on every build, the measured ones too.
+```
+model `m` declares `word_confidence`, which is no longer read; `reports_word_confidence = true` takes its place
+```
 
-A user can [turn a raw model's confidence off](../endpoints/v1/pipeline/word_confidence.md).
-There is no such setting for a calibrated one.
+The daemon then skips that backend, as it skips one with any other manifest
+error.
+
+A user can [turn a model's word confidence off](../endpoints/v1/pipeline/word_confidence.md).
 
 <a id="voices"></a>
 ### `[[models.voices]]`

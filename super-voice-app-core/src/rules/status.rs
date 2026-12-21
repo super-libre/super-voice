@@ -75,7 +75,7 @@ mod unmet_requirements_tests {
                 role: "transcription".into(),
                 accepts_context: false,
                 clones_voices: false,
-                word_confidence: "none".into(),
+                reports_word_confidence: false,
             }],
             secrets,
             options,
@@ -505,7 +505,7 @@ mod model_status_tests {
                 role: "transcription".into(),
                 accepts_context: false,
                 clones_voices: false,
-                word_confidence: "none".into(),
+                reports_word_confidence: false,
             }],
             secrets: vec![BackendSecret {
                 name: "openai_api_key".to_string(),

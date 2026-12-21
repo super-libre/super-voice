@@ -242,14 +242,13 @@ impl SuperSTTDaemon {
 #[cfg(test)]
 mod tests {
     use super::{join_parts, join_transcripts, kept_before_phrase, kept_part};
-    use super_voice_shared::word_confidence::{HeardBy, Transcript, Word, WordConfidence, Words};
+    use super_voice_shared::word_confidence::{HeardBy, Transcript, Word, Words};
 
     fn heard(text: &str, confidence: f64) -> Transcript {
         Transcript {
             text: text.to_string(),
             words: Some(Words {
                 heard_by: HeardBy {
-                    kind: WordConfidence::Raw,
                     backend: "app.x.asr".to_string(),
                     model: "asr".to_string(),
                 },
@@ -291,7 +290,6 @@ mod tests {
         };
         for second in [
             Transcript::text("c"),
-            from(|by| by.kind = WordConfidence::Calibrated),
             from(|by| by.model = "asr-large".to_string()),
             from(|by| by.backend = "app.x.other".to_string()),
         ] {

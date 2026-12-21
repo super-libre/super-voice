@@ -391,7 +391,7 @@ mod capability_tests {
                     role: "transcription".into(),
                     accepts_context: false,
                     clones_voices: false,
-                    word_confidence: "none".into(),
+                    reports_word_confidence: false,
                 })
                 .collect(),
             secrets: Vec::new(),

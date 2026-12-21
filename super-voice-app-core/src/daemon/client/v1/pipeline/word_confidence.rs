@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! `/stt/pipeline/{stage}/model/{model}/word_confidence`: whether the raw
+//! `/stt/pipeline/{stage}/model/{model}/word_confidence`: whether the
 //! confidence a speech model puts on each word is used.
 //!
 //! Only a transcription model reports word confidence, so these are always
-//! about stage 1 of speech to text. Only a model whose `word_confidence` is raw
-//! has the setting, as the installed backends' listing says and as a `use_raw`
-//! in the answer does.
+//! about stage 1 of speech to text. Only a model that reports it has the
+//! setting, as the installed backends' listing says and as an `enabled` in the
+//! answer does.
 
 use crate::daemon::client::internal::response::require_success;
 use crate::daemon::client::internal::session::with_settings_token;
@@ -20,7 +20,7 @@ fn word_confidence_path(model: &str) -> String {
     format!("/stt/pipeline/{stage}/model/{model}/word_confidence")
 }
 
-/// What a model's word confidence is, and whether a raw one is used
+/// Whether a model reports word confidence, and whether it is used
 /// (HTTP `GET /stt/pipeline/{stage}/model/{model}/word_confidence`).
 pub async fn get_model_word_confidence(model: String) -> HttpResult<ModelWordConfidence> {
     with_settings_token(move |socket, token| {
@@ -37,12 +37,12 @@ pub async fn get_model_word_confidence(model: String) -> HttpResult<ModelWordCon
     .await
 }
 
-/// Set whether a model's raw word confidence is used
+/// Set whether a model's word confidence is used
 /// (HTTP `POST /stt/pipeline/{stage}/model/{model}/word_confidence`).
 /// Returns the updated state.
 pub async fn set_model_word_confidence(
     model: String,
-    use_raw: bool,
+    enabled: bool,
 ) -> HttpResult<ModelWordConfidence> {
     with_settings_token(move |socket, token| {
         let model = model.clone();
@@ -53,7 +53,7 @@ pub async fn set_model_word_confidence(
                     socket,
                     &token,
                     &path,
-                    &serde_json::json!({ "use_raw": use_raw }),
+                    &serde_json::json!({ "enabled": enabled }),
                 )
                 .await?,
                 "set_model_word_confidence",

@@ -16,7 +16,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::time::Duration;
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
-use super_voice_shared::word_confidence::{Transcript, WordConfidence, Words};
+use super_voice_shared::word_confidence::{Transcript, Words};
 
 /// Static metadata about a loaded model, built from the discovered backend
 /// entry that serves it. Self-contained — there is no static registry.
@@ -195,7 +195,7 @@ pub trait Transcribe: ModelState {
     ) -> Result<String>;
 
     /// [`transcribe_audio`](Self::transcribe_audio), asking the backend for
-    /// per-word confidence too, of the kind `words` names. The words come back
+    /// per-word confidence too when `words` is set. The words come back
     /// checked, or not at all: a backend that sends none, or a list the
     /// daemon cannot use, still gives its transcript.
     ///
@@ -207,7 +207,7 @@ pub trait Transcribe: ModelState {
         sample_rate: u32,
         language: Option<&str>,
         extra: Option<&ExtraContext>,
-        words: WordConfidence,
+        words: bool,
     ) -> Result<Transcript> {
         let _ = words;
         self.transcribe_audio(audio, sample_rate, language, extra)
@@ -239,8 +239,8 @@ pub trait Transcribe: ModelState {
     }
 
     /// [`process_text`](Self::process_text), handing the post-processor the
-    /// transcript's words and what their confidence is, for a model that
-    /// reads them. `None` sends the text alone.
+    /// transcript's words with their confidence, for a model that reads them.
+    /// `None` sends the text alone.
     ///
     /// Default: the text alone. Both transports override it.
     async fn process_words(

@@ -24,7 +24,7 @@ use crate::stt_models::transcribe::{
 };
 use host::AllowlistHooks;
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
-use super_voice_shared::word_confidence::{Transcript, WordConfidence, Words};
+use super_voice_shared::word_confidence::{Transcript, Words};
 
 /// The realtime package Super STT's backends were published against before
 /// `super-engine:realtime` existed. Those backends import `ws` and export
@@ -227,8 +227,8 @@ impl WasmBackend {
         self.component.ping().await
     }
 
-    /// What a transcription asking for `words` is asked of.
-    fn asked(&self, words: WordConfidence) -> crate::stt_models::v1::Asked<'_> {
+    /// What a transcription asking for words when `words` is set is asked of.
+    fn asked(&self, words: bool) -> crate::stt_models::v1::Asked<'_> {
         crate::stt_models::v1::Asked {
             model: &self.info,
             words,
@@ -249,7 +249,7 @@ impl WasmBackend {
         sample_rate: u32,
         language: Option<&str>,
         extra: Option<&ExtraContext>,
-        words: WordConfidence,
+        words: bool,
     ) -> Result<Transcript> {
         use ws_host::{CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame};
 
@@ -367,7 +367,7 @@ impl Transcribe for WasmBackend {
         language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> Result<String> {
-        self.transcribe_words(audio, sample_rate, language, extra, WordConfidence::None)
+        self.transcribe_words(audio, sample_rate, language, extra, false)
             .await
             .map(|t| t.text)
     }
@@ -378,7 +378,7 @@ impl Transcribe for WasmBackend {
         sample_rate: u32,
         language: Option<&str>,
         extra: Option<&ExtraContext>,
-        words: WordConfidence,
+        words: bool,
     ) -> Result<Transcript> {
         // A realtime-only model is rejected by the batch endpoint, so serve the
         // regular `/v1/transcribe` request through an internal one-shot realtime

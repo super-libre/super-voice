@@ -236,7 +236,7 @@ backend's, which can serve both features (`options`: one of a backend's
 [options](./backends/options.md) set or cleared; `secrets`: one of its
 [secrets](./backends/secrets.md) stored or cleared). The rest
 are a feature's: a per-model `language`, and for speech to text `write_method`,
-`word_confidence` (whether a model's [raw word confidence](./pipeline/word_confidence.md) is used),
+`word_confidence` (whether a model's [word confidence](./pipeline/word_confidence.md) is used),
 `preview_typing`, `hotkey`, `recording_stop_mode`, `stop_after_silence`, `corrections`, `post_processor` and `contexts`, for
 text to speech `read_method`, `pronunciations`, `read_aloud_hotkey`, `voice` (a model's voice, set or cleared) and
 `voices` (the cloned-voice library: a voice added, renamed or deleted). Text to speech has one stage, so its payloads carry no `stage`,

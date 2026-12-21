@@ -3,19 +3,18 @@
 
 use serde_json::{Value, json};
 
-use super::{HeardBy, MAX_WORDS, Rejected, Word, WordConfidence, Words, aligns, realign};
+use super::{HeardBy, MAX_WORDS, Rejected, Word, Words, aligns, realign};
 
-fn heard_by(kind: WordConfidence) -> HeardBy {
+fn heard_by() -> HeardBy {
     HeardBy {
-        kind,
         backend: "app.x.asr".to_string(),
         model: "asr".to_string(),
     }
 }
 
-/// [`super::read_words`] from a model whose confidence is raw.
+/// [`super::read_words`] from the model [`heard_by`] names.
 fn read_words(response: &Value, transcription: &str) -> Result<Option<Words>, Rejected> {
-    super::read_words(response, transcription, heard_by(WordConfidence::Raw))
+    super::read_words(response, transcription, heard_by())
 }
 
 fn sure(text: &str, confidence: f64) -> Word {
@@ -34,7 +33,7 @@ fn confidences(words: &[Word]) -> Vec<f64> {
 }
 
 /// The contract's example goes to a post-processor as the backend sent it,
-/// with what its numbers are.
+/// with the model that heard it.
 #[test]
 fn words_go_on_as_they_came() {
     let words = json!([
@@ -46,29 +45,23 @@ fn words_go_on_as_they_came() {
     let response = json!({
         "status": "success", "transcription": "Ship the Kokoro build.", "words": words
     });
-    for (kind, spelled) in [
-        (WordConfidence::Calibrated, "calibrated"),
-        (WordConfidence::Raw, "raw"),
-    ] {
-        let read = super::read_words(&response, "Ship the Kokoro build.", heard_by(kind))
-            .expect("valid")
-            .expect("present");
-        assert!(read.aligns_with("Ship the Kokoro build."));
-        assert_eq!(
-            serde_json::to_value(&read).unwrap(),
-            json!({
-                "word_confidence": spelled,
-                "transcription_backend": "app.x.asr",
-                "transcription_model": "asr",
-                "words": [
-                    { "text": "Ship", "confidence": 0.998_765 },
-                    { "text": "the", "confidence": 0.999 },
-                    { "text": "Kokoro", "confidence": 0.31, "alternatives": ["cocoa", "Corolla"] },
-                    { "text": "build.", "confidence": 1.0 }
-                ]
-            })
-        );
-    }
+    let read = read_words(&response, "Ship the Kokoro build.")
+        .expect("valid")
+        .expect("present");
+    assert!(read.aligns_with("Ship the Kokoro build."));
+    assert_eq!(
+        serde_json::to_value(&read).unwrap(),
+        json!({
+            "transcription_backend": "app.x.asr",
+            "transcription_model": "asr",
+            "words": [
+                { "text": "Ship", "confidence": 0.998_765 },
+                { "text": "the", "confidence": 0.999 },
+                { "text": "Kokoro", "confidence": 0.31, "alternatives": ["cocoa", "Corolla"] },
+                { "text": "build.", "confidence": 1.0 }
+            ]
+        })
+    );
 }
 
 /// An old backend sends no words, and nothing changes.

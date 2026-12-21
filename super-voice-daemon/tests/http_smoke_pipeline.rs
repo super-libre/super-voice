@@ -103,7 +103,7 @@ role = "transcription"
 primary_language = "en"
 supported_languages = ["en"]
 supported_devices = ["cpu", "gpu"]
-word_confidence = "raw"
+reports_word_confidence = true
 
 [[models]]
 name = "cleanup-1"
@@ -702,10 +702,10 @@ async fn a_models_device_is_its_own() {
     assert_eq!(body["device"], "cpu");
 }
 
-/// A raw model's word confidence is on until it is turned off, and only a raw
-/// model has the setting.
+/// A model's word confidence is on until it is turned off, and only a model
+/// that reports it has the setting.
 #[tokio::test]
-async fn a_models_raw_word_confidence_can_be_turned_off() {
+async fn a_models_word_confidence_can_be_turned_off() {
     let (_guard, sock, token) = start_daemon(&["settings"]).await;
     let path = "/stt/pipeline/1/model/whisper-local/word_confidence";
     let (status, body) = get(&sock, path, &token).await;
@@ -716,11 +716,11 @@ async fn a_models_raw_word_confidence_can_be_turned_off() {
         assert_eq!(status, StatusCode::OK);
     }
 
-    let state = |use_raw: bool| serde_json::json!({ "kind": "raw", "use_raw": use_raw });
+    let state = |enabled: bool| serde_json::json!({ "reported": true, "enabled": enabled });
     let (status, body) = get(&sock, path, &token).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["word_confidence"], state(true));
-    let off = serde_json::json!({ "use_raw": false });
+    let off = serde_json::json!({ "enabled": false });
     let (status, body) = post_req(&sock, path, &token, off.clone()).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["word_confidence"], state(false));
@@ -733,7 +733,7 @@ async fn a_models_raw_word_confidence_can_be_turned_off() {
     ] {
         let (status, body) = get(&sock, other, &token).await;
         assert_eq!(status, StatusCode::OK, "body: {body}");
-        let none = serde_json::json!({ "kind": "none" });
+        let none = serde_json::json!({ "reported": false });
         assert_eq!(body["word_confidence"], none);
         let (status, body) = post_req(&sock, other, &token, off.clone()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");

@@ -158,6 +158,30 @@ mod tests {
         .unwrap();
     }
 
+    /// A backend still declaring `word_confidence`, the key
+    /// `reports_word_confidence` replaced, is not served; another beside it is.
+    #[tokio::test]
+    async fn a_backend_declaring_the_old_word_confidence_key_is_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        write_backend(&root.path().join("app.test.y"), "1.0.0");
+        let old = root.path().join("app.test.z");
+        write_backend(&old, "1.0.0");
+        let manifest = std::fs::read_to_string(old.join("backend.toml")).unwrap();
+        let manifest = manifest
+            .replace("github.com/x/y", "github.com/x/z")
+            .replace("app.test.y", "app.test.z")
+            + "    word_confidence     = \"raw\"\n";
+        std::fs::write(old.join("backend.toml"), manifest).unwrap();
+
+        let daemon = test_daemon().await;
+        daemon.config.write().await.backends_dir = Some(root.path().to_string_lossy().into_owned());
+        daemon.refresh_backends().await;
+
+        let backends = daemon.backends.read().await;
+        let served: Vec<&str> = backends.iter().map(|b| b.source.as_str()).collect();
+        assert_eq!(served, ["github.com/x/y"]);
+    }
+
     /// Reconciliation must not touch the filesystem while a session holds the
     /// switch guard: removing a directory under an in-flight recording would
     /// strand state it still depends on. The duplicate stays in place — only

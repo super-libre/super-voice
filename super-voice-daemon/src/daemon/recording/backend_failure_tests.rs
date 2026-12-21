@@ -21,7 +21,7 @@ use hyper_util::rt::TokioIo;
 use super_engine_daemon::realtime::WsFrame;
 use super_engine_daemon::stage::ModelId;
 use super_voice_registry_types::manifest::{Device, ModelRole, VoiceModel};
-use super_voice_shared::word_confidence::{HeardBy, Transcript, WordConfidence, Words};
+use super_voice_shared::word_confidence::{HeardBy, Transcript, Words};
 use tokio::sync::watch;
 
 use super::Undecoded;
@@ -281,7 +281,7 @@ fn realtime_model() -> ModelDefinition {
     let mut model = transcription_model("github.com/x/local-realtime");
     model.supported_devices = vec![Device::Cpu];
     model.realtime = true;
-    model.product.word_confidence = WordConfidence::Calibrated;
+    model.product.reports_word_confidence = true;
     model
 }
 
@@ -358,7 +358,6 @@ fn assert_has_its_words(heard: &Transcript) {
             .all(|w| w.confidence.to_bits() == 0.5_f64.to_bits())
     );
     let heard_by = HeardBy {
-        kind: WordConfidence::Calibrated,
         backend: "app.x.local-realtime".to_string(),
         model: realtime_model().name,
     };

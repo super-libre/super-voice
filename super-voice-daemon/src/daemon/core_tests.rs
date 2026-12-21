@@ -796,24 +796,17 @@ async fn the_catalogs_say_which_models_clone_voices() {
     );
 }
 
-/// The catalog says what each installed model's word confidence is, so a
-/// settings UI knows which models have the raw one to switch off.
+/// The catalog says which installed models report word confidence, so a
+/// settings UI knows which models have it to switch off.
 #[tokio::test]
-async fn the_catalog_says_what_word_confidence_a_model_reports() {
-    use super_voice_shared::word_confidence::WordConfidence;
-
+async fn the_catalog_says_which_models_report_word_confidence() {
     use crate::daemon::test_fixtures::{install_backends, openai_backend, transcription_model};
 
     let daemon = test_daemon().await;
     let source = "github.com/super-stt/openai";
-    let kinds = [
-        WordConfidence::None,
-        WordConfidence::Raw,
-        WordConfidence::Calibrated,
-    ];
-    let models = kinds.map(|kind| {
+    let models = [false, true].map(|reports| {
         let mut model = transcription_model(source);
-        model.product.word_confidence = kind;
+        model.product.reports_word_confidence = reports;
         model
     });
     install_backends(&daemon, vec![openai_backend(source, models.into(), None)]).await;
@@ -823,13 +816,13 @@ async fn the_catalog_says_what_word_confidence_a_model_reports() {
         .await
         .backends
         .expect("catalog");
-    let kinds: Vec<_> = cat[0]["models"]
+    let reports: Vec<_> = cat[0]["models"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|m| m["word_confidence"].as_str().unwrap())
+        .map(|m| m["reports_word_confidence"].as_bool().unwrap())
         .collect();
-    assert_eq!(kinds, ["none", "raw", "calibrated"]);
+    assert_eq!(reports, [false, true]);
 }
 
 /// `handle_list_backends` builds the catalog JSON (models, secrets,

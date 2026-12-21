@@ -594,7 +594,7 @@ fn the_index_entry_lists_what_its_models_do() {
             role: "transcription".to_string(),
             accepts_context,
             clones_voices,
-            word_confidence: "none".to_string(),
+            reports_word_confidence: false,
         },
     };
     assert!(Voice::index_supports(&[]).is_empty());
@@ -821,22 +821,21 @@ fn only_v5_lets_a_subprocess_backend_serve_websocket() {
     assert!(Voice::subprocess_websocket(Contract::V5));
 }
 
-/// A transcription model says what the numbers on its words are, and one that
-/// says nothing reports none.
+/// A transcription model says it reports word confidence with one bool, and
+/// one that says nothing reports none.
 #[test]
 fn a_transcription_model_declares_its_word_confidence() {
-    use super::WordConfidence;
-    for (body, kind) in [
-        (
-            "word_confidence = \"calibrated\"",
-            WordConfidence::Calibrated,
-        ),
-        ("word_confidence = \"raw\"", WordConfidence::Raw),
-        ("", WordConfidence::None),
+    for (body, reports) in [
+        ("reports_word_confidence = true", true),
+        ("reports_word_confidence = false", false),
+        ("", false),
     ] {
         let m = Manifest::parse(&model("transcription", body))
             .unwrap_or_else(|e| panic!("{body}: {e}"));
-        assert_eq!(m.models[0].product.word_confidence, kind, "{body}");
+        assert_eq!(
+            m.models[0].product.reports_word_confidence, reports,
+            "{body}"
+        );
     }
 }
 
@@ -845,13 +844,8 @@ fn a_transcription_model_declares_its_word_confidence() {
 #[test]
 fn a_wrong_word_confidence_value_is_refused_by_name() {
     for (role, key, value) in [
-        ("transcription", "word_confidence", "\"entropy\""),
-        (
-            "transcription",
-            "word_confidence",
-            "{ reports = \"alternatives\" }",
-        ),
-        ("transcription", "word_confidence", "true"),
+        ("transcription", "reports_word_confidence", "\"raw\""),
+        ("transcription", "reports_word_confidence", "1"),
         ("post_processor", "reads_word_confidence", "\"yes\""),
     ] {
         let error = Manifest::parse(&model(role, &format!("{key} = {value}")))
@@ -861,15 +855,40 @@ fn a_wrong_word_confidence_value_is_refused_by_name() {
     }
 }
 
+/// `word_confidence`, the key `reports_word_confidence` replaced, is refused
+/// with its name and the key to use instead, whatever its value, so a backend
+/// still declaring it is not served with numbers nobody asked for.
+#[test]
+fn the_old_word_confidence_key_is_refused_by_name() {
+    for value in ["\"raw\"", "\"calibrated\"", "true"] {
+        let text = model("transcription", &format!("word_confidence = {value}"));
+        match refusal(&text) {
+            VoiceManifestError::ReplacedKey { model, key, by } => {
+                assert_eq!(
+                    (model.as_str(), key, by),
+                    ("m", "word_confidence", "reports_word_confidence = true")
+                );
+            }
+            other => panic!("{value}: expected the old key refused, got {other:?}"),
+        }
+        let error = Manifest::parse(&text).expect_err(value).to_string();
+        assert!(
+            error.contains("`word_confidence`")
+                && error.contains("`reports_word_confidence = true`"),
+            "{error}"
+        );
+    }
+}
+
 /// Each key belongs to one stage: words come from a transcription model and
 /// go to a post-processor. Text to speech takes neither.
 #[test]
 fn word_confidence_keys_are_refused_on_other_roles() {
-    const REPORTS: &str = "word_confidence = \"raw\"";
+    const REPORTS: &str = "reports_word_confidence = true";
     const READS: &str = "reads_word_confidence = true";
     for (role, body, key) in [
-        ("post_processor", REPORTS, "word_confidence"),
-        ("synthesis", REPORTS, "word_confidence"),
+        ("post_processor", REPORTS, "reports_word_confidence"),
+        ("synthesis", REPORTS, "reports_word_confidence"),
         ("transcription", READS, "reads_word_confidence"),
         ("synthesis", READS, "reads_word_confidence"),
     ] {
@@ -890,28 +909,26 @@ fn word_confidence_keys_are_refused_on_other_roles() {
 /// backend adding them needs no newer daemon.
 #[test]
 fn word_confidence_is_not_tied_to_a_generation() {
-    let m = Manifest::parse(&at("v1", "", "word_confidence = \"raw\""))
-        .expect("word_confidence under v1 parses");
-    assert_eq!(
-        m.models[0].product.word_confidence,
-        super::WordConfidence::Raw
-    );
+    let m = Manifest::parse(&at("v1", "", "reports_word_confidence = true"))
+        .expect("reports_word_confidence under v1 parses");
+    assert!(m.models[0].product.reports_word_confidence);
 }
 
-/// The index says what each model reports, and the entry lists word confidence
-/// when any model reports it. A model of an index from before the field reads
-/// as reporting none.
+/// The index says which models report word confidence, and the entry lists
+/// word confidence when any model does. A model of an index from before the
+/// field reads as reporting none.
 #[test]
 fn the_index_says_which_models_report_word_confidence() {
-    let m = Manifest::parse(&model("transcription", "word_confidence = \"raw\"")).expect("parses");
+    let m =
+        Manifest::parse(&model("transcription", "reports_word_confidence = true")).expect("parses");
     let indexed = Voice::index_model(&m.capabilities.product, &m.models[0]);
     assert_eq!(
-        serde_json::to_value(&indexed).unwrap()["word_confidence"],
-        "raw"
+        serde_json::to_value(&indexed).unwrap()["reports_word_confidence"],
+        true
     );
     let before = serde_json::from_str::<IndexModel>(r#"{"name":"m","supported_devices":["cpu"]}"#)
         .expect("parses");
-    assert_eq!(before.product.word_confidence, "none");
+    assert!(!before.product.reports_word_confidence);
 
     let entry = crate::index::IndexBackend::from_manifest(
         "y".to_string(),

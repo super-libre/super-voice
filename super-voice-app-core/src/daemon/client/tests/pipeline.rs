@@ -9,7 +9,7 @@ use crate::daemon::client::v1::pipeline::{
     self, backend, device, language, model, stage, word_confidence,
 };
 use crate::state::Stage;
-use super_voice_shared::word_confidence::WordConfidence;
+use super_voice_shared::word_confidence::ModelWordConfidence;
 
 const SOURCE: &str = "github.com/super-stt/openai";
 
@@ -198,14 +198,15 @@ async fn a_language_block_in_an_unknown_shape_reads_as_unset() {
     assert_eq!(resolution.primary, "");
 }
 
-/// Turning a model's raw word confidence off, and the state it answers with. A
-/// calibrated model answers without `use_raw`: there is no setting to show.
+/// Turning a model's word confidence off, and the state it answers with. A
+/// model that reports none answers without `enabled`: there is no setting to
+/// show.
 #[tokio::test]
-async fn a_models_raw_word_confidence_is_set_and_read() {
+async fn a_models_word_confidence_is_set_and_read() {
     let daemon = FakeDaemon::start().await;
     daemon.reply(Reply::json(&json!({
         "status": "success",
-        "word_confidence": { "kind": "raw", "use_raw": false },
+        "word_confidence": { "reported": true, "enabled": false },
     })));
     let model = "org/whisper".to_string();
     let state = word_confidence::set_model_word_confidence(model.clone(), false)
@@ -217,25 +218,25 @@ async fn a_models_raw_word_confidence_is_set_and_read() {
         request.path(),
         "/stt/pipeline/1/model/org%2Fwhisper/word_confidence"
     );
-    assert_eq!(request.json(), json!({ "use_raw": false }));
+    assert_eq!(request.json(), json!({ "enabled": false }));
     assert_eq!(
-        (state.kind, state.use_raw),
-        (WordConfidence::Raw, Some(false))
+        state,
+        ModelWordConfidence {
+            reported: true,
+            enabled: Some(false)
+        }
     );
 
     daemon.reply(Reply::json(&json!({
         "status": "success",
-        "word_confidence": { "kind": "calibrated" },
+        "word_confidence": { "reported": false },
     })));
     let state = word_confidence::get_model_word_confidence(model)
         .await
         .expect("read");
     let requests = daemon.requests();
     assert_eq!(requests.last().expect("a request").method, "GET");
-    assert_eq!(
-        (state.kind, state.use_raw),
-        (WordConfidence::Calibrated, None)
-    );
+    assert_eq!(state, ModelWordConfidence::default());
 }
 
 /// The model slot's envelope names the slot `model`, where the shared

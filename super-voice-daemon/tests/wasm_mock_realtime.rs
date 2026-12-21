@@ -17,7 +17,6 @@ use super_voice_daemon::stt_models::wasm::WasmBackend;
 use super_voice_daemon::stt_models::wasm::ws_host::{
     CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame,
 };
-use super_voice_shared::word_confidence::WordConfidence;
 
 /// Path to the prebuilt mock realtime component
 /// (`just build-mock-wasm-realtime-backend`).
@@ -185,11 +184,11 @@ async fn whole_recording_session_gives_its_words() {
     let audio = [0.0_f32; 1600];
 
     let heard = backend
-        .transcribe_words(&audio, 16000, None, None, WordConfidence::Raw)
+        .transcribe_words(&audio, 16000, None, None, true)
         .await
         .expect("realtime-routed transcribe should succeed");
     let words = heard.words.expect("asked, the words come back");
-    assert_eq!(words.heard_by.kind, WordConfidence::Raw);
+    assert_eq!(words.heard_by.model, "mock");
     assert!(words.aligns_with(&heard.text));
     assert!(
         words
@@ -199,7 +198,7 @@ async fn whole_recording_session_gives_its_words() {
     );
 
     let quiet = backend
-        .transcribe_words(&audio, 16000, None, None, WordConfidence::None)
+        .transcribe_words(&audio, 16000, None, None, false)
         .await
         .expect("realtime-routed transcribe should succeed");
     assert_eq!(quiet.text, heard.text);

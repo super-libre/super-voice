@@ -802,15 +802,15 @@ fn cmd_get_model_word_confidence(request: &DaemonRequest) -> Result<Command, Str
 
 fn cmd_set_model_word_confidence(request: &DaemonRequest) -> Result<Command, String> {
     let (source, model) = model_target(request, "set_model_word_confidence")?;
-    let use_raw = request
+    let enabled = request
         .data
         .as_ref()
-        .and_then(|data| data.get("use_raw"))
+        .and_then(|data| data.get("enabled"))
         .and_then(serde_json::Value::as_bool)
-        .ok_or("Missing use_raw for set_model_word_confidence command")?;
+        .ok_or("Missing enabled for set_model_word_confidence command")?;
     Ok(Command::SetModelWordConfidence {
         source,
         model,
-        use_raw,
+        enabled,
     })
 }

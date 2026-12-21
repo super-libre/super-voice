@@ -116,7 +116,7 @@ impl SuperSTTDaemon {
                         role: m.product.role.to_string(),
                         accepts_context: m.product.takes_context(&b.capabilities.product),
                         clones_voices: m.product.clones_voices(),
-                        word_confidence: m.product.word_confidence.to_string(),
+                        reports_word_confidence: m.product.reports_word_confidence,
                     })
                     .collect();
                 let secrets = b

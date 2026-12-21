@@ -8,15 +8,15 @@
 
 use crate::stt_models::transcribe::ModelInfoData;
 use anyhow::{Result, anyhow, bail};
-use super_voice_shared::word_confidence::{HeardBy, Transcript, WordConfidence, Words, read_words};
+use super_voice_shared::word_confidence::{HeardBy, Transcript, Words, read_words};
 
 /// Serialize a `/v1/transcribe` request body: `audio` samples embedded as-is at
 /// `sample_rate` (the caller resamples first if its transport needs a fixed
 /// rate), plus an optional `language` override.
 ///
-/// `words` is the kind of confidence to ask for on each word, the one the model
-/// reports, or none. Only a request that asks carries `options.words`, so a
-/// request that does not is byte for byte what it was before the field existed.
+/// `words` asks for each word's confidence. Only a request that asks carries
+/// `options.words`, so a request that does not is byte for byte what it was
+/// before the field existed.
 ///
 /// # Errors
 /// Returns an error if JSON serialization fails (not expected for this shape).
@@ -24,7 +24,7 @@ pub(crate) fn build_transcribe_body(
     audio: &[f32],
     sample_rate: u32,
     language: Option<&str>,
-    words: WordConfidence,
+    words: bool,
 ) -> Result<Vec<u8>> {
     let mut body = serde_json::json!({
         "audio_data": audio,
@@ -33,7 +33,7 @@ pub(crate) fn build_transcribe_body(
     if let Some(lang) = language {
         body["language"] = serde_json::Value::String(lang.to_string());
     }
-    if words != WordConfidence::None {
+    if words {
         body["options"] = serde_json::json!({ "words": true });
     }
     Ok(serde_json::to_vec(&body)?)
@@ -42,19 +42,15 @@ pub(crate) fn build_transcribe_body(
 /// The `start` frame that opens a realtime session, live or over a whole
 /// recording. `language` is left out when there is none, and for `auto`: that
 /// is the reserved "detect it" value, which the contract spells as an absent
-/// field. `words` is the kind of confidence the `done` frame's words should
-/// carry, and the field is left out when none is asked for, so a session that
-/// does not ask opens with the frame backends have always been sent.
-pub(crate) fn build_start_frame(
-    sample_rate: u32,
-    language: Option<&str>,
-    words: WordConfidence,
-) -> String {
+/// field. `words` asks for the `done` frame's words, and the field is left out
+/// when they are not asked for, so a session that does not ask opens with the
+/// frame backends have always been sent.
+pub(crate) fn build_start_frame(sample_rate: u32, language: Option<&str>, words: bool) -> String {
     let mut start = serde_json::json!({ "type": "start", "sample_rate": sample_rate });
     if let Some(language) = language.filter(|l| *l != "auto") {
         start["language"] = serde_json::Value::String(language.to_string());
     }
-    if words != WordConfidence::None {
+    if words {
         start["words"] = true.into();
     }
     start.to_string()
@@ -62,8 +58,8 @@ pub(crate) fn build_start_frame(
 
 /// Serialize a `/v1/process` request body: the transcript to post-process,
 /// plus the optional language it was transcribed in (a post-processor needs it
-/// to punctuate or capitalize in the right language), plus its words, what
-/// their confidence is and the model they came from, for a post-processor that
+/// to punctuate or capitalize in the right language), plus its words with
+/// their confidence and the model they came from, for a post-processor that
 /// reads them.
 ///
 /// # Errors
@@ -145,14 +141,14 @@ fn non_finite_as_null(json: &[u8]) -> Option<Vec<u8>> {
     found.then_some(out)
 }
 
-/// What a transcription was asked of: the model, and the kind of confidence it
-/// was asked for on each word.
+/// What a transcription was asked of: the model, and whether it was asked for
+/// its words.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Asked<'a> {
     /// The model answering.
     pub(crate) model: &'a ModelInfoData,
-    /// The kind it reports, when it was asked for words.
-    pub(crate) words: WordConfidence,
+    /// Whether it was asked for its words.
+    pub(crate) words: bool,
 }
 
 /// [`parse_transcript`]'s text alone, of a request that asked for words.
@@ -194,12 +190,9 @@ pub(crate) fn transcript_of(
     text: &str,
     asked: &Asked<'_>,
 ) -> Transcript {
-    let words = if asked.words == WordConfidence::None {
-        None
-    } else {
+    let words = if asked.words {
         let model = asked.model;
         let heard_by = HeardBy {
-            kind: asked.words,
             // Only a manifest older than the field has no id.
             backend: model.backend_id.as_ref().unwrap_or(&model.source).clone(),
             model: model.name.clone(),
@@ -212,6 +205,8 @@ pub(crate) fn transcript_of(
             );
             None
         })
+    } else {
+        None
     };
     Transcript {
         text: text.to_string(),
@@ -246,7 +241,7 @@ mod tests {
     };
     use crate::stt_models::transcribe::ModelInfoData;
     use std::time::Duration;
-    use super_voice_shared::word_confidence::{HeardBy, Word, WordConfidence, Words};
+    use super_voice_shared::word_confidence::{HeardBy, Word, Words};
 
     pub(super) fn model() -> ModelInfoData {
         let source = "github.com/x/whisper";
@@ -262,16 +257,12 @@ mod tests {
 
     /// `model`, asked for words.
     pub(super) fn asked(model: &ModelInfoData) -> Asked<'_> {
-        Asked {
-            model,
-            words: WordConfidence::Raw,
-        }
+        Asked { model, words: true }
     }
 
     #[test]
     fn body_embeds_audio_rate_and_optional_language() {
-        let with_lang =
-            build_transcribe_body(&[0.1, -0.2], 16000, Some("en"), WordConfidence::None).unwrap();
+        let with_lang = build_transcribe_body(&[0.1, -0.2], 16000, Some("en"), false).unwrap();
         let v: serde_json::Value = serde_json::from_slice(&with_lang).unwrap();
         assert_eq!(v["sample_rate"], 16000);
         assert_eq!(v["audio_data"].as_array().unwrap().len(), 2);
@@ -279,25 +270,22 @@ mod tests {
 
         assert!(v.get("options").is_none(), "no words asked, no options");
 
-        let no_lang = build_transcribe_body(&[], 8000, None, WordConfidence::None).unwrap();
+        let no_lang = build_transcribe_body(&[], 8000, None, false).unwrap();
         let v: serde_json::Value = serde_json::from_slice(&no_lang).unwrap();
         assert!(v.get("language").is_none());
     }
 
-    /// Words are asked for in `options.words`, whichever kind the model
-    /// reports.
+    /// Words are asked for in `options.words`.
     #[test]
     fn body_asks_for_words_when_wanted() {
-        for kind in [WordConfidence::Calibrated, WordConfidence::Raw] {
-            let body = build_transcribe_body(&[0.0], 16000, None, kind).unwrap();
-            let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(v["options"], serde_json::json!({ "words": true }));
-        }
+        let body = build_transcribe_body(&[0.0], 16000, None, true).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["options"], serde_json::json!({ "words": true }));
     }
 
-    /// A backend's words come back checked beside the transcript, of the kind
-    /// it was asked for; an old backend's response has none; a list that does
-    /// not line up is dropped and the transcript kept.
+    /// A backend's words come back checked beside the transcript, with the
+    /// model that heard them; an old backend's response has none; a list that
+    /// does not line up is dropped and the transcript kept.
     #[test]
     fn parse_reads_words_beside_the_transcript() {
         let model = model();
@@ -331,12 +319,8 @@ mod tests {
     #[test]
     fn start_frame_carries_rate_and_optional_language() {
         let frame = |language| {
-            serde_json::from_str::<serde_json::Value>(&build_start_frame(
-                16000,
-                language,
-                WordConfidence::None,
-            ))
-            .unwrap()
+            serde_json::from_str::<serde_json::Value>(&build_start_frame(16000, language, false))
+                .unwrap()
         };
         assert_eq!(
             frame(Some("es-MX")),
@@ -350,12 +334,8 @@ mod tests {
     /// A session asks for words in `words`, beside the language.
     #[test]
     fn start_frame_asks_for_words_when_wanted() {
-        let frame: serde_json::Value = serde_json::from_str(&build_start_frame(
-            16000,
-            Some("fr"),
-            WordConfidence::Calibrated,
-        ))
-        .unwrap();
+        let frame: serde_json::Value =
+            serde_json::from_str(&build_start_frame(16000, Some("fr"), true)).unwrap();
         assert_eq!(
             frame,
             serde_json::json!({
@@ -367,7 +347,6 @@ mod tests {
     /// The model [`model`] describes, as its words name it.
     fn heard_by() -> HeardBy {
         HeardBy {
-            kind: WordConfidence::Raw,
             backend: "app.super-voice.whisper".to_string(),
             model: "whisper-large-v3-turbo".to_string(),
         }
@@ -392,7 +371,7 @@ mod tests {
     fn words_not_asked_for_are_left_unread() {
         let model = model();
         let asked = Asked {
-            words: WordConfidence::None,
+            words: false,
             ..asked(&model)
         };
         let t = parse_transcript(
@@ -459,8 +438,8 @@ mod tests {
         assert!(v.get("language").is_none());
     }
 
-    /// A post-processor that reads words gets them beside the text, with what
-    /// their confidence is and the model that heard them.
+    /// A post-processor that reads words gets them beside the text, with the
+    /// model that heard them.
     #[test]
     fn process_body_carries_the_words() {
         let words = Words {
@@ -481,7 +460,6 @@ mod tests {
             serde_json::json!({
                 "text": "um hello",
                 "language": "en",
-                "word_confidence": "raw",
                 "transcription_backend": "app.super-voice.whisper",
                 "transcription_model": "whisper-large-v3-turbo",
                 "words": [

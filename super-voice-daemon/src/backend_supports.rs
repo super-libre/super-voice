@@ -6,7 +6,7 @@
 //! reads the same before and after it is installed.
 
 use super_voice_registry_types::index::supports;
-use super_voice_registry_types::manifest::{Device, WordConfidence};
+use super_voice_registry_types::manifest::Device;
 
 use crate::stt_models::backends::DiscoveredBackend;
 
@@ -38,7 +38,7 @@ pub(crate) fn supports(backend: &DiscoveredBackend, installed_accel: &[String]) 
     let words = backend
         .models
         .iter()
-        .any(|m| m.product.word_confidence != WordConfidence::None);
+        .any(|m| m.product.reports_word_confidence);
     [
         (supports::GPU, gpu),
         (supports::CPU, any_device(Device::Cpu)),
@@ -55,7 +55,7 @@ pub(crate) fn supports(backend: &DiscoveredBackend, installed_accel: &[String]) 
 
 #[cfg(test)]
 mod tests {
-    use super::{WordConfidence, supports};
+    use super::supports;
     use crate::daemon::test_fixtures::{openai_backend, transcription_model};
     use super_voice_registry_types::manifest::{Device, ModelRole, VoiceKind, VoiceModel};
 
@@ -73,7 +73,7 @@ mod tests {
         };
         let mut listens = transcription_model(source);
         listens.product.accepts_context = true;
-        listens.product.word_confidence = WordConfidence::Raw;
+        listens.product.reports_word_confidence = true;
         let backend = openai_backend(source, vec![listens, speaks], None);
         assert_eq!(
             supports(&backend, &[]),

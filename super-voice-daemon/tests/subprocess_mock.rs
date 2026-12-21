@@ -15,7 +15,6 @@ use std::path::Path;
 use super_engine_daemon::realtime::{CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame};
 use super_voice_daemon::stt_models::subprocess::SubprocessBackend;
 use super_voice_daemon::stt_models::transcribe::Transcribe;
-use super_voice_shared::word_confidence::WordConfidence;
 
 /// Install the process-wide rustls crypto provider.
 ///
@@ -157,7 +156,7 @@ multilingual = false
 primary_language = "en"
 supported_languages = ["en"]
 supported_devices = ["cpu"]
-word_confidence = "calibrated"
+reports_word_confidence = true
 
 [[models]]
 name = "mock-words-misaligned"
@@ -166,7 +165,7 @@ multilingual = false
 primary_language = "en"
 supported_languages = ["en"]
 supported_devices = ["cpu"]
-word_confidence = "raw"
+reports_word_confidence = true
 
 [[models]]
 name = "mock-reads-words"
@@ -900,12 +899,12 @@ async fn words_cross_the_subprocess_transport() {
         .await
         .expect("spawn + load the words model");
     let heard = words
-        .transcribe_words(&audio, 16000, None, None, WordConfidence::Calibrated)
+        .transcribe_words(&audio, 16000, None, None, true)
         .await
         .expect("transcribe");
     assert_eq!(heard.text, "mock transcription");
     let list = heard.words.expect("asked, the words come back");
-    assert_eq!(list.heard_by.kind, WordConfidence::Calibrated);
+    assert_eq!(list.heard_by.model, "mock-words");
     assert_eq!(
         serde_json::to_value(&list.words).unwrap(),
         serde_json::json!([
@@ -914,7 +913,7 @@ async fn words_cross_the_subprocess_transport() {
         ])
     );
     let quiet = words
-        .transcribe_words(&audio, 16000, None, None, WordConfidence::None)
+        .transcribe_words(&audio, 16000, None, None, false)
         .await
         .expect("transcribe");
     assert!(quiet.words.is_none(), "not asked, none sent");
@@ -932,7 +931,7 @@ async fn words_cross_the_subprocess_transport() {
             .await
             .expect("spawn + load the misaligned model");
     let heard = short
-        .transcribe_words(&audio, 16000, None, None, WordConfidence::Raw)
+        .transcribe_words(&audio, 16000, None, None, true)
         .await
         .expect("misaligned words never fail the transcription");
     assert_eq!(heard.text, "mock transcription");
@@ -946,7 +945,7 @@ async fn words_cross_the_subprocess_transport() {
         .await
         .expect("spawn + load the old model");
     let heard = old
-        .transcribe_words(&audio, 16000, None, None, WordConfidence::Raw)
+        .transcribe_words(&audio, 16000, None, None, true)
         .await
         .expect("an old backend ignores the ask");
     assert_eq!(heard.text, "mock transcription");
@@ -968,13 +967,7 @@ async fn words_reach_a_post_processor_over_the_subprocess_transport() {
         .await
         .expect("spawn + load the words model");
     let heard = hears
-        .transcribe_words(
-            &vec![0.0f32; 1600],
-            16000,
-            None,
-            None,
-            WordConfidence::Calibrated,
-        )
+        .transcribe_words(&vec![0.0f32; 1600], 16000, None, None, true)
         .await
         .expect("transcribe");
     hears.shutdown().await.expect("clean shutdown");
@@ -996,7 +989,6 @@ async fn words_reach_a_post_processor_over_the_subprocess_transport() {
         serde_json::json!({
             "text": "mock transcription",
             "language": "en",
-            "word_confidence": "calibrated",
             "transcription_backend": "app.super-stt.mock",
             "transcription_model": "mock-words",
             "words": [

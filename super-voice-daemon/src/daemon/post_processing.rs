@@ -142,11 +142,7 @@ impl SuperSTTDaemon {
             _ => None,
         };
         if let Some(words) = &words {
-            debug!(
-                "{} words with {:?} confidence",
-                words.words.len(),
-                words.heard_by.kind
-            );
+            debug!("{} words with their confidence", words.words.len());
         }
 
         let start = std::time::Instant::now();

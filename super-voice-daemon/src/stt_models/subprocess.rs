@@ -33,7 +33,7 @@ use crate::stt_models::transcribe::{
 use futures::{Sink, Stream, StreamExt as _};
 use super_engine_daemon::realtime::{ConsumerStreamTransport, WsFrame};
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
-use super_voice_shared::word_confidence::{Transcript, WordConfidence, Words};
+use super_voice_shared::word_confidence::{Transcript, Words};
 
 const SAMPLE_RATE: u32 = 16000;
 
@@ -409,7 +409,7 @@ impl Transcribe for SubprocessBackend {
         language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> Result<String> {
-        self.transcribe_words(audio, sample_rate, language, extra, WordConfidence::None)
+        self.transcribe_words(audio, sample_rate, language, extra, false)
             .await
             .map(|t| t.text)
     }
@@ -420,7 +420,7 @@ impl Transcribe for SubprocessBackend {
         sample_rate: u32,
         language: Option<&str>,
         extra: Option<&ExtraContext>,
-        words: WordConfidence,
+        words: bool,
     ) -> Result<Transcript> {
         // The daemon owns resampling; backends receive 16 kHz.
         let audio16 = resample(audio, sample_rate, SAMPLE_RATE, ResampleQuality::Fast)?;

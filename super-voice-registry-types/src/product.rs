@@ -271,16 +271,23 @@ pub struct VoiceModel {
     #[serde(default)]
     pub accepts_context: bool,
 
-    /// Speech to text, a transcription model: what the confidence it can put on
-    /// each word of its transcript is, `calibrated` or `raw` (see
-    /// [`WordConfidence`]). Absent means the model reports none. Refused on any
+    /// Speech to text, a transcription model: its backend can return each word
+    /// of its transcript with the model's own number for how sure it is of it.
+    /// Default `false`, which means it is never asked for words. Refused on any
     /// other role.
     ///
     /// Not tied to a contract generation, like `accepts_context`: a daemon that
     /// does not know the key never asks for words, which is all a daemon from
     /// before word confidence could do.
-    #[serde(default, deserialize_with = "word_confidence")]
-    pub word_confidence: WordConfidence,
+    #[serde(default, deserialize_with = "reports_word_confidence")]
+    pub reports_word_confidence: bool,
+
+    /// `word_confidence`, the key `reports_word_confidence` replaced. Read only
+    /// to refuse a manifest that still declares it
+    /// ([`VoiceManifestError::ReplacedKey`]).
+    #[serde(default, rename = "word_confidence")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub replaced_word_confidence: Option<serde::de::IgnoredAny>,
 
     /// Speech to text, a post-processor: hand it the transcript's words with
     /// their confidence on `POST /v1/process`. Default `false`, which means no
@@ -348,7 +355,8 @@ impl VoiceModel {
             role,
             force_preview_support: false,
             accepts_context: false,
-            word_confidence: WordConfidence::None,
+            reports_word_confidence: false,
+            replaced_word_confidence: None,
             reads_word_confidence: false,
             max_input_chars: None,
             output_sample_rate: None,
@@ -379,8 +387,8 @@ impl VoiceModel {
     }
 }
 
-fn word_confidence<'de, D: serde::Deserializer<'de>>(d: D) -> Result<WordConfidence, D::Error> {
-    naming("word_confidence", d)
+fn reports_word_confidence<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    naming("reports_word_confidence", d)
 }
 
 fn reads_word_confidence<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
@@ -395,35 +403,6 @@ fn naming<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 ) -> Result<T, D::Error> {
     T::deserialize(deserializer)
         .map_err(|e| serde::de::Error::custom(format!("`{key}`: {}", e.to_string().trim_end())))
-}
-
-/// What the confidence a transcription model puts on each word is. The
-/// registry index, the installed backends' listing and a post-processor's
-/// request all spell it this way. See `docs/protocol/backend/contract.md`,
-/// "Word confidence".
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WordConfidence {
-    /// The measured chance that the word is right, whichever model heard it.
-    Calibrated,
-    /// The model's own number: higher means surer, and how much surer depends
-    /// on the model.
-    Raw,
-    /// The model reports no confidence.
-    #[default]
-    None,
-}
-
-impl fmt::Display for WordConfidence {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Calibrated => write!(f, "calibrated"),
-            Self::Raw => write!(f, "raw"),
-            Self::None => write!(f, "none"),
-        }
-    }
 }
 
 /// What a model is for.
@@ -581,16 +560,11 @@ pub struct VoiceIndexModel {
     /// existed has none, and is read as `false`.
     #[serde(default)]
     pub clones_voices: bool,
-    /// What the confidence a transcription model puts on each word is:
-    /// `calibrated`, `raw`, or `none` when it reports none. An index published
-    /// before the field existed has none, and is read as `none`.
-    #[serde(default = "default_word_confidence")]
-    pub word_confidence: String,
-}
-
-/// What an entry without `word_confidence` reads as.
-fn default_word_confidence() -> String {
-    WordConfidence::default().to_string()
+    /// Whether a transcription model returns per-word confidence: it declares
+    /// `reports_word_confidence`. An index published before the field existed
+    /// has none, and is read as `false`.
+    #[serde(default)]
+    pub reports_word_confidence: bool,
 }
 
 /// The index's role when an entry has none: [`ModelRole`]'s default, spelled,
@@ -617,6 +591,12 @@ pub enum VoiceManifestError {
          declares `contract = \"{declared}\"`"
     )]
     SubprocessRealtimeRequiresV5 { declared: Contract },
+    #[error("model `{model}` declares `{key}`, which is no longer read; `{by}` takes its place")]
+    ReplacedKey {
+        model: String,
+        key: &'static str,
+        by: &'static str,
+    },
     #[error("model `{model}` has role = {role}, which does not take `{key}`")]
     FieldNotForRole {
         model: String,
@@ -785,6 +765,16 @@ impl Product for Voice {
             .into());
         }
         for model in &manifest.models {
+            // Its numbers were of a kind the daemon no longer reads, so a model
+            // still declaring it would be asked for words it cannot use.
+            if model.product.replaced_word_confidence.is_some() {
+                return Err(VoiceManifestError::ReplacedKey {
+                    model: model.name.clone(),
+                    key: "word_confidence",
+                    by: "reports_word_confidence = true",
+                }
+                .into());
+            }
             if model.product.role.is_synthesis() {
                 // Older generations are read by daemons that have no
                 // synthesis, which would list the backend and then fail to
@@ -813,7 +803,7 @@ impl Product for Voice {
             role: role.to_string(),
             accepts_context: model.product.takes_context(capabilities),
             clones_voices: model.product.clones_voices(),
-            word_confidence: model.product.word_confidence.to_string(),
+            reports_word_confidence: model.product.reports_word_confidence,
         }
     }
 
@@ -829,9 +819,7 @@ impl Product for Voice {
             ),
             (
                 crate::index::supports::WORD_CONFIDENCE,
-                models
-                    .iter()
-                    .any(|m| m.product.word_confidence != default_word_confidence()),
+                models.iter().any(|m| m.product.reports_word_confidence),
             ),
         ]
         .into_iter()
@@ -866,7 +854,9 @@ fn validate_speech_to_text(model: &ModelEntry<VoiceModel>) -> Result<(), VoiceMa
     // Words come from a transcription model and go to a post-processor; each
     // key means nothing on the other role.
     let other_stage_key = if product.role.is_post_processor() {
-        (product.word_confidence != WordConfidence::None).then_some("word_confidence")
+        product
+            .reports_word_confidence
+            .then_some("reports_word_confidence")
     } else {
         product
             .reads_word_confidence
@@ -898,10 +888,7 @@ fn validate_synthesis(model: &ModelEntry<VoiceModel>) -> Result<(), VoiceManifes
     let speech_to_text_keys = [
         ("force_preview_support", product.force_preview_support),
         ("accepts_context", product.accepts_context),
-        (
-            "word_confidence",
-            product.word_confidence != WordConfidence::None,
-        ),
+        ("reports_word_confidence", product.reports_word_confidence),
         ("reads_word_confidence", product.reads_word_confidence),
     ];
     if let Some((key, _)) = speech_to_text_keys.into_iter().find(|(_, set)| *set) {

@@ -18,7 +18,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use super_voice_shared::models::contexts::ExtraContext;
-use super_voice_shared::word_confidence::{Transcript, WordConfidence, Words};
+use super_voice_shared::word_confidence::{Transcript, Words};
 
 use crate::daemon::types::{LoadedModel, SharedLoadedModel};
 
@@ -49,21 +49,14 @@ pub(crate) async fn dispatch_transcription(
     language: Option<String>,
     extra: Option<ExtraContext>,
 ) -> Result<String, DispatchError> {
-    dispatch_transcript(
-        model,
-        processed_audio,
-        sample_rate,
-        language,
-        extra,
-        WordConfidence::None,
-    )
-    .await
-    .map(|t| t.text)
+    dispatch_transcript(model, processed_audio, sample_rate, language, extra, false)
+        .await
+        .map(|t| t.text)
 }
 
-/// [`dispatch_transcription`], asking the backend for per-word confidence of
-/// the kind `words` names, and returning the words it sent beside the text. Only a final
-/// pass whose post-processor reads words asks; every other pass is
+/// [`dispatch_transcription`], asking the backend for per-word confidence when
+/// `words` is set, and returning the words it sent beside the text. Only a
+/// final pass whose post-processor reads words asks; every other pass is
 /// [`dispatch_transcription`].
 pub(crate) async fn dispatch_transcript(
     model: &SharedLoadedModel,
@@ -71,7 +64,7 @@ pub(crate) async fn dispatch_transcript(
     sample_rate: u32,
     language: Option<String>,
     extra: Option<ExtraContext>,
-    words: WordConfidence,
+    words: bool,
 ) -> Result<Transcript, DispatchError> {
     let waiting = Instant::now();
     let is_online = {
@@ -127,15 +120,10 @@ pub(crate) async fn dispatch_transcript(
     }
 }
 
-/// The words to ask `loaded` for: `words`, unless another model with another
-/// kind took the slot since they were decided. Its numbers would pass for what
-/// they are not.
-pub(crate) fn words_from(loaded: &LoadedModel, words: WordConfidence) -> WordConfidence {
-    if loaded.definition.product.word_confidence == words {
-        words
-    } else {
-        WordConfidence::None
-    }
+/// Whether to ask `loaded` for words: `words`, unless a model that reports
+/// none took the slot since they were decided.
+pub(crate) fn words_from(loaded: &LoadedModel, words: bool) -> bool {
+    words && loaded.definition.product.reports_word_confidence
 }
 
 /// Say how long a transcription waited for the model slot: another pass, or a
@@ -453,20 +441,17 @@ mod tests {
         assert_eq!(*seen_len.lock().unwrap(), Some(1234));
     }
 
-    /// A model that took the slot since the words were decided is not asked for
-    /// another model's kind of them.
+    /// A model that took the slot since the words were decided is asked for
+    /// them only when it reports them.
     #[tokio::test]
-    async fn words_are_asked_only_of_a_model_that_reports_that_kind() {
+    async fn words_are_asked_only_of_a_model_that_reports_them() {
         let (model, _, _) = loaded(true, Outcome::Ok("ok".to_string())).await;
         let mut guard = model.write().await;
         let loaded = guard.get_mut().unwrap();
-        loaded.definition.product.word_confidence = WordConfidence::Raw;
-        let raw = words_from(loaded, WordConfidence::Raw);
-        let calibrated = words_from(loaded, WordConfidence::Calibrated);
-        assert_eq!(
-            (raw, calibrated),
-            (WordConfidence::Raw, WordConfidence::None)
-        );
+        assert!(!words_from(loaded, true), "it reports none");
+        loaded.definition.product.reports_word_confidence = true;
+        assert!(words_from(loaded, true));
+        assert!(!words_from(loaded, false), "not wanted");
     }
 
     /// A dictation's own context reaches both stages, as the language does.

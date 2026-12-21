@@ -182,9 +182,9 @@ impl SuperSTTDaemon {
             Command::SetModelWordConfidence {
                 source,
                 model,
-                use_raw,
+                enabled,
             } => {
-                self.handle_set_model_word_confidence(source, model, use_raw)
+                self.handle_set_model_word_confidence(source, model, enabled)
                     .await
             }
             Command::ListBackends => self.handle_list_backends().await,

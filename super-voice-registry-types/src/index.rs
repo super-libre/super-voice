@@ -24,7 +24,7 @@ pub mod supports {
     /// ([`VoiceIndexModel::clones_voices`](crate::index::VoiceIndexModel::clones_voices)).
     pub const VOICE_CLONING: &str = "voice_cloning";
     /// A transcription model returns per-word confidence
-    /// ([`VoiceIndexModel::word_confidence`](crate::index::VoiceIndexModel::word_confidence)).
+    /// ([`VoiceIndexModel::reports_word_confidence`](crate::index::VoiceIndexModel::reports_word_confidence)).
     pub const WORD_CONFIDENCE: &str = "word_confidence";
 
     /// Whether `listed` has `entry`. The list may hold entries this build does
