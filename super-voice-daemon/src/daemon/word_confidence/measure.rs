@@ -4,7 +4,9 @@
 //! Nothing is measured in advance. The first time a model that reports word
 //! confidence is loaded, and its words would be read, the daemon plays it the
 //! [reference](super::reference) in the background, clip by clip, through the
-//! pass a take's final transcription uses, and asks for its words. It keeps
+//! pass a take's final transcription uses, and asks for its words. Each clip
+//! is prepared as a take's audio is, so the model hears the reference as it
+//! hears the user, and the scale holds for both. It keeps
 //! running sums of the clipped log-odds of each word's number, never the
 //! words, and works the model's [scale](Scale) out of them: their mean and
 //! their standard deviation. No transcript is involved. It keeps the scale by
@@ -363,7 +365,20 @@ impl SuperSTTDaemon {
                     }
                 },
             };
-            if let Some(ended) = self.hear(&target, clip_audio(&all, clip)).await {
+            // Prepared exactly as a take's final pass prepares its audio: a
+            // shift the preparation makes in the model's numbers is then in
+            // both its scale and its words, and cancels out.
+            let prepared = match self
+                .audio_processor
+                .process_audio(&clip_audio(&all, clip), 16_000)
+            {
+                Ok(prepared) => prepared,
+                Err(e) => {
+                    warn!("A clip of the word confidence reference could not be prepared: {e:#}");
+                    return Ended::Failed;
+                }
+            };
+            if let Some(ended) = self.hear(&target, prepared).await {
                 return ended;
             }
         }

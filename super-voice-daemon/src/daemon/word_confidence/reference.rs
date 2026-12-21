@@ -7,8 +7,9 @@
 //! transcript. The corpus is under CC BY 4.0, and its notice is beside the
 //! files in `assets/word-confidence/`.
 //!
-//! A model hears each clip on its own, as `sample / 32768` with no gain
-//! change: the audio the scaling research scored the models on.
+//! Each clip is decoded on its own, as `sample / 32768` with no gain change.
+//! The daemon then prepares it as it prepares a take's audio for its final
+//! pass, before a model hears it (see [`super::measure`]).
 
 use anyhow::{Context as _, ensure};
 use serde::Deserialize;
@@ -159,8 +160,8 @@ fn decode(flac: &[u8], samples: usize) -> anyhow::Result<Arc<[i16]>> {
     Ok(decoded.into())
 }
 
-/// Clip `clip` of `samples`, as a model hears it: each sample over 32768,
-/// with no gain change.
+/// Clip `clip` of `samples`, decoded: each sample over 32768, with no gain
+/// change. Not yet prepared for a model.
 pub(crate) fn clip_audio(samples: &[i16], clip: Range<usize>) -> Vec<f32> {
     samples[clip]
         .iter()
@@ -188,8 +189,8 @@ mod tests {
         )
     }
 
-    /// The FLAC decodes to the samples it was made of, and each clip is its
-    /// samples over 32768, with no gain change.
+    /// The FLAC decodes to the samples it was made of, and each clip decodes
+    /// to its samples over 32768, with no gain change.
     #[test]
     fn a_reference_decodes_to_its_samples() {
         let json = tiny_json(

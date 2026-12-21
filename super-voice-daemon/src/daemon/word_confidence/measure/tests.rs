@@ -13,12 +13,14 @@ use super_voice_shared::word_confidence::{
 };
 use tokio::sync::{Semaphore, mpsc};
 
-use super::super::fixtures::{CLIPS, SAMPLE, backend, definition, reference};
+use super::super::fixtures::{CLIPS, backend, definition, reference, samples};
+use super::super::reference::clip_audio;
 use super::super::scales::Identity;
 use super::{Ended, WordScales};
 use crate::daemon::device_management::PipelineStage;
 use crate::daemon::test_fixtures::install_backends;
 use crate::daemon::types::{LoadedModel, SuperSTTDaemon, put_model, test_daemon};
+use crate::input::audio::AudioProcessor;
 use crate::stt_models::dispatch::dispatch_transcript;
 use crate::stt_models::transcribe::{ModelInfo, ModelInfoData, ModelState, Transcribe};
 
@@ -39,12 +41,12 @@ fn hand_scale() -> (f64, f64) {
     (-2.0 / 3.0, 26f64.sqrt() / 3.0)
 }
 
-/// One pass the fake model heard: how many samples, its first sample, and the
-/// language it was asked in.
+/// One pass the fake model heard: how many samples, the audio itself, and
+/// the language it was asked in.
 #[derive(Debug, Clone, PartialEq)]
 struct Pass {
     samples: usize,
-    first: f32,
+    audio: Vec<f32>,
     language: Option<String>,
 }
 
@@ -104,7 +106,7 @@ impl Transcribe for Asr {
     ) -> anyhow::Result<Transcript> {
         self.heard.lock().unwrap().push(Pass {
             samples: audio.len(),
-            first: audio.first().copied().unwrap_or_default(),
+            audio: audio.to_vec(),
             language: language.map(str::to_string),
         });
         if let Some(gate) = &self.gate
@@ -311,7 +313,8 @@ fn assert_hand_scale(scale: Scale) {
 }
 
 /// The first load of a model that reports word confidence measures it in the
-/// background: each clip of the reference on its own, as `sample / 32768`, in
+/// background: each clip of the reference on its own, decoded as
+/// `sample / 32768` and prepared as a take's final pass prepares its audio, in
 /// English, and the mean and spread of its numbers' log-odds are kept. A
 /// take's words then reach the post-processor on that scale.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -338,15 +341,28 @@ async fn a_first_load_measures_the_model_then_its_words_are_scaled() {
         .get(&identity("1.0.0", "cpu"))
         .expect("kept");
     assert_hand_scale(scale);
-    let clip = |samples| Pass {
-        samples,
-        first: f32::from(SAMPLE) / 32768.0,
-        language: Some("en".to_string()),
-    };
+    let all = samples();
+    let mut start = 0;
+    let clips: Vec<Pass> = CLIPS
+        .iter()
+        .map(|&len| {
+            let decoded = clip_audio(&all, start..start + len);
+            start += len;
+            let prepared = AudioProcessor::new()
+                .process_audio(&decoded, 16000)
+                .expect("prepared");
+            assert_ne!(prepared, decoded, "the preparation changes the clip");
+            Pass {
+                samples: len,
+                audio: prepared,
+                language: Some("en".to_string()),
+            }
+        })
+        .collect();
     assert_eq!(
         *heard.lock().unwrap(),
-        CLIPS.map(clip).to_vec(),
-        "each clip on its own, with no gain change, in English"
+        clips,
+        "each clip on its own, prepared as a final pass prepares a take, in English"
     );
 
     // A take now asks for words, and the post-processor gets them scaled.

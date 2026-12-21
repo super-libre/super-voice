@@ -226,12 +226,17 @@ pub(crate) mod fixtures {
     /// model can tell which it heard.
     pub(crate) const CLIPS: [usize; 3] = [1600, 3200, 4800];
 
-    /// The one sample every clip of [`reference`] is made of.
-    pub(crate) const SAMPLE: i16 = 1000;
+    /// The samples of [`reference`]: a saw that is not at full scale, so its
+    /// preparation for a model changes it.
+    pub(crate) fn samples() -> Vec<i16> {
+        (0..CLIPS.iter().sum::<usize>())
+            .map(|i| (i16::try_from(i % 2001).expect("small") - 1000) * 3)
+            .collect()
+    }
 
     /// A reference of three clips, [`CLIPS`] samples long.
     pub(crate) fn reference() -> Reference {
-        let samples = vec![SAMPLE; CLIPS.iter().sum()];
+        let samples = samples();
         let (a, b, c) = (CLIPS[0], CLIPS[1], CLIPS[2]);
         Reference::from_samples(
             "test-reference",

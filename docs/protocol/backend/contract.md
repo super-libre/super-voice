@@ -703,8 +703,9 @@ the user's computer:
    from the AMI Meeting Corpus, about 1,000 words in all, under CC BY 4.0.
 2. The first time a model that reports word confidence is loaded, and rules 2,
    3 and 5 above hold, it plays the model each clip on its own, in the
-   background. Each is a one-shot request in English that asks for words,
-   with the clip's samples as they are.
+   background. Each is a one-shot request in English that asks for words.
+   The clip's audio is prepared exactly as a take's audio is for its final
+   pass, so the model hears the clips as it hears the user.
 3. `centre` is the mean of the log-odds of every word's number over all the
    clips, and `spread` their standard deviation. No transcript is used, and
    no word is kept or logged.
