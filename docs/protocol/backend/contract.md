@@ -613,8 +613,8 @@ The daemon asks only when all of these hold:
 1. It is the final pass of a take or a clip, never a preview.
 2. Post-processing is on, and its model declares `reads_word_confidence`.
 3. The transcription model declares `reports_word_confidence`.
-4. The daemon has the model's two numbers for [scaling](#scaling) it. For now,
-   it has them only for the models that were measured.
+4. The daemon has [measured](#scaling) the model's two numbers, for the
+   version and the framework it runs on now.
 5. The user has not
    [turned its word confidence off](../endpoints/v1/pipeline/word_confidence.md).
 
@@ -693,25 +693,40 @@ before a post-processor sees them, the same way for every model:
    `ln(p / (1 - p))`.
 2. It takes away the model's `centre`, and divides by the model's `spread`.
 
-`centre` and `spread` are the mean and the standard deviation of those log-odds
-over every word of a large set of speech the model heard. On the result, 0 is
-the model's usual sureness, and minus 1 is one spread less sure than usual,
-whichever model heard the word.
+On the result, 0 is the model's usual sureness, and minus 1 is one spread less
+sure than usual, whichever model heard the word.
 
-The daemon keeps the two numbers for each model it has them for, by the
-backend's `[backend].source` and the model's `name`. For now that is only the
-models that were measured. A model it has no numbers for gives the
-post-processor no words for now, exactly as if the feature were off.
+Nothing is measured in advance. The daemon measures each model itself, once, on
+the user's computer:
 
-| Backend `source` | Model | `centre` | `spread` |
-|---|---|---|---|
-| `github.com/super-libre/super-stt-qwen` | `qwen3-asr-1.7b` | 7.744 | 2.643 |
-| `github.com/super-libre/super-stt-qwen` | `qwen3-asr-0.6b` | 6.872 | 3.020 |
-| `github.com/jorge-menjivar/super-stt-whisper` | `whisper-large-v3-turbo` | 4.230 | 2.584 |
+1. It ships a fixed set of public speech: 67 short clips of English meetings
+   from the AMI Meeting Corpus, about 1,000 words in all, under CC BY 4.0.
+2. The first time a model that reports word confidence is loaded, and rules 2,
+   3 and 5 above hold, it plays the model each clip on its own, in the
+   background. Each is a one-shot request in English that asks for words,
+   with the clip's samples as they are.
+3. `centre` is the mean of the log-odds of every word's number over all the
+   clips, and `spread` their standard deviation. No transcript is used, and
+   no word is kept or logged.
+4. It keeps the two numbers in its state folder, for the backend's
+   `[backend].source`, its version, the model's `name`, the framework the
+   model runs on, and the set of clips. A change to any of them measures the
+   model again.
 
-They were measured on the 4-bit builds the backends ship, over the training parts
-of three public sets of English speech: AMI meetings, Common Voice Spontaneous
-and Earnings-22 calls.
+The user goes first. A clip starts only while nobody is dictating, having audio
+transcribed or listening to speech. One who starts waits at most for the clip
+being heard to end. Measuring stops there, and resumes from the clip it reached
+once the model is free again. Measuring never loads a model, and the time it
+takes still counts as idle for
+[unloading an idle model](../endpoints/v1/settings/idle_unload.md).
+
+Until a model is measured, it gives the post-processor no words, exactly as if
+the feature were off. A model that runs online is not measured for now:
+measuring it would send the clips to its provider, at the user's cost. Nor is a
+model that takes no English. A model that gives fewer numbers than there are
+clips has no scale, and is not measured again until the daemon restarts.
+[`GET /stt/pipeline/{stage}/model/{model}/word_confidence`](../endpoints/v1/pipeline/word_confidence.md)
+says how far the daemon is with a model.
 
 #### Words for a post-processor
 

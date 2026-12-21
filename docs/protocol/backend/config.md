@@ -827,9 +827,10 @@ A transcription model whose backend can say how sure the model is of each word
 declares `reports_word_confidence = true`. The daemon then asks for the words
 when a post-processor will read them. The backend returns the model's own number
 for each word, a probability from 0 to 1, and nothing else. The daemon puts the
-numbers on one scale for every model. For now it can do that only for a model
-that was measured, so another model gives the post-processor no words yet. The
-requests and answers are in
+numbers on one scale for every model. It measures each model's scale itself,
+once, the first time the model is loaded, on public speech it ships. Until
+then the model gives the post-processor no words, and so does a model that runs
+online, which is not measured for now. The requests and answers are in
 [contract.md: Word confidence](./contract.md#word-confidence).
 
 ```toml

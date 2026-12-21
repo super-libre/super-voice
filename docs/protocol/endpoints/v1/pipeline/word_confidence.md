@@ -5,10 +5,12 @@ default. Off, the daemon does not ask the model for its words, and the
 post-processor gets the transcript alone.
 
 The daemon puts each model's numbers on one scale before a post-processor sees
-them (see [the contract](../../../backend/contract.md#words-for-a-post-processor)).
-For that it needs two numbers for the model, and for now it has them only for
-the models that were measured. A model it has none for gives the post-processor
-no words for now, whatever its setting; `scaled` says which models those are.
+them. For that it needs two numbers for the model, which it
+[measures itself](../../../backend/contract.md#scaling), once: the first time
+the model is loaded, on public speech it ships. It keeps them, and measures
+again when the model's backend, version or framework changes. A model not
+measured yet gives the post-processor no words, whatever its setting; `scale`
+says how far the daemon is with it.
 
 Only a model declaring
 [`reports_word_confidence = true`](../../../backend/config.md#word-confidence)
@@ -46,15 +48,29 @@ Authorization: Bearer …64hex…
 ```json
 {
   "status": "success",
-  "word_confidence": { "reported": true, "scaled": true, "enabled": true }
+  "word_confidence": {
+    "reported": true,
+    "scale": "measuring",
+    "clips_done": 12,
+    "total_clips": 67,
+    "enabled": true
+  }
 }
 ```
 
 | Field | Type | Notes |
 |---|---|---|
 | `reported` | bool | Whether the model reports word confidence, as its manifest declares. |
-| `scaled` | bool | Whether the daemon has the two numbers it scales the model's word confidence with. For now, a model without them gives the post-processor no words. `false` from a daemon older than the field. |
+| `scale` | string | How far the daemon is with the model's scale: `not_measured`, `measuring` or `measured`. Only a `measured` model gives the post-processor words. Present only when `reported` is `true`. |
+| `clips_done` | number | While `scale` is `measuring`: how many clips of the public speech the model has heard. Measuring pauses while the user dictates, so it can stay here for a while. |
+| `total_clips` | number | While `scale` is `measuring`: how many clips there are. |
 | `enabled` | bool | Whether the daemon uses it. Present only when `reported` is `true`; absent, there is no setting to show. |
+
+A model that is not loaded is `measured` when the daemon measured it on any
+framework at its installed version. A model that runs online is
+`not_measured`: the daemon does not measure it for now. The daemon publishes
+`settings_changed` with `setting: "word_confidence"` on [`/events`](../events.md)
+when it begins and when it finishes measuring a model.
 
 ## `POST /stt/pipeline/{stage}/model/{model}/word_confidence`
 
@@ -72,7 +88,8 @@ Content-Type: application/json
 | `enabled` | bool | yes      | `true` to use the model's word confidence, `false` to leave it out. |
 
 **Response (200):** the state, as `GET`. It applies from the next take, with no
-reload. The daemon publishes `settings_changed` with
+reload. Turned on, a loaded model the daemon has not measured yet is measured.
+The daemon publishes `settings_changed` with
 `setting: "word_confidence"` on [`/events`](../events.md).
 
 ## Errors
