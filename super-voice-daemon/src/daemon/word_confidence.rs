@@ -5,9 +5,10 @@
 //! Words are asked for only on a take's final pass, and only when they will be
 //! used: post-processing is on, the selected post-processor declares
 //! `reads_word_confidence`, the transcription model declares
-//! `reports_word_confidence`, the daemon has a [scale](word_scale) for it, and
-//! the user has not turned its word confidence off. Previews never ask. A take
-//! that does not ask sends every backend exactly the request it always did.
+//! `reports_word_confidence`, the daemon has [measured](measure) the model's
+//! scale, and the user has not turned its word confidence off. Previews never
+//! ask. A take that does not ask sends every backend exactly the request it
+//! always did.
 //!
 //! The words then follow the transcript through the daemon's own edits (see
 //! [`super_voice_shared::word_confidence`]), and go to the post-processor on
@@ -17,11 +18,14 @@ use log::warn;
 use super_voice_shared::models::protocol::{DaemonResponse, ErrorCode};
 use super_voice_shared::word_confidence::{ModelWordConfidence, Scale};
 
-use crate::daemon::types::{LoadedModel, SuperSTTDaemon};
+use crate::daemon::types::{LoadedModel, SuperSTTDaemon, normalize_device};
 
+mod measure;
 mod reference;
 mod scales;
-pub(crate) use scales::word_scale;
+pub(crate) use measure::WordScales;
+#[cfg(test)]
+pub(crate) use measure::measured;
 
 /// The words a take's final pass asks for: the model they are asked of, and the
 /// scale its numbers go on.
@@ -31,50 +35,61 @@ pub(crate) struct WordsWanted {
     source: String,
     /// The model's name.
     model: String,
+    /// The framework it runs on.
+    framework: String,
     /// The scale its numbers go on.
     scale: Scale,
 }
 
 impl WordsWanted {
     /// The scale to ask `loaded` for its words with: this one, when `loaded` is
-    /// the model they were decided for. Another that took the slot since is not
-    /// asked: its numbers would go on another model's scale.
+    /// the model they were decided for, on the same framework. Another that
+    /// took the slot since is not asked: its numbers would go on another
+    /// model's scale.
     pub(crate) fn scale_for(&self, loaded: &LoadedModel) -> Option<Scale> {
         let def = &loaded.definition;
-        (def.source == self.source && def.name == self.model).then_some(self.scale)
+        (def.source == self.source
+            && def.name == self.model
+            && normalize_device(&loaded.instance.device()) == self.framework)
+            .then_some(self.scale)
     }
 }
 
 impl SuperSTTDaemon {
     /// The words a take's final pass asks the loaded transcription model for,
     /// if any: post-processing is on, the selected post-processor reads words,
-    /// the model reports them, the daemon has a scale for it, and the user has
-    /// not turned its word confidence off.
+    /// the model reports them, the daemon has measured its scale, and the user
+    /// has not turned its word confidence off.
     ///
     /// Reads the model slot, so a caller holding a guard on it must ask first.
     pub(crate) async fn words_wanted(&self) -> Option<WordsWanted> {
-        if !self.config.read().await.post_processor.enabled
-            || !self.post_processor_reads_words().await
+        if !self.words_are_read().await {
+            return None;
+        }
+        let (def, framework) = self.loaded_transcription().await?;
+        if !def.product.reports_word_confidence
+            || !self
+                .config
+                .read()
+                .await
+                .model_word_confidence_enabled(&def.source, &def.name)
         {
             return None;
         }
-        let wanted = {
-            let guard = self.model.read().await;
-            let def = &guard.as_ref()?.definition;
-            if !def.product.reports_word_confidence {
-                return None;
-            }
-            WordsWanted {
-                scale: word_scale(&def.source, &def.name)?,
-                source: def.source.clone(),
-                model: def.name.clone(),
-            }
-        };
-        self.config
-            .read()
-            .await
-            .model_word_confidence_enabled(&wanted.source, &wanted.model)
-            .then_some(wanted)
+        let identity = self.identity_of(&def, &framework).await?;
+        let scale = self.word_scales.scales.get(&identity)?;
+        Some(WordsWanted {
+            source: def.source,
+            model: def.name,
+            framework,
+            scale,
+        })
+    }
+
+    /// Whether the words a model reports would be read: post-processing is
+    /// on, and its selected model declares that it reads them.
+    pub(crate) async fn words_are_read(&self) -> bool {
+        self.config.read().await.post_processor.enabled && self.post_processor_reads_words().await
     }
 
     /// Whether the selected post-processor declares that it reads words.
@@ -89,8 +104,8 @@ impl SuperSTTDaemon {
             .is_some_and(|def| def.product.reads_word_confidence)
     }
 
-    /// Whether a model reports word confidence, whether the daemon has a scale
-    /// for it, and whether it is used. Like the per-model language, it answers
+    /// Whether a model reports word confidence, how far the daemon is with its
+    /// scale, and whether it is used. Like the per-model language, it answers
     /// for any installed model, loaded or not.
     pub async fn handle_get_model_word_confidence(
         &self,
@@ -100,17 +115,21 @@ impl SuperSTTDaemon {
         let Some(def) = self.find_model_definition(source, model).await else {
             return DaemonResponse::error_with_code(ErrorCode::InvalidModel, "unknown_model");
         };
-        let reported = def.product.reports_word_confidence;
-        let enabled = if reported {
-            let config = self.config.read().await;
-            Some(config.model_word_confidence_enabled(source, model))
-        } else {
-            None
-        };
+        if !def.product.reports_word_confidence {
+            return DaemonResponse::success().with_word_confidence(ModelWordConfidence::default());
+        }
+        let enabled = self
+            .config
+            .read()
+            .await
+            .model_word_confidence_enabled(source, model);
+        let (scale, progress) = self.scale_state(&def).await;
         DaemonResponse::success().with_word_confidence(ModelWordConfidence {
-            reported,
-            scaled: word_scale(source, model).is_some(),
-            enabled,
+            reported: true,
+            scale: Some(scale),
+            clips_done: progress.map(|(done, _)| done),
+            total_clips: progress.map(|(_, total)| total),
+            enabled: Some(enabled),
         })
     }
 
@@ -139,7 +158,86 @@ impl SuperSTTDaemon {
             warn!("Failed to persist config after word confidence change: {e}");
         }
         self.publish_settings_changed("word_confidence");
+        if enabled {
+            // A model not measured yet is measured now that its words are used.
+            self.measure_word_confidence_soon();
+        }
         self.handle_get_model_word_confidence(&source, &model).await
+    }
+}
+
+/// What both test modules here build daemons from.
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use std::time::Duration;
+
+    use super_voice_registry_types::manifest::{Device, VoiceModel};
+
+    use super::reference::Reference;
+    use crate::stt_models::ModelDefinition;
+    use crate::stt_models::backends::DiscoveredBackend;
+
+    /// A model of `source` named `name`, running on `devices`.
+    pub(crate) fn definition(
+        name: &str,
+        source: &str,
+        devices: Vec<Device>,
+        product: VoiceModel,
+    ) -> ModelDefinition {
+        ModelDefinition {
+            name: name.to_string(),
+            source: source.to_string(),
+            is_multilingual: true,
+            primary_language: "en".to_string(),
+            supported_languages: vec!["en".to_string(), "es".to_string()],
+            estimated_vram_bytes: 0,
+            processing_interval: Duration::from_secs(1),
+            supported_devices: devices,
+            realtime: false,
+            product,
+            provider: None,
+        }
+    }
+
+    /// A backend of `source` at `version` serving `models`.
+    pub(crate) fn backend(
+        source: &str,
+        version: &str,
+        models: Vec<ModelDefinition>,
+    ) -> DiscoveredBackend {
+        DiscoveredBackend {
+            description: String::new(),
+            dir: std::path::PathBuf::from("/nonexistent").join(source),
+            source: source.to_string(),
+            id: None,
+            name: source.to_string(),
+            version: version.to_string(),
+            kind: "wasm".to_string(),
+            entrypoint: "x.wasm".to_string(),
+            allowed_hosts: Vec::new(),
+            secrets: Vec::new(),
+            options: Vec::new(),
+            capabilities: super_voice_registry_types::manifest::Capabilities::default(),
+            models,
+        }
+    }
+
+    /// How long each clip of [`reference`] is, in samples: each its own, so a
+    /// model can tell which it heard.
+    pub(crate) const CLIPS: [usize; 3] = [1600, 3200, 4800];
+
+    /// The one sample every clip of [`reference`] is made of.
+    pub(crate) const SAMPLE: i16 = 1000;
+
+    /// A reference of three clips, [`CLIPS`] samples long.
+    pub(crate) fn reference() -> Reference {
+        let samples = vec![SAMPLE; CLIPS.iter().sum()];
+        let (a, b, c) = (CLIPS[0], CLIPS[1], CLIPS[2]);
+        Reference::from_samples(
+            "test-reference",
+            samples,
+            vec![0..a, a..a + b, a + b..a + b + c],
+        )
     }
 }
 
@@ -153,21 +251,20 @@ mod tests {
     use super_voice_shared::models::protocol::ErrorCode;
     use super_voice_shared::models::word_rules::CorrectionRule;
     use super_voice_shared::word_confidence::{
-        HeardBy, ModelWordConfidence, Scale, ScaledWords, Transcript, Word, Words,
+        HeardBy, ModelWordConfidence, Scale, ScaleState, ScaledWords, Transcript, Word, Words,
     };
 
+    use super::fixtures::{backend, definition};
+    use super::measured;
+    use crate::daemon::test_fixtures::install_backends;
     use crate::daemon::types::{LoadedModel, SuperSTTDaemon, put_model, test_daemon};
-    use crate::stt_models::ModelDefinition;
-    use crate::stt_models::backends::DiscoveredBackend;
     use crate::stt_models::transcribe::{ModelInfo, ModelInfoData, ModelState, Transcribe};
 
-    /// A measured model: Qwen3-ASR 1.7B in the Qwen ASR backend.
-    const ASR: &str = "github.com/super-libre/super-stt-qwen";
-    const MODEL: &str = "qwen3-asr-1.7b";
-    /// Its scale, as the table has it.
+    /// A model that reports word confidence.
+    const ASR: &str = "github.com/x/asr";
+    const MODEL: &str = "asr-large";
+    /// The scale the daemon measured for it, in the tests that say so.
     const SCALE: Scale = Scale::new(7.744, 2.643);
-    /// A model nobody measured.
-    const UNMEASURED: &str = "github.com/x/asr";
     const CLEANUP: &str = "github.com/x/cleanup";
 
     /// What the fake post-processor was handed: `None` until it ran, then the
@@ -176,6 +273,7 @@ mod tests {
 
     struct FakeModel {
         info: ModelInfoData,
+        device: &'static str,
         seen: Seen,
     }
 
@@ -186,7 +284,7 @@ mod tests {
     }
     impl ModelState for FakeModel {
         fn device(&self) -> String {
-            "remote".to_string()
+            self.device.to_string()
         }
     }
     #[async_trait::async_trait]
@@ -213,44 +311,10 @@ mod tests {
         }
     }
 
-    fn definition(name: &str, source: &str, product: VoiceModel) -> ModelDefinition {
-        ModelDefinition {
-            name: name.to_string(),
-            source: source.to_string(),
-            is_multilingual: false,
-            primary_language: "en".to_string(),
-            supported_languages: vec!["en".to_string()],
-            estimated_vram_bytes: 0,
-            processing_interval: Duration::from_secs(1),
-            supported_devices: vec![Device::None],
-            realtime: false,
-            product,
-            provider: None,
-        }
-    }
-
-    fn backend(source: &str, models: Vec<ModelDefinition>) -> DiscoveredBackend {
-        DiscoveredBackend {
-            description: String::new(),
-            dir: std::path::PathBuf::from("/nonexistent").join(source),
-            source: source.to_string(),
-            id: None,
-            name: source.to_string(),
-            version: "1.0.0".to_string(),
-            kind: "wasm".to_string(),
-            entrypoint: "x.wasm".to_string(),
-            allowed_hosts: Vec::new(),
-            secrets: Vec::new(),
-            options: Vec::new(),
-            capabilities: super_voice_registry_types::manifest::Capabilities::default(),
-            models,
-        }
-    }
-
     struct Setup {
         /// The transcription model declares `reports_word_confidence`.
         reports: bool,
-        /// The transcription model is one the daemon has a scale for.
+        /// The daemon has measured the transcription model's scale.
         measured: bool,
         /// The selected post-processor reads words.
         reads: bool,
@@ -266,14 +330,13 @@ mod tests {
     };
 
     /// A daemon with a transcription model and a post-processor `cleanup`
-    /// installed and loaded as `setup` says. The model is [`MODEL`] of [`ASR`]
-    /// when it is measured, and also [`MODEL`] of [`UNMEASURED`] when not.
+    /// installed and loaded as `setup` says.
     async fn setup_daemon(setup: &Setup) -> (SuperSTTDaemon, Seen) {
         let daemon = test_daemon().await;
-        let source = if setup.measured { ASR } else { UNMEASURED };
         let asr = definition(
             MODEL,
-            source,
+            ASR,
+            vec![Device::Cpu],
             VoiceModel {
                 reports_word_confidence: setup.reports,
                 ..VoiceModel::new(ModelRole::Transcription)
@@ -282,15 +345,20 @@ mod tests {
         let cleanup = definition(
             "cleanup",
             CLEANUP,
+            vec![Device::None],
             VoiceModel {
                 reads_word_confidence: setup.reads,
                 ..VoiceModel::new(ModelRole::PostProcessor)
             },
         );
-        *daemon.backends.write().await = vec![
-            backend(source, vec![asr.clone()]),
-            backend(CLEANUP, vec![cleanup.clone()]),
-        ];
+        install_backends(
+            &daemon,
+            vec![
+                backend(ASR, "1.0.0", vec![asr.clone()]),
+                backend(CLEANUP, "1.0.0", vec![cleanup.clone()]),
+            ],
+        )
+        .await;
         {
             let mut config = daemon.config.write().await;
             config.post_processor.enabled = setup.enabled;
@@ -298,15 +366,16 @@ mod tests {
             config.post_processor.model = "cleanup".to_string();
         }
         let seen: Seen = Arc::default();
-        let fake = |name: &str, source: &str| FakeModel {
+        let fake = |name: &str, source: &str, device| FakeModel {
             info: ModelInfoData::new(name, source, false, true, Duration::from_secs(1)),
+            device,
             seen: Arc::clone(&seen),
         };
         put_model(
             &daemon.model,
             LoadedModel {
                 definition: asr,
-                instance: Box::new(fake(MODEL, source)),
+                instance: Box::new(fake(MODEL, ASR, "cpu")),
             },
         )
         .await;
@@ -314,10 +383,13 @@ mod tests {
             &daemon.post_processor,
             LoadedModel {
                 definition: cleanup,
-                instance: Box::new(fake("cleanup", CLEANUP)),
+                instance: Box::new(fake("cleanup", CLEANUP, "remote")),
             },
         )
         .await;
+        if setup.measured {
+            measured(&daemon, SCALE).await;
+        }
         (daemon, seen)
     }
 
@@ -335,7 +407,7 @@ mod tests {
             text: "ship it now".to_string(),
             words: Some(Words {
                 heard_by: HeardBy {
-                    backend: "app.super-voice.qwen-asr".to_string(),
+                    backend: "app.x.asr".to_string(),
                     model: MODEL.to_string(),
                 },
                 scale: SCALE,
@@ -345,7 +417,7 @@ mod tests {
     }
 
     /// The final pass asks for words only when the model reports them, the
-    /// daemon has its scale, and the post-processor will read them.
+    /// daemon has measured its scale, and the post-processor will read them.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn words_are_asked_for_only_when_they_will_be_read() {
         for (setup, asked) in [
@@ -385,9 +457,10 @@ mod tests {
         }
     }
 
-    /// The words are asked of the model they were decided for, with its scale.
-    /// A model that took the slot since, with another scale or none, is not
-    /// asked.
+    /// The words are asked of the model they were decided for, on the
+    /// framework it was measured on, with its scale. A model that took the
+    /// slot since is not asked, nor is the same model moved to another
+    /// framework: their numbers are not on this scale.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn words_are_asked_only_of_the_model_they_were_decided_for() {
         let (daemon, _) = setup_daemon(&ALL).await;
@@ -397,14 +470,22 @@ mod tests {
         assert_eq!(wanted.scale_for(loaded), Some(SCALE));
         drop(guard);
 
-        let (other, _) = setup_daemon(&Setup {
-            measured: false,
-            ..ALL
-        })
-        .await;
-        let guard = other.model.read().await;
-        let unmeasured = guard.as_ref().expect("loaded");
-        assert_eq!(wanted.scale_for(unmeasured), None);
+        for (name, device) in [("asr-small", "cpu"), (MODEL, "cuda")] {
+            let other = LoadedModel {
+                definition: definition(
+                    name,
+                    ASR,
+                    vec![Device::Cpu],
+                    VoiceModel::new(ModelRole::Transcription),
+                ),
+                instance: Box::new(FakeModel {
+                    info: ModelInfoData::new(name, ASR, false, false, Duration::from_secs(1)),
+                    device,
+                    seen: Arc::default(),
+                }),
+            };
+            assert_eq!(wanted.scale_for(&other), None, "{name} on {device}");
+        }
     }
 
     /// With a model's word confidence turned off, it is not asked for words, so
@@ -421,8 +502,9 @@ mod tests {
                 said.word_confidence,
                 Some(ModelWordConfidence {
                     reported: true,
-                    scaled: true,
-                    enabled: Some(enabled)
+                    scale: Some(ScaleState::Measured),
+                    enabled: Some(enabled),
+                    ..ModelWordConfidence::default()
                 })
             );
         };
@@ -432,26 +514,25 @@ mod tests {
         assert!(daemon.words_wanted().await.is_some());
     }
 
-    /// A model the daemon has no scale for says so, and keeps its setting: it
-    /// takes effect once the daemon can scale the model.
+    /// A model the daemon has not measured says so, and keeps its setting: it
+    /// takes effect once the model is measured.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_model_without_a_scale_says_so() {
+    async fn a_model_not_measured_says_so() {
         let (daemon, _) = setup_daemon(&Setup {
             measured: false,
             ..ALL
         })
         .await;
-        let said = daemon
-            .handle_get_model_word_confidence(UNMEASURED, MODEL)
-            .await;
+        let said = daemon.handle_get_model_word_confidence(ASR, MODEL).await;
         let state = ModelWordConfidence {
             reported: true,
-            scaled: false,
+            scale: Some(ScaleState::NotMeasured),
             enabled: Some(true),
+            ..ModelWordConfidence::default()
         };
         assert_eq!(said.word_confidence, Some(state));
         let set = daemon
-            .handle_set_model_word_confidence(UNMEASURED.to_string(), MODEL.to_string(), false)
+            .handle_set_model_word_confidence(ASR.to_string(), MODEL.to_string(), false)
             .await;
         let state = ModelWordConfidence {
             enabled: Some(false),
@@ -461,20 +542,17 @@ mod tests {
     }
 
     /// A model that reports no word confidence has no setting to read or
-    /// change.
+    /// change, and no scale.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_model_without_word_confidence_has_no_setting() {
         let (daemon, _) = setup_daemon(&Setup {
             reports: false,
+            measured: false,
             ..ALL
         })
         .await;
         let said = daemon.handle_get_model_word_confidence(ASR, MODEL).await;
-        let state = ModelWordConfidence {
-            scaled: true,
-            ..ModelWordConfidence::default()
-        };
-        assert_eq!(said.word_confidence, Some(state));
+        assert_eq!(said.word_confidence, Some(ModelWordConfidence::default()));
         let refused = daemon
             .handle_set_model_word_confidence(ASR.to_string(), MODEL.to_string(), false)
             .await;
@@ -502,7 +580,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(words).unwrap(),
             serde_json::json!({
-                "transcription_backend": "app.super-voice.qwen-asr",
+                "transcription_backend": "app.x.asr",
                 "transcription_model": MODEL,
                 "words": [
                     // What the research's code gives for 0.98, 1.0 and 0.25.
@@ -523,9 +601,15 @@ mod tests {
         let (daemon, seen) = setup_daemon(&ALL).await;
         let transcript = heard();
         let expected = transcript.words.clone().unwrap().heard_by;
-        let definition = definition("other", ASR, VoiceModel::new(ModelRole::Transcription));
+        let definition = definition(
+            "other",
+            ASR,
+            vec![Device::Cpu],
+            VoiceModel::new(ModelRole::Transcription),
+        );
         let instance = Box::new(FakeModel {
             info: ModelInfoData::new("other", ASR, false, true, Duration::from_secs(1)),
+            device: "cpu",
             seen: Arc::default(),
         });
         let other = LoadedModel {

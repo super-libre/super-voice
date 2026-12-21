@@ -165,6 +165,10 @@ pub struct SuperSTTDaemon {
     // event. Every load and unload of either feature tells it. See
     // `crate::daemon::backend_memory`.
     pub(crate) backend_memory: Arc<crate::daemon::backend_memory::BackendMemoryWatch>,
+    // The scale each speech model's word confidence goes on, as the daemon
+    // measured it on this computer, and how far it is with the next. See
+    // `crate::daemon::word_confidence`.
+    pub(crate) word_scales: Arc<crate::daemon::word_confidence::WordScales>,
     /// Text to speech: the daemon's second feature, built on the same config,
     /// event bus, secrets and limits as everything above.
     pub tts: crate::tts::daemon::types::SuperTTSDaemon,
@@ -232,6 +236,9 @@ pub(crate) async fn test_daemon() -> SuperSTTDaemon {
         // In memory: no daemon test reads or writes the user's secrets file.
         secrets: Secrets::in_memory(),
         backend_memory: Arc::clone(&tts.backend_memory),
+        // In memory, with no reference: no test measures a model unless it
+        // gives the daemon one.
+        word_scales: Arc::default(),
         tts,
     }
 }

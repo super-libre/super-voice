@@ -245,8 +245,8 @@ pub struct ScaledWord {
     pub alternatives: Vec<String>,
 }
 
-/// Whether a model reports word confidence, whether the daemon can scale it,
-/// and whether the user lets it be used:
+/// Whether a model reports word confidence, how far the daemon is with its
+/// scale, and whether the user lets it be used:
 /// `GET /stt/pipeline/{stage}/model/{model}/word_confidence`.
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,15 +254,37 @@ pub struct ModelWordConfidence {
     /// Whether the model reports word confidence: its manifest declares
     /// `reports_word_confidence`.
     pub reported: bool,
-    /// Whether the daemon has a scale for the model's numbers. For now, only
-    /// a model it has one for gives a post-processor words. `false` from a
-    /// daemon older than the field.
-    #[serde(default)]
-    pub scaled: bool,
+    /// How far the daemon is with measuring the model's scale. Only a
+    /// measured model gives a post-processor words. Present only for a model
+    /// that reports word confidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<ScaleState>,
+    /// While the model is measured: how many clips of the reference it has
+    /// heard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clips_done: Option<usize>,
+    /// While the model is measured: how many clips the reference has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_clips: Option<usize>,
     /// Whether the model's word confidence is used. Present only for a model
     /// that reports it: another has no such setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+}
+
+/// How far the daemon is with a model's scale: the two numbers it measures
+/// the model's word confidence for, once, on public speech it ships.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScaleState {
+    /// Not measured yet. The model gives a post-processor no words.
+    NotMeasured,
+    /// Being measured. The model gives a post-processor no words until it is
+    /// done.
+    Measuring,
+    /// Measured: the model's words reach a post-processor on its scale.
+    Measured,
 }
 
 /// Why a backend's word list was dropped. The transcript is kept either way.

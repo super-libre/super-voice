@@ -36,10 +36,12 @@ struct WordConfidenceBody {
     tag = "pipeline",
     summary = "Read whether a model's word confidence is used",
     description = "\
-Whether this model reports how sure it is of each word, whether the daemon has a \
-scale for its numbers, and if it reports them, whether the daemon uses them. For now, \
-only a model the daemon has a scale for gives the post-processor words. `enabled` is \
-absent for a model that reports none: it has no setting to show.",
+Whether this model reports how sure it is of each word, and if it does, how far the \
+daemon is with its scale and whether it uses them. The daemon measures a model's scale \
+once, the first time it is loaded, on public speech it ships, and again when its \
+backend, version or framework changes. Until then the model gives the post-processor \
+no words. `scale`, `clips_done`, `total_clips` and `enabled` are absent for a model that \
+reports none.",
     params(
         ("stage" = u32, Path,
          description = "Pipeline position: `1` transcribes, `2` post-processes. A position that does not exist is a `404 unknown_stage`.",
@@ -79,7 +81,8 @@ async fn get_model_word_confidence(
     summary = "Set whether a model's word confidence is used",
     description = "\
 On by default. Off, the daemon does not ask the model for its words, and the \
-post-processor gets the transcript alone. It applies from the next take, with no reload.
+post-processor gets the transcript alone. It applies from the next take, with no reload. \
+Turned on, a loaded model the daemon has not measured yet is measured.
 
 Only a model that reports word confidence has the setting; any other is refused.",
     params(

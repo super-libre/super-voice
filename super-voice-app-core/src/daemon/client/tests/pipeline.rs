@@ -9,7 +9,7 @@ use crate::daemon::client::v1::pipeline::{
     self, backend, device, language, model, stage, word_confidence,
 };
 use crate::state::Stage;
-use super_voice_shared::word_confidence::ModelWordConfidence;
+use super_voice_shared::word_confidence::{ModelWordConfidence, ScaleState};
 
 const SOURCE: &str = "github.com/super-stt/openai";
 
@@ -206,7 +206,13 @@ async fn a_models_word_confidence_is_set_and_read() {
     let daemon = FakeDaemon::start().await;
     daemon.reply(Reply::json(&json!({
         "status": "success",
-        "word_confidence": { "reported": true, "scaled": true, "enabled": false },
+        "word_confidence": {
+            "reported": true,
+            "scale": "measuring",
+            "clips_done": 12,
+            "total_clips": 67,
+            "enabled": false
+        },
     })));
     let model = "org/whisper".to_string();
     let state = word_confidence::set_model_word_confidence(model.clone(), false)
@@ -223,7 +229,9 @@ async fn a_models_word_confidence_is_set_and_read() {
         state,
         ModelWordConfidence {
             reported: true,
-            scaled: true,
+            scale: Some(ScaleState::Measuring),
+            clips_done: Some(12),
+            total_clips: Some(67),
             enabled: Some(false)
         }
     );

@@ -40,6 +40,8 @@ impl SuperSTTDaemon {
         }
         debug!("Audio validation completed");
 
+        // Measuring a model's word confidence waits until this is done.
+        let turn = self.word_scales.turn();
         // Every stage the transcript runs through loads at once. A load that
         // fails is logged; this answer's code says only that no model is
         // loaded, which the inference below reports.
@@ -65,6 +67,7 @@ impl SuperSTTDaemon {
             .run_transcription(processed_audio, language.as_deref(), extra.as_ref())
             .await;
         // The models' idle time starts when the transcription ends.
+        drop(turn);
         self.finished_using_pipeline();
 
         // Handle the result of the transcription task

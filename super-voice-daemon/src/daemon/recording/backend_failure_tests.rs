@@ -21,7 +21,7 @@ use hyper_util::rt::TokioIo;
 use super_engine_daemon::realtime::WsFrame;
 use super_engine_daemon::stage::ModelId;
 use super_voice_registry_types::manifest::{Device, ModelRole, VoiceModel};
-use super_voice_shared::word_confidence::{HeardBy, Transcript, Words};
+use super_voice_shared::word_confidence::{HeardBy, Scale, Transcript, Words};
 use tokio::sync::watch;
 
 use super::Undecoded;
@@ -31,6 +31,7 @@ use crate::daemon::device_management::PipelineStage;
 use crate::daemon::events::Topic;
 use crate::daemon::test_fixtures::{install_backends, openai_backend, transcription_model};
 use crate::daemon::types::{LoadedModel, SuperSTTDaemon, put_model, test_daemon};
+use crate::daemon::word_confidence::measured;
 use crate::stt_models::ModelDefinition;
 use crate::stt_models::subprocess::{
     BackendProcess, Limits, SessionSink, SessionStream, SubprocessBackend,
@@ -276,11 +277,12 @@ impl BackendProcess for Process {
     }
 }
 
-/// The model every take here runs on. It is named as a model the daemon has a
-/// scale for, so a take asks for its words when a post-processor reads them.
+/// The model every take here runs on. It reports word confidence, so a take
+/// asks for its words once the daemon has measured it and a post-processor
+/// reads them.
 fn realtime_model() -> ModelDefinition {
-    let mut model = transcription_model("github.com/super-libre/super-stt-qwen");
-    model.name = "qwen3-asr-1.7b".to_string();
+    let mut model = transcription_model("github.com/x/local-realtime");
+    model.name = "local-realtime".to_string();
     model.supported_devices = vec![Device::Cpu];
     model.realtime = true;
     model.product.reports_word_confidence = true;
@@ -335,9 +337,12 @@ async fn daemon_holding(model: LoadedModel, next: &[Process]) -> SuperSTTDaemon 
     daemon
 }
 
-/// [`daemon_with`], with a post-processor selected that reads words.
+/// [`daemon_with`], with a post-processor selected that reads words, and the
+/// model measured.
 async fn daemon_that_reads_words(running: &Process, next: &[Process]) -> SuperSTTDaemon {
-    with_a_reader(daemon_with(running, next).await).await
+    let daemon = with_a_reader(daemon_with(running, next).await).await;
+    measured(&daemon, Scale::new(7.744, 2.643)).await;
+    daemon
 }
 
 /// `daemon`, with a post-processor selected that reads words.
@@ -638,19 +643,13 @@ async fn words_nothing_reads_are_not_asked_for() {
     }
 }
 
-/// A model the daemon has no scale for is not asked for words, though a
+/// A model the daemon has not measured is not asked for words, though a
 /// post-processor reads them, in a session or a one-shot transcription.
 #[tokio::test]
-async fn a_model_without_a_scale_is_not_asked_for_words() {
+async fn a_model_not_measured_is_not_asked_for_words() {
     for session in [Session::Finishes, Session::NeverOpens] {
         let running = Process::new(session, OneShot::Transcribes);
-        let mut definition = realtime_model();
-        definition.source = "github.com/x/local-realtime".to_string();
-        let unmeasured = LoadedModel {
-            definition,
-            instance: instance(&running),
-        };
-        let daemon = with_a_reader(daemon_holding(unmeasured, &[]).await).await;
+        let daemon = with_a_reader(daemon_with(&running, &[]).await).await;
 
         let heard = transcript_of(&daemon, vec![0.1; 1600]).await.unwrap();
         assert_eq!(heard, Transcript::text(WORDS));
