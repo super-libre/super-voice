@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::{HeardBy, MAX_WORDS, Rejected, Word, Words, aligns, realign};
+use super::{HeardBy, MAX_WORDS, Rejected, Scale, Word, Words, aligns, realign};
 
 fn heard_by() -> HeardBy {
     HeardBy {
@@ -12,9 +12,12 @@ fn heard_by() -> HeardBy {
     }
 }
 
+/// Qwen3-ASR 1.7B's scale, as the daemon's table has it.
+const QWEN_1_7B: Scale = Scale::new(7.744, 2.643);
+
 /// [`super::read_words`] from the model [`heard_by`] names.
 fn read_words(response: &Value, transcription: &str) -> Result<Option<Words>, Rejected> {
-    super::read_words(response, transcription, heard_by())
+    super::read_words(response, transcription, heard_by(), QWEN_1_7B)
 }
 
 fn sure(text: &str, confidence: f64) -> Word {
@@ -32,15 +35,45 @@ fn confidences(words: &[Word]) -> Vec<f64> {
     words.iter().map(|w| w.confidence).collect()
 }
 
-/// The contract's example goes to a post-processor as the backend sent it,
-/// with the model that heard it.
+/// The scale matches the research's, `(logit(clip(raw)) - centre) / spread`
+/// with the model's own number clipped to 1e-4 and 1 - 1e-4, to the last
+/// digits. A word the model is wholly sure or unsure of gets the scale's end,
+/// not an infinity.
 #[test]
-fn words_go_on_as_they_came() {
+fn the_scale_matches_the_research() {
+    let whisper = Scale::new(4.230, 2.584);
+    // Worked out with the research's own code, in Python.
+    for (scale, raw, expected) in [
+        (QWEN_1_7B, 0.0, -6.41477123230263),
+        (QWEN_1_7B, 1e-5, -6.41477123230263),
+        (QWEN_1_7B, 0.25, -3.345672451255433),
+        (QWEN_1_7B, 0.5, -2.930003783579266),
+        (QWEN_1_7B, 0.9, -2.0986664482269317),
+        (QWEN_1_7B, 0.99, -1.191403764610447),
+        (QWEN_1_7B, 1.0, 0.5547636651441392),
+        (whisper, 0.0, -5.201331411368363),
+        (whisper, 0.5, -1.6369969040247678),
+        (whisper, 0.99, 0.14130025160007292),
+        (whisper, 1.0, 1.9273376033188696),
+    ] {
+        let scaled = scale.scaled(raw);
+        assert!(
+            (scaled - expected).abs() < 1e-12,
+            "{raw}: {scaled} != {expected}"
+        );
+    }
+}
+
+/// The words a post-processor gets: the contract's example, each number on the
+/// shared scale and named for what it is, with the model that heard them.
+/// The model's own number does not go on.
+#[test]
+fn a_post_processor_gets_the_words_scaled() {
     let words = json!([
-        { "text": "Ship", "confidence": 0.998_765 },
-        { "text": "the", "confidence": 0.999 },
-        { "text": "Kokoro", "confidence": 0.31, "alternatives": ["cocoa", "Corolla"] },
-        { "text": "build.", "confidence": 1 }
+        { "text": "Ship", "confidence": 1.0 },
+        { "text": "the", "confidence": 0.99 },
+        { "text": "Kokoro", "confidence": 0.5, "alternatives": ["cocoa", "Corolla"] },
+        { "text": "build.", "confidence": 0.0 }
     ]);
     let response = json!({
         "status": "success", "transcription": "Ship the Kokoro build.", "words": words
@@ -49,16 +82,18 @@ fn words_go_on_as_they_came() {
         .expect("valid")
         .expect("present");
     assert!(read.aligns_with("Ship the Kokoro build."));
+    let scaled = serde_json::to_value(read.scaled()).unwrap();
+    let z = |raw| QWEN_1_7B.scaled(raw);
     assert_eq!(
-        serde_json::to_value(&read).unwrap(),
+        scaled,
         json!({
             "transcription_backend": "app.x.asr",
             "transcription_model": "asr",
             "words": [
-                { "text": "Ship", "confidence": 0.998_765 },
-                { "text": "the", "confidence": 0.999 },
-                { "text": "Kokoro", "confidence": 0.31, "alternatives": ["cocoa", "Corolla"] },
-                { "text": "build.", "confidence": 1.0 }
+                { "text": "Ship", "scaled_confidence": z(1.0) },
+                { "text": "the", "scaled_confidence": z(0.99) },
+                { "text": "Kokoro", "scaled_confidence": z(0.5), "alternatives": ["cocoa", "Corolla"] },
+                { "text": "build.", "scaled_confidence": z(0.0) }
             ]
         })
     );

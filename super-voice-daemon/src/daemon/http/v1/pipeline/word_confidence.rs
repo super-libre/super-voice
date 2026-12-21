@@ -36,9 +36,10 @@ struct WordConfidenceBody {
     tag = "pipeline",
     summary = "Read whether a model's word confidence is used",
     description = "\
-Whether this model reports how sure it is of each word, and if it does, whether the \
-daemon uses it. `enabled` is absent for a model that reports none: it has no setting \
-to show.",
+Whether this model reports how sure it is of each word, whether the daemon has a \
+scale for its numbers, and if it reports them, whether the daemon uses them. For now, \
+only a model the daemon has a scale for gives the post-processor words. `enabled` is \
+absent for a model that reports none: it has no setting to show.",
     params(
         ("stage" = u32, Path,
          description = "Pipeline position: `1` transcribes, `2` post-processes. A position that does not exist is a `404 unknown_stage`.",

@@ -206,7 +206,7 @@ async fn a_models_word_confidence_is_set_and_read() {
     let daemon = FakeDaemon::start().await;
     daemon.reply(Reply::json(&json!({
         "status": "success",
-        "word_confidence": { "reported": true, "enabled": false },
+        "word_confidence": { "reported": true, "scaled": true, "enabled": false },
     })));
     let model = "org/whisper".to_string();
     let state = word_confidence::set_model_word_confidence(model.clone(), false)
@@ -223,6 +223,7 @@ async fn a_models_word_confidence_is_set_and_read() {
         state,
         ModelWordConfidence {
             reported: true,
+            scaled: true,
             enabled: Some(false)
         }
     );

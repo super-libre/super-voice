@@ -242,7 +242,7 @@ impl SuperSTTDaemon {
 #[cfg(test)]
 mod tests {
     use super::{join_parts, join_transcripts, kept_before_phrase, kept_part};
-    use super_voice_shared::word_confidence::{HeardBy, Transcript, Word, Words};
+    use super_voice_shared::word_confidence::{HeardBy, Scale, Transcript, Word, Words};
 
     fn heard(text: &str, confidence: f64) -> Transcript {
         Transcript {
@@ -252,6 +252,7 @@ mod tests {
                     backend: "app.x.asr".to_string(),
                     model: "asr".to_string(),
                 },
+                scale: Scale::new(4.0, 2.0),
                 words: text
                     .split_whitespace()
                     .map(|w| Word {

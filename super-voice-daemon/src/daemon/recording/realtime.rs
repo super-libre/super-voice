@@ -35,7 +35,6 @@ use crate::daemon::device_management::PipelineStage;
 use crate::daemon::model_management::idle::PipelineLoad;
 use crate::daemon::types::SuperSTTDaemon;
 use crate::output::typer::Typer;
-use crate::stt_models::dispatch::words_from;
 use crate::stt_models::v1::{Asked, build_start_frame, read_json, transcript_of};
 use crate::stt_models::wasm::ws_host::{
     CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame,
@@ -144,7 +143,7 @@ impl SuperSTTDaemon {
         let session_fut = loaded.instance.realtime_session(transport, extra);
         let asked = Asked {
             model: loaded.instance.info(),
-            words: words_from(loaded, words),
+            words: words.and_then(|w| w.scale_for(loaded)),
         };
         let pump = self.pump_take(
             session,
@@ -217,7 +216,7 @@ impl SuperSTTDaemon {
             sent_samples: 0,
             limit_reached: false,
         };
-        let start = build_start_frame(TARGET_RATE, language, asked.words);
+        let start = build_start_frame(TARGET_RATE, language, asked.words.is_some());
         if !self.send_frame(&mut feed, WsFrame::Text(start)).await? {
             warn!("realtime session ended before the start frame was accepted");
             return Ok(None);
@@ -469,7 +468,7 @@ pub(super) mod tests {
         );
         let asked = Asked {
             model: &model,
-            words: true,
+            words: Some(super_voice_shared::word_confidence::Scale::new(4.0, 2.0)),
         };
         super::classify_frame(frame, &asked)
     }

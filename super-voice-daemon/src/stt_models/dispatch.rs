@@ -18,9 +18,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use super_voice_shared::models::contexts::ExtraContext;
-use super_voice_shared::word_confidence::{Transcript, Words};
+use super_voice_shared::word_confidence::{ScaledWords, Transcript};
 
-use crate::daemon::types::{LoadedModel, SharedLoadedModel};
+use crate::daemon::types::SharedLoadedModel;
+use crate::daemon::word_confidence::WordsWanted;
 
 /// Why a single transcription dispatch did not produce text.
 pub(crate) enum DispatchError {
@@ -49,13 +50,13 @@ pub(crate) async fn dispatch_transcription(
     language: Option<String>,
     extra: Option<ExtraContext>,
 ) -> Result<String, DispatchError> {
-    dispatch_transcript(model, processed_audio, sample_rate, language, extra, false)
+    dispatch_transcript(model, processed_audio, sample_rate, language, extra, None)
         .await
         .map(|t| t.text)
 }
 
-/// [`dispatch_transcription`], asking the backend for per-word confidence when
-/// `words` is set, and returning the words it sent beside the text. Only a
+/// [`dispatch_transcription`], asking the backend for the `words` a final pass
+/// wants, and returning the words it sent beside the text. Only a
 /// final pass whose post-processor reads words asks; every other pass is
 /// [`dispatch_transcription`].
 pub(crate) async fn dispatch_transcript(
@@ -64,7 +65,7 @@ pub(crate) async fn dispatch_transcript(
     sample_rate: u32,
     language: Option<String>,
     extra: Option<ExtraContext>,
-    words: bool,
+    words: Option<WordsWanted>,
 ) -> Result<Transcript, DispatchError> {
     let waiting = Instant::now();
     let is_online = {
@@ -81,7 +82,7 @@ pub(crate) async fn dispatch_transcript(
         let Some(loaded) = guard.get_mut() else {
             return Err(DispatchError::NotLoaded);
         };
-        let words = words_from(loaded, words);
+        let words = words.as_ref().and_then(|w| w.scale_for(loaded));
         loaded
             .instance
             .transcribe_words(
@@ -104,7 +105,7 @@ pub(crate) async fn dispatch_transcript(
             let Some(loaded) = guard.get_mut() else {
                 return Err(DispatchError::NotLoaded);
             };
-            let words = words_from(loaded, words);
+            let words = words.as_ref().and_then(|w| w.scale_for(loaded));
             handle
                 .block_on(loaded.instance.transcribe_words(
                     &processed_audio,
@@ -118,12 +119,6 @@ pub(crate) async fn dispatch_transcript(
         .await
         .map_err(DispatchError::Join)?
     }
-}
-
-/// Whether to ask `loaded` for words: `words`, unless a model that reports
-/// none took the slot since they were decided.
-pub(crate) fn words_from(loaded: &LoadedModel, words: bool) -> bool {
-    words && loaded.definition.product.reports_word_confidence
 }
 
 /// Say how long a transcription waited for the model slot: another pass, or a
@@ -144,14 +139,14 @@ fn log_model_wait(waited: Duration) {
 /// own policy. The daemon's policy is best-effort: see
 /// [`SuperSTTDaemon::post_process_transcript`](crate::daemon::types::SuperSTTDaemon).
 ///
-/// `words` is the transcript's words and what their confidence is, for a
+/// `words` is the transcript's words on their model's scale, for a
 /// post-processor that reads them; `None` sends the text alone.
 pub(crate) async fn dispatch_post_process(
     post_processor: &SharedLoadedModel,
     text: String,
     language: Option<String>,
     extra: Option<ExtraContext>,
-    words: Option<Words>,
+    words: Option<ScaledWords>,
 ) -> Result<String, DispatchError> {
     let is_online = {
         let guard = post_processor.read().await;
@@ -439,19 +434,6 @@ mod tests {
             "the resolved language must reach the backend unchanged"
         );
         assert_eq!(*seen_len.lock().unwrap(), Some(1234));
-    }
-
-    /// A model that took the slot since the words were decided is asked for
-    /// them only when it reports them.
-    #[tokio::test]
-    async fn words_are_asked_only_of_a_model_that_reports_them() {
-        let (model, _, _) = loaded(true, Outcome::Ok("ok".to_string())).await;
-        let mut guard = model.write().await;
-        let loaded = guard.get_mut().unwrap();
-        assert!(!words_from(loaded, true), "it reports none");
-        loaded.definition.product.reports_word_confidence = true;
-        assert!(words_from(loaded, true));
-        assert!(!words_from(loaded, false), "not wanted");
     }
 
     /// A dictation's own context reaches both stages, as the language does.

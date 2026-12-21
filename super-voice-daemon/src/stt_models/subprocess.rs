@@ -33,7 +33,7 @@ use crate::stt_models::transcribe::{
 use futures::{Sink, Stream, StreamExt as _};
 use super_engine_daemon::realtime::{ConsumerStreamTransport, WsFrame};
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
-use super_voice_shared::word_confidence::{Transcript, Words};
+use super_voice_shared::word_confidence::{Scale, ScaledWords, Transcript};
 
 const SAMPLE_RATE: u32 = 16000;
 
@@ -409,7 +409,7 @@ impl Transcribe for SubprocessBackend {
         language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> Result<String> {
-        self.transcribe_words(audio, sample_rate, language, extra, false)
+        self.transcribe_words(audio, sample_rate, language, extra, None)
             .await
             .map(|t| t.text)
     }
@@ -420,12 +420,16 @@ impl Transcribe for SubprocessBackend {
         sample_rate: u32,
         language: Option<&str>,
         extra: Option<&ExtraContext>,
-        words: bool,
+        words: Option<Scale>,
     ) -> Result<Transcript> {
         // The daemon owns resampling; backends receive 16 kHz.
         let audio16 = resample(audio, sample_rate, SAMPLE_RATE, ResampleQuality::Fast)?;
-        let body =
-            crate::stt_models::v1::build_transcribe_body(&audio16, SAMPLE_RATE, language, words)?;
+        let body = crate::stt_models::v1::build_transcribe_body(
+            &audio16,
+            SAMPLE_RATE,
+            language,
+            words.is_some(),
+        )?;
         let headers = self.model_headers(extra);
         let request = self
             .backend
@@ -466,7 +470,7 @@ impl Transcribe for SubprocessBackend {
         text: &str,
         language: Option<&str>,
         extra: Option<&ExtraContext>,
-        words: Option<&Words>,
+        words: Option<&ScaledWords>,
     ) -> Result<String> {
         let body = crate::stt_models::v1::build_process_body(text, language, words)?;
         let (status, resp) = self

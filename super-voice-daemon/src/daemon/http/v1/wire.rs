@@ -762,7 +762,8 @@ impl FromDaemon for ModelLanguageState {
     }
 }
 
-/// Whether a model reports word confidence, and whether it is used.
+/// Whether a model reports word confidence, whether the daemon can scale it,
+/// and whether it is used.
 #[derive(Serialize, ToSchema)]
 pub(crate) struct ModelWordConfidenceState {
     #[schema(example = "success")]

@@ -290,7 +290,7 @@ pub struct VoiceModel {
     pub replaced_word_confidence: Option<serde::de::IgnoredAny>,
 
     /// Speech to text, a post-processor: hand it the transcript's words with
-    /// their confidence on `POST /v1/process`. Default `false`, which means no
+    /// their scaled confidence on `POST /v1/process`. Default `false`, which means no
     /// `words` are sent. Refused on any other role.
     ///
     /// Not tied to a contract generation either: a daemon that does not know

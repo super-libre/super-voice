@@ -138,11 +138,11 @@ impl SuperSTTDaemon {
 
         // Checked only now, against the processor the text is about to reach.
         let words = match words {
-            Some(words) if self.post_processor_reads_words().await => Some(words),
+            Some(words) if self.post_processor_reads_words().await => Some(words.scaled()),
             _ => None,
         };
         if let Some(words) = &words {
-            debug!("{} words with their confidence", words.words.len());
+            debug!("{} words with their scaled confidence", words.words.len());
         }
 
         let start = std::time::Instant::now();

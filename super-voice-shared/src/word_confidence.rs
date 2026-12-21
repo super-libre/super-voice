@@ -4,7 +4,8 @@
 //! A backend whose model declares `reports_word_confidence` may send `words`
 //! beside its transcript: each word's text, the model's own number for how sure
 //! it is of it as a `confidence` from 0 to 1, and maybe the model's other
-//! guesses. The daemon passes the words on with the model they came from:
+//! guesses. The number means something else from each model, so the daemon puts
+//! it on one scale for every model before a post-processor sees it:
 //!
 //! 1. [`read_words`] checks what the backend sent, and refuses the whole list
 //!    when it is malformed or does not line up with the transcript (the words,
@@ -12,6 +13,8 @@
 //!    bad list never fails a transcription.
 //! 2. [`Words::realign`] carries the words through the daemon's own edits to the
 //!    text (the user's corrections, a keep-listening phrase cut off).
+//! 3. [`Words::scaled`] puts each number on the model's [`Scale`], for the
+//!    post-processor.
 //!
 //! See `docs/protocol/backend/contract.md`, "Word confidence".
 
@@ -56,13 +59,50 @@ pub struct HeardBy {
     pub model: String,
 }
 
-/// The words of one transcript and the model that heard them: what a
-/// `POST /v1/process` request carries beside the text.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// How the daemon puts one model's numbers on the scale every model shares.
+///
+/// A word's number, clipped to [`Scale::CLIP`] and `1 - CLIP`, is turned into
+/// log-odds, and the model's usual log-odds are taken away: `centre` and
+/// `spread` are their mean and standard deviation over every word of the speech
+/// the model was measured on. On the result, 0 is the model's usual sureness,
+/// and minus 1 is one spread less sure than usual, whichever model heard the
+/// word.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    /// The mean of the model's log-odds.
+    pub centre: f64,
+    /// Their standard deviation.
+    pub spread: f64,
+}
+
+impl Scale {
+    /// How close to 0 and to 1 a number may come before it is clipped: nearer
+    /// than this, a model's numbers say nothing more, and the log-odds of 0
+    /// and 1 are infinite.
+    pub const CLIP: f64 = 1e-4;
+
+    /// The scale of a model whose log-odds have this `centre` and `spread`.
+    #[must_use]
+    pub const fn new(centre: f64, spread: f64) -> Self {
+        Self { centre, spread }
+    }
+
+    /// `confidence`, the model's own number, on the shared scale.
+    #[must_use]
+    pub fn scaled(self, confidence: f64) -> f64 {
+        let p = confidence.clamp(Self::CLIP, 1.0 - Self::CLIP);
+        ((p / (1.0 - p)).ln() - self.centre) / self.spread
+    }
+}
+
+/// The words of one transcript, the model that heard them and the scale its
+/// numbers go on.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Words {
     /// The model that transcribed them.
-    #[serde(flatten)]
     pub heard_by: HeardBy,
+    /// The scale that model's numbers go on.
+    pub scale: Scale,
     /// One per whitespace-separated word of the transcript, in order.
     pub words: Vec<Word>,
 }
@@ -83,20 +123,39 @@ impl Words {
         Some(Self {
             words,
             heard_by: self.heard_by.clone(),
+            scale: self.scale,
         })
+    }
+
+    /// The words as a post-processor gets them: each number on the model's
+    /// scale.
+    #[must_use]
+    pub fn scaled(&self) -> ScaledWords {
+        let words = self
+            .words
+            .iter()
+            .map(|word| ScaledWord {
+                text: word.text.clone(),
+                scaled_confidence: self.scale.scaled(word.confidence),
+                alternatives: word.alternatives.clone(),
+            })
+            .collect();
+        ScaledWords {
+            heard_by: self.heard_by.clone(),
+            words,
+        }
     }
 }
 
 /// One word of a transcript.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Word {
     /// The word as it appears in the transcript, punctuation attached.
     pub text: String,
-    /// How sure the model is of it, from 0 to 1.
+    /// The model's own number for how sure it is of it, from 0 to 1.
     pub confidence: f64,
     /// The model's other guesses, likeliest first, without the punctuation the
     /// word carries.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<String>,
 }
 
@@ -112,14 +171,44 @@ impl Word {
     }
 }
 
-/// Whether a model reports word confidence, and whether the user lets it be
-/// used: `GET /stt/pipeline/{stage}/model/{model}/word_confidence`.
+/// The words of one transcript as a post-processor gets them, with the model
+/// that heard them: what a `POST /v1/process` request carries beside the text.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ScaledWords {
+    /// The model that transcribed them.
+    #[serde(flatten)]
+    pub heard_by: HeardBy,
+    /// One per whitespace-separated word of the transcript, in order.
+    pub words: Vec<ScaledWord>,
+}
+
+/// One word of a transcript, its number on the shared [`Scale`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ScaledWord {
+    /// The word as it appears in the transcript, punctuation attached.
+    pub text: String,
+    /// How sure the model is of it, on the shared scale: 0 is the model's
+    /// usual sureness, minus 1 one spread less sure than usual.
+    pub scaled_confidence: f64,
+    /// The model's other guesses, likeliest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<String>,
+}
+
+/// Whether a model reports word confidence, whether the daemon can scale it,
+/// and whether the user lets it be used:
+/// `GET /stt/pipeline/{stage}/model/{model}/word_confidence`.
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelWordConfidence {
     /// Whether the model reports word confidence: its manifest declares
     /// `reports_word_confidence`.
     pub reported: bool,
+    /// Whether the daemon has a scale for the model's numbers. For now, only
+    /// a model it has one for gives a post-processor words. `false` from a
+    /// daemon older than the field.
+    #[serde(default)]
+    pub scaled: bool,
     /// Whether the model's word confidence is used. Present only for a model
     /// that reports it: another has no such setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,8 +237,9 @@ fn aligns(words: &[Word], text: &str) -> bool {
 }
 
 /// The checked words of a transcription result `response`, whose transcript
-/// is `transcription`, from the model `heard_by`: `Ok(None)` when it carries
-/// no `words`, and [`Rejected`] when they must be dropped.
+/// is `transcription`, from the model `heard_by`, whose numbers go on `scale`:
+/// `Ok(None)` when it carries no `words`, and [`Rejected`] when they must be
+/// dropped.
 ///
 /// Applies the contract's checks: `words` is a list of at most [`MAX_WORDS`],
 /// each with a text and a numeric confidence, which is clamped to 0 to 1, and
@@ -162,6 +252,7 @@ pub fn read_words(
     response: &Value,
     transcription: &str,
     heard_by: HeardBy,
+    scale: Scale,
 ) -> Result<Option<Words>, Rejected> {
     let listed = match response.get("words") {
         None | Some(Value::Null) => return Ok(None),
@@ -187,7 +278,11 @@ pub fn read_words(
     if !aligns(&words, transcription) {
         return Err(Rejected::Misaligned);
     }
-    Ok(Some(Words { heard_by, words }))
+    Ok(Some(Words {
+        heard_by,
+        scale,
+        words,
+    }))
 }
 
 /// A word's alternatives, kept in order: at most [`MAX_ALTERNATIVES`], none

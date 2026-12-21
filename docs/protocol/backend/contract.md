@@ -472,8 +472,8 @@ microphone; the daemon owns capture and always passes samples in
   "sample_rate": 16000,               // Hz
   "language":    "en",                // optional; must be in supported_languages
   "options": {                        // optional
-    // Send the transcript's words with their confidence. See "Word
-    // confidence" below.
+    // Send the transcript's words with the model's own number for each. See
+    // "Word confidence" below.
     "words": true
   }
 }
@@ -540,14 +540,14 @@ declared through its [`[[options]]` and `[[secrets]]`](./config.md#options).
   // daemon has words for the transcript. See "Words for a post-processor".
   "transcription_backend": "app.super-voice.whisper",
   "transcription_model": "whisper-large-v3-turbo",
-  "words": [ { "text": "um", "confidence": 0.97 }, … ]
+  "words": [ { "text": "um", "scaled_confidence": -0.42 }, … ]
 }
 ```
 
 | Field      | Type   | Required | Notes                                                                  |
 |------------|--------|----------|------------------------------------------------------------------------|
 | `text`     | string | yes      | The transcript to rewrite. Never empty — the daemon skips the call for an empty transcript. |
-| `words`    | array  | no       | The transcript's words with their confidence. Sent only to a model declaring [`reads_word_confidence = true`](./config.md#models). See [Words for a post-processor](#words-for-a-post-processor). |
+| `words`    | array  | no       | The transcript's words with their scaled confidence. Sent only to a model declaring [`reads_word_confidence = true`](./config.md#models). See [Words for a post-processor](#words-for-a-post-processor). |
 | `transcription_backend`, `transcription_model` | string | no | The model that transcribed them. Sent with `words`, and only with them. |
 | `language` | string | no       | BCP-47 tag the transcript was produced in, so the backend punctuates in the right language. Resolved the same way as on `/v1/transcribe`; omitted when the daemon has none. A transcript in a language the model does not declare is never sent: the daemon delivers it as transcribed (see [pipeline.md](../endpoints/v1/pipeline.md#post-processing-behavior)). |
 
@@ -590,9 +590,9 @@ manifest says it can, with
 [`reports_word_confidence = true`](./config.md#word-confidence). The backend
 returns that number and nothing else: it converts nothing and keeps no table.
 
-The daemon checks the words, carries them through its own edits to the text, and
-hands them to a post-processor that reads them. Everything here is optional on
-both sides:
+The daemon checks the words, carries them through its own edits to the text,
+puts each number on one scale for every model, and hands them to a
+post-processor that reads them. Everything here is optional on both sides:
 
 - An old backend never sends `words`; the daemon then behaves as before.
 - An old daemon never asks, and reads only `transcription`.
@@ -613,7 +613,9 @@ The daemon asks only when all of these hold:
 1. It is the final pass of a take or a clip, never a preview.
 2. Post-processing is on, and its model declares `reads_word_confidence`.
 3. The transcription model declares `reports_word_confidence`.
-4. The user has not
+4. The daemon has the model's two numbers for [scaling](#scaling) it. For now,
+   it has them only for the models that were measured.
+5. The user has not
    [turned its word confidence off](../endpoints/v1/pipeline/word_confidence.md).
 
 When a session fails, the daemon asks again in the request or session that
@@ -680,6 +682,37 @@ model and its backend, when:
 A confidence outside 0 to 1 is clamped. The daemon keeps at most 3 alternatives
 for a word, without empty ones, repeats, or the word itself.
 
+<a id="scaling"></a>
+#### Scaling
+
+The same number means something else from each model: one model is 0.99 sure of
+most words, another 0.9. So the daemon puts each model's numbers on one scale
+before a post-processor sees them, the same way for every model:
+
+1. It clips the number to 0.0001 and 0.9999, and takes its log-odds,
+   `ln(p / (1 - p))`.
+2. It takes away the model's `centre`, and divides by the model's `spread`.
+
+`centre` and `spread` are the mean and the standard deviation of those log-odds
+over every word of a large set of speech the model heard. On the result, 0 is
+the model's usual sureness, and minus 1 is one spread less sure than usual,
+whichever model heard the word.
+
+The daemon keeps the two numbers for each model it has them for, by the
+backend's `[backend].source` and the model's `name`. For now that is only the
+models that were measured. A model it has no numbers for gives the
+post-processor no words for now, exactly as if the feature were off.
+
+| Backend `source` | Model | `centre` | `spread` |
+|---|---|---|---|
+| `github.com/super-libre/super-stt-qwen` | `qwen3-asr-1.7b` | 7.744 | 2.643 |
+| `github.com/super-libre/super-stt-qwen` | `qwen3-asr-0.6b` | 6.872 | 3.020 |
+| `github.com/jorge-menjivar/super-stt-whisper` | `whisper-large-v3-turbo` | 4.230 | 2.584 |
+
+They were measured on the 4-bit builds the backends ship, over the training parts
+of three public sets of English speech: AMI meetings, Common Voice Spontaneous
+and Earnings-22 calls.
+
 #### Words for a post-processor
 
 `POST /v1/process` carries `words` and the model that transcribed them only for
@@ -693,12 +726,12 @@ words for the transcript:
   "transcription_backend": "app.super-voice.whisper",
   "transcription_model": "whisper-large-v3-turbo",
   "words": [
-    { "text": "Ship",    "confidence": 0.998 },
-    { "text": "the",     "confidence": 0.999 },
-    { "text": "Kokoro",  "confidence": 0.41, "alternatives": ["cocoa", "Corolla"] },
-    { "text": "build",   "confidence": 0.97 },
-    { "text": "on",      "confidence": 0.995 },
-    { "text": "Friday.", "confidence": 0.93 }
+    { "text": "Ship",    "scaled_confidence": 0.77 },
+    { "text": "the",     "scaled_confidence": 1.04 },
+    { "text": "Kokoro",  "scaled_confidence": -1.78, "alternatives": ["cocoa", "Corolla"] },
+    { "text": "build",   "scaled_confidence": -0.29 },
+    { "text": "on",      "scaled_confidence": 0.41 },
+    { "text": "Friday.", "scaled_confidence": -0.64 }
   ]
 }
 ```
@@ -707,16 +740,17 @@ words for the transcript:
 |---|---|---|
 | `transcription_backend` | string | The `[backend].id` of the backend that transcribed this transcript, as its `backend.toml` declares it. Its `[backend].source` when an old manifest has no `id`. |
 | `transcription_model` | string | The model's `name` in that `backend.toml`. A name is unique only inside its backend, so read the two together. |
-| `words` | array | The shape a transcription backend sends, lined up with `text` by the same rule, after the daemon's own edits: the user's corrections, a keep-listening phrase cut off, parts joined. |
-| `words[].confidence` | number | As the backend sent it. A word the user's correction wrote gets `1.0`: the user said how it is spelled. |
+| `words` | array | One per word, lined up with `text` by the same rule as a transcription backend's, after the daemon's own edits: the user's corrections, a keep-listening phrase cut off, parts joined. |
+| `words[].text` | string | The word as it appears in `text`, punctuation attached. |
+| `words[].scaled_confidence` | number | How sure the model was of the word, on the [shared scale](#scaling): 0 is the model's usual sureness, minus 1 one spread less sure. A word the user's correction wrote gets the top of the scale: the user said how it is spelled. |
 | `words[].alternatives` | array of string | Likeliest first, at most 3. Absent when none. |
 
-The two name the model that gave this transcript, even when the user has
-switched to another since. A take of several parts has words only when every part
-came with them from the same model.
+The model's own number does not go on. The two names say which model gave this
+transcript, even when the user has switched to another since. A take of several
+parts has words only when every part came with them from the same model.
 
-**The cutoff is the post-processor's.** The daemon sends every word's confidence
-and never decides which words to mark. With the
+**Which words to mark is the post-processor's choice.** The daemon sends every
+word's number and never decides which words are unsure. With the
 [model's setting](../endpoints/v1/pipeline/word_confidence.md) off, the
 post-processor gets no `words` at all.
 

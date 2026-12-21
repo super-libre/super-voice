@@ -716,7 +716,9 @@ async fn a_models_word_confidence_can_be_turned_off() {
         assert_eq!(status, StatusCode::OK);
     }
 
-    let state = |enabled: bool| serde_json::json!({ "reported": true, "enabled": enabled });
+    // The fixture's model is not one the daemon has a scale for, so it says
+    // so; its setting is kept all the same.
+    let state = |enabled: bool| serde_json::json!({ "reported": true, "scaled": false, "enabled": enabled });
     let (status, body) = get(&sock, path, &token).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["word_confidence"], state(true));
@@ -733,7 +735,7 @@ async fn a_models_word_confidence_can_be_turned_off() {
     ] {
         let (status, body) = get(&sock, other, &token).await;
         assert_eq!(status, StatusCode::OK, "body: {body}");
-        let none = serde_json::json!({ "reported": false });
+        let none = serde_json::json!({ "reported": false, "scaled": false });
         assert_eq!(body["word_confidence"], none);
         let (status, body) = post_req(&sock, other, &token, off.clone()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");

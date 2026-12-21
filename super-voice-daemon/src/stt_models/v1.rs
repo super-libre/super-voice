@@ -8,7 +8,7 @@
 
 use crate::stt_models::transcribe::ModelInfoData;
 use anyhow::{Result, anyhow, bail};
-use super_voice_shared::word_confidence::{HeardBy, Transcript, Words, read_words};
+use super_voice_shared::word_confidence::{HeardBy, Scale, ScaledWords, Transcript, read_words};
 
 /// Serialize a `/v1/transcribe` request body: `audio` samples embedded as-is at
 /// `sample_rate` (the caller resamples first if its transport needs a fixed
@@ -58,16 +58,16 @@ pub(crate) fn build_start_frame(sample_rate: u32, language: Option<&str>, words:
 
 /// Serialize a `/v1/process` request body: the transcript to post-process,
 /// plus the optional language it was transcribed in (a post-processor needs it
-/// to punctuate or capitalize in the right language), plus its words with
-/// their confidence and the model they came from, for a post-processor that
-/// reads them.
+/// to punctuate or capitalize in the right language), plus its words on their
+/// model's scale and the model they came from, for a post-processor that reads
+/// them.
 ///
 /// # Errors
 /// Returns an error if JSON serialization fails (not expected for this shape).
 pub(crate) fn build_process_body(
     text: &str,
     language: Option<&str>,
-    words: Option<&Words>,
+    words: Option<&ScaledWords>,
 ) -> Result<Vec<u8>> {
     #[derive(serde::Serialize)]
     struct Body<'a> {
@@ -75,7 +75,7 @@ pub(crate) fn build_process_body(
         #[serde(skip_serializing_if = "Option::is_none")]
         language: Option<&'a str>,
         #[serde(flatten)]
-        words: Option<&'a Words>,
+        words: Option<&'a ScaledWords>,
     }
     Ok(serde_json::to_vec(&Body {
         text,
@@ -147,8 +147,8 @@ fn non_finite_as_null(json: &[u8]) -> Option<Vec<u8>> {
 pub(crate) struct Asked<'a> {
     /// The model answering.
     pub(crate) model: &'a ModelInfoData,
-    /// Whether it was asked for its words.
-    pub(crate) words: bool,
+    /// The scale its words go on, when it was asked for them.
+    pub(crate) words: Option<Scale>,
 }
 
 /// [`parse_transcript`]'s text alone, of a request that asked for words.
@@ -190,14 +190,14 @@ pub(crate) fn transcript_of(
     text: &str,
     asked: &Asked<'_>,
 ) -> Transcript {
-    let words = if asked.words {
+    let words = if let Some(scale) = asked.words {
         let model = asked.model;
         let heard_by = HeardBy {
             // Only a manifest older than the field has no id.
             backend: model.backend_id.as_ref().unwrap_or(&model.source).clone(),
             model: model.name.clone(),
         };
-        read_words(result, text, heard_by).unwrap_or_else(|why| {
+        read_words(result, text, heard_by, scale).unwrap_or_else(|why| {
             log::warn!(
                 "{} of {} sent words the daemon cannot use, so they are dropped: {why}",
                 model.name,
@@ -241,7 +241,10 @@ mod tests {
     };
     use crate::stt_models::transcribe::ModelInfoData;
     use std::time::Duration;
-    use super_voice_shared::word_confidence::{HeardBy, Word, Words};
+    use super_voice_shared::word_confidence::{HeardBy, Scale, Word, Words};
+
+    /// The scale the test model's numbers go on.
+    const SCALE: Scale = Scale::new(4.0, 2.0);
 
     pub(super) fn model() -> ModelInfoData {
         let source = "github.com/x/whisper";
@@ -257,7 +260,10 @@ mod tests {
 
     /// `model`, asked for words.
     pub(super) fn asked(model: &ModelInfoData) -> Asked<'_> {
-        Asked { model, words: true }
+        Asked {
+            model,
+            words: Some(SCALE),
+        }
     }
 
     #[test]
@@ -299,7 +305,7 @@ mod tests {
         .unwrap();
         assert_eq!(t.text, "Ship it.");
         let words = t.words.expect("words");
-        assert_eq!(words.heard_by, heard_by());
+        assert_eq!((&words.heard_by, words.scale), (&heard_by(), SCALE));
         assert_eq!(words.words.len(), 2);
 
         let old = parse_transcript(200, br#"{"transcription":"Ship it."}"#, &asked).unwrap();
@@ -371,7 +377,7 @@ mod tests {
     fn words_not_asked_for_are_left_unread() {
         let model = model();
         let asked = Asked {
-            words: false,
+            words: None,
             ..asked(&model)
         };
         let t = parse_transcript(
@@ -438,12 +444,13 @@ mod tests {
         assert!(v.get("language").is_none());
     }
 
-    /// A post-processor that reads words gets them beside the text, with the
-    /// model that heard them.
+    /// A post-processor that reads words gets them beside the text, on the
+    /// model's scale, with the model that heard them.
     #[test]
     fn process_body_carries_the_words() {
         let words = Words {
             heard_by: heard_by(),
+            scale: SCALE,
             words: vec![
                 Word {
                     confidence: 0.41,
@@ -453,7 +460,7 @@ mod tests {
                 Word::certain("hello"),
             ],
         };
-        let body = build_process_body("um hello", Some("en"), Some(&words)).unwrap();
+        let body = build_process_body("um hello", Some("en"), Some(&words.scaled())).unwrap();
         let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
             v,
@@ -463,8 +470,8 @@ mod tests {
                 "transcription_backend": "app.super-voice.whisper",
                 "transcription_model": "whisper-large-v3-turbo",
                 "words": [
-                    { "text": "um", "confidence": 0.41, "alternatives": ["uh"] },
-                    { "text": "hello", "confidence": 1.0 }
+                    { "text": "um", "scaled_confidence": SCALE.scaled(0.41), "alternatives": ["uh"] },
+                    { "text": "hello", "scaled_confidence": SCALE.scaled(1.0) }
                 ]
             })
         );

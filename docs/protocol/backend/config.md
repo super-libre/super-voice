@@ -726,7 +726,7 @@ processing_interval_ms = 1000
 | `force_preview_support`  | bool            | no       | **Speech to text only.** A `v2` field. Force live previews onto a model that has none of its own: while its microphone is open, the daemon re-transcribes a sliding window of the capture every `processing_interval_ms` and shows the result. Each pass is a full transcription the final pass repeats, and for an online model a billed request whose output is discarded, so it is off unless the manifest turns it on. Default `false`. Not consulted for a `realtime` model, which streams its own previews. See [previews](../endpoints/v1/transcribe.md#previews). |
 | `accepts_context`        | bool            | no       | **Speech to text only.** Hand this model the user's [dictation context](../endpoints/v1/context.md): an `x-voice-prompt` and an `x-voice-vocabulary` header on every `/v1` request for it (see [contract.md — Request headers](./contract.md#request-headers)). Said per model, because an upstream API may take a prompt for one of its models and not another. Declare it only on a model that reads the headers: a settings UI uses it to tell the user which models will hear a vocabulary they typed. Not transport-restricted, so a `subprocess` backend reads the headers exactly as a `wasm` one does, and not tied to a generation, like the `[capabilities] context` it replaces. Default `false`, which means neither header is sent. |
 | `reports_word_confidence` | bool           | no       | **Transcription only.** The backend can return each word of this model's transcript with the model's own number for how sure it is of it. See [Word confidence](#word-confidence). Default `false`, which means the model is never asked for words. Not tied to a generation, like `accepts_context`. |
-| `reads_word_confidence`  | bool            | no       | **Post-processors only.** Hand this model the transcript's words with their confidence on [`POST /v1/process`](./contract.md#words-for-a-post-processor). Default `false`, which means no `words` are sent. Not tied to a generation. |
+| `reads_word_confidence`  | bool            | no       | **Post-processors only.** Hand this model the transcript's words with their scaled confidence on [`POST /v1/process`](./contract.md#words-for-a-post-processor). Default `false`, which means no `words` are sent. Not tied to a generation. |
 | `max_input_chars`        | integer         | no       | **Text to speech only.** Longest `text` the model accepts in one `POST /v1/synthesize`. Absent means unbounded: the daemon sends whole utterances and never splits for length. When set, the daemon chunks on sentence boundaries to stay under it. Must be non-zero. |
 | `output_sample_rate`      | integer         | no       | **Text to speech only.** Native output rate in Hz, e.g. `24000`. **Advisory** — the authoritative rate is the `x-voice-sample-rate` response header on each synthesis, since a manifest cannot know what a cloud provider will actually return. It lets the settings UI show a rate and the daemon pre-size buffers before the first response. Must be 8000–192000. |
 | `default_voice`          | string          | no       | **Text to speech only.** Voice used when a request omits `voice`. **Required** when `voices` is non-empty, and must name one of them. |
@@ -826,8 +826,11 @@ language = "en"
 A transcription model whose backend can say how sure the model is of each word
 declares `reports_word_confidence = true`. The daemon then asks for the words
 when a post-processor will read them. The backend returns the model's own number
-for each word, a probability from 0 to 1, and nothing else. The requests and
-answers are in [contract.md: Word confidence](./contract.md#word-confidence).
+for each word, a probability from 0 to 1, and nothing else. The daemon puts the
+numbers on one scale for every model. For now it can do that only for a model
+that was measured, so another model gives the post-processor no words yet. The
+requests and answers are in
+[contract.md: Word confidence](./contract.md#word-confidence).
 
 ```toml
 [[models]]

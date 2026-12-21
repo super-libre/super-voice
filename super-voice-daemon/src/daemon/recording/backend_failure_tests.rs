@@ -276,9 +276,11 @@ impl BackendProcess for Process {
     }
 }
 
-/// The model every take here runs on.
+/// The model every take here runs on. It is named as a model the daemon has a
+/// scale for, so a take asks for its words when a post-processor reads them.
 fn realtime_model() -> ModelDefinition {
-    let mut model = transcription_model("github.com/x/local-realtime");
+    let mut model = transcription_model("github.com/super-libre/super-stt-qwen");
+    model.name = "qwen3-asr-1.7b".to_string();
     model.supported_devices = vec![Device::Cpu];
     model.realtime = true;
     model.product.reports_word_confidence = true;
@@ -317,19 +319,29 @@ fn loaded(process: &Process) -> LoadedModel {
 /// A daemon with the model loaded in `running`, and whose next loads of it
 /// start `next`.
 async fn daemon_with(running: &Process, next: &[Process]) -> SuperSTTDaemon {
+    daemon_holding(loaded(running), next).await
+}
+
+/// A daemon with `model` loaded, and whose next loads of the model start
+/// `next`.
+async fn daemon_holding(model: LoadedModel, next: &[Process]) -> SuperSTTDaemon {
     let daemon = test_daemon().await;
     let name = realtime_model().name;
     for process in next {
         let model = loaded(process);
         daemon.scripted_loads.push(&name, async move { Ok(model) });
     }
-    put_model(&daemon.model, loaded(running)).await;
+    put_model(&daemon.model, model).await;
     daemon
 }
 
 /// [`daemon_with`], with a post-processor selected that reads words.
 async fn daemon_that_reads_words(running: &Process, next: &[Process]) -> SuperSTTDaemon {
-    let daemon = daemon_with(running, next).await;
+    with_a_reader(daemon_with(running, next).await).await
+}
+
+/// `daemon`, with a post-processor selected that reads words.
+async fn with_a_reader(daemon: SuperSTTDaemon) -> SuperSTTDaemon {
     let source = "github.com/x/cleanup";
     let mut cleanup = transcription_model(source);
     cleanup.name = "cleanup".to_string();
@@ -619,6 +631,26 @@ async fn words_nothing_reads_are_not_asked_for() {
     for session in [Session::Finishes, Session::NeverOpens] {
         let running = Process::new(session, OneShot::Transcribes);
         let daemon = daemon_with(&running, &[]).await;
+
+        let heard = transcript_of(&daemon, vec![0.1; 1600]).await.unwrap();
+        assert_eq!(heard, Transcript::text(WORDS));
+        assert_eq!(*running.asked.lock().unwrap(), [serde_json::Value::Null]);
+    }
+}
+
+/// A model the daemon has no scale for is not asked for words, though a
+/// post-processor reads them, in a session or a one-shot transcription.
+#[tokio::test]
+async fn a_model_without_a_scale_is_not_asked_for_words() {
+    for session in [Session::Finishes, Session::NeverOpens] {
+        let running = Process::new(session, OneShot::Transcribes);
+        let mut definition = realtime_model();
+        definition.source = "github.com/x/local-realtime".to_string();
+        let unmeasured = LoadedModel {
+            definition,
+            instance: instance(&running),
+        };
+        let daemon = with_a_reader(daemon_holding(unmeasured, &[]).await).await;
 
         let heard = transcript_of(&daemon, vec![0.1; 1600]).await.unwrap();
         assert_eq!(heard, Transcript::text(WORDS));

@@ -4,6 +4,12 @@ Whether the daemon uses the confidence a speech model puts on each word. On by
 default. Off, the daemon does not ask the model for its words, and the
 post-processor gets the transcript alone.
 
+The daemon puts each model's numbers on one scale before a post-processor sees
+them (see [the contract](../../../backend/contract.md#words-for-a-post-processor)).
+For that it needs two numbers for the model, and for now it has them only for
+the models that were measured. A model it has none for gives the post-processor
+no words for now, whatever its setting; `scaled` says which models those are.
+
 Only a model declaring
 [`reports_word_confidence = true`](../../../backend/config.md#word-confidence)
 has the setting. A model that reports none has nothing to turn off.
@@ -40,13 +46,14 @@ Authorization: Bearer …64hex…
 ```json
 {
   "status": "success",
-  "word_confidence": { "reported": true, "enabled": true }
+  "word_confidence": { "reported": true, "scaled": true, "enabled": true }
 }
 ```
 
 | Field | Type | Notes |
 |---|---|---|
 | `reported` | bool | Whether the model reports word confidence, as its manifest declares. |
+| `scaled` | bool | Whether the daemon has the two numbers it scales the model's word confidence with. For now, a model without them gives the post-processor no words. `false` from a daemon older than the field. |
 | `enabled` | bool | Whether the daemon uses it. Present only when `reported` is `true`; absent, there is no setting to show. |
 
 ## `POST /stt/pipeline/{stage}/model/{model}/word_confidence`

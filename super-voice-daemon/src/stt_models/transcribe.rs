@@ -16,7 +16,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::time::Duration;
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
-use super_voice_shared::word_confidence::{Transcript, Words};
+use super_voice_shared::word_confidence::{Scale, ScaledWords, Transcript};
 
 /// Static metadata about a loaded model, built from the discovered backend
 /// entry that serves it. Self-contained — there is no static registry.
@@ -195,9 +195,9 @@ pub trait Transcribe: ModelState {
     ) -> Result<String>;
 
     /// [`transcribe_audio`](Self::transcribe_audio), asking the backend for
-    /// per-word confidence too when `words` is set. The words come back
-    /// checked, or not at all: a backend that sends none, or a list the
-    /// daemon cannot use, still gives its transcript.
+    /// per-word confidence too when `words` is set, the scale the words go on.
+    /// The words come back checked, or not at all: a backend that sends none,
+    /// or a list the daemon cannot use, still gives its transcript.
     ///
     /// Default: the transcript alone, for a host that cannot ask for words.
     /// Both transports override it.
@@ -207,7 +207,7 @@ pub trait Transcribe: ModelState {
         sample_rate: u32,
         language: Option<&str>,
         extra: Option<&ExtraContext>,
-        words: bool,
+        words: Option<Scale>,
     ) -> Result<Transcript> {
         let _ = words;
         self.transcribe_audio(audio, sample_rate, language, extra)
@@ -239,7 +239,7 @@ pub trait Transcribe: ModelState {
     }
 
     /// [`process_text`](Self::process_text), handing the post-processor the
-    /// transcript's words with their confidence, for a model that reads them.
+    /// transcript's words on their model's scale, for a model that reads them.
     /// `None` sends the text alone.
     ///
     /// Default: the text alone. Both transports override it.
@@ -248,7 +248,7 @@ pub trait Transcribe: ModelState {
         text: &str,
         language: Option<&str>,
         extra: Option<&ExtraContext>,
-        words: Option<&Words>,
+        words: Option<&ScaledWords>,
     ) -> Result<String> {
         let _ = words;
         self.process_text(text, language, extra).await

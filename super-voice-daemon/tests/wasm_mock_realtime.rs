@@ -184,7 +184,13 @@ async fn whole_recording_session_gives_its_words() {
     let audio = [0.0_f32; 1600];
 
     let heard = backend
-        .transcribe_words(&audio, 16000, None, None, true)
+        .transcribe_words(
+            &audio,
+            16000,
+            None,
+            None,
+            Some(super_voice_shared::word_confidence::Scale::new(4.0, 2.0)),
+        )
         .await
         .expect("realtime-routed transcribe should succeed");
     let words = heard.words.expect("asked, the words come back");
@@ -198,7 +204,7 @@ async fn whole_recording_session_gives_its_words() {
     );
 
     let quiet = backend
-        .transcribe_words(&audio, 16000, None, None, false)
+        .transcribe_words(&audio, 16000, None, None, None)
         .await
         .expect("realtime-routed transcribe should succeed");
     assert_eq!(quiet.text, heard.text);
