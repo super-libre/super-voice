@@ -768,10 +768,13 @@ struct ToneLog {
     gate: Option<Arc<tokio::sync::Semaphore>>,
     /// Told when a request has started, before it waits on the gate.
     started: Option<Arc<tokio::sync::Notify>>,
+    /// The text whose synthesis fails, as one a backend broke on would.
+    fails_on: Option<&'static str>,
 }
 
 /// A backend that answers each request with a constant tone, ten samples per
-/// character, mono at 24 kHz, or with no audio at all when `silent`.
+/// character, mono at 24 kHz, or with no audio at all when `silent`. A
+/// request with nothing to pronounce is an error, as it is to Kokoro.
 struct ToneBackend {
     info: ModelInfoData,
     log: Arc<ToneLog>,
@@ -788,6 +791,12 @@ impl ModelState for ToneBackend {
     fn device(&self) -> String {
         "cpu".to_string()
     }
+}
+
+/// Whether a [`ToneBackend`] pronounces `c`. The two emoji are letters to
+/// Unicode, and nothing to Kokoro.
+fn pronounced(c: char) -> bool {
+    c.is_alphanumeric() && !matches!(c, 'ℹ' | '🅰')
 }
 
 #[async_trait::async_trait]
@@ -807,6 +816,12 @@ impl Synthesize for ToneBackend {
         }
         if let Some(gate) = &self.log.gate {
             gate.acquire().await.unwrap().forget();
+        }
+        if !request.text.chars().any(pronounced) {
+            anyhow::bail!("text contained nothing to speak");
+        }
+        if self.log.fails_on == Some(request.text) {
+            anyhow::bail!("out of memory");
         }
         sink.on_params(AudioParams {
             sample_rate: 24_000,
@@ -1262,3 +1277,6 @@ async fn the_backend_is_sent_the_pronunciations() {
         .expect("a file");
     assert_eq!(log.texts.lock().unwrap().join(" "), "Run kubectl.");
 }
+
+#[path = "reply_shapes_tests.rs"]
+mod reply_shapes;
