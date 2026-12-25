@@ -43,7 +43,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::tts::audio::playback::{DeviceFormat, Playback, mixer};
 use crate::tts::daemon::types::SharedLoadedModel;
 use crate::tts::text::chunk::{ChunkPolicy, Chunker};
-use crate::tts::text::pronounce;
+use crate::tts::text::{is_sayable, pronounce};
 use crate::tts::tts_models::v1::{SynthesisSink, SynthesizeRequest};
 use crate::word_rules::WordReplacer;
 use super_engine_daemon::stage::StageExt;
@@ -146,32 +146,10 @@ pub enum SpeechEvent {
     Mark(super_voice_shared::tts::audio::frames::Mark),
 }
 
-/// Refuse text that cannot be spoken: empty, longer than [`MAX_TEXT_CHARS`],
-/// or entirely markup. Needs no model, so a request can be refused before one
-/// is loaded for it.
-///
-/// # Errors
-/// [`SpeakError::EmptyText`] or [`SpeakError::TextTooLong`].
-pub(crate) fn check_text(text: &str) -> Result<(), SpeakError> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err(SpeakError::EmptyText);
-    }
-    if trimmed.chars().count() > MAX_TEXT_CHARS {
-        return Err(SpeakError::TextTooLong);
-    }
-    if crate::tts::text::normalize::normalize(trimmed).is_empty() {
-        // The input was entirely markup. Nothing to say is not a failure, but
-        // it is not an utterance either.
-        return Err(SpeakError::EmptyText);
-    }
-    Ok(())
-}
-
 /// Why a speak request could not be served.
 #[derive(Debug, thiserror::Error)]
 pub enum SpeakError {
-    /// `text` was empty or whitespace only.
+    /// `text` was empty, or held nothing to say.
     #[error("empty_text")]
     EmptyText,
     /// `text` exceeded [`MAX_TEXT_CHARS`].
@@ -557,6 +535,27 @@ impl SpeechEngine {
     /// The pronunciations in force.
     fn pronunciations(&self) -> Arc<WordReplacer> {
         Arc::clone(&self.pronunciations.read())
+    }
+
+    /// Refuse text that cannot be spoken: longer than [`MAX_TEXT_CHARS`], or
+    /// with [nothing to say](is_sayable) in it once its markup is gone and the
+    /// pronunciations are in. Needs no model, so a request can be refused
+    /// before one is loaded for it.
+    ///
+    /// # Errors
+    /// [`SpeakError::EmptyText`] or [`SpeakError::TextTooLong`].
+    pub(crate) fn check_text(&self, text: &str) -> Result<(), SpeakError> {
+        let trimmed = text.trim();
+        if trimmed.chars().count() > MAX_TEXT_CHARS {
+            return Err(SpeakError::TextTooLong);
+        }
+        let normalized = crate::tts::text::normalize::normalize(trimmed);
+        if !is_sayable(&self.pronunciations().apply(&normalized)) {
+            // Nothing to say is not a failure, but it is not an utterance
+            // either.
+            return Err(SpeakError::EmptyText);
+        }
+        Ok(())
     }
 
     /// Whether a [`synthesize_wav`](Self::synthesize_wav) is running.
@@ -1093,7 +1092,7 @@ impl SpeechEngine {
         language: Option<&str>,
         begun: impl FnOnce(&str),
     ) -> Result<Utterance, SpeakError> {
-        check_text(text)?;
+        self.check_text(text)?;
         // Checked before claiming the utterance slot, so a request that cannot
         // be served never interrupts what is already playing.
         if model.read().await.is_none() {
@@ -1128,7 +1127,7 @@ impl SpeechEngine {
         voice: Option<&str>,
         language: Option<&str>,
     ) -> Result<Vec<u8>, SpeakError> {
-        check_text(text)?;
+        self.check_text(text)?;
         let _running = Synthesizing::start(&self.synthesizing);
         let (policy, name) = {
             let guard = model.read().await;
@@ -1155,7 +1154,7 @@ impl SpeechEngine {
             .collect();
 
         let mut out = crate::tts::daemon::synthesis::Assembler::default();
-        for chunk in chunks.iter().filter(|c| !c.trim().is_empty()) {
+        for chunk in chunks.iter().filter(|c| is_sayable(c)) {
             let request = SynthesizeRequest {
                 text: chunk,
                 voice,
@@ -1341,7 +1340,8 @@ impl SpeakSession {
     /// it, and let the ring drain.
     ///
     /// # Errors
-    /// See [`SpeakError`].
+    /// See [`SpeakError`]. [`SpeakError::EmptyText`] when text came and none
+    /// of it was anything to say, which a stream only shows once it ends.
     pub async fn end(&mut self) -> Result<Utterance, SpeakError> {
         if !self.finished && !self.is_cancelled() {
             let tail = self.normalizer.finish();
@@ -1349,6 +1349,10 @@ impl SpeakSession {
             chunks.extend(self.chunker.finish());
             for chunk in chunks {
                 self.say(&chunk).await?;
+            }
+            if self.chars > 0 && self.chunks == 0 && !self.is_cancelled() {
+                self.cancel().await;
+                return Err(SpeakError::EmptyText);
             }
         }
         self.finished = true;
@@ -1452,7 +1456,7 @@ impl SpeakSession {
 
     /// Synthesize one chunk and queue its audio.
     async fn synthesize(&mut self, chunk: &str) -> Result<(), SpeakError> {
-        if chunk.trim().is_empty() || self.is_cancelled() {
+        if !is_sayable(chunk) || self.is_cancelled() {
             return Ok(());
         }
         let Some(sink) = self.sink.as_mut() else {
@@ -2003,7 +2007,7 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
         // Text that cannot be spoken is refused first: with idle unload on, it
         // would otherwise load the model only to be refused after, and held,
         // it would be refused only once the take ends.
-        if let Err(e) = check_text(&text) {
+        if let Err(e) = self.speech.check_text(&text) {
             return speech_refusal(e);
         }
         // Nothing is spoken while a take is under way: the microphone would
@@ -2138,7 +2142,7 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
     /// # Errors
     /// Why it was refused; [`speech_refusal`] is the coded answer.
     pub async fn handle_synthesize(&self, text: &str) -> Result<Vec<u8>, SpeakError> {
-        check_text(text)?;
+        self.speech.check_text(text)?;
         if let Some(model) = self.voice_still_to_choose().await {
             return Err(SpeakError::VoiceRequired(model));
         }

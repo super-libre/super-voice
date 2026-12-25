@@ -44,7 +44,7 @@ Content-Type: application/json
 
 | Field  | Type   | Required | Meaning                                                        |
 |--------|--------|----------|-----------------------------------------------------------------|
-| `text` | string | yes      | What to say. Empty or whitespace-only is `400 invalid_value`.  |
+| `text` | string | yes      | What to say. Text with nothing to say is `400 invalid_value`, as on [`POST /tts/speak`](./speak.md#request). |
 
 **That is the whole request**, as on [`POST /tts/speak`](./speak.md#request): the
 voice and the language are the user's settings, and `voice`, `language`,

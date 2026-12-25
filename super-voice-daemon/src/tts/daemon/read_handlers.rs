@@ -82,7 +82,7 @@ impl SuperTTSDaemon {
                 )
                 .await;
         }
-        if crate::tts::text::normalize::normalize(trimmed).is_empty() {
+        if self.speech.check_text(trimmed).is_err() {
             return self.nothing_to_read(method).await;
         }
 
@@ -146,7 +146,11 @@ mod tests {
             (ReadMethod::Selection, "Select some text"),
             (ReadMethod::Clipboard, "Copy some text"),
         ] {
-            for read in [Ok(None), Ok(Some("**  **".to_string()))] {
+            for read in [
+                Ok(None),
+                Ok(Some("**  **".to_string())),
+                Ok(Some("---".to_string())),
+            ] {
                 let (daemon, sent) = daemon_reading(method).await;
                 let resp = daemon.speak_what_was_read(method, read.clone()).await;
                 assert_eq!(resp.error_code, Some(ErrorCode::NothingToRead), "{read:?}");

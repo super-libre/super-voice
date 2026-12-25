@@ -121,7 +121,7 @@ Content-Type: application/json
 
 | Field  | Type   | Required | Meaning                                                        |
 |--------|--------|----------|-----------------------------------------------------------------|
-| `text` | string | yes      | What to speak. Empty or whitespace-only is `400 invalid_value`. |
+| `text` | string | yes      | What to speak. Text with nothing to say is `400 invalid_value`: empty, or no letter or digit in it once its markup is gone, as `---`. |
 
 **That is the whole request.** How an utterance is spoken — which voice, which
 language, how fast, in what manner — is the user's configuration, read per
@@ -165,9 +165,11 @@ stripped, and long text is split on sentence boundaries so playback can start
 before the whole thing is synthesized. A line break that ends a line — a
 heading, a list item, a paragraph — is a boundary too, period or no period, so
 each is spoken as its own utterance rather than run into the next; a line break
-that merely wraps a sentence is a space. Numbers, dates, and currency are passed
-through untouched: the model reads them, because a wrong number-to-words is
-worse than none.
+that merely wraps a sentence is a space. A line with nothing to say, such as a
+rule or the dashes under a table's header, is passed over, unless a
+[pronunciation](../settings/pronunciations.md) gives it words. Numbers, dates,
+and currency are passed through untouched: the model reads them, because a wrong
+number-to-words is worse than none.
 
 `text` is capped at **50 000 characters**, and more is refused with `400
 text_too_long`. A model may declare a lower per-request cap in its manifest
