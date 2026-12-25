@@ -10,7 +10,7 @@
 //!   of what it covers (a window replaces the last, a stream frame holds
 //!   everything so far), never a piece of one, so a phrase cannot be split
 //!   across two.
-//! - [`post_process_final`](SuperSTTDaemon::post_process_final), the funnel
+//! - [`post_process_transcript`](SuperSTTDaemon::post_process_transcript), the funnel
 //!   every final transcript goes through, one-shot, push-to-talk and
 //!   realtime alike, before the post-processor: the processor then cleans up
 //!   words that are already right, and everything after it (typing, the

@@ -121,7 +121,7 @@ joins at `v4`, the first generation Super Voice ships.
 | `v2`       | [`[[models]].role`](#model-roles) and [`POST /v1/process`](./contract.md#post-v1process): transcript post-processors. [`[[models]].force_preview_support`](#models): live previews for a model that has none of its own. Also **requires** [`[backend].id`](#backend). | Super STT 0.2.4    |
 | `v3`       | No manifest field. The daemon grants a subprocess backend a [cache directory](./subprocess.md) that survives the process, and reads the [load progress](./contract.md#get-v1status) (`phase`, `step`, `progress`) of `GET /v1/status`. Declare it when a load builds GPU kernels: an older daemon rebuilds them on every load and cuts a slow one off at its flat load limit. | Super Voice 0.3.0  |
 | `v4`       | [`[[models]].prepare_files`](#models) and [`POST /v1/prepare`](./contract.md#post-v1prepare): a first load's GPU kernels are built from the model's configuration files while its weights still download. Text to speech: `role = "synthesis"`, its model keys, and [`POST /v1/synthesize`](./contract.md#post-v1synthesize) with the cloned-voice routes for models that declare them. A WASM backend may import `wasi:filesystem`, and sees a [private `/tmp`](./wasm.md#private-tmp) while its model is loaded. **Requires** [`[backend].product`](#backend). | Super Voice 0.3.0  |
-| `v5`       | A subprocess backend may serve realtime models: `[capabilities] websocket` and `[[models]] realtime`, over `GET /v1/transcribe/realtime`. | Super Voice 0.4.0  |
+| `v5`       | Realtime models on a subprocess backend: [`[capabilities] websocket`](#capabilities) and [`[[models]].realtime`](#models), over [`GET /v1/transcribe/realtime`](./contract.md#backend-facing-route-subprocess). [Word confidence](#word-confidence): [`[[models]].reports_word_confidence`](#models) and [`[[models]].reads_word_confidence`](#models). The daemon asks for `words` in the `options` of [`POST /v1/transcribe`](./contract.md#post-v1transcribe) and in the `start` frame of a [realtime session](./contract.md#frame-protocol), and reads them from the result and the `done` frame. It sends them to [`POST /v1/process`](./contract.md#words-for-a-post-processor) as `words`, with `transcription_backend` and `transcription_model`. Two things have no manifest field, and a backend declares `v5` for them only when it cannot do without them. The `start` frame of every realtime session, a WASM backend's too, names the take's language when one is set. A take the backend gives [no answer](./contract.md#no-answer) to is sent once more, after the daemon loads the model again. New in the same release and allowed under every contract: a [Windows build](./subprocess.md#windows) of a subprocess backend, and [`build.json`](#buildjson) in a folder install. | Super Voice 0.4.0  |
 
 Extending the contract does not oblige a backend to serve all of it. Which
 routes a backend must implement is decided by the models it declares, not by
@@ -131,7 +131,8 @@ the daemon may *expect to find*; the models say what it will actually call.
 
 You never write a Super Voice version. The generation implies one, and the
 registry carries it: the indexer stamps every index entry with `min_client`,
-the release that first understood that entry's generation (`0.3.0` for `v4`).
+the release that first understood that entry's generation (`0.3.0` for `v4`,
+`0.4.0-beta.1` for `v5`).
 It is **reported, never compared**. A daemon decides compatibility by whether
 it can parse the generation at all, so a prerelease of the release named there
 (`0.3.0-beta.1`, which semver orders *below* `0.3.0`) is not wrongly locked
@@ -199,9 +200,10 @@ already installed on this machine is parsed with them switched off. Their job
 is to stop a manifest getting in, and that one is already in. Enforcing them
 at discovery would make a backend that installed cleanly under an earlier
 build vanish from the catalog, taking its downloaded models out of reach, over
-a file the user did not write and cannot be expected to edit. The `product`
-rule below is not exempt: a backend built for another product cannot run here
-however it got onto disk.
+a file the user did not write and cannot be expected to edit. Three rules below
+are not in the table, and hold for an installed backend too, because such a
+backend cannot run here however it got onto disk: another product's backend,
+text to speech below `v4`, and realtime on a subprocess backend below `v5`.
 
 `product` keeps other products' backends out. Super Voice reads a manifest
 naming `super-voice` or `super-stt` as its own, since it continues Super STT
@@ -224,6 +226,15 @@ far, and the parser refuses it below `v4` itself:
 ```
 model `m` has role = synthesis, which requires `contract = "v4"`; this manifest
 declares `contract = "v2"`
+```
+
+Nor can a rule about one `kind` of backend. A WASM backend may declare
+`[capabilities] websocket` and `[[models]].realtime` under every contract. For
+a subprocess backend the parser refuses both below `v5`:
+
+```
+realtime on a subprocess backend requires `contract = "v5"`; this manifest
+declares `contract = "v4"`
 ```
 
 ## `[network]`
@@ -652,6 +663,11 @@ containing path-traversal entries (`..`, absolute paths) or symlinks that
 escape the archive root are rejected by the registry indexer and by the
 daemon's installer.
 
+In a build for [Windows](./subprocess.md#windows), such as
+`x86_64-pc-windows-msvc`, the file is `bin/<entrypoint>.exe`. The manifest names
+the entrypoint once, without `.exe`, for every platform. An entrypoint that has
+an extension already names its file as it is.
+
 ### `build.json`
 
 A `subprocess` backend installed from a folder has no release asset to say
@@ -725,6 +741,8 @@ processing_interval_ms = 1000
 | `realtime`               | bool            | no       | When `true`, the daemon streams what it records to the model in a realtime session (see [contract.md: Realtime transcription](./contract.md#realtime-transcription)) rather than sending the take to batch `POST /v1/transcribe`. Requires `[capabilities] websocket = true`. On a `subprocess` backend (from `v5`), the model is still served by `POST /v1/transcribe` as well. Default `false`. For a synthesis model it is **reserved**: the transport works, but no session payload is defined yet. |
 | `force_preview_support`  | bool            | no       | **Speech to text only.** A `v2` field. Force live previews onto a model that has none of its own: while its microphone is open, the daemon re-transcribes a sliding window of the capture every `processing_interval_ms` and shows the result. Each pass is a full transcription the final pass repeats, and for an online model a billed request whose output is discarded, so it is off unless the manifest turns it on. Default `false`. Not consulted for a `realtime` model, which streams its own previews. See [previews](../endpoints/v1/transcribe.md#previews). |
 | `accepts_context`        | bool            | no       | **Speech to text only.** Hand this model the user's [dictation context](../endpoints/v1/context.md): an `x-voice-prompt` and an `x-voice-vocabulary` header on every `/v1` request for it (see [contract.md — Request headers](./contract.md#request-headers)). Said per model, because an upstream API may take a prompt for one of its models and not another. Declare it only on a model that reads the headers: a settings UI uses it to tell the user which models will hear a vocabulary they typed. Not transport-restricted, so a `subprocess` backend reads the headers exactly as a `wasm` one does, and not tied to a generation, like the `[capabilities] context` it replaces. Default `false`, which means neither header is sent. |
+| `reports_word_confidence` | bool           | no       | **Transcription only.** The backend can return each word of this model's transcript with the model's own number for how sure it is of it. See [Word confidence](#word-confidence). Default `false`, which means the model is never asked for words. A `v5` field. |
+| `reads_word_confidence`  | bool            | no       | **Post-processors only.** Hand this model the transcript's words with their scaled confidence on [`POST /v1/process`](./contract.md#words-for-a-post-processor). Default `false`, which means no `words` are sent. A `v5` field. |
 | `max_input_chars`        | integer         | no       | **Text to speech only.** Longest `text` the model accepts in one `POST /v1/synthesize`. Absent means unbounded: the daemon sends whole utterances and never splits for length. When set, the daemon chunks on sentence boundaries to stay under it. Must be non-zero. |
 | `output_sample_rate`      | integer         | no       | **Text to speech only.** Native output rate in Hz, e.g. `24000`. **Advisory** — the authoritative rate is the `x-voice-sample-rate` response header on each synthesis, since a manifest cannot know what a cloud provider will actually return. It lets the settings UI show a rate and the daemon pre-size buffers before the first response. Must be 8000–192000. |
 | `default_voice`          | string          | no       | **Text to speech only.** Voice used when a request omits `voice`. **Required** when `voices` is non-empty, and must name one of them. |
@@ -771,9 +789,11 @@ route its backend does not serve.
 A model takes the keys of its own feature. The text-to-speech keys
 (`max_input_chars`, `output_sample_rate`, `default_voice`, `voice_kinds`,
 `clone_ref_seconds`, `clone_needs_transcript`, `voices`) are refused on a
-speech-to-text model, and `force_preview_support` and `accepts_context` on a
-synthesis model:
-they would mean nothing there, so declaring one is a manifest bug.
+speech-to-text model, and `force_preview_support`, `accepts_context`,
+`reports_word_confidence` and `reads_word_confidence` on a synthesis model.
+Within speech to text, `reports_word_confidence` is refused on a post-processor
+and `reads_word_confidence` on a transcription model. Each would mean nothing
+there, so declaring one is a manifest bug.
 
 ```
 model `m` has role = transcription, which does not take `voices`
@@ -815,6 +835,43 @@ id       = "af_heart"
 label    = "Heart"
 language = "en"
 ```
+
+<a id="word-confidence"></a>
+### Word confidence
+
+A transcription model whose backend can say how sure the model is of each word
+declares `reports_word_confidence = true`. The daemon then asks for the words
+when a post-processor will read them. The backend returns the model's own number
+for each word, a probability from 0 to 1, and nothing else. The daemon puts the
+numbers on one scale for every model. It measures each model's scale itself,
+once, the first time the model is loaded, on public speech it ships. Until
+then the model gives the post-processor no words, and so does a model that runs
+online, which is not measured for now. The requests and answers are in
+[contract.md: Word confidence](./contract.md#word-confidence).
+
+Both keys are `v5` fields, for `wasm` and `subprocess` backends alike. A
+manifest that declares either under an older contract is refused, as the
+[contract generations](#contract-generations) say.
+
+```toml
+[backend]
+contract = "v5"
+# ...
+
+[[models]]
+name                    = "qwen3-asr-1.7b"
+role                    = "transcription"
+reports_word_confidence = true
+# ...
+
+[[models]]
+name                  = "cleanup-4b"
+role                  = "post_processor"
+reads_word_confidence = true
+# ...
+```
+
+A user can [turn a model's word confidence off](../endpoints/v1/pipeline/word_confidence.md).
 
 <a id="voices"></a>
 ### `[[models.voices]]`

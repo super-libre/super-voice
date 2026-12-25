@@ -161,6 +161,9 @@ impl SuperSTTDaemon {
             )),
             secrets,
             backend_memory,
+            word_scales: Arc::new(crate::daemon::word_confidence::WordScales::shipped(
+                &super_voice_shared::paths::state_dir(),
+            )),
             tts,
         };
 

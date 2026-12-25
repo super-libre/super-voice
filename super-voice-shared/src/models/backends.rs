@@ -178,6 +178,13 @@ pub struct BackendModel {
     /// deserializes, reading as "clones none".
     #[serde(default)]
     pub clones_voices: bool,
+    /// Whether a transcription model returns per-word confidence: it declares
+    /// `reports_word_confidence`. `false` for every model of another role.
+    ///
+    /// `default` so a payload from a daemon older than the field still
+    /// deserializes, reading as "reports none".
+    #[serde(default)]
+    pub reports_word_confidence: bool,
 }
 
 /// The role a catalog entry without the key is read as.
@@ -359,6 +366,7 @@ mod tests {
             role: "transcription".into(),
             accepts_context: false,
             clones_voices: false,
+            reports_word_confidence: false,
         };
         let v = serde_json::to_value(&m).expect("serializes");
         assert!(

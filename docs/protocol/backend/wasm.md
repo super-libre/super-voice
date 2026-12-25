@@ -235,6 +235,8 @@ resource. A guest must still call `recv` to take it.
 - Implement the [`/v1` routes](./contract.md#the-v1-contract) by dispatching
   on method and path, and emit `audio` frames from `POST /v1/synthesize` as
   they are produced rather than buffering the whole utterance.
+- For a model that returns or reads [word confidence](./config.md#word-confidence),
+  declare `contract = "v5"` and the model's key.
 - Make all outbound calls through `wasi:http/outgoing-handler`; do not rely
   on raw sockets.
 - Read secrets and options from the injected `x-voice-secret-*` and

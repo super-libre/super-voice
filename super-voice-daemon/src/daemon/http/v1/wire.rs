@@ -26,6 +26,7 @@ use super_voice_shared::models::protocol::{
     DaemonResponse, GpuHostInfo, GpuInfo, StageModelReport, StageReport,
 };
 use super_voice_shared::models::theme::AudioTheme;
+use super_voice_shared::word_confidence::ModelWordConfidence;
 use utoipa::ToSchema;
 
 /// Build a narrow response body from the command bus's wide one.
@@ -757,6 +758,24 @@ impl FromDaemon for ModelLanguageState {
                     model_override: None,
                     primary: String::new(),
                 }),
+        }
+    }
+}
+
+/// Whether a model reports word confidence, how far the daemon is with its
+/// scale, and whether it is used.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct ModelWordConfidenceState {
+    #[schema(example = "success")]
+    status: &'static str,
+    word_confidence: ModelWordConfidence,
+}
+
+impl FromDaemon for ModelWordConfidenceState {
+    fn from_daemon(resp: DaemonResponse) -> Self {
+        Self {
+            status: "success",
+            word_confidence: resp.word_confidence.unwrap_or_default(),
         }
     }
 }

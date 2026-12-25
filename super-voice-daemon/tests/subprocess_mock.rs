@@ -15,6 +15,10 @@ use std::path::Path;
 use super_engine_daemon::realtime::{CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame};
 use super_voice_daemon::stt_models::subprocess::SubprocessBackend;
 use super_voice_daemon::stt_models::transcribe::Transcribe;
+use super_voice_shared::word_confidence::Scale;
+
+/// A scale for the mock's numbers: the transport carries whatever it is given.
+const SCALE: Scale = Scale::new(4.0, 2.0);
 
 /// Install the process-wide rustls crypto provider.
 ///
@@ -142,6 +146,35 @@ supported_devices = ["cpu"]
 name = "mock-realtime-busy"
 role = "transcription"
 realtime = true
+multilingual = false
+primary_language = "en"
+supported_languages = ["en"]
+supported_devices = ["cpu"]
+
+# Word confidence: one model sends words that line up when asked, one sends
+# words one short, and a post-processor reads them.
+[[models]]
+name = "mock-words"
+role = "transcription"
+multilingual = false
+primary_language = "en"
+supported_languages = ["en"]
+supported_devices = ["cpu"]
+reports_word_confidence = true
+
+[[models]]
+name = "mock-words-misaligned"
+role = "transcription"
+multilingual = false
+primary_language = "en"
+supported_languages = ["en"]
+supported_devices = ["cpu"]
+reports_word_confidence = true
+
+[[models]]
+name = "mock-reads-words"
+role = "post_processor"
+reads_word_confidence = true
 multilingual = false
 primary_language = "en"
 supported_languages = ["en"]
@@ -851,4 +884,140 @@ async fn a_backend_too_busy_to_answer_is_not_taken_for_exited() {
         "a backend that is slow to answer is still running"
     );
     backend.shutdown().await.expect("clean shutdown");
+}
+
+/// Word confidence over the real subprocess transport: asked, a backend's
+/// words come back checked; not asked, nothing
+/// changes; words that do not line up are dropped and the transcript kept; a
+/// backend from before words ignores the ask.
+#[tokio::test]
+async fn words_cross_the_subprocess_transport() {
+    if std::env::var("SUPER_VOICE_TEST_SUBPROCESS").is_err() {
+        return; // needs a systemd --user session
+    }
+    install_crypto_provider();
+    let (dir, _cleanup) = seed_backend_dir("words");
+    let audio = vec![0.0f32; 1600];
+
+    let mut words = SubprocessBackend::spawn(&dir, "mock-words", "cpu", None, Vec::new())
+        .await
+        .expect("spawn + load the words model");
+    let heard = words
+        .transcribe_words(&audio, 16000, None, None, Some(SCALE))
+        .await
+        .expect("transcribe");
+    assert_eq!(heard.text, "mock transcription");
+    let list = heard.words.expect("asked, the words come back");
+    assert_eq!(
+        (list.heard_by.model.as_str(), list.scale),
+        ("mock-words", SCALE)
+    );
+    let read: Vec<_> = list
+        .words
+        .iter()
+        .map(|w| (w.text.as_str(), w.confidence, w.alternatives.clone()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("mock", 0.25, vec!["mop".to_string()]),
+            ("transcription", 0.75, Vec::new())
+        ]
+    );
+    let quiet = words
+        .transcribe_words(&audio, 16000, None, None, None)
+        .await
+        .expect("transcribe");
+    assert!(quiet.words.is_none(), "not asked, none sent");
+    assert_eq!(
+        words
+            .transcribe_audio(&audio, 16000, None, None)
+            .await
+            .unwrap(),
+        "mock transcription"
+    );
+    words.shutdown().await.expect("clean shutdown");
+
+    let mut short =
+        SubprocessBackend::spawn(&dir, "mock-words-misaligned", "cpu", None, Vec::new())
+            .await
+            .expect("spawn + load the misaligned model");
+    let heard = short
+        .transcribe_words(&audio, 16000, None, None, Some(SCALE))
+        .await
+        .expect("misaligned words never fail the transcription");
+    assert_eq!(heard.text, "mock transcription");
+    assert!(
+        heard.words.is_none(),
+        "words that do not line up are dropped"
+    );
+    short.shutdown().await.expect("clean shutdown");
+
+    let mut old = SubprocessBackend::spawn(&dir, "mock", "cpu", None, Vec::new())
+        .await
+        .expect("spawn + load the old model");
+    let heard = old
+        .transcribe_words(&audio, 16000, None, None, Some(SCALE))
+        .await
+        .expect("an old backend ignores the ask");
+    assert_eq!(heard.text, "mock transcription");
+    assert!(heard.words.is_none());
+    old.shutdown().await.expect("clean shutdown");
+}
+
+/// A post-processor that reads words gets them on `/v1/process`, with the model
+/// that heard them as its `backend.toml` names it; the text alone goes as before
+/// when there are none.
+#[tokio::test]
+async fn words_reach_a_post_processor_over_the_subprocess_transport() {
+    if std::env::var("SUPER_VOICE_TEST_SUBPROCESS").is_err() {
+        return; // needs a systemd --user session
+    }
+    install_crypto_provider();
+    let (dir, _cleanup) = seed_backend_dir("reads-words");
+    let mut hears = SubprocessBackend::spawn(&dir, "mock-words", "cpu", None, Vec::new())
+        .await
+        .expect("spawn + load the words model");
+    let heard = hears
+        .transcribe_words(&vec![0.0f32; 1600], 16000, None, None, Some(SCALE))
+        .await
+        .expect("transcribe");
+    hears.shutdown().await.expect("clean shutdown");
+
+    let mut processor = SubprocessBackend::spawn(&dir, "mock-reads-words", "cpu", None, Vec::new())
+        .await
+        .expect("spawn + load the post-processor");
+    let processed = processor
+        .process_words(
+            &heard.text,
+            Some("en"),
+            None,
+            heard.words.map(|w| w.scaled()).as_ref(),
+        )
+        .await
+        .expect("process");
+    let (text, echoed) = processed
+        .split_once(" request=")
+        .expect("the words reached it");
+    assert_eq!(text, "processed: mock transcription");
+    let echoed: serde_json::Value = serde_json::from_str(echoed).unwrap();
+    assert_eq!(
+        echoed,
+        serde_json::json!({
+            "text": "mock transcription",
+            "language": "en",
+            "transcription_backend": "app.super-stt.mock",
+            "transcription_model": "mock-words",
+            "words": [
+                { "text": "mock", "scaled_confidence": SCALE.scaled(0.25), "alternatives": ["mop"] },
+                { "text": "transcription", "scaled_confidence": SCALE.scaled(0.75) }
+            ]
+        })
+    );
+    let plain = processor
+        .process_text("um hello", Some("en"), None)
+        .await
+        .expect("process");
+    assert_eq!(plain, "processed: um hello", "no words, nothing extra sent");
+    processor.shutdown().await.expect("clean shutdown");
 }

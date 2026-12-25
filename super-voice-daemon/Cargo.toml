@@ -37,6 +37,9 @@
     bytes = "1.11.1"
     chrono.workspace = true
     clap.workspace = true
+    # Decodes the FLAC of public speech the daemon measures each model's word
+    # confidence on. Pure Rust, with no dependencies of its own.
+    claxon = "0.4.3"
     cpal.workspace = true
     dirs.workspace = true
     # Tells speech from silence and noise in the microphone, frame by frame.

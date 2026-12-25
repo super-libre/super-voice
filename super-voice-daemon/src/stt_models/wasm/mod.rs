@@ -24,6 +24,7 @@ use crate::stt_models::transcribe::{
 };
 use host::AllowlistHooks;
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
+use super_voice_shared::word_confidence::{Scale, ScaledWords, Transcript};
 
 /// The realtime package Super STT's backends were published against before
 /// `super-engine:realtime` existed. Those backends import `ws` and export
@@ -226,6 +227,14 @@ impl WasmBackend {
         self.component.ping().await
     }
 
+    /// What a transcription asking for words on the scale `words` is asked of.
+    fn asked(&self, words: Option<Scale>) -> crate::stt_models::v1::Asked<'_> {
+        crate::stt_models::v1::Asked {
+            model: &self.info,
+            words,
+        }
+    }
+
     /// Serve a one-shot transcription for a realtime-only model by driving an
     /// internal realtime session over the buffered audio. We pre-build `start` +
     /// PCM16 frames + `stop` and feed them from a concurrent task into the
@@ -240,7 +249,8 @@ impl WasmBackend {
         sample_rate: u32,
         language: Option<&str>,
         extra: Option<&ExtraContext>,
-    ) -> Result<String> {
+        words: Option<Scale>,
+    ) -> Result<Transcript> {
         use ws_host::{CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame};
 
         // 16-bit PCM, mono, LE. Mistral's `input_audio_buffer.append` caps a
@@ -258,6 +268,7 @@ impl WasmBackend {
         frames.push(WsFrame::Text(crate::stt_models::v1::build_start_frame(
             sample_rate,
             language,
+            words.is_some(),
         )));
         for chunk in audio.chunks(FRAME_SAMPLES) {
             let mut pcm = Vec::with_capacity(chunk.len() * 2);
@@ -295,10 +306,11 @@ impl WasmBackend {
         // The session has returned, so every frame the guest emitted (previews
         // plus the terminal `done`/`error`) is buffered. Return only the final
         // transcription.
-        let mut done: Option<String> = None;
+        let asked = self.asked(words);
+        let mut done: Option<Transcript> = None;
         while let Ok(frame) = outgoing_rx.try_recv() {
             let WsFrame::Text(s) = frame else { continue };
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) else {
+            let Ok(v) = crate::stt_models::v1::read_json(s.as_bytes()) else {
                 continue;
             };
             match v.get("type").and_then(serde_json::Value::as_str) {
@@ -306,7 +318,7 @@ impl WasmBackend {
                     done = v
                         .get("transcription")
                         .and_then(serde_json::Value::as_str)
-                        .map(String::from);
+                        .map(|text| crate::stt_models::v1::transcript_of(&v, text, &asked));
                 }
                 Some("error") => {
                     let msg = v
@@ -355,18 +367,36 @@ impl Transcribe for WasmBackend {
         language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> Result<String> {
+        self.transcribe_words(audio, sample_rate, language, extra, None)
+            .await
+            .map(|t| t.text)
+    }
+
+    async fn transcribe_words(
+        &mut self,
+        audio: &[f32],
+        sample_rate: u32,
+        language: Option<&str>,
+        extra: Option<&ExtraContext>,
+        words: Option<Scale>,
+    ) -> Result<Transcript> {
         // A realtime-only model is rejected by the batch endpoint, so serve the
         // regular `/v1/transcribe` request through an internal one-shot realtime
         // session and return only the final transcript.
         if self.realtime {
             return self
-                .transcribe_via_realtime(audio, sample_rate, language, extra)
+                .transcribe_via_realtime(audio, sample_rate, language, extra, words)
                 .await;
         }
         // Each step is timed into the log: a slow cloud take is otherwise one
         // number. The engine times the component's own steps and its requests.
         let encoding = Instant::now();
-        let body = crate::stt_models::v1::build_transcribe_body(audio, sample_rate, language)?;
+        let body = crate::stt_models::v1::build_transcribe_body(
+            audio,
+            sample_rate,
+            language,
+            words.is_some(),
+        )?;
         let encoded = encoding.elapsed();
         let body_len = body.len();
         let headers = self.v1_headers(extra);
@@ -377,7 +407,7 @@ impl Transcribe for WasmBackend {
             .await?;
         let invoked = invoking.elapsed();
         let parsing = Instant::now();
-        let parsed = crate::stt_models::v1::parse_transcribe_response(status, &resp);
+        let parsed = crate::stt_models::v1::parse_transcript(status, &resp, &self.asked(words));
         log::debug!(
             "{}: {} samples encoded as {body_len} bytes in {encoded:?}; the backend answered {status} in {invoked:?}; read in {:?}",
             self.model_id,
@@ -393,7 +423,17 @@ impl Transcribe for WasmBackend {
         language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> Result<String> {
-        let body = crate::stt_models::v1::build_process_body(text, language)?;
+        self.process_words(text, language, extra, None).await
+    }
+
+    async fn process_words(
+        &mut self,
+        text: &str,
+        language: Option<&str>,
+        extra: Option<&ExtraContext>,
+        words: Option<&ScaledWords>,
+    ) -> Result<String> {
+        let body = crate::stt_models::v1::build_process_body(text, language, words)?;
         let headers = self.v1_headers(extra);
         let (status, resp) = self
             .component

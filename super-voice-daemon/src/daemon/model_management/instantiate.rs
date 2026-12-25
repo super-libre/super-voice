@@ -88,7 +88,8 @@ impl SuperSTTDaemon {
             def.is_multilingual,
             def.is_online(),
             def.processing_interval,
-        );
+        )
+        .with_backend_id(backend.id.clone());
         // Websocket capability is a per-backend flag (every model the backend
         // serves shares it), carried through discovery so a ws-capable
         // component is linked against the realtime world. It used to be read

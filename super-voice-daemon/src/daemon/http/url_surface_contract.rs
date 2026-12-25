@@ -73,6 +73,10 @@ const URL_SURFACE: &[(&str, &str)] = &[
         "/v1/stt/pipeline/{stage}/model/{model}/language/list",
         "get",
     ),
+    (
+        "/v1/stt/pipeline/{stage}/model/{model}/word_confidence",
+        "get,post",
+    ),
     ("/v1/registry/backend/list", "get"),
     ("/v1/registry/backend/preview", "post"),
     ("/v1/registry/backend/install", "post"),

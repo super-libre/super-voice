@@ -796,6 +796,35 @@ async fn the_catalogs_say_which_models_clone_voices() {
     );
 }
 
+/// The catalog says which installed models report word confidence, so a
+/// settings UI knows which models have it to switch off.
+#[tokio::test]
+async fn the_catalog_says_which_models_report_word_confidence() {
+    use crate::daemon::test_fixtures::{install_backends, openai_backend, transcription_model};
+
+    let daemon = test_daemon().await;
+    let source = "github.com/super-stt/openai";
+    let models = [false, true].map(|reports| {
+        let mut model = transcription_model(source);
+        model.product.reports_word_confidence = reports;
+        model
+    });
+    install_backends(&daemon, vec![openai_backend(source, models.into(), None)]).await;
+
+    let cat = daemon
+        .handle_list_backends()
+        .await
+        .backends
+        .expect("catalog");
+    let reports: Vec<_> = cat[0]["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["reports_word_confidence"].as_bool().unwrap())
+        .collect();
+    assert_eq!(reports, [false, true]);
+}
+
 /// `handle_list_backends` builds the catalog JSON (models, secrets,
 /// options) from the discovered backends, and an in-memory config option
 /// override is reflected in an option's effective `value`.

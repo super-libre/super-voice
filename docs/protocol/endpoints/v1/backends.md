@@ -79,7 +79,8 @@ Authorization: Bearer …64hex…
           "estimated_vram_bytes": 0,          // conservative GPU estimate; 0 = cloud/unknown
           "role":                 "transcription",  // "transcription" | "post_processor" | "synthesis"
           "accepts_context":      true,            // reads x-voice-prompt / x-voice-vocabulary
-          "clones_voices":        false            // speaks in voices the user cloned
+          "clones_voices":        false,           // speaks in voices the user cloned
+          "reports_word_confidence": false         // returns per-word confidence
         }
       ],
       "secrets": [
@@ -122,7 +123,8 @@ Authorization: Bearer …64hex…
 | `…[].options`     | array            | Declared options: `{ name, label, description, type, default, required, value }`. `label` falls back to `name` when absent; `value` is the effective value (config override if set, else `default`). |
 | `…[].models[].accepts_context` | bool | Whether the model is handed the user's [dictation context](./context.md) as `x-voice-prompt` / `x-voice-vocabulary`: a speech-to-text model declaring [`accepts_context = true`](../../backend/config.md#models), or one of a backend still declaring the deprecated `[capabilities] context = true`. Always `false` for a synthesis model. `false` from a daemon older than the field. A settings UI needs this to say which models will actually use a context: one that ignores the headers has no way to say so at runtime, so without it the user cannot tell a context that did nothing from one that is not working. |
 | `…[].models[].clones_voices` | bool | Whether the model speaks in the voices the user [cloned](./tts/voice.md): a synthesis model with `cloned` in its [`voice_kinds`](../../backend/config.md#models). `false` for every other model, and from a daemon older than the field. |
-| `…[].supports`    | array of string  | What the backend can do, with the names the [registry listing](./registry/backends.md) uses on its entries: `gpu`, `cpu` and `online` from its models' devices, `dictation_context` when a model takes a context, `voice_cloning` when a model speaks in cloned voices. `gpu` is about the build installed here: a backend whose install has only its CPU build does not list it, whatever its manifest says. Read it as strings and skip an entry you do not know. Empty from a daemon older than the field. |
+| `…[].models[].reports_word_confidence` | bool | Whether the model returns per-word confidence, as its [`reports_word_confidence`](../../backend/config.md#word-confidence) declares. `false` for every model that is not a transcription model, and from a daemon older than the field. A model that reports it has [a setting](./pipeline/word_confidence.md) to turn it off. |
+| `…[].supports`    | array of string  | What the backend can do, with the names the [registry listing](./registry/backends.md) uses on its entries: `gpu`, `cpu` and `online` from its models' devices, `dictation_context` when a model takes a context, `voice_cloning` when a model speaks in cloned voices, `word_confidence` when a model returns per-word confidence. `gpu` is about the build installed here: a backend whose install has only its CPU build does not list it, whatever its manifest says. Read it as strings and skip an entry you do not know. Empty from a daemon older than the field. |
 
 `models[].role` says what a model is for, and so which feature it serves:
 `"transcription"` and `"post_processor"` are speech to text's, `"synthesis"`

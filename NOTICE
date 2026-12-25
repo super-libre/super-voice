@@ -60,6 +60,28 @@ Licensed under the ISC License
 Source: https://github.com/lucide-icons/lucide
 The app draws the Lucide icons GPUI Kit embeds (gpui-kit-assets).
 
+AMI Meeting Corpus
+------------------
+Copyright (C) 2006, The AMI Consortium (the AMI project, EU FP6-506811).
+Licensing is administered on the consortium's behalf by the University of
+Edinburgh.
+Licensed under the Creative Commons Attribution 4.0 International License
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+Source: https://groups.inf.ed.ac.uk/ami/corpus/, as segmented in the
+`edinburghcstr/ami` dataset (configuration `ihm`, split `train`, revision
+46f28f2503e2ec48f8867a84eef356c70476beab):
+https://huggingface.co/datasets/edinburghcstr/ami
+Described in: Carletta, J. et al. (2006). The AMI Meeting Corpus: A
+Pre-announcement. In Machine Learning for Multimodal Interaction (MLMI 2005),
+LNCS 3869, pp. 28-39. Springer.
+The daemon embeds 67 short excerpts of the corpus's headset recordings, joined
+end to end and stored as 16-bit FLAC with no other change, in
+super-voice-daemon/assets/word-confidence/reference.flac. It plays them to a
+speech model to measure the model's word confidence. NOTICE.md beside the file
+lists the changes in full. The material is offered as-is, with no warranties
+(CC BY 4.0, section 5). Super Voice is not connected with, sponsored by or
+endorsed by the AMI Consortium or the University of Edinburgh.
+
 Rust Ecosystem Libraries
 ------------------------
 This project uses various Rust crates from the ecosystem, each with their own
@@ -76,6 +98,7 @@ Audio Processing Libraries:
 - rubato (MIT) - Sample rate conversion
 - rustfft (Apache-2.0 OR MIT) - Fast Fourier Transform
 - hound (Apache-2.0) - WAV audio file handling
+- claxon (Apache-2.0) - FLAC decoding
 
 Security and System Libraries:
 - ring (Apache-2.0 AND ISC) - Cryptographic operations

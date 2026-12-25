@@ -125,9 +125,13 @@ impl SuperSTTDaemon {
     /// recording in progress as use only when it checks, every few seconds.
     /// Without this a model went to sleep up to one check early: counted from
     /// the last check during a take, not from its end.
+    ///
+    /// The model is then free to measure, if it is one to.
     pub(crate) fn finished_using_pipeline(&self) {
         self.model.touch();
         self.post_processor.touch();
+        self.word_scales.used();
+        self.measure_word_confidence_soon();
     }
 
     /// The transcription model's definition: the loaded model's, or while it

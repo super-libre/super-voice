@@ -35,12 +35,17 @@ pub(crate) fn supports(backend: &DiscoveredBackend, installed_accel: &[String]) 
         .iter()
         .any(|m| m.product.takes_context(&backend.capabilities.product));
     let cloning = backend.models.iter().any(|m| m.product.clones_voices());
+    let words = backend
+        .models
+        .iter()
+        .any(|m| m.product.reports_word_confidence);
     [
         (supports::GPU, gpu),
         (supports::CPU, any_device(Device::Cpu)),
         (supports::ONLINE, any_device(Device::None)),
         (supports::DICTATION_CONTEXT, context),
         (supports::VOICE_CLONING, cloning),
+        (supports::WORD_CONFIDENCE, words),
     ]
     .into_iter()
     .filter(|(_, listed)| *listed)
@@ -55,7 +60,8 @@ mod tests {
     use super_voice_registry_types::manifest::{Device, ModelRole, VoiceKind, VoiceModel};
 
     /// A backend's list follows its models: an online model lists `online`,
-    /// and one taking a context and one cloning add their entries.
+    /// and one taking a context, one cloning and one reporting word confidence
+    /// add their entries.
     #[test]
     fn the_list_follows_the_models() {
         let source = "github.com/x/y";
@@ -67,10 +73,16 @@ mod tests {
         };
         let mut listens = transcription_model(source);
         listens.product.accepts_context = true;
+        listens.product.reports_word_confidence = true;
         let backend = openai_backend(source, vec![listens, speaks], None);
         assert_eq!(
             supports(&backend, &[]),
-            ["online", "dictation_context", "voice_cloning"]
+            [
+                "online",
+                "dictation_context",
+                "voice_cloning",
+                "word_confidence"
+            ]
         );
     }
 

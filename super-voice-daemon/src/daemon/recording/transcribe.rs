@@ -2,10 +2,11 @@
 
 use crate::daemon::types::SuperSTTDaemon;
 use crate::output::notice::Origin;
-use crate::stt_models::dispatch::{DispatchError, dispatch_transcription};
+use crate::stt_models::dispatch::{DispatchError, dispatch_transcript, dispatch_transcription};
 use anyhow::{Context, Result};
 use log::{debug, error, info, warn};
 use super_voice_shared::models::contexts::ExtraContext;
+use super_voice_shared::word_confidence::Transcript;
 
 /// A final-transcription failure, tagged with who authored the message.
 ///
@@ -132,12 +133,15 @@ impl SuperSTTDaemon {
     /// The transcript comes back raw. Post-processing is the caller's job so
     /// that a decoded take and a streamed one, which never reaches this
     /// function, cannot end up disagreeing about whether it ran.
+    ///
+    /// This is a final pass, so it asks for the words the post-processor
+    /// will read, if it reads any (see [`crate::daemon::word_confidence`]).
     pub(super) async fn transcribe_final(
         &self,
         audio_data: &[f32],
         request_language: Option<&str>,
         extra: Option<&ExtraContext>,
-    ) -> std::result::Result<String, FinalFailure> {
+    ) -> std::result::Result<Transcript, FinalFailure> {
         let processing = std::time::Instant::now();
         let processed_audio = self
             .audio_processor
@@ -151,22 +155,24 @@ impl SuperSTTDaemon {
         );
 
         let language = self.resolve_active_language(request_language).await;
+        let words = self.words_wanted().await;
         let start_time = std::time::Instant::now();
 
-        match dispatch_transcription(
+        match dispatch_transcript(
             &self.model,
             processed_audio,
             16000,
             language,
             extra.cloned(),
+            words,
         )
         .await
         {
-            Ok(text) => {
-                // The text itself is logged by `post_process_final`, next to
+            Ok(transcript) => {
+                // The text itself is logged by `post_process_transcript`, next to
                 // what the processor makes of it.
                 info!("Transcription completed in {:?}", start_time.elapsed());
-                Ok(text)
+                Ok(transcript)
             }
             // One place decides the origin, so the notice cannot disagree with
             // the variant; the arms below only shape the message and log it.

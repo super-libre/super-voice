@@ -10,7 +10,7 @@
 //!
 //! Everything here is best-effort by design: a post-processor that fails to
 //! load costs the user the cleanup, never the transcript (see
-//! [`SuperSTTDaemon::post_process_final`]).
+//! [`SuperSTTDaemon::post_process_transcript`]).
 
 use log::{info, warn};
 

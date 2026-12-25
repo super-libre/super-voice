@@ -21,6 +21,10 @@
 //! that reached its limit, ends there, phrase and all dropped from it.
 //! A next part that hears nothing, or fails, ends the take with the parts
 //! before it.
+//!
+//! A part's words, when its backend sent them, follow its text: the phrase's
+//! words are cut with it, and the parts' words are joined in order. When a part
+//! came without words, or from another model, the take has none.
 
 use super::{Claim, NextParts, Part};
 use crate::daemon::types::SuperSTTDaemon;
@@ -29,6 +33,7 @@ use log::{info, warn};
 use std::sync::Arc;
 use std::time::Duration;
 use super_voice_shared::models::voice_commands::{self, VoiceCommand};
+use super_voice_shared::word_confidence::{Transcript, Words};
 
 /// How long the part after a keep-listening phrase waits for the user to go
 /// on before it ends.
@@ -59,6 +64,44 @@ fn join_parts(parts: &[String]) -> String {
         .join(" ")
 }
 
+/// What a part leaves to keep, as [`kept_before_phrase`] says, with the words
+/// of what is kept.
+fn kept_part(
+    part: &Transcript,
+    stopped_on_silence: bool,
+    phrases: &[String],
+) -> Option<Transcript> {
+    let kept = kept_before_phrase(&part.text, stopped_on_silence, phrases)?;
+    let words = part.words.as_ref().and_then(|w| w.realign(&kept));
+    Some(Transcript { text: kept, words })
+}
+
+/// The take's whole transcript from its parts: their text joined as
+/// [`join_parts`] joins it, and their words in the same order.
+fn join_transcripts(parts: &[Transcript]) -> Transcript {
+    let texts: Vec<String> = parts.iter().map(|p| p.text.clone()).collect();
+    Transcript {
+        text: join_parts(&texts),
+        words: join_words(parts),
+    }
+}
+
+/// The parts' words, in order, for the joined transcript. `None` when a part
+/// with text came without words, or from another model than the others: the
+/// take names one model, and a number means what its model says it means.
+fn join_words(parts: &[Transcript]) -> Option<Words> {
+    let mut joined: Option<Words> = None;
+    for part in parts.iter().filter(|p| !p.text.trim().is_empty()) {
+        let words = part.words.clone()?;
+        match &mut joined {
+            None => joined = Some(words),
+            Some(so_far) if so_far.heard_by == words.heard_by => so_far.words.extend(words.words),
+            Some(_) => return None,
+        }
+    }
+    joined
+}
+
 impl SuperSTTDaemon {
     /// The take's whole transcript, from `first`, its first part's, which
     /// `speech_state` heard: the same when the take ends there, or with the
@@ -69,9 +112,9 @@ impl SuperSTTDaemon {
         claim: &Claim<'_>,
         typer: &mut Typer,
         next: &NextParts<'_>,
-        first: String,
+        first: Transcript,
         speech_state: &parking_lot::Mutex<crate::audio::state::RecordingState>,
-    ) -> String {
+    ) -> Transcript {
         let stopped_on_silence = speech_state.lock().stopped_on_silence;
         if !stopped_on_silence {
             return first;
@@ -82,11 +125,11 @@ impl SuperSTTDaemon {
         let mut parts = Vec::new();
         let mut text = first;
         let mut on_silence = stopped_on_silence;
-        while let Some(kept) = kept_before_phrase(&text, on_silence, &phrases) {
+        while let Some(kept) = kept_part(&text, on_silence, &phrases) {
             parts.push(kept);
             if parts.len() >= MAX_PARTS {
                 warn!("The take reached its {MAX_PARTS} parts; ending it");
-                text = String::new();
+                text = Transcript::default();
                 break;
             }
             info!(
@@ -94,14 +137,14 @@ impl SuperSTTDaemon {
                 parts.len() + 1
             );
             let Some((heard, silence)) = self.record_next_part(claim, typer, next).await else {
-                text = String::new();
+                text = Transcript::default();
                 break;
             };
             text = heard;
             on_silence = silence;
         }
         parts.push(text);
-        join_parts(&parts)
+        join_transcripts(&parts)
     }
 
     /// Record and transcribe the take's next part: its transcript, and
@@ -112,7 +155,7 @@ impl SuperSTTDaemon {
         claim: &Claim<'_>,
         typer: &mut Typer,
         next: &NextParts<'_>,
-    ) -> Option<(String, bool)> {
+    ) -> Option<(Transcript, bool)> {
         let write_mode = next.write_mode;
         // The model is in by now; this only counts the use, and loads it
         // again if it left meanwhile.
@@ -170,7 +213,7 @@ impl SuperSTTDaemon {
         }
         self.emit_transcribing_started();
         let text = match streamed {
-            Some(text) => text,
+            Some(transcript) => transcript,
             None => match self
                 .transcribe_final_once_loaded(
                     load,
@@ -180,7 +223,7 @@ impl SuperSTTDaemon {
                 )
                 .await
             {
-                Ok(text) => text,
+                Ok(transcript) => transcript,
                 Err(super::Undecoded::NoModel(detail)) => {
                     warn!("The next part has no model: {detail}");
                     return None;
@@ -198,7 +241,65 @@ impl SuperSTTDaemon {
 
 #[cfg(test)]
 mod tests {
-    use super::{join_parts, kept_before_phrase};
+    use super::{join_parts, join_transcripts, kept_before_phrase, kept_part};
+    use super_voice_shared::word_confidence::{HeardBy, Scale, Transcript, Word, Words};
+
+    fn heard(text: &str, confidence: f64) -> Transcript {
+        Transcript {
+            text: text.to_string(),
+            words: Some(Words {
+                heard_by: HeardBy {
+                    backend: "app.x.asr".to_string(),
+                    model: "asr".to_string(),
+                },
+                scale: Scale::new(4.0, 2.0),
+                words: text
+                    .split_whitespace()
+                    .map(|w| Word {
+                        confidence,
+                        ..Word::certain(w)
+                    })
+                    .collect(),
+            }),
+        }
+    }
+
+    /// The phrase's words are cut with it, and the parts' words join in
+    /// order, lining up with the joined text. A part that heard nothing has no
+    /// words to miss.
+    #[test]
+    fn the_parts_words_follow_their_text() {
+        let first = kept_part(&heard("Rename the module, hang on.", 0.5), true, &phrases())
+            .expect("goes on");
+        assert_eq!(first.text, "Rename the module");
+        let joined = join_transcripts(&[first, Transcript::text(""), heard("Then run them.", 0.9)]);
+        assert_eq!(joined.text, "Rename the module Then run them.");
+        let words = joined.words.expect("words");
+        assert!(words.aligns_with(&joined.text));
+        let confidence: Vec<f64> = words.words.iter().map(|w| w.confidence).collect();
+        assert_eq!(confidence, [0.5, 0.5, 0.5, 0.9, 0.9, 0.9]);
+    }
+
+    /// One part without words, or from another model, and the whole take has
+    /// none.
+    #[test]
+    fn a_part_without_the_same_words_leaves_the_take_none() {
+        let from = |change: fn(&mut HeardBy)| {
+            let mut part = heard("c", 0.5);
+            change(&mut part.words.as_mut().unwrap().heard_by);
+            part
+        };
+        for second in [
+            Transcript::text("c"),
+            from(|by| by.model = "asr-large".to_string()),
+            from(|by| by.backend = "app.x.other".to_string()),
+        ] {
+            let joined = join_transcripts(&[heard("a b", 0.5), second]);
+            assert_eq!(joined.text, "a b c");
+            assert!(joined.words.is_none());
+        }
+        assert!(join_transcripts(&[Transcript::text("a b")]).words.is_none());
+    }
 
     fn phrases() -> Vec<String> {
         ["hang on", "wait", "hold on"].map(String::from).to_vec()

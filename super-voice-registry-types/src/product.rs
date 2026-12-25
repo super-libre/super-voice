@@ -132,6 +132,11 @@ pub enum Contract {
     /// v4 plus realtime sessions on a subprocess backend: `[capabilities]
     /// websocket` and `[[models]] realtime`, served at
     /// `GET /v1/transcribe/realtime`. A WASM backend has always served them.
+    /// And word confidence: `[[models]].reports_word_confidence` and
+    /// `[[models]].reads_word_confidence`, with the `words` that
+    /// `POST /v1/transcribe`, a realtime session and `POST /v1/process` carry.
+    /// `docs/protocol/backend/config.md` lists what else the daemon does from
+    /// v5 on, which no manifest key names.
     V5,
 }
 
@@ -227,6 +232,10 @@ pub struct VoiceCapabilities {
 /// transcription model would mean nothing, and is a manifest bug.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a manifest key of its own, read as the manifest spells it"
+)]
 pub struct VoiceModel {
     /// What the model is for: transcribing audio, post-processing a
     /// transcript, or speaking text. Default [`ModelRole::Transcription`], so
@@ -266,6 +275,23 @@ pub struct VoiceModel {
     /// which is all a daemon from before contexts could do anyway.
     #[serde(default)]
     pub accepts_context: bool,
+
+    /// Speech to text, a transcription model: its backend can return each word
+    /// of its transcript with the model's own number for how sure it is of it.
+    /// Default `false`, which means it is never asked for words. Refused on any
+    /// other role.
+    ///
+    /// A v5 field.
+    #[serde(default, deserialize_with = "reports_word_confidence")]
+    pub reports_word_confidence: bool,
+
+    /// Speech to text, a post-processor: hand it the transcript's words with
+    /// their scaled confidence on `POST /v1/process`. Default `false`, which means no
+    /// `words` are sent. Refused on any other role.
+    ///
+    /// A v5 field.
+    #[serde(default, deserialize_with = "reads_word_confidence")]
+    pub reads_word_confidence: bool,
 
     /// Text to speech: longest `text` the model accepts in one
     /// `POST /v1/synthesize`. Absent means unbounded: the daemon sends whole
@@ -323,6 +349,8 @@ impl VoiceModel {
             role,
             force_preview_support: false,
             accepts_context: false,
+            reports_word_confidence: false,
+            reads_word_confidence: false,
             max_input_chars: None,
             output_sample_rate: None,
             default_voice: None,
@@ -350,6 +378,24 @@ impl VoiceModel {
     pub fn clones_voices(&self) -> bool {
         self.voice_kinds.contains(&VoiceKind::Cloned)
     }
+}
+
+fn reports_word_confidence<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    naming("reports_word_confidence", d)
+}
+
+fn reads_word_confidence<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    naming("reads_word_confidence", d)
+}
+
+/// Read the value of `key`, naming the key when that fails: an error from a
+/// model's own keys otherwise says only which model table it is in.
+fn naming<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    key: &str,
+    deserializer: D,
+) -> Result<T, D::Error> {
+    T::deserialize(deserializer)
+        .map_err(|e| serde::de::Error::custom(format!("`{key}`: {}", e.to_string().trim_end())))
 }
 
 /// What a model is for.
@@ -507,6 +553,11 @@ pub struct VoiceIndexModel {
     /// existed has none, and is read as `false`.
     #[serde(default)]
     pub clones_voices: bool,
+    /// Whether a transcription model returns per-word confidence: it declares
+    /// `reports_word_confidence`. An index published before the field existed
+    /// has none, and is read as `false`.
+    #[serde(default)]
+    pub reports_word_confidence: bool,
 }
 
 /// The index's role when an entry has none: [`ModelRole`]'s default, spelled,
@@ -661,6 +712,20 @@ impl Product for Voice {
         synthesis_key("clone_ref_seconds"),
         synthesis_key("clone_needs_transcript"),
         synthesis_key("voices"),
+        // An older daemon never asks a model for its words and hands a
+        // post-processor none, so a backend that uses them declares v5.
+        ContractField {
+            since: Contract::V5,
+            rule: FieldRule::Added,
+            table: "models",
+            key: "reports_word_confidence",
+        },
+        ContractField {
+            since: Contract::V5,
+            rule: FieldRule::Added,
+            table: "models",
+            key: "reads_word_confidence",
+        },
     ];
 
     const SCHEMA: SchemaNames = SchemaNames {
@@ -729,6 +794,7 @@ impl Product for Voice {
             role: role.to_string(),
             accepts_context: model.product.takes_context(capabilities),
             clones_voices: model.product.clones_voices(),
+            reports_word_confidence: model.product.reports_word_confidence,
         }
     }
 
@@ -741,6 +807,10 @@ impl Product for Voice {
             (
                 crate::index::supports::VOICE_CLONING,
                 models.iter().any(|m| m.product.clones_voices),
+            ),
+            (
+                crate::index::supports::WORD_CONFIDENCE,
+                models.iter().any(|m| m.product.reports_word_confidence),
             ),
         ]
         .into_iter()
@@ -772,6 +842,24 @@ fn validate_speech_to_text(model: &ModelEntry<VoiceModel>) -> Result<(), VoiceMa
             key,
         });
     }
+    // Words come from a transcription model and go to a post-processor; each
+    // key means nothing on the other role.
+    let other_stage_key = if product.role.is_post_processor() {
+        product
+            .reports_word_confidence
+            .then_some("reports_word_confidence")
+    } else {
+        product
+            .reads_word_confidence
+            .then_some("reads_word_confidence")
+    };
+    if let Some(key) = other_stage_key {
+        return Err(VoiceManifestError::FieldNotForRole {
+            model: name(),
+            role: product.role,
+            key,
+        });
+    }
     if let Some(file) = model.files.iter().find(|f| f.is_conditional()) {
         return Err(VoiceManifestError::FileVariantNotSupported {
             model: name(),
@@ -791,6 +879,8 @@ fn validate_synthesis(model: &ModelEntry<VoiceModel>) -> Result<(), VoiceManifes
     let speech_to_text_keys = [
         ("force_preview_support", product.force_preview_support),
         ("accepts_context", product.accepts_context),
+        ("reports_word_confidence", product.reports_word_confidence),
+        ("reads_word_confidence", product.reads_word_confidence),
     ];
     if let Some((key, _)) = speech_to_text_keys.into_iter().find(|(_, set)| *set) {
         return Err(VoiceManifestError::FieldNotForRole {

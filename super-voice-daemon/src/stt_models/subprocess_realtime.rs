@@ -200,7 +200,7 @@ where
                 anyhow::bail!("the backend closed the session without a transcript")
             }
             WsFrame::Text(text) => {
-                let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                let Ok(value) = crate::stt_models::v1::read_json(text.as_bytes()) else {
                     continue;
                 };
                 match value.get("type").and_then(Value::as_str) {
@@ -427,6 +427,22 @@ mod tests {
             .expect("the relay waited for a close after done");
         result.unwrap().unwrap();
         assert!(h.backend_closed.load(Ordering::SeqCst));
+    }
+
+    /// A word's confidence Python wrote as a bare `NaN` is not JSON, and the `done`
+    /// it is in still ends the session with its transcript.
+    #[tokio::test(start_paused = true)]
+    async fn a_done_with_a_nan_confidence_ends_the_session() {
+        let mut h = harness();
+        let session = h.spawn();
+        h.client_sends(start(16000)).await;
+        h.client_sends(stop()).await;
+        h.backend_sends(WsFrame::Text(
+            r#"{"type":"done","transcription":"hi",
+                "words":[{"text":"hi","confidence":NaN}]}"#
+                .to_string(),
+        ));
+        session.await.unwrap().unwrap();
     }
 
     #[tokio::test]

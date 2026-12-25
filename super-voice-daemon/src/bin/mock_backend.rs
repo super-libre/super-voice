@@ -11,6 +11,13 @@
 //! `mock-realtime-crashes` exits at its first binary frame, and
 //! `mock-realtime-busy` refuses it and then holds every `/v1/ping` for
 //! [`BUSY_PING_DELAY`].
+//!
+//! Word confidence: `POST /v1/transcribe` with `options.words` asked sends
+//! words for the model [`WORDS`] (lined up) and for [`WORDS_MISALIGNED`]
+//! (one word short, which the daemon must drop); every
+//! other model ignores the option, as a backend from before it does.
+//! `POST /v1/process` echoes a request that came with `words` whole, as
+//! ` request=<json>`.
 
 #[path = "mock/serve.rs"]
 mod serve;
@@ -215,17 +222,40 @@ async fn load(State(s): State<Arc<AppState>>, body: String) -> impl IntoResponse
     )
 }
 
-async fn transcribe(State(s): State<Arc<AppState>>, _body: String) -> (StatusCode, Json<Value>) {
+/// The model that sends words when asked, lined up with its transcript.
+const WORDS: &str = "mock-words";
+
+/// The model that sends words when asked, one short of its transcript.
+const WORDS_MISALIGNED: &str = "mock-words-misaligned";
+
+async fn transcribe(
+    State(s): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: String,
+) -> (StatusCode, Json<Value>) {
     if !s.loaded.load(Ordering::SeqCst) {
         return (
             StatusCode::CONFLICT,
             Json(json!({ "status": "error", "message": "not_ready" })),
         );
     }
-    (
-        StatusCode::OK,
-        Json(json!({ "status": "success", "transcription": "mock transcription" })),
-    )
+    let asked = serde_json::from_str::<Value>(&body).is_ok_and(|v| v["options"]["words"] == true);
+    let model = headers
+        .get("x-voice-model")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let mut answer = json!({ "status": "success", "transcription": "mock transcription" });
+    if asked && (model == WORDS || model == WORDS_MISALIGNED) {
+        let mut words = vec![
+            json!({ "text": "mock", "confidence": 0.25, "alternatives": ["mop"] }),
+            json!({ "text": "transcription", "confidence": 0.75 }),
+        ];
+        if model == WORDS_MISALIGNED {
+            words.pop();
+        }
+        answer["words"] = json!(words);
+    }
+    (StatusCode::OK, Json(answer))
 }
 
 /// `POST /v1/process` — echoes the submitted text back prefixed, behind the
@@ -244,10 +274,12 @@ async fn process(
             Json(json!({ "status": "error", "message": "not_ready" })),
         );
     }
-    let text = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(str::to_string))
-        .unwrap_or_default();
+    let request = serde_json::from_str::<Value>(&body).unwrap_or_default();
+    let text = request
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     if text.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -262,11 +294,14 @@ async fn process(
         })
         .collect();
     options.sort();
-    let echoed = if options.is_empty() {
+    let mut echoed = if options.is_empty() {
         String::new()
     } else {
         format!(" [{}]", options.join(" "))
     };
+    if request.get("words").is_some() {
+        echoed = format!("{echoed} request={request}");
+    }
     (
         StatusCode::OK,
         Json(json!({ "status": "success", "text": format!("processed: {text}{echoed}") })),

@@ -62,7 +62,7 @@ name = "Fixture OpenAI"
 version = "1.0.0"
 kind = "wasm"
 entrypoint = "openai.wasm"
-contract = "v4"
+contract = "v5"
 product = "super-voice"
 id = "app.super-stt.openai"
 description = "Test backend."
@@ -103,6 +103,7 @@ role = "transcription"
 primary_language = "en"
 supported_languages = ["en"]
 supported_devices = ["cpu", "gpu"]
+reports_word_confidence = true
 
 [[models]]
 name = "cleanup-1"
@@ -699,6 +700,50 @@ async fn a_models_device_is_its_own() {
     let (status, body) = get(&sock, "/stt/pipeline/2/model/cleanup-1/device", &token).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["device"], "cpu");
+}
+
+/// A model's word confidence is on until it is turned off, and only a model
+/// that reports it has the setting.
+#[tokio::test]
+async fn a_models_word_confidence_can_be_turned_off() {
+    let (_guard, sock, token) = start_daemon(&["settings"]).await;
+    let path = "/stt/pipeline/1/model/whisper-local/word_confidence";
+    let (status, body) = get(&sock, path, &token).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "no backend yet: {body}");
+    for stage in ["/stt/pipeline/1", PP_STAGE] {
+        let source = serde_json::json!({ "source": FIXTURE_SOURCE });
+        let (status, _) = post_req(&sock, stage, &token, source).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    // The fixture's model is not measured, since no post-processor reads its
+    // words, so it says so; its setting is kept all the same.
+    let state = |enabled: bool| serde_json::json!({ "reported": true, "scale": "not_measured", "enabled": enabled });
+    let (status, body) = get(&sock, path, &token).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["word_confidence"], state(true));
+    let off = serde_json::json!({ "enabled": false });
+    let (status, body) = post_req(&sock, path, &token, off.clone()).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["word_confidence"], state(false));
+    let (_, body) = get(&sock, path, &token).await;
+    assert_eq!(body["word_confidence"], state(false), "it is kept");
+
+    for other in [
+        "/stt/pipeline/1/model/whisper-1/word_confidence",
+        "/stt/pipeline/2/model/cleanup-1/word_confidence",
+    ] {
+        let (status, body) = get(&sock, other, &token).await;
+        assert_eq!(status, StatusCode::OK, "body: {body}");
+        let none = serde_json::json!({ "reported": false });
+        assert_eq!(body["word_confidence"], none);
+        let (status, body) = post_req(&sock, other, &token, off.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+        assert_eq!(body["error_code"], "invalid_value");
+    }
+    let unknown = "/stt/pipeline/1/model/no-such-model/word_confidence";
+    let (status, body) = get(&sock, unknown, &token).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "body: {body}");
 }
 
 /// A stage's backend list is what its `POST` accepts, and nothing else.

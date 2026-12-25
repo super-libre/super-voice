@@ -511,6 +511,11 @@ pub struct ModelSettings {
     /// model whose `voice_kinds` do not include `cloned`.
     #[serde(default)]
     pub voice: Option<String>,
+    /// Whether the confidence this model puts on each word is used, or `None`
+    /// for the default, which is that it is. Only a model declaring
+    /// `reports_word_confidence` has the setting.
+    #[serde(default)]
+    pub word_confidence_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1300,6 +1305,29 @@ impl DaemonConfig {
             .and_then(|m| m.get(model))
             .and_then(|s| s.language.as_deref())
     }
+
+    /// Set whether a model's word confidence is used.
+    pub fn update_model_word_confidence(&mut self, source: String, model: String, enabled: bool) {
+        self.backends
+            .models
+            .entry(source)
+            .or_default()
+            .entry(model)
+            .or_default()
+            .word_confidence_enabled = Some(enabled);
+    }
+
+    /// Whether a model's word confidence is used: yes, unless the user turned
+    /// it off.
+    #[must_use]
+    pub fn model_word_confidence_enabled(&self, source: &str, model: &str) -> bool {
+        self.backends
+            .models
+            .get(source)
+            .and_then(|m| m.get(model))
+            .and_then(|s| s.word_confidence_enabled)
+            .unwrap_or(true)
+    }
 }
 
 #[cfg(test)]
@@ -1328,6 +1356,28 @@ mod language_config_tests {
             Some("fr")
         );
         assert_eq!(back.model_language("github.com/x/whisper", "absent"), None);
+    }
+
+    /// A model's word confidence is used until the user turns it off, and
+    /// that survives the file. A file from before the setting has it on.
+    #[test]
+    fn word_confidence_is_on_until_turned_off() {
+        let mut cfg = DaemonConfig::default();
+        assert!(cfg.model_word_confidence_enabled("s", "m"));
+        cfg.update_model_language("s".into(), "m".into(), Some("fr".into()));
+        assert!(cfg.model_word_confidence_enabled("s", "m"));
+
+        cfg.update_model_word_confidence("s".into(), "m".into(), false);
+        let written = super_engine_daemon::config::to_string(&cfg).expect("serialize");
+        assert!(written.contains("word_confidence_enabled"), "{written}");
+        let (mut back, reset) = DaemonConfig::parse_or_reset(&written);
+        assert!(!reset);
+        assert!(!back.model_word_confidence_enabled("s", "m"));
+        assert!(back.model_word_confidence_enabled("s", "other"));
+        assert_eq!(back.model_language("s", "m"), Some("fr"));
+
+        back.update_model_word_confidence("s".into(), "m".into(), true);
+        assert!(back.model_word_confidence_enabled("s", "m"));
     }
 
     #[test]

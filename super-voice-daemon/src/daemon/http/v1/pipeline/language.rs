@@ -54,7 +54,11 @@ struct LanguageBody {
 ///
 /// `Err` carries the response to send: no such stage, no backend selected for
 /// it, or a backend that does not serve this model.
-async fn resolve_source(s: &AppState, stage: u32, model: &str) -> Result<String, Box<Response>> {
+pub(super) async fn resolve_source(
+    s: &AppState,
+    stage: u32,
+    model: &str,
+) -> Result<String, Box<Response>> {
     if Stage::resolve(stage).is_none() {
         return Err(Box::new(unknown_stage(stage)));
     }

@@ -16,6 +16,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::time::Duration;
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
+use super_voice_shared::word_confidence::{Scale, ScaledWords, Transcript};
 
 /// Static metadata about a loaded model, built from the discovered backend
 /// entry that serves it. Self-contained — there is no static registry.
@@ -25,6 +26,8 @@ pub struct ModelInfoData {
     pub name: String,
     /// Repo id of the backend serving this model.
     pub source: String,
+    /// The `[backend].id` of that backend, when its manifest declares one.
+    pub backend_id: Option<String>,
     /// Whether the model supports multiple languages.
     pub is_multilingual: bool,
     /// Whether the model is served by a remote API with no local compute.
@@ -48,10 +51,18 @@ impl ModelInfoData {
         Self {
             name: name.into(),
             source: source.into(),
+            backend_id: None,
             is_multilingual,
             online,
             processing_interval,
         }
+    }
+
+    /// The same model, of a backend whose manifest declares `id`.
+    #[must_use]
+    pub fn with_backend_id(mut self, id: Option<String>) -> Self {
+        self.backend_id = id;
+        self
     }
 }
 
@@ -183,6 +194,27 @@ pub trait Transcribe: ModelState {
         extra: Option<&ExtraContext>,
     ) -> Result<String>;
 
+    /// [`transcribe_audio`](Self::transcribe_audio), asking the backend for
+    /// per-word confidence too when `words` is set, the scale the words go on.
+    /// The words come back checked, or not at all: a backend that sends none,
+    /// or a list the daemon cannot use, still gives its transcript.
+    ///
+    /// Default: the transcript alone, for a host that cannot ask for words.
+    /// Both transports override it.
+    async fn transcribe_words(
+        &mut self,
+        audio: &[f32],
+        sample_rate: u32,
+        language: Option<&str>,
+        extra: Option<&ExtraContext>,
+        words: Option<Scale>,
+    ) -> Result<Transcript> {
+        let _ = words;
+        self.transcribe_audio(audio, sample_rate, language, extra)
+            .await
+            .map(Transcript::text)
+    }
+
     /// Rewrite a finished transcript — filler removal, punctuation,
     /// formatting — over the backend's `POST /v1/process` route.
     ///
@@ -204,6 +236,22 @@ pub trait Transcribe: ModelState {
     ) -> Result<String> {
         let _ = (text, language, extra);
         anyhow::bail!("this model does not support post-processing")
+    }
+
+    /// [`process_text`](Self::process_text), handing the post-processor the
+    /// transcript's words on their model's scale, for a model that reads them.
+    /// `None` sends the text alone.
+    ///
+    /// Default: the text alone. Both transports override it.
+    async fn process_words(
+        &mut self,
+        text: &str,
+        language: Option<&str>,
+        extra: Option<&ExtraContext>,
+        words: Option<&ScaledWords>,
+    ) -> Result<String> {
+        let _ = words;
+        self.process_text(text, language, extra).await
     }
 
     /// Run a realtime streaming session, pumping frames between the

@@ -206,6 +206,14 @@ impl Stage for SttStage {
         let stage = self.stage.position();
         ready_notices::heard(daemon, stage, &event);
         let load_failure = daemon.load_failures.heard(stage, &event);
+        // A model in memory now, or on another framework: the loaded
+        // transcription model may be one to measure.
+        if matches!(
+            event,
+            StageEvent::Loaded { .. } | StageEvent::DeviceSwitched { .. }
+        ) {
+            daemon.measure_word_confidence_soon();
+        }
         match event {
             StageEvent::Loading { model } => {
                 daemon.broadcast_model_loading_status(&model.name, self.stage);

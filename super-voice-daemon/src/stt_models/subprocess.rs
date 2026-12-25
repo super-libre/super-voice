@@ -33,6 +33,7 @@ use crate::stt_models::transcribe::{
 use futures::{Sink, Stream, StreamExt as _};
 use super_engine_daemon::realtime::{ConsumerStreamTransport, WsFrame};
 use super_voice_shared::models::contexts::{DictationContext, ExtraContext};
+use super_voice_shared::word_confidence::{Scale, ScaledWords, Transcript};
 
 const SAMPLE_RATE: u32 = 16000;
 
@@ -288,7 +289,8 @@ impl SubprocessBackend {
             model.multilingual,
             model.is_online(),
             interval,
-        );
+        )
+        .with_backend_id(manifest.backend.id.clone());
 
         Ok(Self::over(Box::new(backend), info, Limits::default()))
     }
@@ -407,9 +409,27 @@ impl Transcribe for SubprocessBackend {
         language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> Result<String> {
+        self.transcribe_words(audio, sample_rate, language, extra, None)
+            .await
+            .map(|t| t.text)
+    }
+
+    async fn transcribe_words(
+        &mut self,
+        audio: &[f32],
+        sample_rate: u32,
+        language: Option<&str>,
+        extra: Option<&ExtraContext>,
+        words: Option<Scale>,
+    ) -> Result<Transcript> {
         // The daemon owns resampling; backends receive 16 kHz.
         let audio16 = resample(audio, sample_rate, SAMPLE_RATE, ResampleQuality::Fast)?;
-        let body = crate::stt_models::v1::build_transcribe_body(&audio16, SAMPLE_RATE, language)?;
+        let body = crate::stt_models::v1::build_transcribe_body(
+            &audio16,
+            SAMPLE_RATE,
+            language,
+            words.is_some(),
+        )?;
         let headers = self.model_headers(extra);
         let request = self
             .backend
@@ -429,7 +449,11 @@ impl Transcribe for SubprocessBackend {
         };
         let (status, resp) = answer.map_err(no_answer)?;
         self.session_failed.store(false, Ordering::Relaxed);
-        crate::stt_models::v1::parse_transcribe_response(status, &resp)
+        let asked = crate::stt_models::v1::Asked {
+            model: &self.info,
+            words,
+        };
+        crate::stt_models::v1::parse_transcript(status, &resp, &asked)
     }
 
     async fn process_text(
@@ -438,7 +462,17 @@ impl Transcribe for SubprocessBackend {
         language: Option<&str>,
         extra: Option<&ExtraContext>,
     ) -> Result<String> {
-        let body = crate::stt_models::v1::build_process_body(text, language)?;
+        self.process_words(text, language, extra, None).await
+    }
+
+    async fn process_words(
+        &mut self,
+        text: &str,
+        language: Option<&str>,
+        extra: Option<&ExtraContext>,
+        words: Option<&ScaledWords>,
+    ) -> Result<String> {
+        let body = crate::stt_models::v1::build_process_body(text, language, words)?;
         let (status, resp) = self
             .backend
             .request("POST", "/v1/process", &self.model_headers(extra), body)

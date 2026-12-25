@@ -52,6 +52,11 @@ fn model(role: &str, body: &str) -> String {
     )
 }
 
+/// [`model`] under v5, the first generation with the word confidence keys.
+fn model_v5(role: &str, body: &str) -> String {
+    model(role, body).replace("contract = \"v4\"", "contract = \"v5\"")
+}
+
 /// The shared parser already refuses a manifest without the key; this is
 /// the half it lets through, a key holding nothing to show.
 #[test]
@@ -594,6 +599,7 @@ fn the_index_entry_lists_what_its_models_do() {
             role: "transcription".to_string(),
             accepts_context,
             clones_voices,
+            reports_word_confidence: false,
         },
     };
     assert!(Voice::index_supports(&[]).is_empty());
@@ -818,4 +824,160 @@ fn wasm_realtime_needs_no_new_generation() {
 fn only_v5_lets_a_subprocess_backend_serve_websocket() {
     assert!(!Voice::subprocess_websocket(Contract::V4));
     assert!(Voice::subprocess_websocket(Contract::V5));
+}
+
+/// A transcription model says it reports word confidence with one bool, and
+/// one that says nothing reports none.
+#[test]
+fn a_transcription_model_declares_its_word_confidence() {
+    for (body, reports) in [
+        ("reports_word_confidence = true", true),
+        ("reports_word_confidence = false", false),
+        ("", false),
+    ] {
+        let m = Manifest::parse(&model_v5("transcription", body))
+            .unwrap_or_else(|e| panic!("{body}: {e}"));
+        assert_eq!(
+            m.models[0].product.reports_word_confidence, reports,
+            "{body}"
+        );
+    }
+}
+
+/// A wrong value is a manifest error, as for every other key. The message says
+/// which key it is about, which the parser's own does not.
+#[test]
+fn a_wrong_word_confidence_value_is_refused_by_name() {
+    for (role, key, value) in [
+        ("transcription", "reports_word_confidence", "\"raw\""),
+        ("transcription", "reports_word_confidence", "1"),
+        ("post_processor", "reads_word_confidence", "\"yes\""),
+    ] {
+        let error = Manifest::parse(&model_v5(role, &format!("{key} = {value}")))
+            .expect_err(value)
+            .to_string();
+        assert!(error.contains(&format!("`{key}`: ")), "{error}");
+    }
+}
+
+/// A `[models.word_confidence]` table is an unknown key like any other: the
+/// manifest parses under every generation, and its model reports no word
+/// confidence.
+#[test]
+fn an_unknown_word_confidence_table_is_ignored() {
+    for contract in ["v3", "v4", "v5"] {
+        let text = at(
+            contract,
+            "id = \"com.example.y\"\nproduct = \"super-voice\"",
+            "[models.word_confidence]\nreports = \"alternatives\"",
+        );
+        let m = Manifest::parse(&text).unwrap_or_else(|e| panic!("{contract}: {e}"));
+        assert_eq!(m.models.len(), 1, "{contract}");
+        assert!(!m.models[0].product.reports_word_confidence, "{contract}");
+    }
+}
+
+/// Each key belongs to one stage: words come from a transcription model and
+/// go to a post-processor. Text to speech takes neither.
+#[test]
+fn word_confidence_keys_are_refused_on_other_roles() {
+    const REPORTS: &str = "reports_word_confidence = true";
+    const READS: &str = "reads_word_confidence = true";
+    for (role, body, key) in [
+        ("post_processor", REPORTS, "reports_word_confidence"),
+        ("synthesis", REPORTS, "reports_word_confidence"),
+        ("transcription", READS, "reads_word_confidence"),
+        ("synthesis", READS, "reads_word_confidence"),
+    ] {
+        match refusal(&model_v5(role, body)) {
+            VoiceManifestError::FieldNotForRole { key: refused, .. } => {
+                assert_eq!(refused, key, "{role}: {body}");
+            }
+            other => panic!("{role} with {key} must be refused, got {other:?}"),
+        }
+    }
+    let m =
+        Manifest::parse(&model_v5("post_processor", READS)).expect("a post-processor reads words");
+    assert!(m.models[0].product.reads_word_confidence);
+    let m = Manifest::parse(&model_v5("post_processor", "")).expect("parses");
+    assert!(!m.models[0].product.reads_word_confidence);
+}
+
+/// The word confidence keys are v5 fields, on a WASM backend and a subprocess
+/// one alike. An older contract that spells either is refused, naming the key,
+/// the contract it needs and the one declared. Its default counts as spelling
+/// it, as for every field the table gates.
+#[test]
+fn word_confidence_requires_v5() {
+    for (role, key) in [
+        ("transcription", "reports_word_confidence"),
+        ("post_processor", "reads_word_confidence"),
+    ] {
+        for (value, kind) in [
+            ("true", "wasm"),
+            ("true", "subprocess"),
+            ("false", "wasm"),
+            ("false", "subprocess"),
+        ] {
+            let under = |contract: &str| {
+                model(role, &format!("{key} = {value}"))
+                    .replace("contract = \"v4\"", &format!("contract = \"{contract}\""))
+                    .replace("kind = \"wasm\"", &format!("kind = \"{kind}\""))
+            };
+            for contract in ["v2", "v3", "v4"] {
+                let error = Manifest::parse(&under(contract))
+                    .expect_err("an older contract does not have the key")
+                    .to_string();
+                assert_eq!(
+                    error,
+                    format!(
+                        "`[[models]].{key}` requires `contract = \"v5\"`, but this manifest \
+                         declares `contract = \"{contract}\"` — raise the contract to use the \
+                         field, or remove the field to stay on `{contract}`"
+                    )
+                );
+            }
+            Manifest::parse(&under("v5")).unwrap_or_else(|e| panic!("{kind}, {value}: {e}"));
+        }
+    }
+}
+
+/// The rule keeps a manifest out. A backend already installed here is read
+/// without it, so it stays in the catalog and keeps what it declares.
+#[test]
+fn an_installed_backend_below_v5_keeps_its_word_confidence() {
+    let text = model("transcription", "reports_word_confidence = true");
+    let m = Manifest::parse_installed(&text).expect("an installed backend stays");
+    assert_eq!(m.backend.contract, Contract::V4);
+    assert!(m.models[0].product.reports_word_confidence);
+}
+
+/// The index says which models report word confidence, and the entry lists
+/// word confidence when any model does. A model of an index from before the
+/// field reads as reporting none.
+#[test]
+fn the_index_says_which_models_report_word_confidence() {
+    let m = Manifest::parse(&model_v5("transcription", "reports_word_confidence = true"))
+        .expect("parses");
+    let indexed = Voice::index_model(&m.capabilities.product, &m.models[0]);
+    assert_eq!(
+        serde_json::to_value(&indexed).unwrap()["reports_word_confidence"],
+        true
+    );
+    let before = serde_json::from_str::<IndexModel>(r#"{"name":"m","supported_devices":["cpu"]}"#)
+        .expect("parses");
+    assert!(!before.product.reports_word_confidence);
+
+    let entry = crate::index::IndexBackend::from_manifest(
+        "y".to_string(),
+        m,
+        "1.0.0".to_string(),
+        "v1.0.0".to_string(),
+        crate::index::IndexAssets::default(),
+        None,
+    );
+    assert_eq!(
+        entry.supports,
+        ["cpu", crate::index::supports::WORD_CONFIDENCE]
+    );
 }

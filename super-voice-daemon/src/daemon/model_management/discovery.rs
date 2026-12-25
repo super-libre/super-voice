@@ -158,6 +158,30 @@ mod tests {
         .unwrap();
     }
 
+    /// A `[models.word_confidence]` table is a key the daemon does not know, so
+    /// the backend declaring it is served, and its model reports no word
+    /// confidence.
+    #[tokio::test]
+    async fn a_backend_with_an_unknown_word_confidence_table_is_served() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("app.test.y");
+        write_backend(&dir, "1.0.0");
+        let manifest = std::fs::read_to_string(dir.join("backend.toml")).unwrap()
+            + "    [models.word_confidence]\n    reports = \"alternatives\"\n";
+        std::fs::write(dir.join("backend.toml"), manifest).unwrap();
+
+        let daemon = test_daemon().await;
+        daemon.config.write().await.backends_dir = Some(root.path().to_string_lossy().into_owned());
+        daemon.refresh_backends().await;
+
+        let backends = daemon.backends.read().await;
+        let [backend] = backends.as_slice() else {
+            panic!("one backend is served, not {}", backends.len());
+        };
+        assert_eq!(backend.source, "github.com/x/y");
+        assert!(!backend.models[0].product.reports_word_confidence);
+    }
+
     /// Reconciliation must not touch the filesystem while a session holds the
     /// switch guard: removing a directory under an in-flight recording would
     /// strand state it still depends on. The duplicate stays in place — only

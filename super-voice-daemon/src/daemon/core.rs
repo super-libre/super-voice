@@ -176,6 +176,17 @@ impl SuperSTTDaemon {
             | Command::GetModelLanguage { .. }
             | Command::ClearModelLanguage { .. }
             | Command::ListModelLanguages { .. }) => self.handle_model_language(cmd).await,
+            Command::GetModelWordConfidence { source, model } => {
+                self.handle_get_model_word_confidence(&source, &model).await
+            }
+            Command::SetModelWordConfidence {
+                source,
+                model,
+                enabled,
+            } => {
+                self.handle_set_model_word_confidence(source, model, enabled)
+                    .await
+            }
             Command::ListBackends => self.handle_list_backends().await,
             Command::ListTranscriptionBackends => self.handle_list_stage_backends(false).await,
             Command::ListPostProcessorBackends => self.handle_list_stage_backends(true).await,
