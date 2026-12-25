@@ -48,7 +48,7 @@ GET /registry/backend/list?include_incompatible=false&kind=wasm&online=true&q=op
       "license": "Apache-2.0",
       "kind": "subprocess",
       "contract": "v4",
-      "min_client": "0.1.0",
+      "min_client": "0.3.0",
       "allowed_hosts": [],
       "online": false,
       "supports_gpu": true,

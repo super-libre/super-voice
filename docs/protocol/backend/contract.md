@@ -105,9 +105,21 @@ The rest of this section is shared by every role.
 The manifest's [`contract`](./config.md#contract-generations) names a
 *generation* of this agreement — which fields a `backend.toml` may declare
 and which routes exist to be served. Each generation extends the last: `v2` is
-`v1` plus `[[models]].role` and `POST /v1/process`, `v4` adds
-`POST /v1/prepare` and text to speech, and `v5` lets a subprocess backend
-serve realtime sessions with `GET /v1/transcribe/realtime`. The table is in
+`v1` plus `[[models]].role` and `POST /v1/process`, and `v4` adds
+`POST /v1/prepare` and text to speech. `v5` adds:
+
+1. Realtime sessions on a subprocess backend, over
+   [`GET /v1/transcribe/realtime`](#backend-facing-route-subprocess).
+2. [Word confidence](#word-confidence): `words` from a transcription model, and
+   `words` for a post-processor.
+3. The take's language, when one is set, in the
+   [`start` frame](#frame-protocol) of every realtime session.
+4. A second try for a take the backend gives [no answer](#no-answer) to.
+
+Super Voice 0.4.0, the first with `v5`, also runs
+[Windows builds](./subprocess.md#windows) and reads
+[`build.json`](./config.md#buildjson) from a folder install. Neither needs a
+newer contract. The table is in
 [contract generations](./config.md#contract-generations).
 
 A generation does not oblige a backend to serve all of it. What a backend must
@@ -123,8 +135,9 @@ names:
 The `/v1` in the route paths is not that number. It is a path segment inside
 the agreement, and an extending generation leaves it alone: a `v2` backend
 serves `/v1/process` next to `/v1/transcribe`, and renames nothing. The prefix
-would move only for a generation that changed the shape of a route that
-already exists, which none has.
+would move only for a generation that changed what a route that already exists
+sends or expects. None has: the `words` of `v5` are optional, and the daemon uses
+them only with a model that declares them.
 
 ### Request headers
 
@@ -595,11 +608,11 @@ puts each number on one scale for every model, and hands them to a
 post-processor that reads them. Everything here is optional on both sides:
 
 - An old backend never sends `words`; the daemon then behaves as before.
-- An old daemon never asks, and reads only `transcription`.
 - A post-processor gets words only when its model declares
   `reads_word_confidence`, so an old one never sees them.
-- The manifest keys are tied to no contract generation: a daemon that does not
-  know them ignores them.
+- Both manifest keys need contract `v5`. A daemon that does not know `v5` does
+  not install the backend, and says which Super Voice does (see
+  [contract generations](./config.md#contract-generations)).
 
 #### Asking for words
 
@@ -872,6 +885,7 @@ After a failed session, the daemon sends the whole take to
 2. The backend has 60 seconds plus twice the length of the audio to answer. A
    `POST /v1/transcribe` that does not follow a failed session has no limit.
 
+<a id="no-answer"></a>
 When the transcription of a take gets no answer, because the backend hung up,
 cannot be reached or ran past that limit, the daemon loads the model again and
 sends the take once more. It does so only once, for realtime models and others

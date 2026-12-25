@@ -29,7 +29,8 @@ The daemon provides the socket; the backend binds and serves it. The socket
 socket. Abstract sockets are scoped to a network namespace, and the sandbox
 places the backend in its own namespace (see [Sandbox](#sandbox)) — a
 pathname socket is a filesystem object and keeps working across that
-boundary, while an abstract socket would not.
+boundary, while an abstract socket would not. On Windows the backend serves a
+named pipe instead; see [Windows](#windows).
 
 ## Startup
 
@@ -134,6 +135,28 @@ major is `>=` the asset's `cuda_major`. Backends that AOT-compile per
 architecture (e.g. candle) keep one asset per `cuda_sm`; an exact-SM asset is
 preferred over a wildcard when both match.
 
+## Windows
+
+A backend runs on Windows from a build for it. A release declares one as an
+[asset](./config.md#assets) whose `target` is a Windows triple, such as
+`x86_64-pc-windows-msvc`. The `/v1` routes and the startup are the same. These
+differ:
+
+1. **The executable** is `<entrypoint>.exe`. See
+   [archive contents](./config.md#subprocess-archive-contents).
+2. **The connection** is a named pipe. `SUPER_VOICE_BACKEND_SOCKET` holds the
+   pipe's name, `\\.\pipe\...`, and not a path. The daemon creates the first
+   instance of the pipe and hands it to the backend, whose
+   `SUPER_VOICE_BACKEND_PIPE_HANDLE` holds the handle's value as a decimal
+   number. The backend serves that instance, and creates each further instance
+   itself, by the same name.
+3. **The sandbox** is an `AppContainer` with no capabilities, so the backend has
+   no network, loopback included. It reads its own folder, and writes only its
+   cache folder and a scratch folder. `TMP` and `TEMP` name the scratch folder,
+   which the daemon removes when the backend stops. Nothing else in the user's
+   profile is open to it.
+4. **Stopping** is a kill. The backend gets no `SIGTERM` or other notice.
+
 ## Authentication
 
 The daemon creates the socket in a directory it owns, with permissions that
@@ -157,6 +180,8 @@ authentication; it serves whatever connects on its socket. It may verify via
   websocket = true` and `realtime = true`, serve
   [`GET /v1/transcribe/realtime`](./contract.md#backend-facing-route-subprocess),
   and keep serving `POST /v1/transcribe`.
+- For a model that returns or reads [word confidence](./config.md#word-confidence),
+  declare `contract = "v5"` and the model's key.
 - Emit `audio` frames from `POST /v1/synthesize` as they are produced rather
   than buffering the whole utterance — the daemon plays as soon as it can.
 - Exit cleanly on `SIGTERM`.
