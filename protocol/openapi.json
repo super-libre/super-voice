@@ -8922,6 +8922,218 @@
         ]
       }
     },
+    "/v1/stt/pipeline/{stage}/model/{model}/word_confidence": {
+      "get": {
+        "tags": [
+          "pipeline"
+        ],
+        "summary": "Read whether a model's word confidence is used (scope: settings)",
+        "description": "Whether this model reports how sure it is of each word, and if it does, how far the daemon is with its scale and whether it uses them. The daemon measures a model's scale once, the first time it is loaded, on public speech it ships, and again when its backend, version or framework changes. Until then the model gives the post-processor no words. `scale`, `clips_done`, `total_clips` and `enabled` are absent for a model that reports none.",
+        "operationId": "stt_get_model_word_confidence",
+        "parameters": [
+          {
+            "name": "stage",
+            "in": "path",
+            "description": "Pipeline position: `1` transcribes, `2` post-processes. A position that does not exist is a `404 unknown_stage`.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "example": 1
+          },
+          {
+            "name": "model",
+            "in": "path",
+            "description": "The model's name, as `GET /stt/pipeline/{stage}/model/list` spells it. Resolved against the backend filling this stage.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The model's word confidence.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelWordConfidenceState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The stage has no backend selected (`invalid_backend`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such stage (`unknown_stage`), or this stage's backend serves no such model (`unknown_model`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "pipeline"
+        ],
+        "summary": "Set whether a model's word confidence is used (scope: settings)",
+        "description": "On by default. Off, the daemon does not ask the model for its words, and the post-processor gets the transcript alone. It applies from the next take, with no reload. Turned on, a loaded model the daemon has not measured yet is measured.\n\nOnly a model that reports word confidence has the setting; any other is refused.",
+        "operationId": "stt_set_model_word_confidence",
+        "parameters": [
+          {
+            "name": "stage",
+            "in": "path",
+            "description": "Pipeline position: `1` transcribes, `2` post-processes. A position that does not exist is a `404 unknown_stage`.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "example": 1
+          },
+          {
+            "name": "model",
+            "in": "path",
+            "description": "The model's name, as `GET /stt/pipeline/{stage}/model/list` spells it. Resolved against the backend filling this stage.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WordConfidenceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelWordConfidenceState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The model reports no word confidence (`invalid_value`), or the stage has no backend selected (`invalid_backend`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token unknown, expired, or its binary changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasonEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the `settings` scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such stage (`unknown_stage`), or this stage's backend serves no such model (`unknown_model`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client rate limit hit; back off and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": [
+              "settings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/stt/transcribe": {
       "post": {
         "tags": [
@@ -13218,6 +13430,10 @@
             "type": "boolean",
             "description": "Whether the model hears a recording as it is made, through one realtime\nsession, rather than in one request once it ends."
           },
+          "reports_word_confidence": {
+            "type": "boolean",
+            "description": "Whether a transcription model returns per-word confidence: it declares\n`reports_word_confidence`. `false` for every model of another role.\n\n`default` so a payload from a daemon older than the field still\ndeserializes, reading as \"reports none\"."
+          },
           "role": {
             "type": "string",
             "description": "What the model is for: `\"transcription\"` (the default) or\n`\"post_processor\"`. A settings UI filters its transcription-model picker\nand its post-processor picker on this.\n\n`default` rather than required, so a catalog from a daemon that predates\nthe field still parses — reading every model as transcribing, which is\nwhat it was."
@@ -14236,6 +14452,10 @@
                     "type": "boolean",
                     "description": "Whether the model speaks in a voice the user cloned: a synthesis model\nwith `cloned` in its `voice_kinds`. An index published before the field\nexisted has none, and is read as `false`."
                   },
+                  "reports_word_confidence": {
+                    "type": "boolean",
+                    "description": "Whether a transcription model returns per-word confidence: it declares\n`reports_word_confidence`. An index published before the field existed\nhas none, and is read as `false`."
+                  },
                   "role": {
                     "type": "string",
                     "description": "`transcription`, `post_processor` or `synthesis`. An index published\nbefore the field existed has none, and its models transcribe."
@@ -14814,6 +15034,70 @@
           },
           "voice": {
             "$ref": "#/components/schemas/ModelVoiceBlock"
+          }
+        }
+      },
+      "ModelWordConfidence": {
+        "type": "object",
+        "description": "Whether a model reports word confidence, how far the daemon is with its\nscale, and whether the user lets it be used:\n`GET /stt/pipeline/{stage}/model/{model}/word_confidence`.",
+        "required": [
+          "reported"
+        ],
+        "properties": {
+          "clips_done": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "While the model is measured: how many clips of the reference it has\nheard.",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the model's word confidence is used. Present only for a model\nthat reports it: another has no such setting."
+          },
+          "reported": {
+            "type": "boolean",
+            "description": "Whether the model reports word confidence: its manifest declares\n`reports_word_confidence`."
+          },
+          "scale": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScaleState",
+                "description": "How far the daemon is with measuring the model's scale. Only a\nmeasured model gives a post-processor words. Present only for a model\nthat reports word confidence."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_clips": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "While the model is measured: how many clips the reference has.",
+            "minimum": 0
+          }
+        }
+      },
+      "ModelWordConfidenceState": {
+        "type": "object",
+        "description": "Whether a model reports word confidence, how far the daemon is with its\nscale, and whether it is used.",
+        "required": [
+          "status",
+          "word_confidence"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "success"
+          },
+          "word_confidence": {
+            "$ref": "#/components/schemas/ModelWordConfidence"
           }
         }
       },
@@ -15502,6 +15786,15 @@
             "type": "string"
           }
         }
+      },
+      "ScaleState": {
+        "type": "string",
+        "description": "How far the daemon is with a model's scale: the two numbers it measures\nthe model's word confidence for, once, on public speech it ships.",
+        "enum": [
+          "not_measured",
+          "measuring",
+          "measured"
+        ]
       },
       "SecretBody": {
         "type": "object",
@@ -17643,6 +17936,19 @@
               "null"
             ],
             "description": "The exchange's session's id, as the assistant names it."
+          }
+        }
+      },
+      "WordConfidenceBody": {
+        "type": "object",
+        "description": "Whether to use the model's word confidence.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "`true` to use it, `false` to leave it out."
           }
         }
       },
