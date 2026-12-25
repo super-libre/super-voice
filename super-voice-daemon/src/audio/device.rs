@@ -350,19 +350,11 @@ pub fn check_input_device_health() -> Result<AudioDeviceInfo> {
 #[must_use]
 pub fn check_audio_permissions() -> bool {
     let host = cpal::default_host();
-    match host.input_devices() {
-        Ok(mut devices) => {
-            if devices.next().is_some() {
-                match host.output_devices() {
-                    Ok(mut out_devices) => out_devices.next().is_some(),
-                    Err(_) => false,
-                }
-            } else {
-                false
-            }
-        }
-        Err(_) => false,
-    }
+    host.input_devices()
+        .is_ok_and(|mut devices| devices.next().is_some())
+        && host
+            .output_devices()
+            .is_ok_and(|mut devices| devices.next().is_some())
 }
 
 /// Perform a comprehensive audio system health check and return status.
