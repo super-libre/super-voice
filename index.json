@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-25T04:21:16Z",
+  "generated_at": "2026-12-25T10:19:16Z",
   "min_client": "0.1.0",
   "backends": [
     {
@@ -35,7 +35,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "nova-3-realtime",
@@ -45,7 +46,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         }
       ],
       "secrets": [
@@ -98,7 +100,8 @@
           ],
           "role": "synthesis",
           "accepts_context": false,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         }
       ],
       "secrets": [],
@@ -167,7 +170,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "voxtral-small-transcribe-3",
@@ -177,7 +181,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "voxtral-mini-transcribe-realtime-3",
@@ -187,7 +192,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "voxtral-mini-tts-3",
@@ -197,7 +203,8 @@
           ],
           "role": "synthesis",
           "accepts_context": false,
-          "clones_voices": true
+          "clones_voices": true,
+          "reports_word_confidence": false
         }
       ],
       "secrets": [
@@ -253,7 +260,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "gpt-4o-transcribe",
@@ -263,7 +271,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "gpt-4o-mini-transcribe",
@@ -273,7 +282,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "other",
@@ -283,7 +293,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "gpt-live-transcribe",
@@ -293,7 +304,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "other-realtime",
@@ -303,7 +315,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         }
       ],
       "secrets": [
@@ -370,7 +383,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "qwen3-asr-1.7b",
@@ -381,7 +395,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         }
       ],
       "secrets": [],
@@ -522,7 +537,8 @@
           ],
           "role": "synthesis",
           "accepts_context": false,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "qwen3-tts-1.7b-custom-voice",
@@ -532,7 +548,8 @@
           ],
           "role": "synthesis",
           "accepts_context": false,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "qwen3-tts-1.7b-voice-design",
@@ -542,7 +559,8 @@
           ],
           "role": "synthesis",
           "accepts_context": false,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "qwen3-tts-0.6b-base",
@@ -552,7 +570,8 @@
           ],
           "role": "synthesis",
           "accepts_context": false,
-          "clones_voices": true
+          "clones_voices": true,
+          "reports_word_confidence": false
         },
         {
           "name": "qwen3-tts-1.7b-base",
@@ -562,7 +581,8 @@
           ],
           "role": "synthesis",
           "accepts_context": false,
-          "clones_voices": true
+          "clones_voices": true,
+          "reports_word_confidence": false
         }
       ],
       "secrets": [],
@@ -669,7 +689,8 @@
           ],
           "role": "post_processor",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         }
       ],
       "secrets": [],
@@ -807,7 +828,8 @@
           ],
           "role": "post_processor",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         }
       ],
       "secrets": [],
@@ -898,7 +920,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "voxtral-small-24b-2507",
@@ -908,7 +931,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         }
       ],
       "secrets": [],
@@ -1008,7 +1032,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "whisper-tiny.en",
@@ -1019,7 +1044,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "whisper-base",
@@ -1030,7 +1056,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "whisper-base.en",
@@ -1041,7 +1068,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "whisper-small",
@@ -1052,7 +1080,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "whisper-small.en",
@@ -1063,7 +1092,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "whisper-medium",
@@ -1074,7 +1104,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "whisper-medium.en",
@@ -1085,7 +1116,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         },
         {
           "name": "whisper-large",
@@ -1096,7 +1128,8 @@
           ],
           "role": "transcription",
           "accepts_context": true,
-          "clones_voices": false
+          "clones_voices": false,
+          "reports_word_confidence": false
         }
       ],
       "secrets": [],

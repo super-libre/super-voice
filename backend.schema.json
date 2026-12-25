@@ -113,6 +113,8 @@
                 "max_input_chars": false,
                 "output_sample_rate": false,
                 "prepare_files": false,
+                "reads_word_confidence": false,
+                "reports_word_confidence": false,
                 "role": false,
                 "voice_kinds": false,
                 "voices": false
@@ -156,6 +158,8 @@
                 "max_input_chars": false,
                 "output_sample_rate": false,
                 "prepare_files": false,
+                "reads_word_confidence": false,
+                "reports_word_confidence": false,
                 "voice_kinds": false,
                 "voices": false
               }
@@ -198,6 +202,8 @@
                 "max_input_chars": false,
                 "output_sample_rate": false,
                 "prepare_files": false,
+                "reads_word_confidence": false,
+                "reports_word_confidence": false,
                 "voice_kinds": false,
                 "voices": false
               }
@@ -231,6 +237,14 @@
               "id",
               "product"
             ]
+          },
+          "models": {
+            "items": {
+              "properties": {
+                "reads_word_confidence": false,
+                "reports_word_confidence": false
+              }
+            }
           }
         }
       }
@@ -611,7 +625,7 @@
         },
         {
           "const": "v5",
-          "description": "v4 plus realtime sessions on a subprocess backend: `[capabilities]\nwebsocket` and `[[models]] realtime`, served at\n`GET /v1/transcribe/realtime`. A WASM backend has always served them.",
+          "description": "v4 plus realtime sessions on a subprocess backend: `[capabilities]\nwebsocket` and `[[models]] realtime`, served at\n`GET /v1/transcribe/realtime`. A WASM backend has always served them.\nAnd word confidence: `[[models]].reports_word_confidence` and\n`[[models]].reads_word_confidence`, with the `words` that\n`POST /v1/transcribe`, a realtime session and `POST /v1/process` carry.\n`docs/protocol/backend/config.md` lists what else the daemon does from\nv5 on, which no manifest key names.",
           "type": "string"
         }
       ]
@@ -934,9 +948,19 @@
             "null"
           ]
         },
+        "reads_word_confidence": {
+          "default": false,
+          "description": "Speech to text, a post-processor: hand it the transcript's words with\ntheir scaled confidence on `POST /v1/process`. Default `false`, which means no\n`words` are sent. Refused on any other role.\n\nA v5 field.",
+          "type": "boolean"
+        },
         "realtime": {
           "default": false,
           "description": "When `true`, the model is driven over the realtime WebSocket transport\nrather than batch requests. Requires `[capabilities] websocket = true`.\nDefault `false`.",
+          "type": "boolean"
+        },
+        "reports_word_confidence": {
+          "default": false,
+          "description": "Speech to text, a transcription model: its backend can return each word\nof its transcript with the model's own number for how sure it is of it.\nDefault `false`, which means it is never asked for words. Refused on any\nother role.\n\nA v5 field.",
           "type": "boolean"
         },
         "role": {
