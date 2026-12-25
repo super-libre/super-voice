@@ -52,6 +52,11 @@ fn model(role: &str, body: &str) -> String {
     )
 }
 
+/// [`model`] under v5, the first generation with the word confidence keys.
+fn model_v5(role: &str, body: &str) -> String {
+    model(role, body).replace("contract = \"v4\"", "contract = \"v5\"")
+}
+
 /// The shared parser already refuses a manifest without the key; this is
 /// the half it lets through, a key holding nothing to show.
 #[test]
@@ -830,7 +835,7 @@ fn a_transcription_model_declares_its_word_confidence() {
         ("reports_word_confidence = false", false),
         ("", false),
     ] {
-        let m = Manifest::parse(&model("transcription", body))
+        let m = Manifest::parse(&model_v5("transcription", body))
             .unwrap_or_else(|e| panic!("{body}: {e}"));
         assert_eq!(
             m.models[0].product.reports_word_confidence, reports,
@@ -848,35 +853,27 @@ fn a_wrong_word_confidence_value_is_refused_by_name() {
         ("transcription", "reports_word_confidence", "1"),
         ("post_processor", "reads_word_confidence", "\"yes\""),
     ] {
-        let error = Manifest::parse(&model(role, &format!("{key} = {value}")))
+        let error = Manifest::parse(&model_v5(role, &format!("{key} = {value}")))
             .expect_err(value)
             .to_string();
         assert!(error.contains(&format!("`{key}`: ")), "{error}");
     }
 }
 
-/// `word_confidence`, the key `reports_word_confidence` replaced, is refused
-/// with its name and the key to use instead, whatever its value, so a backend
-/// still declaring it is not served with numbers nobody asked for.
+/// A `[models.word_confidence]` table is an unknown key like any other: the
+/// manifest parses under every generation, and its model reports no word
+/// confidence.
 #[test]
-fn the_old_word_confidence_key_is_refused_by_name() {
-    for value in ["\"raw\"", "\"calibrated\"", "true"] {
-        let text = model("transcription", &format!("word_confidence = {value}"));
-        match refusal(&text) {
-            VoiceManifestError::ReplacedKey { model, key, by } => {
-                assert_eq!(
-                    (model.as_str(), key, by),
-                    ("m", "word_confidence", "reports_word_confidence = true")
-                );
-            }
-            other => panic!("{value}: expected the old key refused, got {other:?}"),
-        }
-        let error = Manifest::parse(&text).expect_err(value).to_string();
-        assert!(
-            error.contains("`word_confidence`")
-                && error.contains("`reports_word_confidence = true`"),
-            "{error}"
+fn an_unknown_word_confidence_table_is_ignored() {
+    for contract in ["v3", "v4", "v5"] {
+        let text = at(
+            contract,
+            "id = \"com.example.y\"\nproduct = \"super-voice\"",
+            "[models.word_confidence]\nreports = \"alternatives\"",
         );
+        let m = Manifest::parse(&text).unwrap_or_else(|e| panic!("{contract}: {e}"));
+        assert_eq!(m.models.len(), 1, "{contract}");
+        assert!(!m.models[0].product.reports_word_confidence, "{contract}");
     }
 }
 
@@ -892,25 +889,66 @@ fn word_confidence_keys_are_refused_on_other_roles() {
         ("transcription", READS, "reads_word_confidence"),
         ("synthesis", READS, "reads_word_confidence"),
     ] {
-        match refusal(&model(role, body)) {
+        match refusal(&model_v5(role, body)) {
             VoiceManifestError::FieldNotForRole { key: refused, .. } => {
                 assert_eq!(refused, key, "{role}: {body}");
             }
             other => panic!("{role} with {key} must be refused, got {other:?}"),
         }
     }
-    let m = Manifest::parse(&model("post_processor", READS)).expect("a post-processor reads words");
+    let m =
+        Manifest::parse(&model_v5("post_processor", READS)).expect("a post-processor reads words");
     assert!(m.models[0].product.reads_word_confidence);
-    let m = Manifest::parse(&model("post_processor", "")).expect("parses");
+    let m = Manifest::parse(&model_v5("post_processor", "")).expect("parses");
     assert!(!m.models[0].product.reads_word_confidence);
 }
 
-/// The keys are not tied to a generation, as `accepts_context` is not: a
-/// backend adding them needs no newer daemon.
+/// The word confidence keys are v5 fields, on a WASM backend and a subprocess
+/// one alike. An older contract that spells either is refused, naming the key,
+/// the contract it needs and the one declared. Its default counts as spelling
+/// it, as for every field the table gates.
 #[test]
-fn word_confidence_is_not_tied_to_a_generation() {
-    let m = Manifest::parse(&at("v1", "", "reports_word_confidence = true"))
-        .expect("reports_word_confidence under v1 parses");
+fn word_confidence_requires_v5() {
+    for (role, key) in [
+        ("transcription", "reports_word_confidence"),
+        ("post_processor", "reads_word_confidence"),
+    ] {
+        for (value, kind) in [
+            ("true", "wasm"),
+            ("true", "subprocess"),
+            ("false", "wasm"),
+            ("false", "subprocess"),
+        ] {
+            let under = |contract: &str| {
+                model(role, &format!("{key} = {value}"))
+                    .replace("contract = \"v4\"", &format!("contract = \"{contract}\""))
+                    .replace("kind = \"wasm\"", &format!("kind = \"{kind}\""))
+            };
+            for contract in ["v2", "v3", "v4"] {
+                let error = Manifest::parse(&under(contract))
+                    .expect_err("an older contract does not have the key")
+                    .to_string();
+                assert_eq!(
+                    error,
+                    format!(
+                        "`[[models]].{key}` requires `contract = \"v5\"`, but this manifest \
+                         declares `contract = \"{contract}\"` — raise the contract to use the \
+                         field, or remove the field to stay on `{contract}`"
+                    )
+                );
+            }
+            Manifest::parse(&under("v5")).unwrap_or_else(|e| panic!("{kind}, {value}: {e}"));
+        }
+    }
+}
+
+/// The rule keeps a manifest out. A backend already installed here is read
+/// without it, so it stays in the catalog and keeps what it declares.
+#[test]
+fn an_installed_backend_below_v5_keeps_its_word_confidence() {
+    let text = model("transcription", "reports_word_confidence = true");
+    let m = Manifest::parse_installed(&text).expect("an installed backend stays");
+    assert_eq!(m.backend.contract, Contract::V4);
     assert!(m.models[0].product.reports_word_confidence);
 }
 
@@ -919,8 +957,8 @@ fn word_confidence_is_not_tied_to_a_generation() {
 /// field reads as reporting none.
 #[test]
 fn the_index_says_which_models_report_word_confidence() {
-    let m =
-        Manifest::parse(&model("transcription", "reports_word_confidence = true")).expect("parses");
+    let m = Manifest::parse(&model_v5("transcription", "reports_word_confidence = true"))
+        .expect("parses");
     let indexed = Voice::index_model(&m.capabilities.product, &m.models[0]);
     assert_eq!(
         serde_json::to_value(&indexed).unwrap()["reports_word_confidence"],

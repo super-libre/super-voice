@@ -166,21 +166,30 @@ fn the_schema_takes_every_role_and_none() {
     assert!(v.is_valid(&v1), "v1 without a role validates");
 }
 
-/// The schema takes `reports_word_confidence` as a bool, so an editor flags a
-/// value of the key it replaced.
+/// The schema takes each word confidence key as a bool from v5, and refuses it
+/// under an older contract, so an editor flags what the parser would.
 #[test]
-fn the_schema_takes_reports_word_confidence_as_a_bool() {
+fn the_schema_takes_the_word_confidence_keys_as_bools_from_v5() {
     let v = backend_validator();
-    let takes = |value: Value| {
-        let mut manifest = wasm_base();
-        let mut m = model("transcription");
-        m["reports_word_confidence"] = value;
-        manifest["models"] = json!([m]);
-        v.is_valid(&manifest)
-    };
-    assert!(takes(json!(true)) && takes(json!(false)));
-    for wrong in [json!("raw"), json!("calibrated"), json!({})] {
-        assert!(!takes(wrong.clone()), "{wrong}");
+    for (role, key) in [
+        ("transcription", "reports_word_confidence"),
+        ("post_processor", "reads_word_confidence"),
+    ] {
+        let takes = |contract: &str, value: Value| {
+            let mut manifest = wasm_base();
+            manifest["backend"]["contract"] = json!(contract);
+            let mut m = model(role);
+            m[key] = value;
+            manifest["models"] = json!([m]);
+            v.is_valid(&manifest)
+        };
+        assert!(takes("v5", json!(true)) && takes("v5", json!(false)));
+        for wrong in [json!("raw"), json!("calibrated"), json!({})] {
+            assert!(!takes("v5", wrong.clone()), "{key} = {wrong}");
+        }
+        for older in ["v2", "v3", "v4"] {
+            assert!(!takes(older, json!(true)), "{key} under {older}");
+        }
     }
 }
 

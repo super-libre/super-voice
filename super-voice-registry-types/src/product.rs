@@ -132,6 +132,11 @@ pub enum Contract {
     /// v4 plus realtime sessions on a subprocess backend: `[capabilities]
     /// websocket` and `[[models]] realtime`, served at
     /// `GET /v1/transcribe/realtime`. A WASM backend has always served them.
+    /// And word confidence: `[[models]].reports_word_confidence` and
+    /// `[[models]].reads_word_confidence`, with the `words` that
+    /// `POST /v1/transcribe`, a realtime session and `POST /v1/process` carry.
+    /// `docs/protocol/backend/config.md` lists what else the daemon does from
+    /// v5 on, which no manifest key names.
     V5,
 }
 
@@ -276,26 +281,15 @@ pub struct VoiceModel {
     /// Default `false`, which means it is never asked for words. Refused on any
     /// other role.
     ///
-    /// Not tied to a contract generation, like `accepts_context`: a daemon that
-    /// does not know the key never asks for words, which is all a daemon from
-    /// before word confidence could do.
+    /// A v5 field.
     #[serde(default, deserialize_with = "reports_word_confidence")]
     pub reports_word_confidence: bool,
-
-    /// `word_confidence`, the key `reports_word_confidence` replaced. Read only
-    /// to refuse a manifest that still declares it
-    /// ([`VoiceManifestError::ReplacedKey`]).
-    #[serde(default, rename = "word_confidence")]
-    #[cfg_attr(feature = "schema", schemars(skip))]
-    pub replaced_word_confidence: Option<serde::de::IgnoredAny>,
 
     /// Speech to text, a post-processor: hand it the transcript's words with
     /// their scaled confidence on `POST /v1/process`. Default `false`, which means no
     /// `words` are sent. Refused on any other role.
     ///
-    /// Not tied to a contract generation either: a daemon that does not know
-    /// the key sends no words, and the post-processor gets the text alone, as
-    /// it always did.
+    /// A v5 field.
     #[serde(default, deserialize_with = "reads_word_confidence")]
     pub reads_word_confidence: bool,
 
@@ -356,7 +350,6 @@ impl VoiceModel {
             force_preview_support: false,
             accepts_context: false,
             reports_word_confidence: false,
-            replaced_word_confidence: None,
             reads_word_confidence: false,
             max_input_chars: None,
             output_sample_rate: None,
@@ -591,12 +584,6 @@ pub enum VoiceManifestError {
          declares `contract = \"{declared}\"`"
     )]
     SubprocessRealtimeRequiresV5 { declared: Contract },
-    #[error("model `{model}` declares `{key}`, which is no longer read; `{by}` takes its place")]
-    ReplacedKey {
-        model: String,
-        key: &'static str,
-        by: &'static str,
-    },
     #[error("model `{model}` has role = {role}, which does not take `{key}`")]
     FieldNotForRole {
         model: String,
@@ -725,6 +712,20 @@ impl Product for Voice {
         synthesis_key("clone_ref_seconds"),
         synthesis_key("clone_needs_transcript"),
         synthesis_key("voices"),
+        // An older daemon never asks a model for its words and hands a
+        // post-processor none, so a backend that uses them declares v5.
+        ContractField {
+            since: Contract::V5,
+            rule: FieldRule::Added,
+            table: "models",
+            key: "reports_word_confidence",
+        },
+        ContractField {
+            since: Contract::V5,
+            rule: FieldRule::Added,
+            table: "models",
+            key: "reads_word_confidence",
+        },
     ];
 
     const SCHEMA: SchemaNames = SchemaNames {
@@ -765,16 +766,6 @@ impl Product for Voice {
             .into());
         }
         for model in &manifest.models {
-            // Its numbers were of a kind the daemon no longer reads, so a model
-            // still declaring it would be asked for words it cannot use.
-            if model.product.replaced_word_confidence.is_some() {
-                return Err(VoiceManifestError::ReplacedKey {
-                    model: model.name.clone(),
-                    key: "word_confidence",
-                    by: "reports_word_confidence = true",
-                }
-                .into());
-            }
             if model.product.role.is_synthesis() {
                 // Older generations are read by daemons that have no
                 // synthesis, which would list the backend and then fail to

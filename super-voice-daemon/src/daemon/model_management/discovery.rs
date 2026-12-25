@@ -158,28 +158,28 @@ mod tests {
         .unwrap();
     }
 
-    /// A backend still declaring `word_confidence`, the key
-    /// `reports_word_confidence` replaced, is not served; another beside it is.
+    /// A `[models.word_confidence]` table is a key the daemon does not know, so
+    /// the backend declaring it is served, and its model reports no word
+    /// confidence.
     #[tokio::test]
-    async fn a_backend_declaring_the_old_word_confidence_key_is_skipped() {
+    async fn a_backend_with_an_unknown_word_confidence_table_is_served() {
         let root = tempfile::tempdir().unwrap();
-        write_backend(&root.path().join("app.test.y"), "1.0.0");
-        let old = root.path().join("app.test.z");
-        write_backend(&old, "1.0.0");
-        let manifest = std::fs::read_to_string(old.join("backend.toml")).unwrap();
-        let manifest = manifest
-            .replace("github.com/x/y", "github.com/x/z")
-            .replace("app.test.y", "app.test.z")
-            + "    word_confidence     = \"raw\"\n";
-        std::fs::write(old.join("backend.toml"), manifest).unwrap();
+        let dir = root.path().join("app.test.y");
+        write_backend(&dir, "1.0.0");
+        let manifest = std::fs::read_to_string(dir.join("backend.toml")).unwrap()
+            + "    [models.word_confidence]\n    reports = \"alternatives\"\n";
+        std::fs::write(dir.join("backend.toml"), manifest).unwrap();
 
         let daemon = test_daemon().await;
         daemon.config.write().await.backends_dir = Some(root.path().to_string_lossy().into_owned());
         daemon.refresh_backends().await;
 
         let backends = daemon.backends.read().await;
-        let served: Vec<&str> = backends.iter().map(|b| b.source.as_str()).collect();
-        assert_eq!(served, ["github.com/x/y"]);
+        let [backend] = backends.as_slice() else {
+            panic!("one backend is served, not {}", backends.len());
+        };
+        assert_eq!(backend.source, "github.com/x/y");
+        assert!(!backend.models[0].product.reports_word_confidence);
     }
 
     /// Reconciliation must not touch the filesystem while a session holds the
