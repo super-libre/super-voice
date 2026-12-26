@@ -215,6 +215,11 @@
 [target.'cfg(target_os = "linux")'.dev-dependencies]
     zbus.workspace = true
 
+# tests/supervised_log.rs starts the supervisor with no output, as Task
+# Scheduler does.
+[target.'cfg(windows)'.dev-dependencies]
+    windows-sys = { version = "0.59", features = ["Win32_System_Console"] }
+
 [features]
     # Build the mock_backend test fixture binary (used by tests/subprocess_mock.rs).
     test-fixtures = ["hyper-util/service"]
