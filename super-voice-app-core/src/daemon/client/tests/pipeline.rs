@@ -8,7 +8,9 @@ use super::fake_daemon::{FakeDaemon, Reply};
 use crate::daemon::client::v1::pipeline::{
     self, backend, device, language, model, stage, word_confidence,
 };
+use crate::pages::model_language as language_page;
 use crate::state::Stage;
+use crate::state::language::ModelLanguages;
 use super_voice_shared::word_confidence::{ModelWordConfidence, ScaleState};
 
 const SOURCE: &str = "github.com/super-stt/openai";
@@ -739,5 +741,43 @@ async fn a_model_slot_says_why_its_load_failed() {
             .expect("slot read");
         assert_eq!(read.load_failure, None);
         assert_eq!(read.state, model::ModelState::Idle);
+    }
+}
+
+/// Only a language that was not stored is told as one. A model whose backend
+/// was uninstalled is still read again when the primary language changes, and
+/// the daemon has no such model to answer for.
+#[tokio::test]
+async fn a_language_that_cannot_be_read_is_not_a_failed_save() {
+    let daemon = FakeDaemon::start().await;
+    let (mut languages, mut focus) = (ModelLanguages::default(), language_page::Focus::default());
+    let mut update = |input| language_page::update(&mut languages, Some(&mut focus), input);
+    let key = language_page::ModelKey::new(Stage::Transcription, SOURCE, "whisper");
+    let gone = || {
+        Reply::status(
+            400,
+            &json!({ "status": "error", "error_code": "invalid_backend" }),
+        )
+    };
+    update(language_page::Input::Focus(key.clone()));
+    assert_eq!(
+        update(language_page::Input::PrimaryChanged).effects,
+        [language_page::Effect::Read(key.clone())]
+    );
+
+    daemon.reply(gone());
+    let read = language_page::run_read(key.clone()).await;
+    assert_eq!(update(read), language_page::Outcome::default());
+
+    for tag in [Some("fr".to_string()), None] {
+        daemon.reply(gone());
+        let save = language_page::run_save(key.clone(), tag).await;
+        assert!(
+            matches!(
+                update(save).notice,
+                Some(language_page::Notice::CouldNotSaveLanguage(_))
+            ),
+            "a language that was not stored went unsaid"
+        );
     }
 }

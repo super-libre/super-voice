@@ -4,7 +4,10 @@
 use serde_json::json;
 
 use super::fake_daemon::{FakeDaemon, Reply};
-use crate::daemon::client::v1::pipeline::voice;
+use crate::daemon::client::v1::pipeline::{StageState, voice};
+use crate::pages::model_voice;
+use crate::pages::models::{self, ModelsState};
+use crate::state::{Stage, VoiceState};
 
 fn voice_envelope(model_override: Option<&str>) -> serde_json::Value {
     json!({
@@ -105,4 +108,93 @@ async fn a_refused_voice_reports_the_daemons_reason() {
         .expect_err("refused");
 
     assert!(error.to_string().contains("no such voice"), "{error}");
+}
+
+/// The daemon's answer about a model whose stage has no backend any more.
+fn no_backend() -> Reply {
+    Reply::status(
+        400,
+        &json!({
+            "status": "error",
+            "error_code": "invalid_backend",
+            "message": "This stage has no backend selected.",
+        }),
+    )
+}
+
+/// Uninstalling the backend of the loaded speech model has the page read that
+/// model's voice once more: what the Voices tab offers follows the model, and
+/// it went. The daemon has no such model to answer for, which is no error to
+/// show.
+#[tokio::test]
+async fn the_voice_of_an_uninstalled_model_is_not_an_error() {
+    let daemon = FakeDaemon::start().await;
+    let (mut models, mut voice) = (ModelsState::default(), VoiceState::default());
+    let loaded = StageState {
+        source: Some("src".into()),
+        model: Some("kokoro".into()),
+        enabled: true,
+        loaded: true,
+        ..StageState::default()
+    };
+    for view in [loaded, StageState::default()] {
+        let seen = models::update(
+            &mut models,
+            models::Input::ViewLoaded(Stage::Synthesis, Ok(view)),
+        );
+        for effect in seen.effects {
+            if let models::Effect::Focus { source, model, .. } = effect {
+                model_voice::update(&mut voice, model_voice::Input::Focus { source, model });
+            } else if effect == models::Effect::VoicesChanged {
+                let read = model_voice::update(&mut voice, model_voice::Input::Reload);
+                assert_eq!(
+                    read.effects,
+                    [model_voice::Effect::Read {
+                        source: "src".into(),
+                        model: "kokoro".into()
+                    }]
+                );
+            }
+        }
+    }
+
+    daemon.reply(no_backend());
+    let refused = model_voice::run_read("src".into(), "kokoro".into()).await;
+
+    assert_eq!(
+        model_voice::update(&mut voice, refused),
+        model_voice::Outcome::default()
+    );
+}
+
+/// Only a voice that was not stored is told as one: reading the voice, or the
+/// voices to pick from, sets nothing.
+#[tokio::test]
+async fn a_voice_that_cannot_be_read_is_not_a_failed_save() {
+    let daemon = FakeDaemon::start().await;
+    let mut state = VoiceState::default();
+    let focus = model_voice::Input::Focus {
+        source: "src".into(),
+        model: "kokoro".into(),
+    };
+    model_voice::update(&mut state, focus);
+    let failed = || Reply::status(500, &json!({ "status": "error", "message": "no answer" }));
+
+    daemon.reply(failed());
+    let read = model_voice::run_read("src".into(), "kokoro".into()).await;
+    assert_eq!(model_voice::update(&mut state, read).notice, None);
+    daemon.reply(failed());
+    let list = model_voice::run_list("src".into(), "kokoro".into()).await;
+    assert_eq!(model_voice::update(&mut state, list).notice, None);
+
+    for voice in [Some("af_heart".to_string()), None] {
+        daemon.reply(failed());
+        let save = model_voice::run_save("src".into(), "kokoro".into(), voice).await;
+        let Some(model_voice::Notice::CouldNotSaveVoice(why)) =
+            model_voice::update(&mut state, save).notice
+        else {
+            panic!("a voice that was not stored went unsaid");
+        };
+        assert!(why.contains("no answer"), "{why}");
+    }
 }
