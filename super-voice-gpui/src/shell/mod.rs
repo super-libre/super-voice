@@ -84,7 +84,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// The shell's key context.
-const SHELL_CONTEXT: &str = "Shell";
+pub const SHELL_CONTEXT: &str = "Shell";
 
 /// The kit's text fields' key context.
 const TEXT_FIELD_CONTEXT: &str = "Input";

@@ -200,6 +200,9 @@ The mock is https://claude.ai/artifact/TFczQGpa59GKkT6vvtAuLH, source in
 - Under 600 px: the sidebar is a 280 px left `Sheet` drawer behind a title-bar
   button, with the app's name and version at its top; the title bar names the page; list and detail show one pane at a
   time with a back button (ghost `Button`, Alt+Left).
+- A page opened in its page's place, such as an assistant's, has a back arrow
+  at the start of its breadcrumb (`PageHeader::sub_page`), and in a narrow
+  window the back button.
 - Minimum window 360 × 520. Inside a page, rules follow the content width:
   Notes in two panes from 640 px; the Library inspector beside the table from
   760 px, a sheet from 600 px, a pushed page below; a card's fields in one row
