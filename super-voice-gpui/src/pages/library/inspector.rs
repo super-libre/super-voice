@@ -35,6 +35,7 @@ use super_voice_app_core::pages::library::{Builds, Input, Installing, Row, RowSt
 use super_voice_app_core::pages::readiness::Feature;
 use super_voice_app_core::rules::gpu::accel_long_name;
 use super_voice_app_core::rules::load::{Size, size};
+use super_voice_app_core::state::registry::UninstallError;
 
 use super::table::{kind_icon, state_cell, tiles};
 use super::{LibraryPage, Msg, kind_words, phase_words};
@@ -325,10 +326,18 @@ fn notice(row: &Row, cx: &App) -> Option<AnyElement> {
         }
         _ => {
             let failed = row.uninstall_error.as_ref()?;
-            Alert::new(id, t_with("uninstall-failed", &[("err", failed)])).icon(error())
+            Alert::new(id, not_uninstalled(failed, &row.name)).icon(error())
         }
     };
     Some(alert.into_any_element())
+}
+
+/// Why `backend` is still installed after Uninstall was pressed.
+fn not_uninstalled(error: &UninstallError, backend: &str) -> SharedString {
+    match error {
+        UninstallError::InUse => t_with("uninstall-backend-busy", &[("backend", backend)]),
+        UninstallError::Failed(err) => t_with("uninstall-failed", &[("err", err)]),
+    }
 }
 
 /// What it is for, and what more it can do: its features, then whether it
@@ -748,5 +757,19 @@ mod tests {
         assert_eq!(model_state(ModelState::Idle, false).0, Dot::Green);
         assert_eq!(model_state(ModelState::NotLoaded, false).0, Dot::Yellow);
         assert_eq!(model_state(ModelState::Idle, true).0, Dot::Red);
+    }
+
+    /// A backend in use is said plainly, by its name: no code, and nothing
+    /// that reads as a failure. A failure keeps its reason.
+    #[test]
+    fn a_backend_in_use_is_said_in_plain_words() {
+        assert_eq!(
+            not_uninstalled(&UninstallError::InUse, "Kokoro").as_ref(),
+            "Kokoro is in use right now. Uninstall it when the recording or speech ends."
+        );
+        assert_eq!(
+            not_uninstalled(&UninstallError::Failed("disk full".into()), "Kokoro").as_ref(),
+            "Uninstall failed: disk full"
+        );
     }
 }
