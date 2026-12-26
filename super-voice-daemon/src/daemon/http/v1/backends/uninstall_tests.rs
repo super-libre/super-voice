@@ -537,3 +537,30 @@ async fn uninstalling_waits_for_a_load_from_the_backend() {
     assert!(rig.daemon.model.read().await.is_none(), "still loaded");
     assert!(matches!(load.await, Ok(Load::Loaded { .. })));
 }
+
+/// Speech made for a client to keep uses its backend from the request on, its
+/// model still loading.
+#[tokio::test]
+async fn the_backend_making_speech_to_keep_stays() {
+    let rig = Rig::new().await;
+    rig.daemon.config.write().await.idle_unload.after_secs = 30;
+    let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+    let name = model_of("Kokoro", SYNTHESIS);
+    rig.daemon.tts.scripted_loads.push(&name, async move {
+        let _ = finished.await;
+        anyhow::bail!("no such model")
+    });
+    let mut statuses = rig.daemon.tts.events.subscribe(Topic::DaemonStatusChanged);
+    let tts = rig.daemon.tts.clone();
+    let clip = tokio::spawn(async move { tts.handle_synthesize("Hello there.").await });
+    loading(&mut statuses).await;
+
+    tokio::time::timeout(Duration::from_secs(5), rig.stays("Kokoro", "speech"))
+        .await
+        .expect("it waited for the load instead of being refused");
+    rig.goes("Whisper").await;
+
+    finish.send(()).expect("the load waits");
+    assert!(clip.await.expect("no panic").is_err());
+    rig.goes("Kokoro").await;
+}

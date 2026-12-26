@@ -306,9 +306,10 @@ pub struct SpeechEngine {
     /// will speak under. See [`announce`](Self::announce). Locked after
     /// [`current`](Self::current) wherever both are held.
     announced: Mutex<std::collections::BTreeMap<u64, String>>,
-    /// How many [`synthesize_wav`](Self::synthesize_wav) calls are running.
+    /// How many syntheses for a client to keep are running, from the request
+    /// on ([`synthesize_wav`](Self::synthesize_wav) and the load before it).
     /// They use the model without claiming the utterance slot, and the model
-    /// must not be put to sleep under them.
+    /// must not be put to sleep, nor its backend uninstalled, under them.
     synthesizing: Arc<AtomicUsize>,
     /// The user's pronunciations, ready to apply. Each utterance takes the
     /// list in force when it begins; see [`crate::tts::text::pronounce`].
@@ -558,7 +559,8 @@ impl SpeechEngine {
         Ok(())
     }
 
-    /// Whether a [`synthesize_wav`](Self::synthesize_wav) is running.
+    /// Whether a synthesis for a client to keep is running, or waiting for
+    /// its model.
     #[must_use]
     pub fn is_synthesizing(&self) -> bool {
         self.synthesizing.load(Ordering::SeqCst) > 0
@@ -1563,7 +1565,7 @@ async fn synthesize_chunk(
     Ok(result)
 }
 
-/// Counts a [`SpeechEngine::synthesize_wav`] as running, for as long as it
+/// Counts a synthesis for a client to keep as running, for as long as it
 /// lives.
 struct Synthesizing(Arc<AtomicUsize>);
 
@@ -2146,6 +2148,9 @@ impl crate::tts::daemon::types::SuperTTSDaemon {
         if let Some(model) = self.voice_still_to_choose().await {
             return Err(SpeakError::VoiceRequired(model));
         }
+        // Counted from here on, not only once the model is in: the load can
+        // take minutes, and its backend is in use the whole time.
+        let _running = Synthesizing::start(&self.speech.synthesizing);
         if self.stage().ensure_loaded().await.is_err() {
             return Err(SpeakError::NotLoaded);
         }

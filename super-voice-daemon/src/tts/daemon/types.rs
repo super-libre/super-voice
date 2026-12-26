@@ -262,7 +262,7 @@ impl SuperTTSDaemon {
 
     /// Whether the model is currently occupied — an utterance is being
     /// synthesized or played out, or speech is being synthesized for a client
-    /// to keep (`POST /tts/synthesize`).
+    /// to keep (`POST /tts/synthesize`), its model loaded or still loading.
     ///
     /// Derived from the speech engine's slot rather than mirrored into a
     /// separate flag. The STT build carried a `busy: RwLock<bool>` alongside
