@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-26T08:54:46Z",
+  "generated_at": "2026-12-26T09:13:47Z",
   "min_client": "0.1.0",
   "backends": [
     {
@@ -683,8 +683,8 @@
       "id": "s1_mini",
       "backend_id": "app.super-voice.s1-mini",
       "source": "github.com/jorge-menjivar/super-stt-s1-mini",
-      "version": "0.2.2",
-      "tag": "v0.2.2",
+      "version": "0.3.0",
+      "tag": "v0.3.0",
       "name": "S1-mini",
       "description": "S1-mini by Superwhisper, a small local model that cleans up dictated text. Removes fillers, resolves corrections, fixes punctuation and casing, and writes out numbers and dates. English only.",
       "license": "GPL-3.0-only",
@@ -703,7 +703,7 @@
       ],
       "models": [
         {
-          "name": "s1-mini-q4_k_m",
+          "name": "s1-mini",
           "provider": "",
           "supported_devices": [
             "cpu",
@@ -734,6 +734,12 @@
           "label": "Context",
           "type": "string",
           "default": "general"
+        },
+        {
+          "name": "safety_check",
+          "label": "Safety check",
+          "type": "bool",
+          "default": true
         }
       ],
       "assets": {
@@ -741,25 +747,25 @@
           {
             "target": "x86_64-unknown-linux-gnu",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.2.2/s1-mini-x86_64-unknown-linux-gnu-cpu.tar.gz",
-            "size": 14656978,
-            "sha256": "033d6482765707e3959d5c7cc5b8cd254ba66205243220a1f10669203bd533ff"
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 9312850,
+            "sha256": "108cc119b22245f85ab115327a9f14304a5af495c108d12fc0200b638bb7d4bb"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
             "accel": "cuda",
             "cuda_major": 12,
-            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.2.2/s1-mini-x86_64-unknown-linux-gnu-cuda12.tar.gz",
-            "size": 54604155,
-            "sha256": "82785ceec368356498d6a1415d648ce56addf0e250bdabbdd92753907a28f461"
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-unknown-linux-gnu-cuda12.tar.gz",
+            "size": 61237888,
+            "sha256": "bb1837ead058983145f67406d8a5eb45a32a8cf7e98eb0b622945fb28f258001"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
             "accel": "cuda",
             "cuda_major": 13,
-            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.2.2/s1-mini-x86_64-unknown-linux-gnu-cuda13.tar.gz",
-            "size": 54603246,
-            "sha256": "1c3d3b43da4af93d2c227b5f79abc2be44cd3f5c33dbd3693043e5f21fb2ede0"
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-unknown-linux-gnu-cuda13.tar.gz",
+            "size": 61238552,
+            "sha256": "ed9a23b0c02d74a38cf0523a66abd18aa0893f978c1d24b905bd0f3012a99312"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -779,45 +785,82 @@
               "gfx1200",
               "gfx1201"
             ],
-            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.2.2/s1-mini-x86_64-unknown-linux-gnu-rocm.tar.gz",
-            "size": 62798238,
-            "sha256": "d6cc939c5f28c75d271a101b80c08753f0203d745c61136bd70ab539964bd800"
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-unknown-linux-gnu-rocm.tar.gz",
+            "size": 69256872,
+            "sha256": "23e108f59f0816a8ca58e15adec6f113d078333ce524ed4255fbda6db75e3503"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
             "accel": "vulkan",
             "vulkan_api": "1.2",
-            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.2.2/s1-mini-x86_64-unknown-linux-gnu-vulkan.tar.gz",
-            "size": 31318050,
-            "sha256": "38de7ab023bae529c8156f2c6d61dfa8a09ff2de4c8352755fa477fccd69b9bb"
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 37538265,
+            "sha256": "dc7fe1de8fddf8d1b81aa491a76a3d8c2b76b5857955c4e2b7e14a2314feb014"
           },
           {
             "target": "aarch64-unknown-linux-gnu",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.2.2/s1-mini-aarch64-unknown-linux-gnu-cpu.tar.gz",
-            "size": 14785859,
-            "sha256": "ac5d576dd9d4da21fd60769ed523c9ae67c887267698ae5bcf75bf08a255c804"
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-aarch64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 9549449,
+            "sha256": "8516fe99b172f684c3a0450fb99b51f821853806f5254316c15510b916451830"
+          },
+          {
+            "target": "aarch64-unknown-linux-gnu",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-aarch64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 42778075,
+            "sha256": "6a2227b8d11939e441cee270f1b5eebd7f8d0fddb8864fbeae169f318aa4cb02"
           },
           {
             "target": "aarch64-apple-darwin",
             "accel": "metal",
-            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.2.2/s1-mini-aarch64-apple-darwin-metal.tar.gz",
-            "size": 26035667,
-            "sha256": "5ea7caba5c33028c3082af4103ace3b94b0625cf7016d6362a2186d80a01a460"
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-aarch64-apple-darwin-metal.tar.gz",
+            "size": 28795020,
+            "sha256": "be0294ae919000279362199c181d8f167d919bacbbeab16d7f129ee91b57d44e"
           },
           {
             "target": "aarch64-apple-darwin",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.2.2/s1-mini-aarch64-apple-darwin-cpu.tar.gz",
-            "size": 12759616,
-            "sha256": "fa4dda33851cd06f24078ff4d26d34a49da7774407fdb152a42bdafc0386577f"
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-aarch64-apple-darwin-cpu.tar.gz",
+            "size": 7994643,
+            "sha256": "cd9cca03fb50331a3bce8648fc2253188c8924a82dae7a85533a015d9f312d30"
+          },
+          {
+            "target": "x86_64-apple-darwin",
+            "accel": "metal",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-apple-darwin-metal.tar.gz",
+            "size": 29244566,
+            "sha256": "3bd54e3fa5cb7cef5fcc81fd9fd1d81d0e33b478048e9dc0f7c78b6804556adb"
+          },
+          {
+            "target": "x86_64-apple-darwin",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-apple-darwin-cpu.tar.gz",
+            "size": 8374023,
+            "sha256": "39aeb45958f807736ba5d850c1b71c995cca97cc3ea37616eebbab1c4d8f7589"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-pc-windows-msvc-vulkan.tar.gz",
+            "size": 30769411,
+            "sha256": "e7bdf1b0eefef18e0e579c1c3dd0e3eee0f441f2dbfc2b244de2e4d067aacf12"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-pc-windows-msvc-cpu.tar.gz",
+            "size": 7527513,
+            "sha256": "2d9aa91ccf8e5218a510a24debaeaa87d52c0e67538349bcaa3c065184ee07c9"
           }
         ]
       },
       "manifest": {
-        "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.2.2/backend.toml",
-        "size": 8060,
-        "sha256": "8df4cef127656ee8fa3ef0b169b245522399481e24447af5ddfaebe61dfe7357"
+        "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/backend.toml",
+        "size": 9851,
+        "sha256": "c60c98206fabb8738c1d49288fe12ff421e5c3d10d3913d98ebbeffc681ec265"
       }
     },
     {
