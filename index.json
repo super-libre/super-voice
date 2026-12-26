@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-26T08:41:11Z",
+  "generated_at": "2026-12-26T08:54:46Z",
   "min_client": "0.1.0",
   "backends": [
     {
@@ -362,8 +362,8 @@
       "id": "qwen",
       "backend_id": "app.super-voice.qwen-asr",
       "source": "github.com/super-libre/super-stt-qwen",
-      "version": "0.1.3",
-      "tag": "v0.1.3",
+      "version": "0.2.0",
+      "tag": "v0.2.0",
       "name": "Qwen ASR",
       "description": "Local Qwen3-ASR speech-to-text.",
       "license": "GPL-3.0-only",
@@ -413,25 +413,25 @@
           {
             "target": "x86_64-unknown-linux-gnu",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-x86_64-unknown-linux-gnu-cpu.tar.gz",
-            "size": 15485214,
-            "sha256": "586a584862082fd61533f979f9adb97a547b74277c3dedc016e6b815b1d7a626"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 10899825,
+            "sha256": "06f27db821ab788e8db4c6bfc68d52ee448b551f84ef48900976dbe351a8f061"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
             "accel": "cuda",
             "cuda_major": 12,
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-x86_64-unknown-linux-gnu-cuda12.tar.gz",
-            "size": 56604599,
-            "sha256": "9e5f0a2f5594e29f8697d8ed247c01b998fc73923a9364ff73a36faff5997e64"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-unknown-linux-gnu-cuda12.tar.gz",
+            "size": 65038884,
+            "sha256": "269fb38690dc917de3c5e1e3fedea82e9ab45ac3555934740a4c3b62a77d9ce3"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
             "accel": "cuda",
             "cuda_major": 13,
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-x86_64-unknown-linux-gnu-cuda13.tar.gz",
-            "size": 56604008,
-            "sha256": "08c5dc118cb03811bc0cc19ca1b2a0f909818932c7fb9bf1a447b6669489999b"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-unknown-linux-gnu-cuda13.tar.gz",
+            "size": 65039928,
+            "sha256": "29dbf508b0aaf439d8ef3201255aa6042d88ca4062235357bed13afeefcae5a0"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
@@ -451,67 +451,82 @@
               "gfx1200",
               "gfx1201"
             ],
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-x86_64-unknown-linux-gnu-rocm.tar.gz",
-            "size": 64797117,
-            "sha256": "9f5a1cdc5cd8c8cf6c2f463c3ff3171c718c8cae54be3def32ccf7431a167fc4"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-unknown-linux-gnu-rocm.tar.gz",
+            "size": 73026049,
+            "sha256": "8a7c9e47b8d68d0a41eb8ddb6732fc94d9cb46d06707e745adeadb415c33c169"
           },
           {
             "target": "x86_64-unknown-linux-gnu",
             "accel": "vulkan",
             "vulkan_api": "1.2",
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-x86_64-unknown-linux-gnu-vulkan.tar.gz",
-            "size": 33315659,
-            "sha256": "aad14f728e7df8237ce9eb7c1a7a6f36dffa04bb8b3c6e5dedd6aacee0b114b2"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 41351335,
+            "sha256": "d27267c015b996cd2a3f0789b650e74c97bd3b20424b26e57a742d0364a09872"
           },
           {
             "target": "aarch64-unknown-linux-gnu",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-aarch64-unknown-linux-gnu-cpu.tar.gz",
-            "size": 15485923,
-            "sha256": "ea20a70e9b91337708583b2846dfd29b2ae2121ec823cce13cae3302874b7e3c"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-aarch64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 11045499,
+            "sha256": "6fd03e11ee9dec701fb5f28ca801ff1d097cd8dc507c4a0798d1bc2bc2425e0e"
           },
           {
             "target": "aarch64-unknown-linux-gnu",
             "accel": "vulkan",
             "vulkan_api": "1.2",
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-aarch64-unknown-linux-gnu-vulkan.tar.gz",
-            "size": 37699986,
-            "sha256": "f12780bc6dcff838c9a91cc9864f84ff0d05b6ea0803ba6639ec65d2f3dea59b"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-aarch64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 46965700,
+            "sha256": "86a12ed33201aef8936a9b8dd562acd7bf0d0697c78cda3693c2be21badca5b5"
           },
           {
             "target": "aarch64-apple-darwin",
             "accel": "metal",
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-aarch64-apple-darwin-metal.tar.gz",
-            "size": 27853552,
-            "sha256": "a61f1e061f3fbf357261782dc6940e0c14dde5ea05acac6a27b5122d9e12e179"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-aarch64-apple-darwin-metal.tar.gz",
+            "size": 32398103,
+            "sha256": "6f9a9da2d301ed827f42927318d12a3973d7500b53a06ff5e7e439050e7fb633"
           },
           {
             "target": "aarch64-apple-darwin",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-aarch64-apple-darwin-cpu.tar.gz",
-            "size": 13372245,
-            "sha256": "033360c463eb952ab69e7351d27bafd6ae0cacb5253cad1fbb0990d6befe7b97"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-aarch64-apple-darwin-cpu.tar.gz",
+            "size": 9230053,
+            "sha256": "f995df095cb3f1df4256bf4ed9059cf0229d75d955e245228917bea818e332da"
           },
           {
             "target": "x86_64-apple-darwin",
             "accel": "metal",
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-x86_64-apple-darwin-metal.tar.gz",
-            "size": 29051186,
-            "sha256": "87600b06b5b34f33d59211c01ab211296182bbf2cd471f62e7322c0cd367b0f5"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-apple-darwin-metal.tar.gz",
+            "size": 33012041,
+            "sha256": "77676726d73f71d38da9e550a52b35655e267590f3b83bb0a927279d024c4794"
           },
           {
             "target": "x86_64-apple-darwin",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/qwen3-asr-x86_64-apple-darwin-cpu.tar.gz",
-            "size": 14399866,
-            "sha256": "04c41cb1c8ecdcb3781f43cd92e2f217086a04437b0673a0aba22b7dc4fccb29"
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-apple-darwin-cpu.tar.gz",
+            "size": 9901051,
+            "sha256": "7159f4ac12672761508d6418cfee11d15f6bad5f8823c0b55e0b9ce443a2212d"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-pc-windows-msvc-vulkan.tar.gz",
+            "size": 34342020,
+            "sha256": "f00fef9060c259545c57387381d1ed8adfc9fe59ba09937154f7ebb7ef7ab2a2"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-pc-windows-msvc-cpu.tar.gz",
+            "size": 9050464,
+            "sha256": "d31eaeb8b8a8f31463198d1e47d2b0b6dd587816d0549363cda1950034bad73f"
           }
         ]
       },
       "manifest": {
-        "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.1.3/backend.toml",
-        "size": 9866,
-        "sha256": "b15ee39d7b5e9564d0273ec6a36f56a8e830a517c7f07f247445be79b8b25bc2"
+        "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/backend.toml",
+        "size": 12839,
+        "sha256": "8e63d135d0dda80fb35b6a2345e95146554c88064e0e9f1ee7a7bc31af8389a8"
       }
     },
     {
