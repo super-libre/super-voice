@@ -1645,6 +1645,7 @@ mod tests {
             "transmits-audio-to",
             "uninstall",
             "uninstall-backend-body",
+            "uninstall-backend-busy",
             "uninstall-backend-in-use",
             "uninstall-backend-question",
             "uninstall-failed",

@@ -80,15 +80,17 @@ pub enum Input {
     Loaded(ModelKey, LanguageResolution),
     /// The daemon said what the model can be set to.
     Offered(ModelKey, Vec<String>),
-    /// That couldn't be read. The picker offers nothing rather than languages
-    /// the model would refuse.
-    OfferUnread(ModelKey),
+    /// One of the two couldn't be read. The card keeps what it shows, and
+    /// with no offer the picker offers nothing rather than languages the model
+    /// would refuse. Nothing is told: the user asked for nothing, and the model
+    /// may just be gone, its backend uninstalled.
+    Unread(ModelKey),
     /// The user picked a language for the model (`None`: follow the global
     /// one).
     Picked(ModelKey, Option<String>),
     /// The daemon stored it, answering with how it now resolves.
     Saved(ModelKey, LanguageResolution),
-    /// Reading or storing it failed: why.
+    /// Storing it failed: why.
     Failed(ModelKey, String),
     /// The primary language changed: a model that follows it reads
     /// differently now.
@@ -168,7 +170,7 @@ pub fn update(languages: &mut ModelLanguages, focus: Option<&mut Focus>, input: 
             }
             Outcome::default()
         }
-        Input::OfferUnread(_) => Outcome::default(),
+        Input::Unread(_) => Outcome::default(),
         Input::Picked(key, tag) => Outcome::effects(vec![Effect::Save(key, tag)]),
         Input::Failed(key, e) => {
             if !focused(&key) {
@@ -296,7 +298,10 @@ pub fn picker_rows(offers: &[String], query: &str) -> Vec<Row> {
 pub async fn run_read(key: ModelKey) -> Input {
     match client::get_model_language(key.stage, key.model.clone()).await {
         Ok(block) => Input::Loaded(key, block),
-        Err(e) => Input::Failed(key, e.to_string()),
+        Err(e) => {
+            log::warn!("Could not read the language of {}: {e}", key.model);
+            Input::Unread(key)
+        }
     }
 }
 
@@ -306,7 +311,7 @@ pub async fn run_read_offer(key: ModelKey) -> Input {
         Ok(tags) => Input::Offered(key, tags),
         Err(e) => {
             log::warn!("Could not read the languages for {}: {e}", key.model);
-            Input::OfferUnread(key)
+            Input::Unread(key)
         }
     }
 }

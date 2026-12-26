@@ -427,6 +427,7 @@ size-mb = { $size } Mo
 terms-count = { $n } termes
 the-download-is-size = Le téléchargement fait { $size }.
 the-model-restarts-on-framework = Le modèle redémarre sur { $framework } une fois le téléchargement terminé.
+uninstall-backend-busy = { $backend } est en cours d'utilisation. Désinstallez-le à la fin de l'enregistrement ou de la lecture.
 uninstall-backend-question = Désinstaller { $backend } ?
 uninstall-failed = Échec de la désinstallation : { $err }
 up-to-seconds-of-reference-audio = jusqu’à { $seconds } secondes d’audio de référence

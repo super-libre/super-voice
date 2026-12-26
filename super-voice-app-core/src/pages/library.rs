@@ -32,7 +32,7 @@ use crate::rules::backends::{
 use crate::state::Stage;
 use crate::state::registry::{
     AddSource, FeatureFilter, InstallStatus, InstalledFilters, RefreshOutcome, RegistryState,
-    RoleFilter,
+    RoleFilter, UninstallError,
 };
 
 /// What the Library page keeps beside the registry's state.
@@ -146,7 +146,7 @@ pub enum Input {
     /// The daemon uninstalled it, or why not.
     Uninstalled {
         source: String,
-        result: Result<(), String>,
+        result: Result<(), UninstallError>,
     },
 }
 
@@ -441,7 +441,10 @@ fn uninstall(
             source,
             result: Err(e),
         } => {
-            log::error!("uninstall({source}) failed: {e}");
+            match &e {
+                UninstallError::InUse => log::info!("{source} is in use, so it stays installed"),
+                UninstallError::Failed(e) => log::error!("uninstall({source}) failed: {e}"),
+            }
             registry.uninstall_errors.insert(source, e);
             Vec::new()
         }
@@ -722,7 +725,7 @@ pub async fn run_uninstall(source: String) -> Input {
     let result = client::uninstall(&source)
         .await
         .map(|_| ())
-        .map_err(|e| e.to_string());
+        .map_err(|e| UninstallError::of(&e));
     Input::Uninstalled { source, result }
 }
 
@@ -912,7 +915,7 @@ pub struct Row {
     /// The version an update would bring.
     pub update_to: Option<String>,
     /// Why its last uninstall failed.
-    pub uninstall_error: Option<String>,
+    pub uninstall_error: Option<UninstallError>,
     /// From the catalog, and a key is required before it runs.
     pub needs_key: bool,
 }
@@ -1472,10 +1475,10 @@ mod tests {
             &mut library,
             Input::Uninstalled {
                 source: "kokoro".into(),
-                result: Err("busy".into()),
+                result: Err(UninstallError::InUse),
             },
         );
-        assert_eq!(registry.uninstall_errors["kokoro"], "busy");
+        assert_eq!(registry.uninstall_errors["kokoro"], UninstallError::InUse);
     }
 
     fn installed(source: &str, name: &str, role: &str, online: bool, key: bool) -> BackendInfo {

@@ -143,6 +143,9 @@ pub struct SuperTTSDaemon {
     // Speech to text's recording, read so nothing is spoken while a take is
     // under way: the microphone would hear it.
     pub(crate) recording: Arc<crate::daemon::recording::RecordingState>,
+    // The backends being uninstalled, which nothing loads from. The daemon's
+    // one, for both features.
+    pub(crate) uninstalling: Arc<crate::daemon::backend_use::Uninstalling>,
     // Speech that came while a take was under way, said once it ends. See
     // `crate::tts::daemon::held`.
     pub(crate) held: Arc<crate::tts::daemon::held::HeldSpeech>,
@@ -160,6 +163,7 @@ pub struct Shared {
     pub resource_manager: Arc<ResourceManager>,
     pub shutdown_tx: broadcast::Sender<()>,
     pub(crate) recording: Arc<crate::daemon::recording::RecordingState>,
+    pub(crate) uninstalling: Arc<crate::daemon::backend_use::Uninstalling>,
     pub(crate) backend_memory: Arc<crate::daemon::backend_memory::BackendMemoryWatch>,
 }
 
@@ -222,6 +226,7 @@ pub(crate) async fn test_daemon() -> SuperTTSDaemon {
         )),
         // In memory: no daemon test reads or writes the user's secrets file.
         recording: Arc::default(),
+        uninstalling: Arc::default(),
         held: Arc::default(),
         backend_memory: Arc::default(),
         secrets: Secrets::in_memory(),
@@ -257,7 +262,7 @@ impl SuperTTSDaemon {
 
     /// Whether the model is currently occupied — an utterance is being
     /// synthesized or played out, or speech is being synthesized for a client
-    /// to keep (`POST /tts/synthesize`).
+    /// to keep (`POST /tts/synthesize`), its model loaded or still loading.
     ///
     /// Derived from the speech engine's slot rather than mirrored into a
     /// separate flag. The STT build carried a `busy: RwLock<bool>` alongside
@@ -267,6 +272,13 @@ impl SuperTTSDaemon {
     #[must_use]
     pub fn is_busy(&self) -> bool {
         self.speech.current().is_some() || self.speech.is_synthesizing()
+    }
+
+    /// Whether any speech uses the synthesis backend, or will: what
+    /// [`is_busy`](Self::is_busy) counts, and speech asked for that has not
+    /// started, waiting for its model, for a recording to end or for its turn.
+    pub(crate) fn speech_under_way(&self) -> bool {
+        self.is_busy() || !self.speech.in_flight().is_empty() || self.held.is_holding()
     }
 
     /// Persist the current config to disk. Settings handlers call this
