@@ -108,6 +108,7 @@ impl SuperSTTDaemon {
         let events = Arc::new(EventBus::new());
         let config = Arc::new(tokio::sync::RwLock::new(config));
         let recording: Arc<crate::daemon::recording::RecordingState> = Arc::default();
+        let uninstalling: Arc<crate::daemon::backend_use::Uninstalling> = Arc::default();
         let backend_memory: Arc<crate::daemon::backend_memory::BackendMemoryWatch> = Arc::default();
         let tts = crate::tts::daemon::types::SuperTTSDaemon::new(
             crate::tts::daemon::types::Shared {
@@ -117,6 +118,7 @@ impl SuperSTTDaemon {
                 resource_manager: Arc::clone(&components.resource_manager),
                 shutdown_tx: components.shutdown_tx.clone(),
                 recording: Arc::clone(&recording),
+                uninstalling: Arc::clone(&uninstalling),
                 backend_memory: Arc::clone(&backend_memory),
             },
             &*config.read().await,
@@ -132,6 +134,7 @@ impl SuperSTTDaemon {
             audio_theme: Arc::new(RwLock::new(audio_theme)),
             volume: Arc::new(RwLock::new(volume)),
             recording,
+            uninstalling,
             download_manager: components.download_manager,
             config,
             resource_manager: components.resource_manager,

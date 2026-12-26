@@ -427,6 +427,7 @@ size-mb = { $size } MB
 terms-count = { $n } terms
 the-download-is-size = The download is { $size }.
 the-model-restarts-on-framework = The model restarts on { $framework } when it is done.
+uninstall-backend-busy = { $backend } is in use right now. Uninstall it when the recording or speech ends.
 uninstall-backend-question = Uninstall { $backend }?
 uninstall-failed = Uninstall failed: { $err }
 up-to-seconds-of-reference-audio = up to { $seconds } seconds of reference audio

@@ -27,7 +27,8 @@ impl SuperSTTDaemon {
     }
 
     /// Backend-mutation guard (`change the backend`) shared by the
-    /// set/clear/unload active-backend commands and the HTTP uninstall handler.
+    /// set/clear/unload active-backend commands. Uninstalling a backend has a
+    /// narrower one: see [`begin_uninstall`](Self::begin_uninstall).
     pub(crate) fn switch_guard(&self) -> Option<DaemonResponse> {
         self.guard_model_mutation("change the backend")
     }
@@ -156,6 +157,13 @@ impl SuperSTTDaemon {
         if let Some(resp) = self.switch_guard() {
             return resp;
         }
+        self.clear_active_backend().await
+    }
+
+    /// [`handle_clear_active_backend`](Self::handle_clear_active_backend)
+    /// whatever is under way: for a backend being uninstalled, which no
+    /// recording uses or can start on.
+    pub(in crate::daemon) async fn clear_active_backend(&self) -> DaemonResponse {
         let _unloading = ready_notices::unloading(self, PipelineStage::Transcription.position());
         let _unloaded = self.unload_current_model().await;
         *self.active_backend.write().await = None;

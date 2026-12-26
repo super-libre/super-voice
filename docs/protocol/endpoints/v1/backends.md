@@ -217,6 +217,19 @@ if it was filling text to speech's stage, which is emptied the way
 `DELETE /tts/pipeline/1` would. Any of them can be `true` together for a
 backend serving several roles.
 
+A backend that something under way uses is refused with `409 backend_busy`,
+and stays as it was. What is under way uses:
+
+1. A recording or a real-time session: the transcription backend and the
+   post-processor, from the moment it is asked for, its models loaded or not,
+   until its words are out. A post-processor switched off is not used.
+2. Speech: the synthesis backend, while it plays, while it is made for a client
+   to keep (`POST /tts/synthesize`), and while it waits for its model, for a
+   recording to end or for its turn.
+
+Any other backend is uninstalled whatever the daemon is doing. No recording
+starts on a backend while it is being uninstalled.
+
 ### Failure modes
 
 Errors carry their code in `error_code`, as every error does, and in `error`
@@ -226,5 +239,5 @@ as well for clients older than `error_code`, matching
 | Status | `error_code` | Cause |
 |---|---|---|
 | `404` | `not_found` | No backend with that source is installed. |
-| `409` | `backend_busy` | A recording, a real-time session or an utterance is active; the backend set cannot be mutated until it finishes. |
+| `409` | `backend_busy` | A recording, a real-time session or speech under way uses the backend. The `message` names the backend and says which: "Kokoro is in use: speech is under way. Uninstall it once the speech ends." |
 | `500` | `remove_failed` | The backend directory could not be removed (includes a `message`). |

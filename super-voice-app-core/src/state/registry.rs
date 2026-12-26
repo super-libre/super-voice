@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use super_voice_shared::daemon::http_client::HttpError;
 use super_voice_shared::registry::events::{InstallError, InstallPhase};
 use super_voice_shared::registry::{Build, RegistryBackend};
 
@@ -15,7 +16,7 @@ pub struct RegistryState {
     /// Uninstall failures keyed by `source`, surfaced on the installed card.
     /// Cleared when the user retries that backend or it disappears from the
     /// reloaded catalog (i.e. the uninstall ultimately succeeded).
-    pub uninstall_errors: HashMap<String, String>,
+    pub uninstall_errors: HashMap<String, UninstallError>,
     /// Install-request failures that never produced a background install
     /// (`InstallFailedToStart`), keyed by `source`/repo-url. Surfaced on the
     /// Browse card so a rejected request isn't silently dropped (Tier 1 #15).
@@ -72,6 +73,28 @@ impl RegistryState {
         self.add_folder.clear();
         self.add_preview = PreviewState::Empty;
         self.add_spin = 0;
+    }
+}
+
+/// Why a backend was not uninstalled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UninstallError {
+    /// A recording or speech under way uses it: the daemon's `backend_busy`
+    /// code.
+    InUse,
+    /// Anything else, as the daemon or this client said it.
+    Failed(String),
+}
+
+impl UninstallError {
+    /// The error a refused uninstall is: read by the daemon's code, never by
+    /// its words.
+    #[must_use]
+    pub fn of(error: &HttpError) -> Self {
+        match error.code() {
+            Some("backend_busy") => Self::InUse,
+            _ => Self::Failed(error.to_string()),
+        }
     }
 }
 
@@ -319,6 +342,43 @@ mod build_tests {
         assert!(!vulkan.on_disk, "absent reads as not on disk");
         assert!(state.build("github.com/x/qwen", "cpu").is_none());
         assert!(state.build("github.com/x/other", "cuda").is_none());
+    }
+}
+
+#[cfg(test)]
+mod uninstall_error_tests {
+    use super::UninstallError;
+    use super_voice_shared::daemon::http_client::HttpError;
+
+    fn answer(status: u16, code: &str, message: &str) -> HttpError {
+        HttpError::Daemon {
+            status,
+            code: Some(code.to_string()),
+            message: Some(message.to_string()),
+        }
+    }
+
+    /// A backend in use is known by the daemon's code, whatever its words
+    /// are. Anything else keeps them.
+    #[test]
+    fn a_backend_in_use_is_known_by_its_code() {
+        let busy = answer(
+            409,
+            "backend_busy",
+            "Kokoro is in use: speech is under way.",
+        );
+        assert_eq!(UninstallError::of(&busy), UninstallError::InUse);
+
+        let failed = answer(500, "remove_failed", "backend_busy");
+        assert_eq!(
+            UninstallError::of(&failed),
+            UninstallError::Failed("remove_failed: backend_busy (HTTP 500)".to_string())
+        );
+        let lost = HttpError::Other("Connection failed: broken pipe".to_string());
+        assert_eq!(
+            UninstallError::of(&lost),
+            UninstallError::Failed("Connection failed: broken pipe".to_string())
+        );
     }
 }
 

@@ -36,8 +36,8 @@ impl SuperSTTDaemon {
 
         // Skipped while a session holds the switch guard or an utterance is in
         // flight: removing a directory under either would strand state it
-        // still depends on, the same reason uninstall refuses. The duplicate
-        // is harmless until the next refresh.
+        // still depends on, the same reason uninstall refuses a backend in
+        // use. The duplicate is harmless until the next refresh.
         if !losers.is_empty() {
             if self.switch_guard().is_some() || self.tts.is_busy() {
                 log::warn!(

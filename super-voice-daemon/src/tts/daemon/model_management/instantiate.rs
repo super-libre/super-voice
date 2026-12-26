@@ -41,6 +41,10 @@ impl SuperTTSDaemon {
                 .ok_or_else(|| anyhow!("no installed backend serves {name}"))?;
             (b.clone(), d.clone())
         };
+        // Its folder is on its way out: see `daemon::backend_use`.
+        if self.uninstalling.contains(&backend.source) {
+            bail!("{} is being uninstalled", backend.name);
+        }
 
         let instance: Box<dyn Synthesize> = match backend.kind.as_str() {
             "wasm" => self.instantiate_wasm(&backend, &def).await?,

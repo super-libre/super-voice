@@ -114,6 +114,9 @@ pub struct SuperSTTDaemon {
     // transcribing, and how to stop it. See
     // `crate::daemon::recording::state`.
     pub(crate) recording: Arc<crate::daemon::recording::RecordingState>,
+    // The backends being uninstalled, which nothing starts on. See
+    // `crate::daemon::backend_use`.
+    pub(crate) uninstalling: Arc<crate::daemon::backend_use::Uninstalling>,
     pub download_manager: Arc<DownloadStateManager>,
     // Configuration management
     pub config: Arc<tokio::sync::RwLock<DaemonConfig>>,
@@ -205,6 +208,7 @@ pub(crate) async fn test_daemon() -> SuperSTTDaemon {
         audio_theme: Arc::new(RwLock::new(AudioTheme::default())),
         volume: Arc::new(RwLock::new(100)),
         recording: Arc::clone(&tts.recording),
+        uninstalling: Arc::clone(&tts.uninstalling),
         download_manager: Arc::new(DownloadStateManager::new()),
         config: Arc::new(tokio::sync::RwLock::new(DaemonConfig::default())),
         resource_manager: Arc::new(ResourceManager::development()),

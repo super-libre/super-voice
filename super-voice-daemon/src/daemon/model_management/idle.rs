@@ -86,8 +86,9 @@ impl SuperSTTDaemon {
     /// the models load, so the user speaks while they would otherwise wait.
     ///
     /// `None` when there is no transcription model to load: none is in
-    /// memory, and none loads on demand. The recording would end in a
-    /// discarded take, so it is refused before capture.
+    /// memory, and none loads on demand, or the one there is belongs to a
+    /// backend being uninstalled. The recording would end in a discarded take,
+    /// so it is refused before capture.
     ///
     /// The loads are not cancelled with the recording: the models are then in
     /// memory for the next one.
@@ -98,6 +99,11 @@ impl SuperSTTDaemon {
                 .loads_on_demand()
                 .await
         {
+            return None;
+        }
+        // Looked for once the recording has the microphone, which is what
+        // `begin_uninstall` counts on.
+        if self.transcription_is_leaving().await {
             return None;
         }
         let load = |stage| {

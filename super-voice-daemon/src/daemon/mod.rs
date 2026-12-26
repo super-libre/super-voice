@@ -4,6 +4,7 @@ pub(crate) mod assistant_events;
 pub mod assistant_handlers;
 pub mod backend_config_handlers;
 pub(crate) mod backend_memory;
+pub(crate) mod backend_use;
 pub mod context_handlers;
 pub mod core;
 pub mod corrections;

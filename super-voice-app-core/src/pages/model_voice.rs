@@ -36,7 +36,11 @@ pub enum Input {
     /// The user picked a voice for the focused model, or its own default
     /// (`None`).
     Picked(Option<String>),
-    /// Reading or storing it failed: why.
+    /// The voice, or the voices the model can be set to, couldn't be read. The
+    /// card keeps what it shows, and nothing is told: the user asked for
+    /// nothing, and the model may just be gone, its backend uninstalled.
+    Unread,
+    /// Storing it failed: why.
     Failed(String),
 }
 
@@ -144,6 +148,7 @@ pub fn update(state: &mut VoiceState, input: Input) -> Outcome {
             },
             None => Outcome::default(),
         },
+        Input::Unread => Outcome::default(),
         Input::Failed(e) => Outcome {
             notice: Some(Notice::CouldNotSaveVoice(e)),
             ..Outcome::default()
@@ -252,7 +257,17 @@ pub const fn warning_for(has_choices: bool, clones: bool) -> VoiceWarning {
 
 /// Read how the model's voice resolves.
 pub async fn run_read(source: String, model: String) -> Input {
-    loaded(source, model.clone(), client::get_model_voice(model).await)
+    match client::get_model_voice(model.clone()).await {
+        Ok(block) => Input::Loaded {
+            source,
+            model,
+            block,
+        },
+        Err(e) => {
+            log::warn!("Could not read the voice of {model}: {e}");
+            Input::Unread
+        }
+    }
 }
 
 /// Read the voices the model can be set to.
@@ -263,7 +278,10 @@ pub async fn run_list(source: String, model: String) -> Input {
             model,
             voices,
         },
-        Err(e) => Input::Failed(e.to_string()),
+        Err(e) => {
+            log::warn!("Could not read the voices for {model}: {e}");
+            Input::Unread
+        }
     }
 }
 
@@ -274,14 +292,6 @@ pub async fn run_save(source: String, model: String, voice: Option<String>) -> I
         Some(voice) => client::set_model_voice(model.clone(), voice).await,
         None => client::clear_model_voice(model.clone()).await,
     };
-    loaded(source, model, result)
-}
-
-fn loaded(
-    source: String,
-    model: String,
-    result: super_voice_shared::daemon::http_client::HttpResult<VoiceResolution>,
-) -> Input {
     match result {
         Ok(block) => Input::Loaded {
             source,

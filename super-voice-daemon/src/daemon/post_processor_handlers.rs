@@ -186,6 +186,13 @@ impl SuperSTTDaemon {
         if let Some(resp) = self.guard_model_mutation("change the post-processor") {
             return resp;
         }
+        self.clear_post_processor_backend().await
+    }
+
+    /// [`handle_clear_post_processor_backend`](Self::handle_clear_post_processor_backend)
+    /// whatever is under way: for a backend being uninstalled. A recording may
+    /// be, with post-processing off.
+    pub(in crate::daemon) async fn clear_post_processor_backend(&self) -> DaemonResponse {
         let _unloading = ready_notices::unloading(self, PipelineStage::PostProcessor.position());
         self.unload_post_processor_announced().await;
         let persist = self

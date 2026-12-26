@@ -44,6 +44,10 @@ impl SuperSTTDaemon {
                 .ok_or_else(|| anyhow!("no installed backend serves {name}"))?;
             (b.clone(), d.clone())
         };
+        // Its folder is on its way out: see `daemon::backend_use`.
+        if self.uninstalling.contains(&backend.source) {
+            bail!("{} is being uninstalled", backend.name);
+        }
         // A model of the other stage would be driven over a route its backend
         // does not serve, failing on every transcript: refused here, once,
         // whatever the load.

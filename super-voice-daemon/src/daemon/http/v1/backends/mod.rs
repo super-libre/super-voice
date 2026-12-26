@@ -28,6 +28,7 @@ pub(crate) mod context;
 pub(crate) mod options;
 pub(crate) mod secrets;
 
+use crate::daemon::backend_use::UnderWay;
 use crate::daemon::http::api_router::{ApiRouter, routes};
 use crate::daemon::http::internal::helpers::dispatch::{build_request, dispatch, narrowed};
 use crate::daemon::http::state::AppState;
@@ -64,6 +65,19 @@ pub(crate) fn unknown_secret(source: &str, name: &str) -> Response {
         StatusCode::NOT_FOUND,
         "unknown_secret",
         &format!("The backend `{source}` declares no secret named `{name}`."),
+    )
+}
+
+/// `409 backend_busy`: `under_way` uses the backend called `name`.
+fn backend_busy(name: &str, under_way: UnderWay) -> Response {
+    let (what, end) = match under_way {
+        UnderWay::Recording => ("a recording is under way", "the recording ends"),
+        UnderWay::Speech => ("speech is under way", "the speech ends"),
+    };
+    crate::daemon::http::v1::registry::registry_error_msg(
+        StatusCode::CONFLICT,
+        "backend_busy",
+        &format!("{name} is in use: {what}. Uninstall it once {end}."),
     )
 }
 
@@ -140,9 +154,10 @@ first: any loaded model is unloaded and the selection cleared, so the daemon doe
 end up pointing at files that no longer exist. The response says which stages were \
 affected.
 
-Refused with `409 backend_busy` while a recording, a realtime session or an utterance \
-is in flight — removing files out from under one would strand state it still depends \
-on.",
+Refused with `409 backend_busy` while something under way uses it: a recording or a \
+realtime session uses the transcription backend and the post-processor, and speech, \
+playing or waiting to, uses the synthesis backend. The message says which. A backend \
+that nothing under way uses is uninstalled at any time.",
     params(
         ("backend_id" = String, Path,
          description = "The backend's id — its `source` as `GET /backend/list` reports it — percent-encoded, e.g. `github.com%2Facme%2Fwhisper`.",
@@ -154,7 +169,7 @@ on.",
         (status = 401, description = "Token unknown, expired, or its binary changed.", body = ReasonEnvelope),
         (status = 403, description = "The token lacks the `settings` scope.", body = ErrorEnvelope),
         (status = 404, description = "No installed backend claims that `source`.", body = RegistryError),
-        (status = 409, description = "A recording or realtime session is in flight (`backend_busy`).", body = RegistryError),
+        (status = 409, description = "A recording, a realtime session or speech under way uses the backend (`backend_busy`).", body = RegistryError),
         (status = 500, description = "The files could not be removed (`remove_failed`).", body = RegistryError),
     ),
 )]
@@ -170,34 +185,24 @@ pub(crate) async fn uninstall_backend(
     let source = urlencoding::decode(&source_encoded)
         .map_or_else(|_| source_encoded.clone(), std::borrow::Cow::into_owned);
 
-    // Refuse to mutate the backend set mid-recording / mid-realtime — the same
-    // guard the model/backend switch commands use. Removing a backend (and the
-    // `refresh_backends` that follows) under an in-flight session would strand
-    // state the session still depends on.
-    // Speech counts too: the backend may be the one speaking.
-    if s.daemon.switch_guard().is_some() || s.daemon.tts.is_busy() {
-        return registry_error_msg(
-            StatusCode::CONFLICT,
-            "backend_busy",
-            "A recording, a realtime session or speech is under way. Uninstall the backend once it ends.",
-        );
-    }
-
-    // Look up the installed backend directory from the in-memory catalog.
-    let install_dir = {
-        let backends = s.daemon.all_backends.read().await;
-        backends
-            .iter()
-            .find(|b| b.source == source)
-            .map(|b| b.dir.clone())
-    };
-
-    let Some(dir) = install_dir else {
+    let Some(DiscoveredBackend { dir, name, .. }) = find_installed_backend(&s, &source).await
+    else {
         return registry_error_msg(
             StatusCode::NOT_FOUND,
             "not_found",
             &format!("No installed backend has the source `{source}`."),
         );
+    };
+
+    // Refused only when something under way uses this backend. Any other goes,
+    // whatever the daemon is doing: a session finds its models by source and
+    // name in the catalog, so taking another backend out of it changes nothing
+    // for the session, and neither does removing that backend's own folders.
+    // Until `_leaving` is dropped, no recording starts on the backend and no
+    // model of it loads.
+    let _leaving = match s.daemon.begin_uninstall(&source).await {
+        Ok(leaving) => leaving,
+        Err(under_way) => return backend_busy(&name, under_way),
     };
 
     // Check whether this is the active backend before removing.
@@ -212,7 +217,7 @@ pub(crate) async fn uninstall_backend(
     // active-backend + preferred-model config. Previously the model was left
     // loaded and only `active_backend` was cleared.
     if was_active {
-        s.daemon.handle_clear_active_backend().await;
+        s.daemon.clear_active_backend().await;
     }
     // Stage 2 fills from the same catalog and was left behind: an uninstalled
     // backend's post-processor kept its subprocess running against deleted
@@ -221,7 +226,7 @@ pub(crate) async fn uninstall_backend(
     // wrong either way.
     let was_post_processor = s.daemon.config.read().await.post_processor.source.as_str() == source;
     if was_post_processor {
-        s.daemon.handle_clear_post_processor_backend().await;
+        s.daemon.clear_post_processor_backend().await;
     }
     // Text to speech's stage, the same way as stage 1.
     let was_synthesis = {
@@ -287,3 +292,6 @@ pub(crate) fn routes<R: ApiRouter<AppState>>() -> R {
         .routes(routes!(uninstall_backend))
         .merge(options::routes())
 }
+
+#[cfg(test)]
+mod uninstall_tests;
