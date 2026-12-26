@@ -16,7 +16,8 @@
 //! The supervisor keeps a short log of its own,
 //! `%LOCALAPPDATA%\super-voice\logs\super-voice-supervisor.log`: the daemon's
 //! log is the daemon's, and each start keeps the one before as its previous
-//! log.
+//! log. Two starts after a crash the daemon's log of it is gone, so this one,
+//! which is never started afresh, keeps what the crash said.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -88,12 +89,7 @@ mod windows {
 
     /// Add `line` to the supervisor's log.
     fn note(line: &str) {
-        let Some(dir) = dirs::data_local_dir() else {
-            return;
-        };
-        let dir = dir
-            .join(super_voice_shared::product::SUPER_VOICE.slug)
-            .join("logs");
+        let dir = super_voice_shared::logging::logs_dir();
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
@@ -152,12 +148,10 @@ mod windows {
             if let Some(dir) = exe.parent() {
                 command.current_dir(dir);
             }
-            let mut child = match command
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-            {
+            // Its output is this supervisor's. Task Scheduler gives none, and
+            // the daemon then opens its log. Not the null device: the daemon
+            // would take it for an output somebody reads, and open no log.
+            let mut child = match command.stdin(std::process::Stdio::null()).spawn() {
                 Ok(child) => child,
                 Err(e) => {
                     note(&format!("could not start the daemon: {e}"));
@@ -172,6 +166,11 @@ mod windows {
             let pid = child.id();
             note(&format!("started the daemon, pid {pid}"));
             let code = child.wait().ok().and_then(|status| status.code());
+            // Read, not taken: the next daemon's start does that, and tells
+            // the user (see `crate::crash`).
+            if let Ok(crash) = std::fs::read_to_string(crate::crash::note_path()) {
+                note(&format!("the daemon crashed: {}", crash.trim()));
+            }
             match next(&starts, Instant::now()) {
                 Next::Restart => {
                     note(&format!(

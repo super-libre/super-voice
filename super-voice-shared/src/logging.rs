@@ -28,14 +28,27 @@ pub fn init_with(default_level: log::LevelFilter) {
     super_engine_protocol::logging::init_with(default_level);
 }
 
+/// Where Super Voice's programs log on Windows:
+/// `%LOCALAPPDATA%\super-voice\logs`, in the state directory, so a test's
+/// daemon logs in the test's own.
+#[cfg(windows)]
+#[must_use]
+pub fn logs_dir() -> std::path::PathBuf {
+    crate::paths::state_dir().join("logs")
+}
+
 #[cfg(windows)]
 mod windows {
+    use std::os::windows::fs::OpenOptionsExt as _;
     use std::os::windows::io::IntoRawHandle as _;
     use std::path::{Path, PathBuf};
 
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
     use windows_sys::Win32::System::Console::{
         GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
     };
+
+    use super::logs_dir;
 
     /// Send stdout and stderr to `%LOCALAPPDATA%\super-voice\logs\<program>.log`
     /// when this process has no stderr to write to: a program built for the
@@ -72,18 +85,23 @@ mod windows {
     fn log_path() -> Option<PathBuf> {
         let program = std::env::current_exe().ok()?;
         let name = program.file_stem()?.to_str()?.to_string();
-        Some(
-            dirs::data_local_dir()?
-                .join(crate::product::SUPER_VOICE.slug)
-                .join("logs")
-                .join(format!("{name}.log")),
-        )
+        Some(logs_dir().join(format!("{name}.log")))
     }
 
     /// Open `path` afresh, keeping what was there as the previous log.
+    ///
+    /// Windows renames no file that is open without `FILE_SHARE_DELETE`. So a
+    /// log that is still being written stays in place, and this one's lines
+    /// are added to it: a daemon refused because another one serves the
+    /// socket does not put that one's log aside.
     fn open(path: &Path) -> Option<std::fs::File> {
         std::fs::create_dir_all(path.parent()?).ok()?;
         let _ = std::fs::rename(path, path.with_extension("previous.log"));
-        std::fs::File::create(path).ok()
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(path)
+            .ok()
     }
 }
