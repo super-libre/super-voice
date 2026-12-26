@@ -181,15 +181,28 @@ microphone).
 
 The mock is https://claude.ai/artifact/TFczQGpa59GKkT6vvtAuLH, source in
 `~/.cache/super-voice-design/gpui-mock-narrow/`.
-- 960 px and wider: the wide layout.
-- 600–959 px: the sidebar collapses to a 48 px icon rail (`Sidebar`
-  `collapsible(Icon)`); a feature's status is a bare `Badge` dot on its Models
+- 960 px and wider: the sidebar. Each feature is a soft panel
+  (`theme::feature_panel`) holding its name, its status pill and its pages.
+  Library, Shortcuts and Assistants follow with no heading. Settings, Updates
+  and About stay at the foot, under a line, while the rest scrolls (approved
+  by the owner 2026-12-18). While an assistant's page is open, the connected
+  assistants are listed under Assistants, and each opens its page
+  (`PageView::sub_pages`). Otherwise they are hidden, and Assistants has their
+  update dot. There is no fold arrow: pressing Assistants shows the general
+  page, which hides them (the owner's rule, 2026-12-26). In a short window,
+  the list scrolls to the assistant just opened, once.
+- 600–959 px: the sidebar collapses to a 48 px icon rail, with the same
+  panels and foot; a feature's status is a bare `Badge` dot on its Models
   icon, its words move to the status bar; tooltips name the feature
-  ("Text to speech › Models") since group labels hide; the palette's field
-  moves into the title bar.
+  ("Text to speech › Models") since the names hide; the palette's field
+  moves into the title bar. The rail never lists the assistants:
+  its Assistants icon stands for them.
 - Under 600 px: the sidebar is a 280 px left `Sheet` drawer behind a title-bar
-  button; the title bar names the page; list and detail show one pane at a
+  button, with the app's name and version at its top; the title bar names the page; list and detail show one pane at a
   time with a back button (ghost `Button`, Alt+Left).
+- A page opened in its page's place, such as an assistant's, has a back arrow
+  at the start of its breadcrumb (`PageHeader::sub_page`), and in a narrow
+  window the back button.
 - Minimum window 360 × 520. Inside a page, rules follow the content width:
   Notes in two panes from 640 px; the Library inspector beside the table from
   760 px, a sheet from 600 px, a pushed page below; a card's fields in one row

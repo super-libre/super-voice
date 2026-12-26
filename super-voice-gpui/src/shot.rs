@@ -14,7 +14,8 @@
 //! page's in its `PageView::pretend`. `scenes`, comma-separated, pick
 //! states: the shell's (`palette`, `drawer`, `refused`, `stopped`) and any a
 //! page draws (`dictating`). A page's `<page>-keys` scene gives its list the
-//! keyboard's focus, and the shot presses Down once. `step-menu` opens the
+//! keyboard's focus, and the shot presses Down once; `pages-keys` does the
+//! same for the list of pages. `step-menu` opens the
 //! first step's "…" menu on a Models page. `just app-shot` runs this.
 
 use std::path::PathBuf;
@@ -23,7 +24,8 @@ use std::sync::Arc;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Bounds, HeadlessAppContext, WindowBounds, WindowOptions, px, size,
+    AppContext as _, Bounds, HeadlessAppContext, Modifiers, MouseMoveEvent, PlatformInput,
+    ScrollDelta, WindowBounds, WindowOptions, point, px, size,
 };
 use super_voice_app_core::daemon::client::{LoadFailure, ModelState, Permissions, StageState};
 use super_voice_app_core::pages::readiness::{Input, ReadinessState, update};
@@ -58,8 +60,15 @@ const FRAME: std::time::Duration = std::time::Duration::from_millis(60);
 /// `typing-failed` and `typing-failed-secure` (the toast for a dictation that
 /// went to the clipboard); `scroll-typed` (Models scrolled to the Typed step);
 /// `tall` (a window [`TALL`] high, for a page longer than the usual window);
+/// `short` (the smallest window's height), with `pages-end` for the list of
+/// pages scrolled to its end, or `pages-top` for the user scrolling it back
+/// to its start, and `pages-bar` for its scrollbar, with the pointer beside
+/// its rows; `no-backend` (neither feature has one);
+/// `pages-keys` (the list of pages with the keyboard's focus);
 /// `hover:<element>` (the pointer over the element of that name, for its
-/// tooltip, after the tooltip's delay).
+/// tooltip, after the tooltip's delay); `click:<element>` (a press on it
+/// first, such as `click:page-assistants`, a row of the list of pages) and
+/// `press:<key>` (`press:enter`), more than one in turn.
 const SHELL_SCENES: &[&str] = &[
     "palette",
     "drawer",
@@ -76,6 +85,12 @@ const SHELL_SCENES: &[&str] = &[
     "typing-failed-secure",
     "scroll-typed",
     "tall",
+    "short",
+    "pages-keys",
+    "pages-end",
+    "pages-top",
+    "pages-bar",
+    "no-backend",
 ];
 
 /// How long the pointer rests on an element before the shot.
@@ -178,6 +193,8 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
     let down = status != DaemonStatus::Connected;
     let height = if scenes.contains(&"tall") {
         TALL
+    } else if scenes.contains(&"short") {
+        crate::ui::width::MIN_WINDOW.1
     } else {
         crate::WINDOW_SIZE.1
     };
@@ -232,6 +249,7 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
         cx.update_window(handle, |_, window, cx| window.press("down", cx))?;
     }
     open_menu(&mut cx, handle, shot.page, &scenes)?;
+    act(&mut cx, handle, &scenes)?;
     // The pointer over an element, for its tooltip.
     if let Some(name) = scenes.iter().find_map(|scene| scene.strip_prefix("hover:")) {
         hover(&mut cx, handle, name)?;
@@ -308,6 +326,64 @@ fn hover(
         cx.run_until_parked();
         cx.advance_clock(HOVER_WAIT / ANIMATION_FRAMES);
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
+    }
+    Ok(())
+}
+
+/// Do what the scenes have the user do: press elements and keys, then scroll
+/// the list of pages.
+fn act(
+    cx: &mut HeadlessAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+    scenes: &[&str],
+) -> anyhow::Result<()> {
+    // A press on each element and key named, in turn, to see what it brings.
+    for scene in scenes {
+        if let Some(name) = scene.strip_prefix("click:") {
+            let name = gpui_kit::SharedString::from(name.to_string());
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(name, cx);
+            })?;
+        } else if let Some(key) = scene.strip_prefix("press:") {
+            cx.update_window(handle, |_, window, cx| window.press(key, cx))?;
+        }
+    }
+    // The user scrolls the list of pages back up, from where what the scenes
+    // opened left it.
+    if scenes.contains(&"pages-top") {
+        for _ in 0..2 {
+            cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
+        }
+        cx.update_window(handle, |_, window, cx| {
+            let up = ScrollDelta::Pixels(point(px(0.), px(TALL)));
+            window.scroll("pages-scroll", up, cx);
+        })?;
+    }
+    if scenes.contains(&"pages-bar") {
+        show_scrollbar(cx, handle)?;
+    }
+    Ok(())
+}
+
+/// Rest the pointer at the edge of the list of pages, on none of its rows,
+/// until its scrollbar has faded in: by the wall clock, not the app's own.
+fn show_scrollbar(
+    cx: &mut HeadlessAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+) -> anyhow::Result<()> {
+    for _ in 0..ANIMATION_FRAMES {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let list = window.find("pages-scroll").bounds();
+            let pointer = MouseMoveEvent {
+                position: point(list.left() + px(4.), list.center().y),
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            };
+            window.dispatch_event(PlatformInput::MouseMove(pointer), cx);
+        })?;
+        std::thread::sleep(FRAME);
     }
     Ok(())
 }
@@ -407,6 +483,12 @@ fn pretend_readiness(scenes: &[&str]) -> ReadinessState {
     let failed = scenes.contains(&"failed-transcription");
     let mut state = ReadinessState::default();
     update(&mut state, Input::Reached);
+    if scenes.contains(&"no-backend") {
+        for stage in [Stage::Transcription, Stage::Synthesis] {
+            update(&mut state, Input::Viewed(stage, Ok(StageState::default())));
+        }
+        return state;
+    }
     update(
         &mut state,
         Input::PermissionsRead(Ok(Permissions {

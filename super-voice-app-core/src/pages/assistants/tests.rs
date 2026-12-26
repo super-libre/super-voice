@@ -717,6 +717,87 @@ fn an_assistant_opens_its_own_page() {
     assert_eq!(state.open, None);
 }
 
+/// Claude Code and Codex connected, listed the other way round, with
+/// `OpenCode` found and Antigravity not.
+fn four_assistants() -> AssistantList {
+    let mut four = list(AssistantState::Connected);
+    let claude = four.assistants[0].clone();
+    four.assistants = [
+        (AssistantId::OpenCode, AssistantState::Found),
+        (AssistantId::Codex, AssistantState::Connected),
+        (AssistantId::Antigravity, AssistantState::NotFound),
+        (AssistantId::ClaudeCode, AssistantState::Connected),
+    ]
+    .into_iter()
+    .map(|(id, state)| Assistant {
+        id,
+        state,
+        ..claude.clone()
+    })
+    .collect();
+    four
+}
+
+/// The sidebar has the connected assistants to list under Assistants, in the
+/// page's order: none before the list is read, nor with none connected.
+#[test]
+fn the_connected_assistants_are_listed_under_the_page() {
+    let mut state = AssistantsState::default();
+    let ids = |state: &AssistantsState| -> Vec<AssistantId> {
+        listed(state).iter().map(|listed| listed.id).collect()
+    };
+    assert_eq!(ids(&state), [], "not read yet");
+    update(&mut state, Input::Loaded(Ok(list(AssistantState::Found))));
+    assert_eq!(ids(&state), [], "none connected");
+    update(&mut state, Input::Loaded(Ok(four_assistants())));
+    assert_eq!(ids(&state), [AssistantId::ClaudeCode, AssistantId::Codex]);
+}
+
+/// The assistant whose page is open is the one selected, and none is on the
+/// general page.
+#[test]
+fn the_open_assistant_is_the_one_selected() {
+    let mut state = AssistantsState {
+        list: Some(four_assistants()),
+        ..AssistantsState::default()
+    };
+    let open = |state: &AssistantsState| -> Vec<AssistantId> {
+        listed(state)
+            .iter()
+            .filter(|listed| listed.open)
+            .map(|listed| listed.id)
+            .collect()
+    };
+    assert_eq!(open(&state), []);
+    update(&mut state, Input::Open(AssistantId::Codex));
+    assert_eq!(open(&state), [AssistantId::Codex]);
+    update(&mut state, Input::Close);
+    assert_eq!(open(&state), []);
+}
+
+/// The update dot is on the assistant whose plugin is out of date, not on
+/// the others.
+#[test]
+fn the_assistant_with_an_update_says_so_in_the_sidebar() {
+    let mut four = four_assistants();
+    for assistant in &mut four.assistants {
+        let old = matches!(assistant.id, AssistantId::Codex | AssistantId::OpenCode);
+        assistant.plugin = Some(plugin(if old { "0.3.0" } else { "0.3.1" }, "0.3.1"));
+    }
+    let state = AssistantsState {
+        list: Some(four),
+        ..AssistantsState::default()
+    };
+    let updates: Vec<(AssistantId, bool)> = listed(&state)
+        .iter()
+        .map(|listed| (listed.id, listed.update))
+        .collect();
+    assert_eq!(
+        updates,
+        [(AssistantId::ClaudeCode, false), (AssistantId::Codex, true)]
+    );
+}
+
 /// The Timings tab reads the timings again as it opens; the other tabs read
 /// nothing, and no tab reads with no assistant open.
 #[test]

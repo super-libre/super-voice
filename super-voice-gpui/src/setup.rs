@@ -39,8 +39,9 @@ impl Setup {
         }
     }
 
-    /// A setup that stays as `state` and does nothing: for a screenshot.
-    #[cfg(feature = "screenshot")]
+    /// A setup that stays as `state` and does nothing: for a screenshot, or a
+    /// test.
+    #[cfg(any(test, feature = "screenshot"))]
     #[must_use]
     pub fn fixed(state: SetupState) -> Self {
         Self {

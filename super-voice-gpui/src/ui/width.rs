@@ -25,9 +25,9 @@ pub const COMPACT: Pixels = px(600.);
 /// The smallest window.
 pub const MIN_WINDOW: (f32, f32) = (360., 520.);
 
-/// The sidebar's width in a wide window: the kit's own.
+/// The sidebar's width in a wide window: the kit's `Sidebar`'s.
 pub const SIDEBAR: Pixels = px(255.);
-/// The rail of icons in a compact window: the kit's collapsed sidebar.
+/// The rail of icons in a compact window: the kit's `Sidebar`'s, collapsed.
 pub const RAIL: Pixels = px(48.);
 /// The drawer in a narrow window.
 pub const DRAWER: Pixels = px(280.);

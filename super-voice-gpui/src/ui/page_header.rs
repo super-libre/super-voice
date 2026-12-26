@@ -3,10 +3,10 @@
 //! line about it, and its actions on the right.
 //!
 //! A page can open a page of its own in its place, such as one assistant's
-//! on the Assistants page ([`PageHeader::sub_page`]): the breadcrumb then has
-//! a third part, the page's name in it goes back, and the title is the sub
-//! page's, with what leads it and a badge after it, the line about it under
-//! it.
+//! on the Assistants page ([`PageHeader::sub_page`]): the breadcrumb then
+//! starts with an arrow that goes back to the page, and has a third part, the
+//! page's name in it goes back too, and the title is the sub page's, with
+//! what leads it and a badge after it, the line about it under it.
 //!
 //! The description sits beside the title in a wide window when it fits there
 //! on one line, and under the title otherwise, as in a compact window. In a
@@ -18,8 +18,9 @@
 //! ```
 
 use gpui_kit::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -31,7 +32,8 @@ use gpui_kit::{
 
 use super::width::{self, WindowSize};
 use crate::pages::Page;
-use crate::t;
+use crate::shell::{Back, SHELL_CONTEXT};
+use crate::{t, t_with};
 
 /// What a header action is taken to need before it is first drawn.
 const ACTION_GUESS: f32 = 200.;
@@ -104,23 +106,42 @@ struct SubPage {
     badge: Option<AnyElement>,
 }
 
-/// The breadcrumb and title of a sub page: "General › Assistants › Claude
-/// Code", the middle part going back, over what leads the name, the name and
-/// its badge.
+/// The arrow at the start of a sub page's breadcrumb, back to `page`. It is
+/// as tall as the breadcrumb's line, whatever room its own box takes, and its
+/// point starts where the title and the line under it do.
+fn back_arrow(page: Page, on_back: OnBack) -> impl IntoElement {
+    let label = t_with("back-to", &[("page", &t(page.key()))]);
+    Button::new("back-to-page")
+        .ghost()
+        .small()
+        .icon(IconName::ArrowLeft)
+        .accessibility_label(label.clone())
+        .tooltip_with_action(label, &Back, Some(SHELL_CONTEXT))
+        .my_neg_0p5()
+        .ml_neg_2()
+        .on_click(move |event, window, cx| on_back(event, window, cx))
+}
+
+/// The breadcrumb and title of a sub page: "← General › Assistants › Claude
+/// Code", the arrow and the page's name going back, over what leads the name,
+/// the name and its badge.
 fn sub_title(page: Page, sub: SubPage) -> impl IntoElement {
     let on_back = sub.on_back;
+    let arrow = back_arrow(page, on_back.clone());
     v_flex()
         .flex_1()
         .min_w_0()
         .gap_0p5()
         .child(
-            Breadcrumb::new()
-                .child(t(page.section().key()))
-                .child(
-                    BreadcrumbItem::new(t(page.key()))
-                        .on_click(move |event, window, cx| on_back(event, window, cx)),
-                )
-                .child(sub.name.clone()),
+            h_flex().gap_1().items_center().child(arrow).child(
+                Breadcrumb::new()
+                    .child(t(page.section().key()))
+                    .child(
+                        BreadcrumbItem::new(t(page.key()))
+                            .on_click(move |event, window, cx| on_back(event, window, cx)),
+                    )
+                    .child(sub.name.clone()),
+            ),
         )
         .child(
             h_flex()
@@ -160,7 +181,8 @@ impl PageHeader {
     }
 
     /// A page opened in the page's place, named `name`; `on_back` goes back
-    /// to the page, from its name in the breadcrumb.
+    /// to the page, from the arrow at the breadcrumb's start or the page's
+    /// name in it.
     #[must_use]
     pub fn sub_page(
         mut self,
@@ -339,5 +361,72 @@ impl RenderOnce for PageHeader {
             )
             .when_some(under, |header, text| header.child(description(text)))
             .into_any_element()
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, Context, Render, TestAppContext, VisualTestContext};
+
+    use super::*;
+
+    /// Assistants' header, with Claude Code's page open in its place or not,
+    /// counting how many times it is asked to go back.
+    struct Header {
+        open: bool,
+        backs: Rc<Cell<usize>>,
+    }
+
+    impl Render for Header {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let header = PageHeader::new(Page::Assistants).description("What it does");
+            if !self.open {
+                return header;
+            }
+            let backs = self.backs.clone();
+            header.sub_page("Claude Code", move |_, _, _| backs.set(backs.get() + 1))
+        }
+    }
+
+    fn draw(open: bool, cx: &mut TestAppContext) -> (VisualTestContext, Rc<Cell<usize>>) {
+        cx.update(gpui_kit::init);
+        let backs = Rc::new(Cell::new(0));
+        let header = Header {
+            open,
+            backs: backs.clone(),
+        };
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|_| header)
+                })
+            })
+            .expect("the window opens");
+        let mut cx = VisualTestContext::from_window(window, cx);
+        cx.update(|window, cx| window.render_frame(cx));
+        (cx, backs)
+    }
+
+    /// A sub page's breadcrumb starts with an arrow, named for the page it
+    /// goes back to, that goes back once a press.
+    #[gpui_kit::test]
+    fn the_arrow_goes_back_from_a_sub_page(cx: &mut TestAppContext) {
+        let (mut cx, backs) = draw(true, cx);
+        let label = cx.update(|window, _| {
+            let arrow = window.find("back-to-page");
+            arrow.label().map(str::to_owned)
+        });
+        assert_eq!(label.as_deref(), Some("Back to Assistants"));
+        cx.update(|window, cx| window.click("back-to-page", cx));
+        assert_eq!(backs.get(), 1);
+    }
+
+    /// The page itself has nothing to go back to.
+    #[gpui_kit::test]
+    fn a_page_itself_has_no_arrow(cx: &mut TestAppContext) {
+        let (mut cx, _) = draw(false, cx);
+        let arrow = cx.update(|window, _| window.try_find("back-to-page").is_some());
+        assert!(!arrow);
     }
 }

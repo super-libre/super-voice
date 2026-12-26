@@ -841,7 +841,8 @@ app-watch *args:
 # of icons, 420 the drawer), its height 760.
 #
 # `scenes`, comma-separated, pick a state to draw. The shell's: `palette`
-# (Ctrl+K open), `drawer` (the pages' drawer, under 600 px), `refused` and
+# (Ctrl+K open), `drawer` (the pages' drawer, under 600 px), `short` (a
+# window 520 px high), `refused` and
 # `stopped` (the Connection page, as access refused or the daemon not
 # running). A page adds its own.
 #

@@ -12,9 +12,13 @@
 //! assistant gets a key made by hand, shown once in a dialog with the
 //! address to put beside it; Remove… asks before the key stops working.
 //!
+//! While an assistant's page is open, the sidebar lists the connected ones
+//! under Assistants, each opening its page. Assistants itself always shows
+//! the list, and hides them again.
+//!
 //! A connected assistant whose plugin is out of date says so on its row, on
-//! its page, with Update before Disconnect…, and in the sidebar, beside the
-//! page's Preview tag. Once updated, its page says what the sessions open
+//! its page, with Update before Disconnect…, and in the sidebar: beside its
+//! name while it is listed there, else beside Assistants. Once updated, its page says what the sessions open
 //! then have to do to run it, and marks each one still on the old copy.
 //!
 //! Timings (in `timings.rs`) shows one wait exchange by exchange in the
@@ -55,7 +59,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
+    WeakEntity, Window, div, px,
 };
 use super_voice_app_core::pages::assistants::timings::{self, SessionLabel, SessionsSummary};
 use super_voice_app_core::pages::assistants::{
@@ -70,7 +75,7 @@ use super_voice_shared::models::assistants::{
 };
 
 use crate::effects::{self, CorePage, Runner, runner};
-use crate::pages::{Page, PageView, PaletteCommand, SidebarMark};
+use crate::pages::{Page, PageView, PaletteCommand, SidebarMark, SubPage};
 use crate::shared::Shared;
 use crate::ui::card::Card;
 use crate::ui::code_line;
@@ -239,6 +244,26 @@ impl PageView for AssistantsPage {
         true
     }
 
+    /// The connected assistants.
+    fn sub_pages(&self, _: &App) -> Vec<SubPage> {
+        page::listed(&self.state)
+            .into_iter()
+            .map(|assistant| SubPage {
+                id: assistant_key(assistant.id),
+                name: assistant.id.display_name().into(),
+                open: assistant.open,
+                mark: assistant.update.then_some(SidebarMark::Update),
+            })
+            .collect()
+    }
+
+    fn open_sub_page(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        match id {
+            None => self.send(Input::Close, window, cx),
+            Some(id) => self.open_row(id, window, cx),
+        }
+    }
+
     fn commands(&self, _: &App) -> Vec<PaletteCommand> {
         let Some(list) = self.state.list.as_ref() else {
             return Vec::new();
@@ -248,7 +273,7 @@ impl PageView for AssistantsPage {
                 .detail(t("another-assistant"))
                 .keywords([t("any-mcp-assistant")]),
         ];
-        commands.extend(connected(list).map(|assistant| {
+        commands.extend(page::connected(list).map(|assistant| {
             let name = assistant.id.display_name();
             PaletteCommand::new(
                 element_name("open", assistant_key(assistant.id)),
@@ -259,7 +284,7 @@ impl PageView for AssistantsPage {
             .keywords([t("timings"), t("sessions")])
         }));
         commands.extend(
-            connected(list)
+            page::connected(list)
                 .filter(|assistant| page::plugin_out_of_date(assistant))
                 .map(|assistant| {
                     let name = assistant.id.display_name();
@@ -309,17 +334,6 @@ impl PageView for AssistantsPage {
     fn pretend(&mut self, scenes: &[&str], window: &mut Window, cx: &mut Context<Self>) {
         pretend::fill(self, scenes, window, cx);
     }
-}
-
-/// The connected assistants in `list`, in the order the page lists them.
-fn connected(
-    list: &super_voice_shared::models::assistants::AssistantList,
-) -> impl Iterator<Item = &Assistant> {
-    AssistantId::ALL.into_iter().filter_map(|id| {
-        list.assistants
-            .iter()
-            .find(|a| a.id == id && a.state == AssistantState::Connected)
-    })
 }
 
 impl CorePage for AssistantsPage {
@@ -404,7 +418,7 @@ impl KeyList for AssistantsPage {
     /// The connected assistants, which open a page.
     fn rows(&self, _: &App) -> Vec<String> {
         self.state.list.as_ref().map_or_else(Vec::new, |list| {
-            connected(list)
+            page::connected(list)
                 .map(|assistant| assistant_key(assistant.id).to_string())
                 .collect()
         })
@@ -719,6 +733,7 @@ impl AssistantsPage {
         let talking = Self::talking_line(assistant, cx);
         let row = h_flex()
             .id(element_id("open", assistant_key(id)))
+            .test_support()
             .mx_neg_2()
             .px_2()
             .py_3()
@@ -1812,6 +1827,76 @@ const fn flag_key(flag: Flag) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    /// The sidebar's rows for the assistants open their pages, and
+    /// Assistants' own shows the list again, whichever was open. On a daemon
+    /// that is down, so that nothing here asks one for anything.
+    #[cfg(target_os = "linux")]
+    #[gpui_kit::test]
+    fn the_sidebar_opens_an_assistant_and_goes_back_to_the_list(cx: &mut gpui_kit::TestAppContext) {
+        use super_voice_app_core::pages::setup::{Pane, SetupState};
+        use super_voice_app_core::state::connection::DaemonStatus;
+
+        use super::*;
+        use crate::connection::Connection;
+        use crate::readiness::Readiness;
+        use crate::setup::Setup;
+        use crate::shared::Navigator;
+
+        let connected = |id| Assistant {
+            id,
+            state: AssistantState::Connected,
+            announce_when_needed: true,
+            conversation_context: true,
+            show_talk: true,
+            autosend_dictated_prompts: false,
+            speaks_aloud: true,
+            sessions: Vec::new(),
+            plugin: None,
+        };
+        cx.update(gpui_kit::init);
+        let (window, page) = cx
+            .update(|cx| {
+                let down = DaemonStatus::Error("down".into());
+                let shared = Shared {
+                    connection: cx.new(|_| Connection::fixed(down)),
+                    readiness: cx.new(|_| Readiness::new()),
+                    setup: cx.new(|_| Setup::fixed(SetupState::new(Pane::DeviceControl))),
+                    nav: Navigator(WeakEntity::new_invalid()),
+                };
+                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| AssistantsPage::new(Page::Assistants, &shared, window, cx))
+                })
+            })
+            .expect("the window opens");
+        let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                page.state.list = Some(AssistantList {
+                    assistants: vec![
+                        connected(AssistantId::ClaudeCode),
+                        connected(AssistantId::Codex),
+                    ],
+                    custom_keys: Vec::new(),
+                    address: String::new(),
+                    focus: None,
+                    muted: false,
+                });
+                let open = |page: &AssistantsPage, cx: &App| -> Vec<(&'static str, bool)> {
+                    page.sub_pages(cx)
+                        .iter()
+                        .map(|own| (own.id, own.open))
+                        .collect()
+                };
+                page.open_sub_page(Some("codex"), window, cx);
+                assert_eq!(open(page, cx), [("claude-code", false), ("codex", true)]);
+                page.open_sub_page(Some("claude-code"), window, cx);
+                assert_eq!(open(page, cx), [("claude-code", true), ("codex", false)]);
+                page.open_sub_page(None, window, cx);
+                assert_eq!(open(page, cx), [("claude-code", false), ("codex", false)]);
+            });
+        });
+    }
+
     /// Every word the page shows is in the English catalog: a missing key
     /// would show as the key itself.
     #[test]

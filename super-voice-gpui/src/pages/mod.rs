@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The app's pages, as the sidebar lists them: each feature's own under its
-//! heading, then what the app has once.
+//! The app's pages, as the sidebar lists them: each feature's own in its
+//! panel, then what the app has once.
 //!
 //! # Adding a page
 //!
@@ -114,6 +114,17 @@ pub trait PageView: Render + Sized + 'static {
         false
     }
 
+    /// The pages of its own it opens in its place, such as one assistant's:
+    /// the sidebar lists them under the page's name while one is open.
+    fn sub_pages(&self, _cx: &App) -> Vec<SubPage> {
+        Vec::new()
+    }
+
+    /// Open the page of its own named `id` ([`Self::sub_pages`]), picked in
+    /// the sidebar; or, with `None`, show the page itself, whose own name was
+    /// picked. The page is shown by then.
+    fn open_sub_page(&mut self, _id: Option<&str>, _window: &mut Window, _cx: &mut Context<Self>) {}
+
     /// The window is asked to close (its close button, or the desktop's).
     /// `true` when the page has work in flight it must finish first, such as
     /// a take recording: it finishes, then says so with
@@ -136,7 +147,8 @@ pub trait PageView: Render + Sized + 'static {
     fn run(&mut self, _id: &str, _window: &mut Window, _cx: &mut Context<Self>) {}
 
     /// A count or a dot beside the page's name in the sidebar: 3 notes, an
-    /// update ready.
+    /// update ready. Left out while one of [`Self::sub_pages`] is listed
+    /// under it with the same.
     fn sidebar_mark(&self, _cx: &App) -> Option<SidebarMark> {
         None
     }
@@ -235,6 +247,18 @@ pub enum SidebarMark {
     NeedsSetup,
 }
 
+/// A page of a page's own, which opens in its place, as the sidebar lists it
+/// under the page: Claude Code, under Assistants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubPage {
+    /// What names it to its page, the same in every language: `claude-code`.
+    pub id: &'static str,
+    pub name: SharedString,
+    /// It is the one the page shows in its place.
+    pub open: bool,
+    pub mark: Option<SidebarMark>,
+}
+
 /// A built page, as the window holds it: its view, and its [`PageView`]
 /// calls without its type.
 #[derive(Clone)]
@@ -303,6 +327,15 @@ impl PageHandle {
         self.calls.back(window, cx)
     }
 
+    #[must_use]
+    pub fn sub_pages(&self, cx: &App) -> Vec<SubPage> {
+        self.calls.sub_pages(cx)
+    }
+
+    pub fn open_sub_page(&self, id: Option<&str>, window: &mut Window, cx: &mut App) {
+        self.calls.open_sub_page(id, window, cx);
+    }
+
     pub fn closing(&self, window: &mut Window, cx: &mut App) -> bool {
         self.calls.closing(window, cx)
     }
@@ -338,6 +371,8 @@ trait PageCalls {
     fn heard(&self, event: &Event, window: &mut Window, cx: &mut App);
     fn shown(&self, window: &mut Window, cx: &mut App);
     fn back(&self, window: &mut Window, cx: &mut App) -> bool;
+    fn sub_pages(&self, cx: &App) -> Vec<SubPage>;
+    fn open_sub_page(&self, id: Option<&str>, window: &mut Window, cx: &mut App);
     fn closing(&self, window: &mut Window, cx: &mut App) -> bool;
     fn commands(&self, cx: &App) -> Vec<PaletteCommand>;
     fn run(&self, id: &str, window: &mut Window, cx: &mut App);
@@ -362,6 +397,14 @@ impl<T: PageView> PageCalls for Entity<T> {
 
     fn back(&self, window: &mut Window, cx: &mut App) -> bool {
         self.update(cx, |page, cx| page.back(window, cx))
+    }
+
+    fn sub_pages(&self, cx: &App) -> Vec<SubPage> {
+        self.read(cx).sub_pages(cx)
+    }
+
+    fn open_sub_page(&self, id: Option<&str>, window: &mut Window, cx: &mut App) {
+        self.update(cx, |page, cx| page.open_sub_page(id, window, cx));
     }
 
     fn closing(&self, window: &mut Window, cx: &mut App) -> bool {
@@ -398,7 +441,7 @@ pub fn next_to_catch_up(pages: impl IntoIterator<Item = (Page, bool)>) -> Option
         .find_map(|(page, stale)| stale.then_some(page))
 }
 
-/// A heading in the sidebar.
+/// A group of pages in the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     /// Finish setup, above the features, with no heading, and only while
@@ -406,35 +449,40 @@ pub enum Section {
     Setup,
     SpeechToText,
     TextToSpeech,
+    /// What both features use, under them, with no heading.
     General,
+    /// What the app has for itself, at the foot of the sidebar, with no
+    /// heading.
+    Footer,
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Setup,
         Self::SpeechToText,
         Self::TextToSpeech,
         Self::General,
+        Self::Footer,
     ];
 
-    /// The heading's message key.
+    /// Its name's message key: a feature's heading, and the first word of
+    /// each of its pages' breadcrumbs.
     #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
-            // No heading of its own; its page is General's, in a breadcrumb.
-            Self::Setup | Self::General => "general",
+            Self::Setup | Self::General | Self::Footer => "general",
             Self::SpeechToText => "speech-to-text",
             Self::TextToSpeech => "text-to-speech",
         }
     }
 
-    /// The feature the section is, `None` for General.
+    /// The feature the section is, `None` for the others.
     #[must_use]
     pub const fn feature(self) -> Option<Feature> {
         match self {
             Self::SpeechToText => Some(Feature::SpeechToText),
             Self::TextToSpeech => Some(Feature::TextToSpeech),
-            Self::Setup | Self::General => None,
+            Self::Setup | Self::General | Self::Footer => None,
         }
     }
 
@@ -493,7 +541,7 @@ impl Page {
         Self::About,
     ];
 
-    /// The heading the page is listed under.
+    /// The group the page is listed in.
     #[must_use]
     pub const fn section(self) -> Section {
         match self {
@@ -504,12 +552,8 @@ impl Page {
             Self::TtsModels | Self::Clips | Self::Voices | Self::TtsBehavior => {
                 Section::TextToSpeech
             }
-            Self::Library
-            | Self::Shortcuts
-            | Self::Assistants
-            | Self::Settings
-            | Self::Updates
-            | Self::About => Section::General,
+            Self::Library | Self::Shortcuts | Self::Assistants => Section::General,
+            Self::Settings | Self::Updates | Self::About => Section::Footer,
         }
     }
 
@@ -603,14 +647,15 @@ impl Page {
     }
 
     /// The page's full name, with its feature's: "Text to speech › Models",
-    /// where the sidebar's headings don't show. A page of General is its
-    /// name alone.
+    /// where the sidebar's headings don't show. A page of neither feature is
+    /// its name alone.
     #[must_use]
     pub fn full_name(self) -> SharedString {
-        match self.section() {
-            Section::Setup | Section::General => crate::t(self.key()),
-            section => format!("{} › {}", crate::t(section.key()), crate::t(self.key())).into(),
+        let section = self.section();
+        if section.feature().is_none() {
+            return crate::t(self.key());
         }
+        format!("{} › {}", crate::t(section.key()), crate::t(self.key())).into()
     }
 
     /// The page's icon in the sidebar.
@@ -639,7 +684,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_page_is_under_one_heading_and_named_once() {
+    fn every_page_is_in_one_group_and_named_once() {
         let listed: Vec<Page> = Section::ALL.into_iter().flat_map(Section::pages).collect();
         assert_eq!(listed, Page::ALL);
         for page in Page::ALL {

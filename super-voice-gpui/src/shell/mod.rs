@@ -84,7 +84,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// The shell's key context.
-const SHELL_CONTEXT: &str = "Shell";
+pub const SHELL_CONTEXT: &str = "Shell";
 
 /// The kit's text fields' key context.
 const TEXT_FIELD_CONTEXT: &str = "Input";
@@ -222,6 +222,8 @@ pub struct Shell {
     palette: palette::Palette,
     /// The drawer is open (narrow windows).
     drawer_open: bool,
+    /// The keyboard's place in the sidebar, the rail or the drawer.
+    nav_keys: sidebar::NavKeys,
     /// The window was asked to close and waits for pages to finish.
     closing: Option<Closing>,
     /// When the pages were last told the daemon answers.
@@ -317,6 +319,7 @@ impl Shell {
             memory,
             palette: palette::Palette::new(window, cx),
             drawer_open: false,
+            nav_keys: sidebar::NavKeys::new(cx),
             closing: None,
             reached_at: None,
             catch_up: None,
@@ -326,8 +329,29 @@ impl Shell {
         }
     }
 
-    /// Show `page`.
+    /// Show `page`: the page itself, not one of its own that it left open.
     pub fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(page, window, cx);
+        self.handle(page).clone().open_sub_page(None, window, cx);
+    }
+
+    /// Show `page`'s own page `id`, listed under it in the sidebar.
+    pub fn go_to_sub_page(
+        &mut self,
+        page: Page,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(page, window, cx);
+        self.handle(page)
+            .clone()
+            .open_sub_page(Some(id), window, cx);
+        log::debug!("opened {id} on page {}", page.slug());
+    }
+
+    /// Bring `page` to the window as it was left.
+    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         if self.drawer_open {
             self.drawer_open = false;
@@ -695,7 +719,8 @@ impl Shell {
         }
     }
 
-    /// Show `page`, then run its command `id`, as a palette pick does.
+    /// Show `page` as it was left, then run its command `id`, as a palette
+    /// pick does.
     pub fn go_and_run(
         &mut self,
         page: Page,
@@ -703,7 +728,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.go(page, window, cx);
+        self.show(page, window, cx);
         self.handle(page).clone().run(id, window, cx);
         log::debug!("ran command {id} on page {}", page.slug());
     }
@@ -744,7 +769,7 @@ impl Shell {
                 return sheet;
             };
             let on_close = shell.clone();
-            let nav = sidebar::Nav::read(this.read(cx), cx);
+            let nav = sidebar::Nav::read(this.read(cx), false, cx);
             sheet
                 .size(width::DRAWER)
                 // The sidebar fills it to its edges, in its own colour.
@@ -757,7 +782,7 @@ impl Shell {
                         cx.notify();
                     });
                 })
-                .child(sidebar::drawer(&nav, shell.clone(), cx))
+                .child(sidebar::drawer(&nav, shell.clone()))
         });
         cx.notify();
     }
@@ -783,6 +808,19 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// The sidebar had the keyboard's focus and is gone (the window went
+    /// narrow, or the drawer closed): the window takes it, or its own keys
+    /// would do nothing.
+    fn keep_focus(&self, size: WindowSize, window: &mut Window, cx: &mut Context<Self>) {
+        let listed = size != WindowSize::Narrow || self.drawer_open;
+        if !listed && self.nav_keys.is_focused(window) {
+            let focus = self.focus.clone();
+            window.defer(cx, move |window, cx| focus.focus(window, cx));
+        }
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Through the hot-patch table, so a patch reaches everything drawn
@@ -795,6 +833,8 @@ impl Shell {
     fn frame(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let size = WindowSize::of(window);
         self.fit_overlays(size, window, cx);
+        self.keep_focus(size, window, cx);
+        self.follow_sub_page(cx);
         let content = if self.shows_connection(cx) {
             connection_page::render(&self.shared.connection, window, cx).into_any_element()
         } else {
@@ -837,7 +877,7 @@ impl Shell {
     }
 }
 
-/// The app's version, as the sidebar and the status bar show it.
+/// The app's version, as the drawer and the status bar show it.
 #[must_use]
 pub fn version() -> gpui_kit::SharedString {
     concat!("v", env!("CARGO_PKG_VERSION")).into()
@@ -846,7 +886,8 @@ pub fn version() -> gpui_kit::SharedString {
 #[cfg(feature = "screenshot")]
 impl Shell {
     /// Made-up state for `just app-shot`: each page's own, then the scenes
-    /// the shell draws itself (`palette`, `drawer`).
+    /// the shell draws itself (`palette`, `drawer`, `pages-keys`,
+    /// `pages-end`).
     pub fn pretend(&mut self, scenes: &[&str], window: &mut Window, cx: &mut Context<Self>) {
         for (_, handle) in &self.pages {
             handle.pretend(scenes, window, cx);
@@ -856,6 +897,12 @@ impl Shell {
         }
         if scenes.contains(&"drawer") && WindowSize::of(window) == WindowSize::Narrow {
             self.toggle_drawer(window, cx);
+        }
+        if scenes.contains(&"pages-keys") {
+            self.nav_keys.focus(window, cx);
+        }
+        if scenes.contains(&"pages-end") {
+            self.nav_keys.scroll_to_end();
         }
         // The toast for a dictation that went to the clipboard.
         let failed = |reason| super_voice_app_core::events::TypingFailed {

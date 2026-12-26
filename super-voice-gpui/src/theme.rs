@@ -9,8 +9,8 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::{Theme, ThemeRegistry};
-use gpui_kit::{App, Window};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeRegistry};
+use gpui_kit::{App, Hsla, Window};
 
 /// The theme for a light appearance.
 pub const LIGHT: &str = "Super Voice Light";
@@ -19,6 +19,9 @@ pub const DARK: &str = "Super Voice Dark";
 
 /// The folder of theme files to follow, when set.
 pub const THEMES_DIR_VAR: &str = "SUPER_VOICE_THEMES_DIR";
+
+/// How much of the selected row's colour a feature's panel has.
+const PANEL_OPACITY: f32 = 0.4;
 
 const BUILT_IN: &str = include_str!("../themes/super-voice.json");
 
@@ -57,6 +60,14 @@ fn use_ours(cx: &mut App) {
     Theme::change(mode, None, cx);
 }
 
+/// The colour of a feature's panel in the sidebar: the selected row's, at
+/// 40%. The kit has no token for it, and one worked out from the selected
+/// row's keeps the two apart in every theme.
+#[must_use]
+pub fn feature_panel(cx: &App) -> Hsla {
+    cx.theme().sidebar_accent.opacity(PANEL_OPACITY)
+}
+
 /// Light or dark, as the system has it now.
 pub fn follow_system(window: &mut Window, cx: &mut App) {
     Theme::sync_system_appearance(Some(window), cx);
@@ -86,5 +97,23 @@ mod tests {
         };
         assert_eq!(mode(super::LIGHT), Some(ThemeMode::Light));
         assert_eq!(mode(super::DARK), Some(ThemeMode::Dark));
+    }
+
+    /// The scrollbar's track is clear, as in the kit's own theme: left out,
+    /// it is the window's background, which would cut the sidebar's panels
+    /// where they reach under it.
+    #[cfg(target_os = "linux")]
+    #[gpui_kit::test]
+    fn the_scrollbars_track_hides_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::component::ActiveTheme as _;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            super::install(cx);
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                super::Theme::change(mode, None, cx);
+                assert!(cx.theme().scrollbar.is_transparent(), "{mode:?}");
+            }
+        });
     }
 }
