@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-26T08:18:31Z",
+  "generated_at": "2026-12-26T08:41:11Z",
   "min_client": "0.1.0",
   "backends": [
     {
@@ -75,8 +75,8 @@
       "id": "kokoro",
       "backend_id": "app.super-voice.kokoro",
       "source": "github.com/super-libre/super-voice-kokoro",
-      "version": "0.2.0",
-      "tag": "v0.2.0",
+      "version": "0.2.1",
+      "tag": "v0.2.1",
       "name": "Kokoro",
       "description": "Kokoro-82M local text-to-speech, 24 kHz, 54 preset voices.",
       "license": "GPL-3.0-only",
@@ -111,30 +111,37 @@
           {
             "target": "x86_64-unknown-linux-gnu",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.0/kokoro-x86_64-unknown-linux-gnu-cpu.tar.gz",
-            "size": 20592883,
-            "sha256": "e9d04113c594e3b184be60ed3cf8a96dfc66cd6d38213238d5bd8b1d3d3b8c1e"
+            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.1/kokoro-x86_64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 20585110,
+            "sha256": "1bcfb469d12af33df9ce770236484b424980a52f6c75fba4e5274b5b6b8b64b4"
           },
           {
             "target": "aarch64-unknown-linux-gnu",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.0/kokoro-aarch64-unknown-linux-gnu-cpu.tar.gz",
-            "size": 21534709,
-            "sha256": "a95548c686aa96566eeebc51b644851d2fb12154520a5a20dbba3a1d1c07e24a"
+            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.1/kokoro-aarch64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 21523499,
+            "sha256": "3a7c4640c63339e9c5cda9f07785eafed789b894a21a755bc07de4269fe09965"
           },
           {
             "target": "aarch64-apple-darwin",
             "accel": "cpu",
-            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.0/kokoro-aarch64-apple-darwin-cpu.tar.gz",
-            "size": 19201229,
-            "sha256": "6b11d977dd098d02ed62b74bca0703295efeff6ae8190017fcee46f10d51c77a"
+            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.1/kokoro-aarch64-apple-darwin-cpu.tar.gz",
+            "size": 19200390,
+            "sha256": "1e1b6e6b70af11d193f161b482b2d9db1fd1b99e354f21ca56b55d2f3182f67a"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.1/kokoro-x86_64-pc-windows-msvc-cpu.tar.gz",
+            "size": 18463580,
+            "sha256": "1c93737db45561172d2d0b336e393871fc88c38ac4d6d5858eb9c27445911e98"
           }
         ]
       },
       "manifest": {
-        "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.0/backend.toml",
-        "size": 25622,
-        "sha256": "bcd8622494094ee1df3b5133d8acf11e1daead87596702df6fc137c8c5474301"
+        "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.1/backend.toml",
+        "size": 26027,
+        "sha256": "722827f830830b53da56f65cb3dfc95f25d2cfd840fc221f1c4b01aa10dc1d35"
       }
     },
     {
