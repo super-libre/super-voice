@@ -311,6 +311,13 @@ impl HeldSpeech {
         self.line.lock().draining
     }
 
+    /// Whether any utterance is held: waiting, or taken to be said and not
+    /// yet started.
+    pub(crate) fn is_holding(&self) -> bool {
+        let line = self.line.lock();
+        line.starting.is_some() || !line.waiting.is_empty()
+    }
+
     /// Whether the utterance `id` is held: waiting, or taken to be said and
     /// not yet started.
     pub(crate) fn contains(&self, id: &str) -> bool {
