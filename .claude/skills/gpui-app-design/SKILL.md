@@ -185,12 +185,18 @@ The mock is https://claude.ai/artifact/TFczQGpa59GKkT6vvtAuLH, source in
   (`theme::feature_panel`) holding its name, its status pill and its pages.
   Library, Shortcuts and Assistants follow with no heading. Settings, Updates
   and About stay at the foot, under a line, while the rest scrolls (approved
-  by the owner 2026-12-18).
+  by the owner 2026-12-18). While an assistant's page is open, the connected
+  assistants are listed under Assistants, and each opens its page
+  (`PageView::sub_pages`). Otherwise they are hidden, and Assistants has their
+  update dot. There is no fold arrow: pressing Assistants shows the general
+  page, which hides them (the owner's rule, 2026-12-26). In a short window,
+  the list scrolls to the assistant just opened, once.
 - 600–959 px: the sidebar collapses to a 48 px icon rail, with the same
   panels and foot; a feature's status is a bare `Badge` dot on its Models
   icon, its words move to the status bar; tooltips name the feature
   ("Text to speech › Models") since the names hide; the palette's field
-  moves into the title bar.
+  moves into the title bar. The rail never lists the assistants:
+  its Assistants icon stands for them.
 - Under 600 px: the sidebar is a 280 px left `Sheet` drawer behind a title-bar
   button, with the app's name and version at its top; the title bar names the page; list and detail show one pane at a
   time with a back button (ghost `Button`, Alt+Left).

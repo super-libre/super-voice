@@ -114,6 +114,17 @@ pub trait PageView: Render + Sized + 'static {
         false
     }
 
+    /// The pages of its own it opens in its place, such as one assistant's:
+    /// the sidebar lists them under the page's name while one is open.
+    fn sub_pages(&self, _cx: &App) -> Vec<SubPage> {
+        Vec::new()
+    }
+
+    /// Open the page of its own named `id` ([`Self::sub_pages`]), picked in
+    /// the sidebar; or, with `None`, show the page itself, whose own name was
+    /// picked. The page is shown by then.
+    fn open_sub_page(&mut self, _id: Option<&str>, _window: &mut Window, _cx: &mut Context<Self>) {}
+
     /// The window is asked to close (its close button, or the desktop's).
     /// `true` when the page has work in flight it must finish first, such as
     /// a take recording: it finishes, then says so with
@@ -136,7 +147,8 @@ pub trait PageView: Render + Sized + 'static {
     fn run(&mut self, _id: &str, _window: &mut Window, _cx: &mut Context<Self>) {}
 
     /// A count or a dot beside the page's name in the sidebar: 3 notes, an
-    /// update ready.
+    /// update ready. Left out while one of [`Self::sub_pages`] is listed
+    /// under it with the same.
     fn sidebar_mark(&self, _cx: &App) -> Option<SidebarMark> {
         None
     }
@@ -235,6 +247,18 @@ pub enum SidebarMark {
     NeedsSetup,
 }
 
+/// A page of a page's own, which opens in its place, as the sidebar lists it
+/// under the page: Claude Code, under Assistants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubPage {
+    /// What names it to its page, the same in every language: `claude-code`.
+    pub id: &'static str,
+    pub name: SharedString,
+    /// It is the one the page shows in its place.
+    pub open: bool,
+    pub mark: Option<SidebarMark>,
+}
+
 /// A built page, as the window holds it: its view, and its [`PageView`]
 /// calls without its type.
 #[derive(Clone)]
@@ -303,6 +327,15 @@ impl PageHandle {
         self.calls.back(window, cx)
     }
 
+    #[must_use]
+    pub fn sub_pages(&self, cx: &App) -> Vec<SubPage> {
+        self.calls.sub_pages(cx)
+    }
+
+    pub fn open_sub_page(&self, id: Option<&str>, window: &mut Window, cx: &mut App) {
+        self.calls.open_sub_page(id, window, cx);
+    }
+
     pub fn closing(&self, window: &mut Window, cx: &mut App) -> bool {
         self.calls.closing(window, cx)
     }
@@ -338,6 +371,8 @@ trait PageCalls {
     fn heard(&self, event: &Event, window: &mut Window, cx: &mut App);
     fn shown(&self, window: &mut Window, cx: &mut App);
     fn back(&self, window: &mut Window, cx: &mut App) -> bool;
+    fn sub_pages(&self, cx: &App) -> Vec<SubPage>;
+    fn open_sub_page(&self, id: Option<&str>, window: &mut Window, cx: &mut App);
     fn closing(&self, window: &mut Window, cx: &mut App) -> bool;
     fn commands(&self, cx: &App) -> Vec<PaletteCommand>;
     fn run(&self, id: &str, window: &mut Window, cx: &mut App);
@@ -362,6 +397,14 @@ impl<T: PageView> PageCalls for Entity<T> {
 
     fn back(&self, window: &mut Window, cx: &mut App) -> bool {
         self.update(cx, |page, cx| page.back(window, cx))
+    }
+
+    fn sub_pages(&self, cx: &App) -> Vec<SubPage> {
+        self.read(cx).sub_pages(cx)
+    }
+
+    fn open_sub_page(&self, id: Option<&str>, window: &mut Window, cx: &mut App) {
+        self.update(cx, |page, cx| page.open_sub_page(id, window, cx));
     }
 
     fn closing(&self, window: &mut Window, cx: &mut App) -> bool {

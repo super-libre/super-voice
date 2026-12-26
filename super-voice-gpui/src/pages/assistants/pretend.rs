@@ -3,9 +3,10 @@
 //! Codex connected, `OpenCode` found, Antigravity not found, a key made by
 //! hand, and Claude Code's timings over the 236 exchanges the daemon keeps.
 //!
-//! Scenes: `claude-code` opens Claude Code's page, on `sessions`, `timings`
-//! or `behavior`; `no-timings` leaves it with none yet, and
-//! `few-exchanges` with only its newest 12 exchanges (8 reply starts);
+//! Scenes: `all-connected` has `OpenCode` and Antigravity connected too, and
+//! `none-connected` has none; `claude-code` opens Claude Code's page, on
+//! `sessions`, `timings` or `behavior`; `no-timings` leaves it with none yet,
+//! and `few-exchanges` with only its newest 12 exchanges (8 reply starts);
 //! `connect` and `key-made` open the dialogs over the list. The chart shows
 //! reply starts, or `wait-question`, `wait-status`, `wait-transcript` or
 //! `wait-answer`; `older-daemon` answers as a daemon older than each wait's
@@ -18,7 +19,8 @@
 //! while Update runs, `updated` just after, its two sessions still on the
 //! old copy and a third started since, `update-failed` after Update failed
 //! (with `details` shown), and `from-folder` installed from a checkout.
-//! `codex-updated` opens Codex's page just after its update.
+//! `codex-updated` opens Codex's page just after its update, and
+//! `antigravity` Antigravity's, connected with `all-connected`.
 //!
 //! What the sessions are doing, one at a time: `talking-to` has the user
 //! dictating to Claude Code's "Super Voice macOS" while a third session is
@@ -49,6 +51,7 @@ pub(super) fn fill(
     // A shot is one frame: the chart is drawn whole, not drawing in.
     assistants.chart_appears = false;
     assistants.state.list = Some(list());
+    connected_scene(assistants, scenes);
     plugin_scene(assistants, scenes);
     talking_scene(assistants, scenes);
     if !scenes.contains(&"no-timings") {
@@ -84,6 +87,8 @@ pub(super) fn fill(
                 from: Some(OLD.into()),
             },
         );
+    } else if scenes.contains(&"antigravity") {
+        page::update(&mut assistants.state, Input::Open(AssistantId::Antigravity));
     } else if scenes.contains(&"claude-code") {
         page::update(&mut assistants.state, Input::Open(AssistantId::ClaudeCode));
         let tab = if scenes.contains(&"timings") {
@@ -137,6 +142,9 @@ pub(super) fn fill(
             address: "http://127.0.0.1:7300/v1/mcp".into(),
         }));
     }
+    if scenes.contains(&"assistants-keys") {
+        assistants.rows.focus(window, cx);
+    }
     assistants.match_session_filter(window, cx);
     cx.notify();
 }
@@ -152,6 +160,25 @@ fn plugin(installed: &str) -> AssistantPlugin {
         shipped_version: SHIPPED.into(),
         update_available: installed != SHIPPED,
         from_folder: false,
+    }
+}
+
+/// Every assistant connected, or none, as the scenes have it.
+fn connected_scene(assistants: &mut AssistantsPage, scenes: &[&str]) {
+    let state = if scenes.contains(&"all-connected") {
+        AssistantState::Connected
+    } else if scenes.contains(&"none-connected") {
+        AssistantState::Found
+    } else {
+        return;
+    };
+    for assistant in assistants
+        .state
+        .list
+        .iter_mut()
+        .flat_map(|list| &mut list.assistants)
+    {
+        assistant.state = state;
     }
 }
 

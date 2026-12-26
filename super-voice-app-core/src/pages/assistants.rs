@@ -5,13 +5,15 @@
 //!
 //! The page is a list of the assistants. A connected one opens a page of its
 //! own in the list's place, with three tabs: its sessions, its timings and
-//! its switches. What the Timings tab shows is worked out in [`timings`].
+//! its switches. What the Timings tab shows is worked out in [`timings`]. The
+//! sidebar lists the connected ones under Assistants while one's page is open
+//! ([`listed`]).
 //!
 //! Each connected assistant's plugin carries the version of the daemon that
 //! wrote it. One out of date says so on its row and its page, and in the
-//! sidebar ([`any_plugin_out_of_date`]); Update has the daemon install its
-//! own again. A session still running the copy it started with is marked
-//! until it reloads ([`on_old_copy`]).
+//! sidebar ([`listed`]); Update has the daemon install its own again. A
+//! session still running the copy it started with is marked until it reloads
+//! ([`on_old_copy`]).
 //!
 //! The daemon answers every change with the whole list, so the page shows
 //! what the configs now say. A switch moves at once, and the daemon's answer,
@@ -653,11 +655,48 @@ pub fn plugin_out_of_date(assistant: &Assistant) -> bool {
             .is_some_and(|plugin| plugin.update_available)
 }
 
-/// Whether any connected assistant's plugin is out of date: the sidebar's
-/// Assistants gets the update dot.
+/// Whether any connected assistant's plugin is out of date: Assistants gets
+/// the update dot in the sidebar, while the assistants aren't listed under it.
 #[must_use]
 pub fn any_plugin_out_of_date(list: &AssistantList) -> bool {
     list.assistants.iter().any(plugin_out_of_date)
+}
+
+/// The connected assistants of `list`, in the order the page lists them: the
+/// ones with a page of their own.
+pub fn connected(list: &AssistantList) -> impl Iterator<Item = &Assistant> {
+    AssistantId::ALL.into_iter().filter_map(|id| {
+        list.assistants
+            .iter()
+            .find(|a| a.id == id && a.state == AssistantState::Connected)
+    })
+}
+
+/// An assistant as the sidebar lists it, under Assistants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Listed {
+    pub id: AssistantId,
+    /// Its page is open, in the list's place.
+    pub open: bool,
+    /// Its plugin is out of date: it has the update dot.
+    pub update: bool,
+}
+
+/// The assistants the sidebar lists under Assistants while one's page is
+/// open: the connected ones, which have a page of their own. The others are on
+/// the general page alone, with their Connect button.
+#[must_use]
+pub fn listed(state: &AssistantsState) -> Vec<Listed> {
+    state
+        .list
+        .iter()
+        .flat_map(connected)
+        .map(|assistant| Listed {
+            id: assistant.id,
+            open: state.open == Some(assistant.id),
+            update: plugin_out_of_date(assistant),
+        })
+        .collect()
 }
 
 /// What the line under an assistant's name says of its plugin.

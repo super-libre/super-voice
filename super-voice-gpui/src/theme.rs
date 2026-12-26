@@ -98,4 +98,22 @@ mod tests {
         assert_eq!(mode(super::LIGHT), Some(ThemeMode::Light));
         assert_eq!(mode(super::DARK), Some(ThemeMode::Dark));
     }
+
+    /// The scrollbar's track is clear, as in the kit's own theme: left out,
+    /// it is the window's background, which would cut the sidebar's panels
+    /// where they reach under it.
+    #[cfg(target_os = "linux")]
+    #[gpui_kit::test]
+    fn the_scrollbars_track_hides_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::component::ActiveTheme as _;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            super::install(cx);
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                super::Theme::change(mode, None, cx);
+                assert!(cx.theme().scrollbar.is_transparent(), "{mode:?}");
+            }
+        });
+    }
 }

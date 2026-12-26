@@ -329,8 +329,29 @@ impl Shell {
         }
     }
 
-    /// Show `page`.
+    /// Show `page`: the page itself, not one of its own that it left open.
     pub fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(page, window, cx);
+        self.handle(page).clone().open_sub_page(None, window, cx);
+    }
+
+    /// Show `page`'s own page `id`, listed under it in the sidebar.
+    pub fn go_to_sub_page(
+        &mut self,
+        page: Page,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(page, window, cx);
+        self.handle(page)
+            .clone()
+            .open_sub_page(Some(id), window, cx);
+        log::debug!("opened {id} on page {}", page.slug());
+    }
+
+    /// Bring `page` to the window as it was left.
+    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         if self.drawer_open {
             self.drawer_open = false;
@@ -698,7 +719,8 @@ impl Shell {
         }
     }
 
-    /// Show `page`, then run its command `id`, as a palette pick does.
+    /// Show `page` as it was left, then run its command `id`, as a palette
+    /// pick does.
     pub fn go_and_run(
         &mut self,
         page: Page,
@@ -706,7 +728,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.go(page, window, cx);
+        self.show(page, window, cx);
         self.handle(page).clone().run(id, window, cx);
         log::debug!("ran command {id} on page {}", page.slug());
     }
@@ -747,7 +769,7 @@ impl Shell {
                 return sheet;
             };
             let on_close = shell.clone();
-            let nav = sidebar::Nav::read(this.read(cx), cx);
+            let nav = sidebar::Nav::read(this.read(cx), false, cx);
             sheet
                 .size(width::DRAWER)
                 // The sidebar fills it to its edges, in its own colour.
@@ -812,6 +834,7 @@ impl Shell {
         let size = WindowSize::of(window);
         self.fit_overlays(size, window, cx);
         self.keep_focus(size, window, cx);
+        self.follow_sub_page(cx);
         let content = if self.shows_connection(cx) {
             connection_page::render(&self.shared.connection, window, cx).into_any_element()
         } else {
