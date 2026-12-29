@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: super-libre/super-engine/.github/actions/install-e2e@4a6aedd2a942b35c10c4ec48950fbd79dbad155c
+      - uses: super-libre/super-engine/.github/actions/install-e2e@bbbcfc16577a6201fe576d97bbad435d3928c5e1
         with:
           slug: super-voice
           short-name: voice
