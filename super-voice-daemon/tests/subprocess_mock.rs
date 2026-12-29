@@ -13,23 +13,13 @@ mod common;
 
 use std::path::Path;
 use super_engine_daemon::realtime::{CONSUMER_INCOMING_CAPACITY, ConsumerStreamTransport, WsFrame};
+use super_voice_daemon::install_crypto_provider;
 use super_voice_daemon::stt_models::subprocess::SubprocessBackend;
 use super_voice_daemon::stt_models::transcribe::Transcribe;
 use super_voice_shared::word_confidence::Scale;
 
 /// A scale for the mock's numbers: the transport carries whatever it is given.
 const SCALE: Scale = Scale::new(4.0, 2.0);
-
-/// Install the process-wide rustls crypto provider.
-///
-/// `SubprocessBackend::spawn` provisions the model's files first, which builds
-/// a `reqwest` client — and that panics with "No provider set" when no default
-/// provider is installed. The daemon binary installs one at startup; a test
-/// driving `spawn` directly has to do it itself. Idempotent, so every test can
-/// call it (the `Err` is the "already installed" case).
-fn install_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-}
 
 /// Removes the per-test backend dir on scope exit — including panic unwinds, so a
 /// failed assertion doesn't leak `~/.cache/super-stt-mock-test-<pid>`.
