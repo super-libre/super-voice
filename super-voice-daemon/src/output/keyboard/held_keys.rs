@@ -23,10 +23,7 @@ use std::time::{Duration, Instant};
 
 /// How long a key waits for the user to let go. Words that waited longer are
 /// not typed: a dictation's go to the clipboard.
-#[cfg(not(test))]
 pub const LIMIT: Duration = Duration::from_secs(10);
-#[cfg(test)]
-pub const LIMIT: Duration = Duration::from_millis(100);
 
 /// How often the keys are looked at meanwhile.
 const LOOK_EVERY: Duration = Duration::from_millis(5);
@@ -36,12 +33,12 @@ const LOOK_EVERY: Duration = Duration::from_millis(5);
 /// # Errors
 /// When they still hold one after [`LIMIT`].
 pub fn wait() -> Result<()> {
-    wait_while(any_down)
+    wait_while(any_down, LIMIT)
 }
 
-/// [`wait`], while `down` says one is down.
-pub fn wait_while(down: impl Fn() -> bool) -> Result<()> {
-    let deadline = Instant::now() + LIMIT;
+/// [`wait`], while `down` says one is down, for up to `limit`.
+pub fn wait_while(down: impl Fn() -> bool, limit: Duration) -> Result<()> {
+    let deadline = Instant::now() + limit;
     while down() {
         if Instant::now() >= deadline {
             bail!("a key such as Win, Alt, Ctrl or Shift was held down all along");

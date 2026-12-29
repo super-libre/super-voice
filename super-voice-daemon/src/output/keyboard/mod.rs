@@ -52,6 +52,8 @@ pub enum Simulator {
     Capture {
         typed: std::sync::Arc<std::sync::Mutex<String>>,
         user: HeldByUser,
+        /// How long a key waits for them to let go.
+        limit: std::time::Duration,
     },
 }
 
@@ -272,9 +274,9 @@ impl Simulator {
             #[cfg(target_os = "linux")]
             Self::XdgPortal(b) => b.type_text(text).await,
             #[cfg(test)]
-            Self::Capture { typed, user } => {
+            Self::Capture { typed, user, limit } => {
                 for c in text.chars() {
-                    held_keys::wait_while(&*user)?;
+                    held_keys::wait_while(&*user, *limit)?;
                     typed.lock().expect("capture buffer poisoned").push(c);
                 }
                 Ok(())
@@ -307,8 +309,8 @@ impl Simulator {
             #[cfg(target_os = "linux")]
             Self::XdgPortal(b) => b.tap_space().await,
             #[cfg(test)]
-            Self::Capture { typed, user } => {
-                held_keys::wait_while(&*user)?;
+            Self::Capture { typed, user, limit } => {
+                held_keys::wait_while(&*user, *limit)?;
                 typed.lock().expect("capture buffer poisoned").push(' ');
                 Ok(())
             }
@@ -341,9 +343,9 @@ impl Simulator {
             #[cfg(target_os = "linux")]
             Self::XdgPortal(b) => b.backspace_n(n).await,
             #[cfg(test)]
-            Self::Capture { typed, user } => {
+            Self::Capture { typed, user, limit } => {
                 for _ in 0..n {
-                    held_keys::wait_while(&*user)?;
+                    held_keys::wait_while(&*user, *limit)?;
                     // By char, not byte: a real backspace removes one
                     // grapheme, and truncating mid-UTF-8 would panic.
                     typed.lock().expect("capture buffer poisoned").pop();
@@ -391,20 +393,24 @@ impl Simulator {
         let sim = Self::Capture {
             typed: std::sync::Arc::clone(&typed),
             user: Box::new(|| false),
+            limit: std::time::Duration::ZERO,
         };
         (sim, typed)
     }
 
     /// [`Self::capture`] with a user who holds the shortcut's keys whenever
-    /// `user` says so, given what is typed so far.
+    /// `user` says so, given what is typed so far. A key waits up to `limit`
+    /// for them.
     pub(crate) fn capture_while(
         user: impl Fn(&str) -> bool + Send + Sync + 'static,
+        limit: std::time::Duration,
     ) -> (Self, std::sync::Arc<std::sync::Mutex<String>>) {
         let (_, typed) = Self::capture();
         let so_far = std::sync::Arc::clone(&typed);
         let sim = Self::Capture {
             typed: std::sync::Arc::clone(&typed),
             user: Box::new(move || user(&so_far.lock().expect("capture buffer poisoned"))),
+            limit,
         };
         (sim, typed)
     }

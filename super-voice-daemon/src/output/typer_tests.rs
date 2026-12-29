@@ -433,6 +433,12 @@ async fn an_empty_take_with_no_keyboard_is_not_a_failure() {
 // The user still holds the shortcut's keys
 // ---------------------------------------------------------------------------
 
+/// How long a key waits in a test whose user lets go: long enough for the
+/// slowest machine, so it is always them who end the wait.
+const THEY_LET_GO: std::time::Duration = std::time::Duration::from_secs(60);
+/// And in one whose user doesn't: not at all, as the wait can only run out.
+const THEY_NEVER_DO: std::time::Duration = std::time::Duration::ZERO;
+
 /// A user who presses the shortcut's keys once `after` is typed, and holds
 /// them for `looks` of the keyboard's looks at them. Every look while they are
 /// down says what is typed by then.
@@ -463,7 +469,7 @@ fn holds_after(
 async fn words_wait_until_the_shortcuts_keys_are_up() {
     for after in ["", "Call the"] {
         let (user, seen) = holds_after(after, 5);
-        let (sim, screen) = Simulator::capture_while(user);
+        let (sim, screen) = Simulator::capture_while(user, THEY_LET_GO);
         let mut typer = Typer::new(sim);
 
         typer
@@ -481,7 +487,7 @@ async fn words_wait_until_the_shortcuts_keys_are_up() {
 #[tokio::test(start_paused = true)]
 async fn a_notice_waits_until_the_shortcuts_keys_are_up() {
     let (user, seen) = holds_after("", 5);
-    let (sim, screen) = Simulator::capture_while(user);
+    let (sim, screen) = Simulator::capture_while(user, THEY_LET_GO);
     let mut typer = Typer::new(sim);
 
     typer.type_notice(notice::NO_MODEL_LOADED).await;
@@ -494,7 +500,7 @@ async fn a_notice_waits_until_the_shortcuts_keys_are_up() {
 /// nothing typed.
 #[tokio::test]
 async fn words_that_waited_too_long_are_handed_back() {
-    let (sim, screen) = Simulator::capture_while(|_| true);
+    let (sim, screen) = Simulator::capture_while(|_| true, THEY_NEVER_DO);
     let mut typer = Typer::new(sim);
 
     let not_typed = typer
@@ -516,7 +522,7 @@ async fn words_that_waited_too_long_are_handed_back() {
 #[tokio::test]
 async fn a_preview_is_not_typed_while_the_shortcuts_keys_are_down() {
     let (user, _) = holds_after("", 1);
-    let (sim, screen) = Simulator::capture_while(user);
+    let (sim, screen) = Simulator::capture_while(user, THEY_LET_GO);
     let mut typer = Typer::new(sim);
     let mut typed = String::new();
 
@@ -539,9 +545,10 @@ async fn a_preview_is_not_typed_while_the_shortcuts_keys_are_down() {
 async fn clearing_a_refused_preview_erases_nothing_of_the_users() {
     let refuses = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let held = std::sync::Arc::clone(&refuses);
-    let (sim, screen) = Simulator::capture_while(move |typed| {
-        typed == "Dear Bob, Hel" && held.load(std::sync::atomic::Ordering::Relaxed)
-    });
+    let (sim, screen) = Simulator::capture_while(
+        move |typed| typed == "Dear Bob, Hel" && held.load(std::sync::atomic::Ordering::Relaxed),
+        THEY_NEVER_DO,
+    );
     screen.lock().unwrap().push_str("Dear Bob, ");
     let mut typer = Typer::new(sim);
     let mut typed = String::new();
