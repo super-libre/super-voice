@@ -26,7 +26,7 @@ GET /registry/backend/list?include_incompatible=false&kind=wasm&online=true&q=op
 
 | Query parameter | Type | Default | Notes |
 |---|---|---|---|
-| `include_incompatible` | bool | `false` | When `true`, entries with no compatible asset are returned with `compatibility.compatible = false` and a `compatibility.reason`. |
+| `include_incompatible` | bool | `false` | When `true`, entries with no compatible asset are returned with `compatibility.compatible = false`, a `compatibility.reason` and, when it is a usual one, a `compatibility.cause`. |
 | `kind` | `"wasm" \| "subprocess"` | (none) | Filter by transport. |
 | `online` | bool | (none) | Filter by online vs local. |
 | `q` | string | (none) | Case-insensitive substring match against `name` and `description`. |
@@ -160,7 +160,20 @@ Per-entry fields beyond what `index.json` carries:
   or one an install of another framework's build replaced, which the daemon
   keeps. Installing it downloads nothing. Absent means `false`. Absent for a
   WASM backend, which has one build.
-- `compatibility.reason` — present only when `compatible = false`. Human-readable.
+- `compatibility.cause` — which of the usual causes makes `compatible` `false`,
+  for a client to say in its own words and the user's language:
+
+  | Cause | When |
+  |---|---|
+  | `no_build_for_system` | The backend has no build for this operating system. |
+  | `no_build_for_processor` | It has builds for this operating system, but none for this type of processor. |
+  | `no_supported_gpu` | It has builds for this operating system and processor, but they need a GPU, and none found here can run one of them. |
+
+  Absent when the entry is compatible, when `needs_client_update` is `true`,
+  when anything else blocks it, and from a daemon older than the field. Treat a
+  value you do not know as absent. `reason` stays the technical detail.
+- `compatibility.reason` — present only when `compatible = false`. The technical
+  detail, in English, for a log or a bug report.
   A backend whose [`contract`](../../../backend/config.md#contract-generations)
   generation this daemon does not know is reported here too — before any
   asset question — as `needs Super Voice <min_client> or newer (backend contract

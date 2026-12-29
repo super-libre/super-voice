@@ -611,6 +611,87 @@ async fn preview_describes_a_catalog_source_without_installing_it() {
     assert_eq!(again, body, "preview is not idempotent");
 }
 
+/// A repository whose release has no build for this computer is described like
+/// any other, with the cause for a client to word and the technical reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn preview_says_why_a_repository_cannot_run_here() {
+    let mut forge = mockito::Server::new_async().await;
+    let base = forge.url();
+    let asset = |name: &str| {
+        serde_json::json!({
+            "name": name, "size": 1, "browser_download_url": format!("{base}/{name}"),
+        })
+    };
+    let _release = forge
+        .mock("GET", "/repos/x/native/releases/latest")
+        .with_body(
+            serde_json::json!({
+                "tag_name": "v1.0.0",
+                "assets": [asset("backend.toml"), asset("native.tar.gz")],
+            })
+            .to_string(),
+        )
+        .create_async()
+        .await;
+    let _manifest = forge
+        .mock("GET", "/backend.toml")
+        .with_body(
+            r#"[backend]
+source = "github.com/x/native"
+name = "Native"
+version = "1.0.0"
+kind = "subprocess"
+entrypoint = "native"
+contract = "v4"
+id = "app.test.native"
+product = "super-voice"
+description = "Built for a system no daemon runs on."
+license = "Apache-2.0"
+
+[[assets.subprocess]]
+target = "x86_64-unknown-haiku"
+accel = "cpu"
+file = "native.tar.gz"
+
+[[models]]
+name = "native-1"
+role = "transcription"
+primary_language = "en"
+supported_languages = ["en"]
+supported_devices = ["cpu"]
+"#,
+        )
+        .create_async()
+        .await;
+
+    let daemon = common::daemon("registry-forge")
+        .env("GITHUB_API_BASE", &base)
+        .start()
+        .await;
+    let sock = daemon.socket().to_path_buf();
+    let auth = http_client::auth_request(sock.clone(), "registry-test", &["settings"])
+        .await
+        .expect("a settings token");
+
+    let (status, body) = raw_post_json(
+        &sock,
+        "/registry/backend/preview",
+        &auth.session_token,
+        serde_json::json!({ "repo_url": "https://github.com/x/native" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "POST preview: {body}");
+    let compatibility = &body["backend"]["compatibility"];
+    assert_eq!(compatibility["compatible"], false, "{body}");
+    assert_eq!(compatibility["cause"], "no_build_for_system", "{body}");
+    assert!(
+        compatibility["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.starts_with("no asset for target")),
+        "{body}"
+    );
+}
+
 /// `source` / `repo_url` / `local_path` are exactly-one-of. Neither zero nor
 /// two is a request the daemon can act on, and both have to say so before any
 /// resolution happens.

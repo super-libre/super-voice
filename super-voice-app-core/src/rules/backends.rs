@@ -642,6 +642,7 @@ mod update_offer_tests {
                 selected_asset: None,
                 reason: None,
                 needs_client_update: false,
+                cause: None,
             },
             builds: Vec::new(),
             installed_version: installed.map(String::from),

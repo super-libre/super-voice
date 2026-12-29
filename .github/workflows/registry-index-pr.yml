@@ -27,6 +27,6 @@ concurrency:
 
 jobs:
   preview:
-    uses: super-libre/super-engine/.github/workflows/registry-index-pr.yml@bbbcfc16577a6201fe576d97bbad435d3928c5e1
+    uses: super-libre/super-engine/.github/workflows/registry-index-pr.yml@c859f477a85d4304c39715863ecf301a9c37a1eb
     with:
       indexer: super-voice-indexer

@@ -10095,7 +10095,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "super-engine-client"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=bbbcfc16577a6201fe576d97bbad435d3928c5e1#bbbcfc16577a6201fe576d97bbad435d3928c5e1"
+source = "git+https://github.com/super-libre/super-engine?rev=c859f477a85d4304c39715863ecf301a9c37a1eb#c859f477a85d4304c39715863ecf301a9c37a1eb"
 dependencies = [
  "async-stream",
  "futures-util",
@@ -10114,7 +10114,7 @@ dependencies = [
 [[package]]
 name = "super-engine-daemon"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=bbbcfc16577a6201fe576d97bbad435d3928c5e1#bbbcfc16577a6201fe576d97bbad435d3928c5e1"
+source = "git+https://github.com/super-libre/super-engine?rev=c859f477a85d4304c39715863ecf301a9c37a1eb#c859f477a85d4304c39715863ecf301a9c37a1eb"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10160,7 +10160,7 @@ dependencies = [
 [[package]]
 name = "super-engine-forge"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=bbbcfc16577a6201fe576d97bbad435d3928c5e1#bbbcfc16577a6201fe576d97bbad435d3928c5e1"
+source = "git+https://github.com/super-libre/super-engine?rev=c859f477a85d4304c39715863ecf301a9c37a1eb#c859f477a85d4304c39715863ecf301a9c37a1eb"
 dependencies = [
  "async-trait",
  "log",
@@ -10174,7 +10174,7 @@ dependencies = [
 [[package]]
 name = "super-engine-indexer"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=bbbcfc16577a6201fe576d97bbad435d3928c5e1#bbbcfc16577a6201fe576d97bbad435d3928c5e1"
+source = "git+https://github.com/super-libre/super-engine?rev=c859f477a85d4304c39715863ecf301a9c37a1eb#c859f477a85d4304c39715863ecf301a9c37a1eb"
 dependencies = [
  "anyhow",
  "chrono",
@@ -10199,7 +10199,7 @@ dependencies = [
 [[package]]
 name = "super-engine-installer"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=bbbcfc16577a6201fe576d97bbad435d3928c5e1#bbbcfc16577a6201fe576d97bbad435d3928c5e1"
+source = "git+https://github.com/super-libre/super-engine?rev=c859f477a85d4304c39715863ecf301a9c37a1eb#c859f477a85d4304c39715863ecf301a9c37a1eb"
 dependencies = [
  "clap",
  "dirs 6.0.0",
@@ -10221,7 +10221,7 @@ dependencies = [
 [[package]]
 name = "super-engine-protocol"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=bbbcfc16577a6201fe576d97bbad435d3928c5e1#bbbcfc16577a6201fe576d97bbad435d3928c5e1"
+source = "git+https://github.com/super-libre/super-engine?rev=c859f477a85d4304c39715863ecf301a9c37a1eb#c859f477a85d4304c39715863ecf301a9c37a1eb"
 dependencies = [
  "dirs 6.0.0",
  "env_logger",
@@ -10238,7 +10238,7 @@ dependencies = [
 [[package]]
 name = "super-engine-spec"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=bbbcfc16577a6201fe576d97bbad435d3928c5e1#bbbcfc16577a6201fe576d97bbad435d3928c5e1"
+source = "git+https://github.com/super-libre/super-engine?rev=c859f477a85d4304c39715863ecf301a9c37a1eb#c859f477a85d4304c39715863ecf301a9c37a1eb"
 dependencies = [
  "hex",
  "ring",
@@ -10256,7 +10256,7 @@ dependencies = [
 [[package]]
 name = "super-engine-test-daemon"
 version = "0.1.0"
-source = "git+https://github.com/super-libre/super-engine?rev=bbbcfc16577a6201fe576d97bbad435d3928c5e1#bbbcfc16577a6201fe576d97bbad435d3928c5e1"
+source = "git+https://github.com/super-libre/super-engine?rev=c859f477a85d4304c39715863ecf301a9c37a1eb#c859f477a85d4304c39715863ecf301a9c37a1eb"
 dependencies = [
  "http-body-util",
  "hyper",

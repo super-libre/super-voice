@@ -24,7 +24,11 @@
 //! build says nothing of what it runs on; `library-published`, it asks
 //! before the published version replaces it), `library-states` puts a backend
 //! in each state there is (failed, can't run here, needs a newer Super
-//! Voice), `library-none` picks nothing, and `library-loading` leaves the
+//! Voice), `library-no-system`, `library-no-processor`, `library-no-gpu` and
+//! `library-no-cause` pick Voxtral on a computer that can't run it (one with
+//! Windows, with another type of processor, with no graphics card it can use,
+//! and one the daemon doesn't explain; with `library-add`, it is what was
+//! checked in "Install manually"), `library-none` picks nothing, and `library-loading` leaves the
 //! page as it is before the daemon answers.
 
 use gpui_kit::{Context, Window};
@@ -34,9 +38,11 @@ use super_voice_app_core::daemon::client::{ModelState, StageState};
 use super_voice_app_core::pages::add_backend as add;
 use super_voice_app_core::pages::library::Input;
 use super_voice_app_core::state::Stage;
-use super_voice_app_core::state::registry::{AddSource, RefreshOutcome};
+use super_voice_app_core::state::registry::{AddSource, RefreshOutcome, System};
 use super_voice_shared::registry::events::{InstallPhase, RegistryEvent};
-use super_voice_shared::registry::{PreviewResponse, RegistryBackend, SelectedAsset};
+use super_voice_shared::registry::{
+    Compatibility, IncompatibleCause, PreviewResponse, RegistryBackend, SelectedAsset,
+};
 
 use super::{LibraryPage, Msg};
 use crate::effects::CorePage as _;
@@ -278,6 +284,38 @@ fn from_a_folder(scenes: &[&str]) -> bool {
         .any(|scene| scenes.contains(scene))
 }
 
+/// The scenes with Voxtral on a computer that can't run it: what the daemon
+/// says of it there.
+fn blocked(scenes: &[&str]) -> Option<Compatibility> {
+    let (cause, reason) = [
+        (
+            "library-no-system",
+            Some(IncompatibleCause::NoBuildForSystem),
+            "no asset for target `x86_64-pc-windows-msvc`",
+        ),
+        (
+            "library-no-processor",
+            Some(IncompatibleCause::NoBuildForProcessor),
+            "no asset for target `aarch64-unknown-linux-gnu`",
+        ),
+        (
+            "library-no-gpu",
+            Some(IncompatibleCause::NoSupportedGpu),
+            "no compatible asset for host `x86_64-unknown-linux-gnu`: cpu only",
+        ),
+        ("library-no-cause", None, "a reason with no cause"),
+    ]
+    .into_iter()
+    .find_map(|(scene, cause, reason)| scenes.contains(&scene).then_some((cause, reason)))?;
+    Some(Compatibility {
+        compatible: false,
+        selected_asset: None,
+        reason: Some(reason.into()),
+        needs_client_update: false,
+        cause,
+    })
+}
+
 /// The catalog.
 fn catalog() -> Vec<RegistryBackend> {
     let mut whisper = entry(
@@ -463,7 +501,8 @@ impl LibraryPage {
                     QWEN_ASR => {
                         entry.compatibility.compatible = false;
                         entry.compatibility.reason =
-                            Some("It has no build for aarch64 Linux.".into());
+                            Some("no asset for target `aarch64-unknown-linux-gnu`".into());
+                        entry.compatibility.cause = Some(IncompatibleCause::NoBuildForProcessor);
                         entry.builds.clear();
                     }
                     MISTRAL => {
@@ -478,6 +517,18 @@ impl LibraryPage {
                 QWEN_TTS.into(),
                 "The download stopped: connection reset.".into(),
             );
+            self.registry.filters.include_incompatible = true;
+        }
+        if let Some(compatibility) = blocked(scenes) {
+            if scenes.contains(&"library-no-system") {
+                self.registry.system = System::Windows;
+            }
+            for entry in &mut self.registry.backends {
+                if entry.source == VOXTRAL {
+                    entry.compatibility = compatibility.clone();
+                    entry.builds.clear();
+                }
+            }
             self.registry.filters.include_incompatible = true;
         }
         self.registry.generated_at = Some("2026-12-07T18:15:00Z".into());
@@ -557,6 +608,23 @@ impl LibraryPage {
                 add::Input::Folder(voxtral_folder()),
                 previewed(backend, if bare { &[] } else { &["cuda"] }),
             ]
+        } else if let Some(compatibility) = blocked(scenes)
+            && scenes.contains(&"library-add")
+        {
+            let mut backend = entry(
+                VOXTRAL,
+                "Voxtral",
+                "0.2.1",
+                "Local Voxtral speech-to-text.",
+                &[],
+                VOXTRAL_MODELS,
+            );
+            backend.compatibility = compatibility;
+            [
+                add::Input::Source(AddSource::Repository),
+                add::Input::Url("https://github.com/super-libre/super-stt-voxtral".into()),
+                previewed(backend, &[]),
+            ]
         } else if scenes.contains(&"library-add") {
             let backend = entry(
                 QWEN_ASR,
@@ -591,11 +659,12 @@ impl LibraryPage {
     }
 
     fn pretend_rest(&mut self, scenes: &[&str], window: &mut Window, cx: &mut Context<Self>) {
-        if !from_a_folder(scenes) || scenes.contains(&"library-installing") {
+        let blocked = blocked(scenes).is_some();
+        if !(from_a_folder(scenes) || blocked) || scenes.contains(&"library-installing") {
             self.pretend_download();
         }
         let layout = width::inspector(width::content(window));
-        let pick = if scenes.contains(&"library-installing") || from_a_folder(scenes) {
+        let pick = if scenes.contains(&"library-installing") || from_a_folder(scenes) || blocked {
             Some(VOXTRAL)
         } else if ["library-s1", "library-build", "library-every-build"]
             .iter()
