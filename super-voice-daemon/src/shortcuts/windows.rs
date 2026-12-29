@@ -10,7 +10,8 @@
 //! Every key is registered with `MOD_NOREPEAT` (`global-hotkey` sets it), so a
 //! shortcut held down is one press: Windows would otherwise repeat
 //! `WM_HOTKEY` while it is held, and each repeat would start or stop
-//! dictation again.
+//! dictation again. A space the daemon types meanwhile would too, so its keys
+//! wait until the user lets go (`output::keyboard`'s `held_keys`).
 //!
 //! Only one program holds a key combination. One another program registered
 //! is refused, with `ERROR_HOTKEY_ALREADY_REGISTERED`: the shortcut is
@@ -27,6 +28,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use log::{info, warn};
 use super_voice_shared::models::shortcuts::ShortcutId;
 
+use super::held::Held;
 use super::windows_keys as keys;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -66,19 +68,19 @@ pub struct Keys {
 
 impl Keys {
     /// Start the thread that registers the keys, its presses run on
-    /// `runtime`.
+    /// `runtime`, and `held` told when their keys go down and come up.
     ///
     /// # Errors
     ///
     /// Why the thread or its window could not be made.
-    pub fn start(runtime: tokio::runtime::Handle) -> Result<Self, String> {
+    pub fn start(runtime: tokio::runtime::Handle, held: Arc<Held>) -> Result<Self, String> {
         let (commands, inbox) = std::sync::mpsc::channel();
         let (ready, started) = std::sync::mpsc::channel();
         let registered = Arc::new(Mutex::new(Vec::new()));
-        let held = Arc::clone(&registered);
+        let shared = Arc::clone(&registered);
         std::thread::Builder::new()
             .name("shortcut keys".into())
-            .spawn(move || serve(&inbox, &ready, &held, &runtime))
+            .spawn(move || serve(&inbox, &ready, &shared, &runtime, &held))
             .map_err(|e| format!("could not start the shortcut keys' thread: {e}"))?;
         let thread = started
             .recv()
@@ -157,6 +159,7 @@ fn serve(
     ready: &std::sync::mpsc::Sender<Result<u32, String>>,
     registered: &Arc<Mutex<Vec<ShortcutId>>>,
     runtime: &tokio::runtime::Handle,
+    held: &Arc<Held>,
 ) {
     let manager = match GlobalHotKeyManager::new() {
         Ok(manager) => manager,
@@ -171,6 +174,7 @@ fn serve(
     let by_id: Arc<Mutex<HashMap<u32, ShortcutId>>> = Arc::default();
     let pressed = Arc::clone(&by_id);
     let runtime = runtime.clone();
+    let held = Arc::clone(held);
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         // Only the press: the crate also says when the keys come back up.
         if event.state != HotKeyState::Pressed {
@@ -183,7 +187,11 @@ fn serve(
             .copied();
         if let Some(shortcut) = shortcut {
             let _in_runtime = runtime.enter();
+            // Pressed again, so the last press came up.
+            held.released(shortcut);
+            held.pressed(shortcut);
             super::run(shortcut);
+            tokio::spawn(tell_release(Arc::clone(&held), shortcut));
         }
     }));
     // SAFETY: no arguments; the calling thread's own id.
@@ -209,6 +217,15 @@ fn serve(
             DispatchMessageW(&raw const message);
         }
     }
+}
+
+/// Tell `held` once every key of `shortcut` is up. The crate tells it as Space
+/// comes up, with Win and Alt often still down.
+async fn tell_release(held: Arc<Held>, shortcut: ShortcutId) {
+    while crate::output::keyboard::user_holds_keys() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    held.released(shortcut);
 }
 
 /// Run `command` with `manager`, keeping `by_id` and `registered` in step.

@@ -64,7 +64,10 @@ impl State {
 ///   say — puts the notice right behind the *stop* keypress.
 ///
 /// This does not apply to transcription output: that is typed after speech has
-/// been captured and transcribed, long past any plausible key-release window.
+/// been captured and transcribed, mostly past any plausible key-release window.
+///
+/// On Windows every key then also waits until the keys are up, however long the
+/// user holds them ([`Simulator::waits_for_the_user`]).
 const NOTICE_KEY_RELEASE_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Why a take's final transcript was not typed. Its words go to the
@@ -203,20 +206,25 @@ impl Typer {
     }
 
     /// Drive the screen from `old_text` to `new_text`: backspace to the first
-    /// differing character and type the rest.
+    /// differing character and type the rest. Returns what is on screen then.
+    ///
+    /// When the keyboard refuses a key, that is only what surely is: the text
+    /// both share. The preview may leave some of itself behind, but clearing it
+    /// never erases what the user wrote before it.
     ///
     /// The one path every preview update takes. An empty screen (common prefix
     /// 0, nothing to delete) and a pure extension (the prefix is all of
     /// `old_text`, nothing to delete) are just what the diff computes, not
     /// separate branches that can disagree about what they typed.
-    async fn retype_from_first_difference(&mut self, old_text: &str, new_text: &str) {
+    async fn retype_from_first_difference(&mut self, old_text: &str, new_text: &str) -> String {
         if old_text == new_text {
-            return;
+            return new_text.to_string();
         }
 
         let common_prefix = find_common_prefix(old_text, new_text);
         let chars_to_delete = old_text.chars().count() - common_prefix;
         let text_to_type: String = new_text.chars().skip(common_prefix).collect();
+        let shared = || new_text.chars().take(common_prefix).collect();
 
         debug!(
             "Retype: prefix={common_prefix}, delete={chars_to_delete}, type='{}'",
@@ -229,12 +237,15 @@ impl Typer {
             && let Err(e) = self.backspace_n(chars_to_delete).await
         {
             warn!("Failed to backspace preview text: {e}");
+            return shared();
         }
         if !text_to_type.is_empty()
             && let Err(e) = self.type_text(&text_to_type).await
         {
             warn!("Failed to type preview text: {e}");
+            return shared();
         }
+        new_text.to_string()
     }
 
     /// Type one preview: fold it into the running transcript and put the
@@ -266,6 +277,17 @@ impl Typer {
         // The head of a running transcript stops changing after the first
         // seconds; its tail is where each window lands.
         info!("Transcript so far ends '{}'", tail_of(&display_text, 40));
+
+        // Typing would wait for the user to let go, and the take with it. The
+        // next preview is typed instead, even one that says the same.
+        if self
+            .keyboard_simulator
+            .as_ref()
+            .is_some_and(Simulator::waits_for_the_user)
+        {
+            debug!("Preview not typed: the user holds the shortcut's keys");
+            return;
+        }
 
         self.apply_text_update(&display_text, actually_typed).await;
         self.state.prev_text = normalized;
@@ -367,7 +389,7 @@ impl Typer {
     }
 
     /// Put `new_text` on screen in place of what `actually_typed` says is
-    /// there, then record `new_text` as what is there now.
+    /// there, then record what is there now.
     ///
     /// The mirror has to be exactly the screen: `clear_preview` backspaces its
     /// length and the next update diffs against it. It used to drift by one
@@ -377,11 +399,9 @@ impl Typer {
     /// old text behind, and the clear at the end of a recording left the first
     /// characters of the preview in front of the final transcript.
     async fn apply_text_update(&mut self, new_text: &str, actually_typed: &mut String) {
-        self.retype_from_first_difference(actually_typed, new_text)
+        *actually_typed = self
+            .retype_from_first_difference(actually_typed, new_text)
             .await;
-
-        actually_typed.clear();
-        actually_typed.push_str(new_text);
     }
 
     /// Erase the typed preview from the screen and reset the transcript state.

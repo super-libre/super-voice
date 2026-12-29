@@ -2,9 +2,12 @@
 
 mod enigo_backend;
 mod grant;
+mod held_keys;
 #[cfg(windows)]
 mod send_input;
 pub use grant::watch as watch_for_grant;
+#[cfg(windows)]
+pub use held_keys::any_down as user_holds_keys;
 #[cfg(target_os = "linux")]
 mod xdg_portal_backend;
 #[cfg(target_os = "linux")]
@@ -44,8 +47,16 @@ pub enum Simulator {
     /// compositor, a portal, or the macOS Accessibility grant — so without
     /// this the typing path cannot be asserted on at all.
     #[cfg(test)]
-    Capture(std::sync::Arc<std::sync::Mutex<String>>),
+    Capture {
+        typed: std::sync::Arc<std::sync::Mutex<String>>,
+        user: HeldByUser,
+    },
 }
+
+/// A test's user: whether they hold a shortcut's keys now, asked before each
+/// key the capture backend types, as the Windows backend asks the keyboard.
+#[cfg(test)]
+pub(crate) type HeldByUser = Box<dyn Fn() -> bool + Send + Sync>;
 
 // SAFETY: see Simulator doc comment — single-writer access enforced by daemon.
 unsafe impl Send for Simulator {}
@@ -209,7 +220,7 @@ impl Simulator {
             Self::Ydotool(_) => WriteMethod::Ydotool,
             Self::BuiltIn(_) => WriteMethod::BuiltIn,
             #[cfg(test)]
-            Self::Capture(_) => WriteMethod::Auto,
+            Self::Capture { .. } => WriteMethod::Auto,
         }
     }
 
@@ -223,7 +234,7 @@ impl Simulator {
             Self::Ydotool(_) => "ydotool",
             Self::BuiltIn(_) => "built-in",
             #[cfg(test)]
-            Self::Capture(_) => "capture (test)",
+            Self::Capture { .. } => "capture (test)",
         }
     }
 
@@ -259,8 +270,11 @@ impl Simulator {
             #[cfg(target_os = "linux")]
             Self::XdgPortal(b) => b.type_text(text).await,
             #[cfg(test)]
-            Self::Capture(buf) => {
-                buf.lock().expect("capture buffer poisoned").push_str(text);
+            Self::Capture { typed, user } => {
+                for c in text.chars() {
+                    held_keys::wait_while(&*user)?;
+                    typed.lock().expect("capture buffer poisoned").push(c);
+                }
                 Ok(())
             }
         }
@@ -291,8 +305,9 @@ impl Simulator {
             #[cfg(target_os = "linux")]
             Self::XdgPortal(b) => b.tap_space().await,
             #[cfg(test)]
-            Self::Capture(buf) => {
-                buf.lock().expect("capture buffer poisoned").push(' ');
+            Self::Capture { typed, user } => {
+                held_keys::wait_while(&*user)?;
+                typed.lock().expect("capture buffer poisoned").push(' ');
                 Ok(())
             }
         }
@@ -324,12 +339,13 @@ impl Simulator {
             #[cfg(target_os = "linux")]
             Self::XdgPortal(b) => b.backspace_n(n).await,
             #[cfg(test)]
-            Self::Capture(buf) => {
-                let mut guard = buf.lock().expect("capture buffer poisoned");
-                // Truncate by chars, not bytes — a real backspace removes one
-                // grapheme, and truncating mid-UTF-8 would panic.
-                let keep = guard.chars().count().saturating_sub(n);
-                *guard = guard.chars().take(keep).collect();
+            Self::Capture { typed, user } => {
+                for _ in 0..n {
+                    held_keys::wait_while(&*user)?;
+                    // By char, not byte: a real backspace removes one
+                    // grapheme, and truncating mid-UTF-8 would panic.
+                    typed.lock().expect("capture buffer poisoned").pop();
+                }
                 Ok(())
             }
         }
@@ -344,10 +360,23 @@ impl Simulator {
     #[cfg_attr(not(test), allow(clippy::unused_self))]
     pub fn secure_input_on(&self) -> bool {
         #[cfg(test)]
-        if matches!(self, Self::Capture(_)) {
+        if matches!(self, Self::Capture { .. }) {
             return false;
         }
         secure_input_on()
+    }
+
+    /// Whether the user holds a key that would change what is typed, as the
+    /// shortcut's keys do. The next key waits for them then
+    /// ([`held_keys`]). Never on Linux or macOS, which don't wait.
+    #[must_use]
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    pub fn waits_for_the_user(&self) -> bool {
+        #[cfg(test)]
+        if let Self::Capture { user, .. } = self {
+            return user();
+        }
+        held_keys::any_down()
     }
 }
 
@@ -356,8 +385,26 @@ impl Simulator {
     /// A simulator that accumulates typed text instead of driving a keyboard.
     /// Returns the simulator and a handle to the accumulated text.
     pub(crate) fn capture() -> (Self, std::sync::Arc<std::sync::Mutex<String>>) {
-        let buf = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        (Self::Capture(std::sync::Arc::clone(&buf)), buf)
+        let typed = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let sim = Self::Capture {
+            typed: std::sync::Arc::clone(&typed),
+            user: Box::new(|| false),
+        };
+        (sim, typed)
+    }
+
+    /// [`Self::capture`] with a user who holds the shortcut's keys whenever
+    /// `user` says so, given what is typed so far.
+    pub(crate) fn capture_while(
+        user: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> (Self, std::sync::Arc<std::sync::Mutex<String>>) {
+        let (_, typed) = Self::capture();
+        let so_far = std::sync::Arc::clone(&typed);
+        let sim = Self::Capture {
+            typed: std::sync::Arc::clone(&typed),
+            user: Box::new(move || user(&so_far.lock().expect("capture buffer poisoned"))),
+        };
+        (sim, typed)
     }
 }
 

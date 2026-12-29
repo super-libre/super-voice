@@ -6,8 +6,10 @@
 //! entry does, so the take it starts learns of it here: the space a dictation
 //! types to find its session waits for the release, since a key typed while
 //! the shortcut's keys are down is lost or makes the shortcut again
-//! ([`crate::assistants::focus::SHORTCUT_KEYS_UP`]). A shortcut from
-//! anywhere else, such as COSMIC's, tells no release.
+//! ([`crate::assistants::focus::SHORTCUT_KEYS_UP`]). On Windows, where the
+//! daemon registers the keys itself, it sees them come up itself
+//! (`windows::tell_release`). A shortcut from anywhere else, such as
+//! COSMIC's, tells no release.
 
 use parking_lot::Mutex;
 use std::collections::HashMap;

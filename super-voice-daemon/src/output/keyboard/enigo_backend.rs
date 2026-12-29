@@ -69,7 +69,9 @@ impl EnigoBackend {
     /// "uper oice". Pressing Shift and the key in separate `SendInput` calls
     /// let Notepad read the key after Shift was up. So each character goes
     /// as Shift down, key down, key up, Shift up in one call, which nothing
-    /// can come between; see [`send_input`](super::send_input).
+    /// can come between; see [`send_input`](super::send_input). Each waits
+    /// until the user holds no key that would change it; see
+    /// [`held_keys`](super::held_keys).
     ///
     /// Synchronous: enigo's handle holds raw xkbcommon pointers (`!Send`) and
     /// the work blocks (per-chunk sleeps). The [`Simulator`](super::Simulator)
@@ -117,14 +119,15 @@ impl EnigoBackend {
     fn type_chunk(&mut self, chunk: &[char]) -> Result<()> {
         for &c in chunk {
             match c {
-                '\n' => self
-                    .enigo
-                    .key(Key::Return, Direction::Click)
-                    .map_err(|e| anyhow::anyhow!("Failed to type {c:?}: {e}"))?,
-                '\t' => self
-                    .enigo
-                    .key(Key::Tab, Direction::Click)
-                    .map_err(|e| anyhow::anyhow!("Failed to type {c:?}: {e}"))?,
+                '\n' | '\t' => {
+                    super::held_keys::wait()?;
+                    self.enigo
+                        .key(
+                            if c == '\n' { Key::Return } else { Key::Tab },
+                            Direction::Click,
+                        )
+                        .map_err(|e| anyhow::anyhow!("Failed to type {c:?}: {e}"))?;
+                }
                 // The line feed after it types the line break.
                 '\r' => {}
                 c => super::send_input::type_character(c)?,
@@ -143,6 +146,7 @@ impl EnigoBackend {
     /// # Errors
     /// When the backend refuses the key.
     pub fn tap_space(&mut self) -> Result<()> {
+        super::held_keys::wait()?;
         self.enigo
             .key(Key::Space, Direction::Click)
             .map_err(|e| anyhow::anyhow!("Failed to press Space: {e}"))
@@ -159,6 +163,7 @@ impl EnigoBackend {
         while sent < n {
             let batch_size = (n - sent).min(self.backspace_batch_size);
             for _ in 0..batch_size {
+                super::held_keys::wait()?;
                 self.enigo
                     .key(Key::Backspace, Direction::Click)
                     .map_err(|e| anyhow::anyhow!("Backspace {} of {n} failed: {e}", sent + 1))?;

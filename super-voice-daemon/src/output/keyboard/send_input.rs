@@ -22,7 +22,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindow
 ///
 /// # Errors
 /// When Windows takes none or only part of the batch, as when another
-/// program's window that this process may not send to has the focus.
+/// program's window that this process may not send to has the focus, or when
+/// the user held a key such as Win all along ([`super::held_keys`]).
 pub fn type_character(c: char) -> Result<()> {
     let layout = focused_layout();
     let mut units = [0u16; 2];
@@ -100,10 +101,13 @@ fn event(vk: u16, scan: u16, flags: u32) -> INPUT {
     }
 }
 
-/// Send `batch` in one `SendInput` call.
+/// Send `batch` in one `SendInput` call, once the user holds no key that would
+/// change it. Looked at here, right before the call, since a key that goes
+/// down in between still changes the batch.
 fn send(batch: &[INPUT]) -> Result<()> {
     let count = u32::try_from(batch.len())?;
     let size = i32::try_from(std::mem::size_of::<INPUT>())?;
+    super::held_keys::wait()?;
     // SAFETY: `batch` is `count` initialized events of `size` bytes each.
     let sent = unsafe { SendInput(count, batch.as_ptr(), size) };
     if sent != count {
