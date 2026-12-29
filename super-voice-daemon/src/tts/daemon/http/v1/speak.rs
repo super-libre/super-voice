@@ -294,9 +294,10 @@ the desktop portal, which asks the user once, and the selection is copied with C
 then the clipboard is put back. On a Mac the selection is asked of \
 Accessibility first; an app that does not answer is sent ⌘C, and the clipboard is put \
 back after. Without Device Control the request is refused with `409 not_allowed`, and \
-with secure keyboard entry on in another app with `409 secure_input`. Each refusal the \
-user can fix says how in `message`, fit to show as it is. Elsewhere every request fails \
-with `500`.
+with secure keyboard entry on in another app with `409 secure_input`. On Windows the \
+selection is asked of UI Automation first, then copied with Ctrl+Insert, and the \
+clipboard is put back. A password field reads as nothing selected. Each refusal the user \
+can fix says how in `message`, fit to show as it is.
 
 It is not a toggle. Like `POST /speak`, it interrupts whatever is playing. A \
 shortcut that should stop the speech on a second press checks `GET /status` first \

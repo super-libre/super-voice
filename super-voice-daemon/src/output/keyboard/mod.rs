@@ -7,7 +7,9 @@ mod held_keys;
 mod send_input;
 pub use grant::watch as watch_for_grant;
 #[cfg(windows)]
-pub use held_keys::any_down as user_holds_keys;
+pub use held_keys::{any_down as user_holds_keys, wait as wait_for_the_user};
+#[cfg(windows)]
+pub use send_input::press_copy;
 #[cfg(target_os = "linux")]
 mod xdg_portal_backend;
 #[cfg(target_os = "linux")]

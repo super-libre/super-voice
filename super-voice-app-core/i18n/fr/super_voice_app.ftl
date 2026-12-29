@@ -1077,7 +1077,6 @@ speech-starting = Démarrage
 speech-not-speaking = Silencieux
 speech-output-level = Niveau de sortie
 tts-behavior-description = Choisissez ce que lit « Lire à voix haute », et écoutez le rendu de la lecture.
-tts-behavior-description-test-only = Saisissez un texte pour entendre le rendu de la lecture.
 clip-actions = Plus pour cet extrait
 delete-clip-ellipsis = Supprimer…
 delete-clip-named = Supprimer « { $name } » ?

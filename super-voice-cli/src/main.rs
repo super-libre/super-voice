@@ -168,7 +168,6 @@ async fn dispatch(matches: &ArgMatches, socket_path: PathBuf) -> Result<()> {
             .await
             .context("stop failed")
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         Some(("speak", sub)) if sub.get_flag("read") => run_with_token(socket_path.clone(), |t| {
             cmd_speak_read(socket_path.clone(), t)
         })
@@ -392,12 +391,12 @@ fn platform_subcommands(cli: Command) -> Command {
     cli
 }
 
-/// `voice speak --read`, which the desktop environment's shortcut runs: the
-/// text to speech counterpart of `voice record --write`. On Linux the daemon
-/// reads the selection and the clipboard from the Wayland session; on a Mac
-/// it asks Accessibility or copies, and the listener (`voice hotkey`) runs
-/// the same function on its Read aloud keys.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// `voice speak --read`, which the desktop environment's shortcut runs, or the
+/// daemon's own on Windows: the text to speech counterpart of `voice record
+/// --write`. On Linux the daemon reads the selection and the clipboard from
+/// the Wayland session; on a Mac and on Windows it asks Accessibility or
+/// copies. A Mac's listener (`voice hotkey`) runs the same function on its
+/// Read aloud keys.
 fn read_arg(speak: Command) -> Command {
     speak.arg(
         Arg::new("read")
@@ -406,11 +405,6 @@ fn read_arg(speak: Command) -> Command {
             .action(ArgAction::SetTrue)
             .conflicts_with_all(["text", "output"]),
     )
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn read_arg(speak: Command) -> Command {
-    speak
 }
 
 /// Thin wrapper over `session::with_token` that adapts its
@@ -641,7 +635,6 @@ fn report_speaking(
 /// anything is speaking, the shortcut that runs this stops it rather than
 /// reading again, the way `record` stops a recording. Without that, a long
 /// passage could only be stopped from another command.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn cmd_speak_read(
     socket_path: PathBuf,
     token: String,
@@ -1022,7 +1015,6 @@ mod tests {
 
     /// The binding the installer writes parses. What is read is all the text
     /// there is, so it goes with neither text nor `stop`.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn speak_read_takes_no_text() {
         let matches = super::build_cli()

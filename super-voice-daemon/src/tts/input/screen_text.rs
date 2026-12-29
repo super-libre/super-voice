@@ -27,6 +27,11 @@
 //! the clipboard is put back. The clipboard itself is the general pasteboard.
 //! The daemon holds Device Control (Accessibility before macOS 27), which both
 //! the question and the key press need.
+//!
+//! Windows has no primary selection either, and is read as a Mac is: UI
+//! Automation is asked first, then the selection is copied. With Ctrl+Insert,
+//! as on GNOME, once the user has let go of the shortcut's keys, since theirs
+//! and the daemon's are one stream there. A password field is not read.
 
 use super_voice_shared::models::read_method::ReadMethod;
 
@@ -55,9 +60,10 @@ impl std::fmt::Display for ReadError {
 }
 
 /// How long the app that owns the text has to hand it over. An app that never
-/// does would otherwise hold the request open for good.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// does would otherwise hold the request open for good. On Windows the wait for
+/// the user to let go of the shortcut's keys, up to 10 seconds, is part of it.
+const READ_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(windows) { 15 } else { 5 });
 
 /// Read the text `method` names, or `None` when there is none: nothing
 /// selected or copied, or only something that is not text, like an image.
@@ -171,25 +177,45 @@ fn read_mac(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadEr
     Ok(finish(method, read, max_bytes))
 }
 
-/// Only Wayland and macOS have the selection and clipboard this reads.
+/// See the module docs: UI Automation first, then a copy, for the selection.
+/// A password field reads as nothing selected.
 ///
 /// # Errors
 ///
-/// Always.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-#[allow(
-    clippy::unused_async,
-    reason = "shares a signature with the platforms that read"
-)]
-pub async fn read(_method: ReadMethod, _max_bytes: u64) -> Result<Option<String>, ReadError> {
-    Err(ReadError::Failed(
-        "reading the screen's text is not supported on this platform".to_string(),
-    ))
+/// [`ReadError::Failed`] when the user held the shortcut's keys all along, so
+/// nothing could be copied.
+#[cfg(windows)]
+pub async fn read(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
+    blocking(move || read_windows(method, max_bytes)).await?
+}
+
+/// [`read`], blocking until the app that owns the text has written it.
+#[cfg(windows)]
+fn read_windows(method: ReadMethod, max_bytes: u64) -> Result<Option<String>, ReadError> {
+    // One at a time: a second read would save the first one's copy as what the
+    // user had on the clipboard.
+    static READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _reading = READING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let read = match method {
+        ReadMethod::Selection => {
+            let desktop = super::windows_screen::Desktop::now(max_bytes);
+            if desktop.in_password_field() {
+                log::info!("The focus is in a password field, so nothing is read");
+                return Ok(None);
+            }
+            read_selection(&desktop, COPY_WAIT)?
+        }
+        ReadMethod::Clipboard => {
+            super::windows_screen::clipboard_text().map(|text| (text, Way::Clipboard))
+        }
+    };
+    Ok(finish(method, read, max_bytes))
 }
 
 /// Run `work`, which blocks on the app that owns the text, off the async
 /// runtime, for at most [`READ_TIMEOUT`].
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ReadError> {
@@ -204,7 +230,6 @@ async fn blocking<T: Send + 'static>(
 
 /// The text a copy or the clipboard gave, cut to `max_bytes`, and said in
 /// the log by which way it came. `None` for nothing, or only blanks.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn finish(method: ReadMethod, read: Option<(String, Way)>, max_bytes: u64) -> Option<String> {
     let Some((text, way)) = read else {
         log::info!("Found no text in the {method}");
@@ -222,6 +247,11 @@ fn finish(method: ReadMethod, read: Option<(String, Way)>, max_bytes: u64) -> Op
 #[cfg(target_os = "macos")]
 const COPY_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
+/// [`COPY_WAIT`] on Windows. Longer, since a copy that comes after it is left
+/// on the clipboard, in place of what the user had there.
+#[cfg(windows)]
+const COPY_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// [`COPY_WAIT`] through the portal. The key press and the news of the copy
 /// each pass through the portal and the compositor, three processes more
 /// than on a Mac.
@@ -229,7 +259,6 @@ const COPY_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 const PORTAL_COPY_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// How often the clipboard is looked at while the copy is awaited.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
 const COPY_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// What the daemon says when it lacks the permission the selection needs.
@@ -244,10 +273,10 @@ pub(crate) const SECURE_INPUT: &str = "Another app has secure keyboard entry on,
      Select the text in an app without it, or copy it and read the clipboard.";
 
 /// What a selection is copied through: on a Mac Accessibility, the general
-/// pasteboard and ⌘C; on GNOME the portal's clipboard and Ctrl+Insert. A trait so
-/// the order the daemon tries them in, and that the clipboard is put back,
-/// are tested on every platform.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+/// pasteboard and ⌘C; on GNOME the portal's clipboard and Ctrl+Insert; on
+/// Windows UI Automation, the clipboard and Ctrl+Insert. A trait so the order
+/// the daemon tries them in, and that the clipboard is put back, are tested on
+/// every platform.
 pub(crate) trait Screen {
     /// What the clipboard held before a copy, to put back after it.
     type Saved;
@@ -256,6 +285,14 @@ pub(crate) trait Screen {
     fn selected_text(&self) -> Option<String>;
     /// Whether another app has secure keyboard entry on, which drops the ⌘C.
     fn secure_input_on(&self) -> bool;
+    /// Wait until a key sent now reaches the app as it is. Only Windows has to
+    /// wait: until the user lets go of the shortcut's keys.
+    ///
+    /// # Errors
+    /// When they still hold them after all the time they had.
+    fn wait_for_the_user(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// The clipboard's change count, which moves on every write to it.
     fn change_count(&self) -> isize;
     /// Everything on the clipboard now.
@@ -264,7 +301,7 @@ pub(crate) trait Screen {
     fn restore_clipboard(&self, saved: Self::Saved);
     /// The clipboard's text, if it has any.
     fn clipboard_text(&self) -> Option<String>;
-    /// Send ⌘C (Ctrl+Insert on Linux) to the frontmost app.
+    /// Send ⌘C (Ctrl+Insert on Linux and Windows) to the frontmost app.
     ///
     /// # Errors
     /// When the key press could not be made.
@@ -272,10 +309,9 @@ pub(crate) trait Screen {
 }
 
 /// The way the text came, for the log.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Way {
-    /// Accessibility had it.
+    /// Accessibility had it: on Windows, UI Automation.
     Accessibility,
     /// Copied with ⌘C, the clipboard put back after.
     Copied,
@@ -283,7 +319,6 @@ enum Way {
     Clipboard,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
 impl std::fmt::Display for Way {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -296,7 +331,6 @@ impl std::fmt::Display for Way {
 
 /// The selection, and the way it came: Accessibility's selected text, or
 /// else a copy, unless secure keyboard entry would drop the ⌘C.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn read_selection<S: Screen>(
     screen: &S,
     wait: std::time::Duration,
@@ -316,14 +350,16 @@ fn read_selection<S: Screen>(
 }
 
 /// Copy the selection with ⌘C and read it, then put back what the clipboard
-/// held. `None` when the clipboard did not change within `wait`: nothing
-/// selected, or an app that copies nothing. What it held is put back only
-/// when something wrote to it, so a copy that never came leaves it as it was.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+/// held when the key went out. `None` when the clipboard did not change within
+/// `wait`: nothing selected, or an app that copies nothing. What it held is
+/// put back only when something wrote to it, so a copy that never came leaves
+/// it as it was.
 fn copy_selection<S: Screen>(
     screen: &S,
     wait: std::time::Duration,
 ) -> Result<Option<String>, String> {
+    // Before the clipboard is saved: what the user copies meanwhile is theirs.
+    screen.wait_for_the_user()?;
     let saved = screen.save_clipboard();
     // Counted after saving, just before the key: only a change after it is
     // the copy. Through the portal, word of an earlier change can still be
@@ -355,7 +391,6 @@ fn copy_selection<S: Screen>(
 }
 
 /// `text`, cut to at most `max_bytes` where a character ends.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn at_most(mut text: String, max_bytes: u64) -> String {
     let mut end = usize::try_from(max_bytes)
         .unwrap_or(usize::MAX)
@@ -379,6 +414,10 @@ mod tests {
     struct FakeScreen {
         selected: Option<String>,
         secure_input: bool,
+        /// The user never lets go of the shortcut's keys.
+        held: bool,
+        /// What someone copies while the daemon waits for the user to let go.
+        copied_meanwhile: Option<String>,
         /// What the frontmost app copies, if anything, and after how many
         /// looks at the clipboard.
         copies: Option<(String, u32)>,
@@ -408,6 +447,16 @@ mod tests {
         }
         fn secure_input_on(&self) -> bool {
             self.secure_input
+        }
+        fn wait_for_the_user(&self) -> Result<(), String> {
+            if let Some(text) = &self.copied_meanwhile {
+                *self.clipboard.borrow_mut() = Some(text.clone());
+                self.count.set(self.count.get() + 1);
+            }
+            if self.held {
+                return Err("still held".to_string());
+            }
+            Ok(())
         }
         fn change_count(&self) -> isize {
             // The app writes the copy once it has been looked for enough.
@@ -494,6 +543,49 @@ mod tests {
         assert!(!screen.posted.get());
         assert!(!screen.restored.get());
         assert_eq!(screen.clipboard_text().as_deref(), Some("before"));
+    }
+
+    /// While the user holds the shortcut's keys, no copy key is sent: with
+    /// them it would be another key. The clipboard is left alone.
+    #[test]
+    fn nothing_is_copied_while_the_shortcuts_keys_are_held() {
+        let screen = FakeScreen {
+            held: true,
+            copies: Some(("Copied.".into(), 1)),
+            ..FakeScreen::with_clipboard("before")
+        };
+        assert_eq!(
+            read_selection(&screen, WAIT),
+            Err(ReadError::Failed("still held".into()))
+        );
+        assert!(!screen.posted.get());
+        assert!(!screen.restored.get());
+        assert_eq!(screen.clipboard_text().as_deref(), Some("before"));
+    }
+
+    /// What is copied while the daemon waits for the user to let go is not
+    /// the selection's copy, and is what the clipboard gets back.
+    #[test]
+    fn a_copy_made_during_the_wait_is_kept() {
+        let selection = FakeScreen {
+            copied_meanwhile: Some("Copied meanwhile.".into()),
+            copies: Some(("The selection.".into(), 1)),
+            ..FakeScreen::with_clipboard("before")
+        };
+        let nothing = FakeScreen {
+            copied_meanwhile: Some("Copied meanwhile.".into()),
+            ..FakeScreen::with_clipboard("before")
+        };
+        for (screen, read) in [
+            (selection, Some(("The selection.".into(), Way::Copied))),
+            (nothing, None),
+        ] {
+            assert_eq!(read_selection(&screen, WAIT), Ok(read));
+            assert_eq!(
+                screen.clipboard_text().as_deref(),
+                Some("Copied meanwhile.")
+            );
+        }
     }
 
     /// Nothing selected: the clipboard never changes, nothing is read, and

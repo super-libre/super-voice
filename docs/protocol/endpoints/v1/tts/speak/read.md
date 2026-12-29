@@ -7,8 +7,9 @@ highlighted text, or `clipboard`, the text last copied. The request carries no
 text. Which text is read is the user's choice, like the voice.
 
 This is what a read-aloud keyboard shortcut runs. `voice speak --read` runs it,
-and the installer binds that to Super+Shift+Space on COSMIC. On a Mac the
-shortcut listener (`voice hotkey`) runs it on its Read aloud keys,
+and the installer binds that to Super+Shift+Space on COSMIC. On Windows the
+daemon runs it on Win+Alt+Shift+Space ([`/shortcuts`](../../shortcuts.md)). On a
+Mac the shortcut listener (`voice hotkey`) runs it on its Read aloud keys,
 [`/settings/read_aloud_hotkey`](../../settings/read_aloud_hotkey.md).
 
 **Every refusal is also a desktop notification**, unless
@@ -16,7 +17,8 @@ shortcut listener (`voice hotkey`) runs it on its Read aloud keys,
 `off`. Nobody is looking at a shortcut's response, so the user hears nothing and
 sees why: nothing to read, too much to read, the text could not be read, and
 every failure `POST /tts/speak` notifies on its own (no model loaded, the audio
-device, the backend).
+device, the backend). On Windows the daemon shows no notifications, so it only
+logs why.
 
 **Not a toggle.** Like `POST /tts/speak`, it interrupts whatever is playing. A
 shortcut that should fall silent on a second press reads `busy` on
@@ -59,13 +61,23 @@ before macOS 27); without it the request is refused with `409 not_allowed`, and
 entry on (a password field), no ⌘C is sent, and the request is refused with
 `409 secure_input`, saying what to do instead.
 
+On Windows, `clipboard` is the clipboard's text. `selection` is asked of UI
+Automation first: the text selected in the element that has the focus. For an
+app that doesn't answer it, or says nothing is selected, the daemon waits until
+the user lets go of the shortcut's keys, saves the clipboard, presses
+Ctrl+Insert, waits up to 500 ms for the copy, reads it, and puts the saved
+clipboard back. The copy is replaced too soon for Windows' clipboard history to
+keep it, and what is put back is marked to stay out of the history, which has it
+already. When the user still holds the keys after 10 seconds, nothing is copied,
+and the request fails with `500`. A password field is never read: with the focus
+in one, the request is refused with `409 nothing_to_read`. An app that runs as
+administrator can't be read, since Windows keeps other programs out of it.
+
 Each refusal the user can fix has a code of its own, and a `message` that says
 how, fit to show as it is: `nothing_to_read`, `not_allowed` and `secure_input`.
 `voice speak --read` and the Mac's shortcut listener print or log just that
 `message`. Too much text is `400 text_too_long`, whose `message` is the code
 again, so a client says that one in its own words.
-
-Elsewhere every request fails with `500`.
 
 ## Auth
 

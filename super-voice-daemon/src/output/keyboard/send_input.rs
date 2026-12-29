@@ -13,8 +13,9 @@
 
 use anyhow::{Result, bail};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyExW, SendInput, VK_SHIFT, VkKeyScanExW,
+    GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyExW, SendInput, VK_CONTROL,
+    VK_INSERT, VK_SHIFT, VkKeyScanExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -49,6 +50,19 @@ pub fn type_character(c: char) -> Result<()> {
         }
     }
     send(&batch).map_err(|e| anyhow::anyhow!("Failed to type {c:?}: {e}"))
+}
+
+/// Press Ctrl+Insert in the app in front, which copies its selection, once the
+/// user holds no key that would make it another. Not Ctrl+C, which in a
+/// terminal with nothing selected interrupts the program running there.
+///
+/// # Errors
+/// When the user held such a key all along, or as [`type_character`].
+pub fn press_copy() -> Result<()> {
+    let [ctrl_down, ctrl_up] = key(VK_CONTROL, focused_layout());
+    // The Insert key itself: without the flag it is the number pad's 0.
+    let insert = |flags| event(VK_INSERT, 0x52, KEYEVENTF_EXTENDEDKEY | flags);
+    send(&[ctrl_down, insert(0), insert(KEYEVENTF_KEYUP), ctrl_up])
 }
 
 /// The keyboard layout of the window that has the focus: the one its keys

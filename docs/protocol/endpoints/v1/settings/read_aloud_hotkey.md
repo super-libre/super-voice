@@ -10,9 +10,9 @@ something is speaking. The listener reads this setting when it starts, and
 again whenever a `settings_changed` event names `read_aloud_hotkey` (see
 [`/events`](../events.md)), and swaps the shortcut it holds at once.
 
-Linux has no listener: there the desktop binds `voice speak --read`, through
-[`/shortcuts`](../shortcuts.md). The setting is stored on every platform all
-the same.
+Linux and Windows have no listener: there the desktop, or on Windows the daemon,
+binds `voice speak --read`, through [`/shortcuts`](../shortcuts.md). The setting
+is stored on every platform all the same.
 
 ## The binding
 
