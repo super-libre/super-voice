@@ -36,7 +36,7 @@ use super_voice_shared::models::notification_method::NotificationMethod;
 #[cfg(target_os = "linux")]
 use zbus::Connection;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 #[cfg(target_os = "linux")]
 const NOTIFY_BUS: &str = "org.freedesktop.Notifications";
@@ -234,8 +234,8 @@ impl Notifier {
                     .await
                     .context("could not build the notifications proxy")?;
 
-                let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-                hints.insert("urgency", Value::U8(URGENCY_NORMAL));
+                let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+                hints.insert("urgency", Variant::U8(URGENCY_NORMAL));
                 let actions: Vec<&str> = actions
                     .iter()
                     .flat_map(|(key, label)| [*key, *label])

@@ -27,7 +27,7 @@ use super_voice_shared::daemon::http_client;
 use super_voice_shared::models::shortcuts::ShortcutId;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 
@@ -90,7 +90,6 @@ impl Bus {
 
     async fn connect(&self) -> zbus::Connection {
         zbus::connection::Builder::address(self.address.as_str())
-            .expect("address")
             .build()
             .await
             .expect("connect to the test bus")
@@ -194,7 +193,7 @@ fn keys_for(id: &str) -> &'static str {
     }
 }
 
-fn option(options: &HashMap<String, OwnedValue>, key: &str) -> String {
+fn option(options: &HashMap<String, OwnedVariant>, key: &str) -> String {
     options
         .get(key)
         .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
@@ -219,7 +218,7 @@ async fn respond(
     header: &Header<'_>,
     path: String,
     code: u32,
-    results: HashMap<String, Value<'static>>,
+    results: HashMap<String, Variant<'static>>,
 ) {
     conn.emit_signal(
         header.sender().map(|sender| sender.as_str()),
@@ -234,8 +233,8 @@ async fn respond(
 
 /// A `shortcuts` result: each id, with the keys the fake desktop gave it,
 /// none for the ones in `no_keys`.
-fn described(ids: &[String], no_keys: &[String]) -> Value<'static> {
-    let list: Vec<(String, HashMap<String, Value<'static>>)> = ids
+fn described(ids: &[String], no_keys: &[String]) -> Variant<'static> {
+    let list: Vec<(String, HashMap<String, Variant<'static>>)> = ids
         .iter()
         .map(|id| {
             let keys = if no_keys.contains(id) {
@@ -246,12 +245,12 @@ fn described(ids: &[String], no_keys: &[String]) -> Value<'static> {
             let mut properties = HashMap::new();
             properties.insert(
                 "trigger_description".to_string(),
-                Value::from(keys.to_string()),
+                Variant::from(keys.to_string()),
             );
             (id.clone(), properties)
         })
         .collect();
-    Value::from(list)
+    Variant::from(list)
 }
 
 struct Registry(Shared);
@@ -261,7 +260,7 @@ impl Registry {
     fn register(
         &self,
         app_id: String,
-        _options: HashMap<String, OwnedValue>,
+        _options: HashMap<String, OwnedVariant>,
     ) -> zbus::fdo::Result<()> {
         let mut calls = self.0.lock().unwrap();
         if calls.refuse_register {
@@ -280,7 +279,7 @@ struct GlobalShortcuts(Shared);
 impl GlobalShortcuts {
     async fn create_session(
         &self,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
@@ -304,7 +303,7 @@ impl GlobalShortcuts {
             .await?;
         self.0.lock().unwrap().sessions.push(session.clone());
         let mut results = HashMap::new();
-        results.insert("session_handle".to_string(), Value::from(session));
+        results.insert("session_handle".to_string(), Variant::from(session));
         respond(conn, &header, request.clone(), 0, results).await;
         Ok(OwnedObjectPath::try_from(request).expect("path"))
     }
@@ -312,9 +311,9 @@ impl GlobalShortcuts {
     async fn bind_shortcuts(
         &self,
         session_handle: OwnedObjectPath,
-        shortcuts: Vec<(String, HashMap<String, OwnedValue>)>,
+        shortcuts: Vec<(String, HashMap<String, OwnedVariant>)>,
         _parent_window: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
@@ -372,7 +371,7 @@ impl GlobalShortcuts {
     async fn list_shortcuts(
         &self,
         session_handle: OwnedObjectPath,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
@@ -415,7 +414,7 @@ impl GlobalShortcuts {
         session_handle: ObjectPath<'_>,
         shortcut_id: &str,
         timestamp: u64,
-        options: HashMap<&str, Value<'_>>,
+        options: HashMap<&str, Variant<'_>>,
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
@@ -424,7 +423,7 @@ impl GlobalShortcuts {
         session_handle: ObjectPath<'_>,
         shortcut_id: &str,
         timestamp: u64,
-        options: HashMap<&str, Value<'_>>,
+        options: HashMap<&str, Variant<'_>>,
     ) -> zbus::Result<()>;
 }
 
@@ -464,17 +463,11 @@ impl KGlobalAccel {
 async fn fake_portal(bus: &Bus) -> (zbus::Connection, Shared) {
     let calls = Shared::default();
     let conn = zbus::connection::Builder::address(bus.address.as_str())
-        .expect("address")
         .name("org.freedesktop.portal.Desktop")
-        .expect("name")
         .name("org.kde.kglobalaccel")
-        .expect("kglobalaccel name")
         .serve_at(PORTAL_PATH, Registry(Arc::clone(&calls)))
-        .expect("registry")
         .serve_at(PORTAL_PATH, GlobalShortcuts(Arc::clone(&calls)))
-        .expect("global shortcuts")
         .serve_at("/kglobalaccel", KGlobalAccel(Arc::clone(&calls)))
-        .expect("kglobalaccel")
         .build()
         .await
         .expect("serve the fake portal");

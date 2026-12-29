@@ -205,8 +205,9 @@
     # Each executable's icon and version resource on Windows, in its build
     # script (build-support/windows_resource.rs).
     winresource              = { version = "0.1.34", default-features = false }
-    # D-Bus integration
-    zbus                     = "5.14.0"
+    # D-Bus integration. On tokio, which the daemon runs on: without the
+    # feature, zbus runs its connections on a thread of its own.
+    zbus                     = { version = "6.9.0", features = ["tokio"] }
 
   [workspace.lints.clippy]
     pedantic = { level = "warn", priority = -1 }

@@ -33,7 +33,7 @@ use log::{debug, info, warn};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 const REMOTE_DESKTOP_IFACE: &str = "org.freedesktop.portal.RemoteDesktop";
 const SESSION_IFACE: &str = "org.freedesktop.portal.Session";
@@ -203,7 +203,7 @@ struct PortalKeys {
 
 impl SendKey for PortalKeys {
     async fn send(&self, key: Key, pressed: bool) -> Result<()> {
-        let options: HashMap<&str, Value<'_>> = HashMap::new();
+        let options: HashMap<&str, Variant<'_>> = HashMap::new();
         let (method, code) = match key {
             Key::Keysym(keysym) => ("NotifyKeyboardKeysym", keysym),
             Key::Keycode(keycode) => ("NotifyKeyboardKeycode", keycode),
@@ -243,9 +243,9 @@ impl Session {
         let watcher = watch_closed(&conn, &handle, Arc::clone(&closed)).await?;
 
         let token = next_handle_token();
-        let mut options = HashMap::<&str, Value<'_>>::new();
-        options.insert("handle_token", Value::from(token.as_str()));
-        options.insert("types", Value::U32(KEYBOARD));
+        let mut options = HashMap::<&str, Variant<'_>>::new();
+        options.insert("handle_token", Variant::from(token.as_str()));
+        options.insert("types", Variant::U32(KEYBOARD));
         portal_call(
             &conn,
             &remote_desktop,
@@ -275,8 +275,8 @@ impl Session {
         let clipboard_asked = clipboard.is_some();
 
         let token = next_handle_token();
-        let mut options = HashMap::<&str, Value<'_>>::new();
-        options.insert("handle_token", Value::from(token.as_str()));
+        let mut options = HashMap::<&str, Variant<'_>>::new();
+        options.insert("handle_token", Variant::from(token.as_str()));
         let (code, results) = portal_request(
             &conn,
             &remote_desktop,
@@ -428,9 +428,12 @@ async fn create_session(
 ) -> Result<OwnedObjectPath> {
     let token = next_handle_token();
     let session_token = next_session_token();
-    let mut options = HashMap::<&str, Value<'_>>::new();
-    options.insert("handle_token", Value::from(token.as_str()));
-    options.insert("session_handle_token", Value::from(session_token.as_str()));
+    let mut options = HashMap::<&str, Variant<'_>>::new();
+    options.insert("handle_token", Variant::from(token.as_str()));
+    options.insert(
+        "session_handle_token",
+        Variant::from(session_token.as_str()),
+    );
     let results = portal_call(
         conn,
         remote_desktop,
