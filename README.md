@@ -43,6 +43,20 @@ curl -sSL https://raw.githubusercontent.com/super-libre/super-voice/main/uninsta
 
 To build from source, see [CONTRIBUTING.md](./CONTRIBUTING.md).
 
+### Windows (beta)
+
+You need Windows 11 on x86_64. In PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/super-libre/super-voice/main/install.ps1))) --beta
+```
+
+This installs the app, the daemon and the `voice` command for your user only, with no admin rights.
+
+Not every local backend has a Windows version yet. The Library shows the ones that do.
+
+To uninstall, open **Settings › Apps › Installed apps**.
+
 ## Get started
 
 1. Open **Super Voice**.
