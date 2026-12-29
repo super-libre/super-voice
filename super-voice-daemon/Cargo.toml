@@ -43,7 +43,7 @@
     cpal.workspace = true
     dirs.workspace = true
     # Tells speech from silence and noise in the microphone, frame by frame.
-    earshot = "1.2.2"
+    earshot = "2.0.0"
     futures = "0.3"
     # How much memory a backend's process uses, on the GPU and in RAM.
     gpu-probe = "0.1.2"
@@ -138,10 +138,10 @@
     enigo.workspace = true
     # The keyboard shortcuts (src/shortcuts/windows.rs): RegisterHotKey, as
     # the macOS listener registers its keys.
-    global-hotkey = "0.10"
+    global-hotkey = "0.11"
     # The keyboard layout typing looks each character up in, and the message
-    # loop that gets the shortcuts' presses. The version global-hotkey builds.
-    windows-sys = { version = "0.59", features = [
+    # loop that gets the shortcuts' presses.
+    windows-sys = { version = "0.101", features = [
         "Win32_Security",
         "Win32_System_JobObjects",
         "Win32_System_Threading",
@@ -199,7 +199,7 @@
     tokio = { workspace = true, features = ["test-util"] }
     # The speech stream's tests speak WebSocket to the daemon.
     tokio-tungstenite = {
-        version = "0.29.0",
+        version = "0.30.0",
         default-features = false,
         features = ["connect", "rustls-tls-webpki-roots"]
     }
@@ -213,7 +213,7 @@
 # tests/supervised_log.rs starts the supervisor with no output, as Task
 # Scheduler does.
 [target.'cfg(windows)'.dev-dependencies]
-    windows-sys = { version = "0.59", features = ["Win32_System_Console"] }
+    windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
 
 [features]
     # Build the mock_backend test fixture binary (used by tests/subprocess_mock.rs).

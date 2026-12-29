@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use super_voice_shared::daemon::http_client;
 use zbus::message::Header;
-use zbus::zvariant::{ObjectPath, OwnedFd, OwnedObjectPath, OwnedValue, Value};
+use zbus::{ObjectPath, OwnedFd, OwnedObjectPath, OwnedVariant, Variant};
 
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const CLIPBOARD_IFACE: &str = "org.freedesktop.portal.Clipboard";
@@ -154,7 +154,10 @@ struct Desktop {
 
 type Shared = Arc<Mutex<Desktop>>;
 
-fn option<T: TryFrom<OwnedValue>>(options: &HashMap<String, OwnedValue>, key: &str) -> Option<T> {
+fn option<T: TryFrom<OwnedVariant>>(
+    options: &HashMap<String, OwnedVariant>,
+    key: &str,
+) -> Option<T> {
     options
         .get(key)
         .and_then(|v| T::try_from(v.try_clone().ok()?).ok())
@@ -168,7 +171,7 @@ fn sender_part(header: &Header<'_>) -> String {
         .replace('.', "_")
 }
 
-fn request_path(header: &Header<'_>, options: &HashMap<String, OwnedValue>) -> String {
+fn request_path(header: &Header<'_>, options: &HashMap<String, OwnedVariant>) -> String {
     format!(
         "{PORTAL_PATH}/request/{}/{}",
         sender_part(header),
@@ -182,7 +185,7 @@ async fn respond(
     conn: &zbus::Connection,
     header: &Header<'_>,
     path: &str,
-    results: HashMap<String, Value<'static>>,
+    results: HashMap<String, Variant<'static>>,
 ) {
     conn.emit_signal(
         header.sender().map(|sender| sender.as_str()),
@@ -203,9 +206,9 @@ async fn owner_changed(
     types: Vec<String>,
     ours: bool,
 ) {
-    let mut options = HashMap::<&str, Value<'_>>::new();
-    options.insert("mime_types", Value::from(types));
-    options.insert("session_is_owner", Value::from(ours));
+    let mut options = HashMap::<&str, Variant<'_>>::new();
+    options.insert("mime_types", Variant::from(types));
+    options.insert("session_is_owner", Variant::from(ours));
     conn.emit_signal(
         Some(daemon),
         PORTAL_PATH,
@@ -236,7 +239,7 @@ impl Registry {
     fn register(
         &self,
         app_id: String,
-        _options: HashMap<String, OwnedValue>,
+        _options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
     ) {
         let mut desktop = self.0.lock().unwrap();
@@ -253,7 +256,7 @@ struct RemoteDesktop(Shared);
 impl RemoteDesktop {
     async fn create_session(
         &self,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
@@ -278,7 +281,7 @@ impl RemoteDesktop {
             desktop.sessions.push(session.clone());
         }
         let mut results = HashMap::new();
-        results.insert("session_handle".to_string(), Value::from(session));
+        results.insert("session_handle".to_string(), Variant::from(session));
         respond(conn, &header, &request, results).await;
         Ok(OwnedObjectPath::try_from(request).expect("path"))
     }
@@ -286,7 +289,7 @@ impl RemoteDesktop {
     async fn select_devices(
         &self,
         _session: OwnedObjectPath,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
@@ -300,7 +303,7 @@ impl RemoteDesktop {
         &self,
         session: OwnedObjectPath,
         _parent_window: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
@@ -328,9 +331,9 @@ impl RemoteDesktop {
             owner_changed(conn, &daemon, session.as_str(), types, false).await;
         }
         let mut results = HashMap::new();
-        results.insert("devices".to_string(), Value::from(1u32));
+        results.insert("devices".to_string(), Variant::from(1u32));
         if asked {
-            results.insert("clipboard_enabled".to_string(), Value::from(allowed));
+            results.insert("clipboard_enabled".to_string(), Variant::from(allowed));
         }
         respond(conn, &header, &request, results).await;
         if let Some(types) = first_word.filter(|_| after) {
@@ -343,7 +346,7 @@ impl RemoteDesktop {
     fn notify_keyboard_keysym(
         &self,
         _session: OwnedObjectPath,
-        _options: HashMap<String, OwnedValue>,
+        _options: HashMap<String, OwnedVariant>,
         keysym: i32,
         state: u32,
     ) {
@@ -359,7 +362,7 @@ impl RemoteDesktop {
     async fn notify_keyboard_keycode(
         &self,
         session: OwnedObjectPath,
-        _options: HashMap<String, OwnedValue>,
+        _options: HashMap<String, OwnedVariant>,
         keycode: i32,
         state: u32,
         #[zbus(connection)] conn: &zbus::Connection,
@@ -394,7 +397,11 @@ struct Clipboard(Shared);
 /// must not hold up the calls after it.
 #[zbus::interface(name = "org.freedesktop.portal.Clipboard")]
 impl Clipboard {
-    fn request_clipboard(&self, _session: OwnedObjectPath, _options: HashMap<String, OwnedValue>) {
+    fn request_clipboard(
+        &self,
+        _session: OwnedObjectPath,
+        _options: HashMap<String, OwnedVariant>,
+    ) {
         self.0.lock().unwrap().calls.push("RequestClipboard".into());
     }
 
@@ -445,7 +452,7 @@ impl Clipboard {
     async fn set_selection(
         &self,
         session: OwnedObjectPath,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) {
         let types: Vec<String> = option(&options, "mime_types").expect("mime_types");
@@ -495,15 +502,10 @@ impl Session {
 async fn fake_desktop(bus: &Bus, desktop: Desktop) -> (zbus::Connection, Shared) {
     let shared = Arc::new(Mutex::new(desktop));
     let conn = zbus::connection::Builder::address(bus.address.as_str())
-        .expect("address")
         .name("org.freedesktop.portal.Desktop")
-        .expect("name")
         .serve_at(PORTAL_PATH, Registry(Arc::clone(&shared)))
-        .expect("registry")
         .serve_at(PORTAL_PATH, RemoteDesktop(Arc::clone(&shared)))
-        .expect("remote desktop")
         .serve_at(PORTAL_PATH, Clipboard(Arc::clone(&shared)))
-        .expect("clipboard")
         .build()
         .await
         .expect("serve the fake portal");

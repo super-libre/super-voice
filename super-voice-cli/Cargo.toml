@@ -20,7 +20,7 @@
     hound.workspace = true
     # Reads the Antigravity CLI's conversation titles, which it keeps in
     # SQLite and its hooks don't pass (src/assistant_hook.rs).
-    rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
+    rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
     serde_json.workspace = true
     super-voice-shared = { path = "../super-voice-shared" }
     tokio = {
@@ -37,7 +37,7 @@
     # hotkey calls need.
     dispatch2 = "0.3"
     futures-util.workspace = true
-    global-hotkey = "0.10"
+    global-hotkey = "0.11"
     log.workspace = true
     objc2 = "0.6"
     objc2-app-kit = {
@@ -50,7 +50,7 @@
     # Its parser, which `voice hotkey` registers bindings with, is what the
     # shared binding grammar is tested against, on every platform. Only the
     # parser is used: nothing is registered.
-    global-hotkey = "0.10"
+    global-hotkey = "0.11"
     # Spawns the daemon for the integration tests, in a home of its own.
     super-engine-test-daemon.workspace = true
     tempfile = "3.27.0"

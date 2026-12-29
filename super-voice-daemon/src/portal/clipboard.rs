@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 const CLIPBOARD_IFACE: &str = "org.freedesktop.portal.Clipboard";
 
@@ -111,7 +111,7 @@ pub(crate) async fn request(conn: &zbus::Connection, handle: &OwnedObjectPath) -
     let proxy = zbus::Proxy::new(conn, PORTAL_BUS, PORTAL_PATH, CLIPBOARD_IFACE)
         .await
         .context("Failed to create Clipboard proxy")?;
-    let options = HashMap::<&str, Value<'_>>::new();
+    let options = HashMap::<&str, Variant<'_>>::new();
     tokio::time::timeout(
         TIMEOUT,
         proxy.call::<_, _, ()>("RequestClipboard", &(handle.as_ref(), options)),
@@ -151,7 +151,7 @@ impl Owner {
 
     /// The owner after a `SelectionOwnerChanged` carrying `options`. No
     /// `mime_types` means nothing owns the clipboard now.
-    fn changed(&self, options: &HashMap<String, OwnedValue>) -> Self {
+    fn changed(&self, options: &HashMap<String, OwnedVariant>) -> Self {
         let mime_types = options
             .get("mime_types")
             .and_then(|v| Vec::<String>::try_from(v.try_clone().ok()?).ok())
@@ -238,7 +238,7 @@ impl Clipboard {
             while let Some(signal) = owner_changes.next().await {
                 let Ok((session, options)) = signal
                     .body()
-                    .deserialize::<(OwnedObjectPath, HashMap<String, OwnedValue>)>()
+                    .deserialize::<(OwnedObjectPath, HashMap<String, OwnedVariant>)>()
                 else {
                     continue;
                 };
@@ -335,7 +335,7 @@ impl Clipboard {
         max_bytes: u64,
         wait: Duration,
     ) -> Result<Vec<u8>> {
-        let fd: zbus::zvariant::OwnedFd = tokio::time::timeout(
+        let fd: zbus::OwnedFd = tokio::time::timeout(
             self.owner().answer_wait(mime_type),
             self.proxy
                 .call("SelectionRead", &(self.handle.as_ref(), mime_type)),
@@ -359,8 +359,8 @@ impl Clipboard {
         // Held before the session owns the clipboard: a paste can ask the
         // moment it does.
         *lock(&self.held) = Some(contents);
-        let mut options = HashMap::<&str, Value<'_>>::new();
-        options.insert("mime_types", Value::from(types));
+        let mut options = HashMap::<&str, Variant<'_>>::new();
+        options.insert("mime_types", Variant::from(types));
         let set = tokio::time::timeout(
             TIMEOUT,
             self.proxy
@@ -388,7 +388,7 @@ async fn hand_over(
     let written = match content {
         Some(bytes) => {
             let wrote = async {
-                let fd: zbus::zvariant::OwnedFd = proxy
+                let fd: zbus::OwnedFd = proxy
                     .call("SelectionWrite", &(handle.as_ref(), serial))
                     .await
                     .context("SelectionWrite failed")?;
@@ -439,19 +439,19 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
 
-    fn options(mime_types: Option<&[&str]>, ours: Option<bool>) -> HashMap<String, OwnedValue> {
+    fn options(mime_types: Option<&[&str]>, ours: Option<bool>) -> HashMap<String, OwnedVariant> {
         let mut options = HashMap::new();
         if let Some(types) = mime_types {
             let types: Vec<String> = types.iter().map(ToString::to_string).collect();
             options.insert(
                 "mime_types".to_string(),
-                OwnedValue::try_from(Value::from(types)).unwrap(),
+                OwnedVariant::try_from(Variant::from(types)).unwrap(),
             );
         }
         if let Some(ours) = ours {
             options.insert(
                 "session_is_owner".to_string(),
-                OwnedValue::try_from(Value::from(ours)).unwrap(),
+                OwnedVariant::try_from(Variant::from(ours)).unwrap(),
             );
         }
         options

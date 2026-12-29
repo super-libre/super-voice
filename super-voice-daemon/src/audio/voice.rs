@@ -12,11 +12,14 @@ use earshot::Detector;
 const VOICE_RATE: u32 = 16_000;
 /// The samples Earshot scores at once: 16 ms at [`VOICE_RATE`].
 const FRAME: usize = 256;
-/// The score from which a frame starts the user's voice.
-const VOICE_ON: f32 = 0.5;
+/// The score from which a frame starts the user's voice. This and
+/// [`VOICE_OFF`] were chosen by measuring Earshot 2.0 on recorded speech, so
+/// measure again when a new version scores differently.
+const VOICE_ON: f32 = 0.6;
 /// The score below which the user's voice has stopped. Lower than
-/// [`VOICE_ON`], so a voice that wavers around one score is not cut up.
-const VOICE_OFF: f32 = 0.35;
+/// [`VOICE_ON`], so a voice that wavers around one score is not cut up. Lower
+/// still, a loud fan would pass for a voice that goes on.
+const VOICE_OFF: f32 = 0.25;
 /// How many frames in a row must sound like a voice before a take has heard
 /// the user: about 200 ms, so a click or a breath doesn't count as speech.
 const FIRST_WORDS: u32 = 12;
@@ -138,7 +141,7 @@ impl VoiceDetector {
         self.frame.push(sample);
         self.scored += 1;
         if self.frame.len() == FRAME {
-            let score = self.detector.predict_f32(&self.frame);
+            let score = self.detector.predict(&self.frame).as_f32();
             self.frame.clear();
             self.score(score);
             if self.is_voice {
@@ -250,6 +253,26 @@ mod tests {
         let mut detector = VoiceDetector::new();
         hear_in_chunks(&mut detector, &samples, rate);
         assert!(!detector.heard());
+    }
+
+    #[test]
+    fn a_voice_that_wavers_is_not_cut_up() {
+        let mut detector = VoiceDetector::new();
+        for _ in 0..FIRST_WORDS {
+            assert!(!detector.is_voice());
+            detector.score(0.7);
+        }
+        assert!(detector.is_voice());
+        // A soft end of a word is still the voice; silence is not.
+        detector.score(0.3);
+        assert!(detector.is_voice());
+        detector.score(0.1);
+        assert!(!detector.is_voice());
+        // What kept the voice going is not enough to start it again.
+        detector.score(0.3);
+        assert!(!detector.is_voice());
+        detector.score(0.7);
+        assert!(detector.is_voice());
     }
 
     #[test]

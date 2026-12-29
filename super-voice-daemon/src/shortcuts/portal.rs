@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use super_voice_shared::cosmic_shortcuts;
 use super_voice_shared::models::shortcuts::ShortcutId;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 const GLOBAL_SHORTCUTS_IFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
 const SESSION_IFACE: &str = "org.freedesktop.portal.Session";
@@ -183,7 +183,7 @@ impl Session {
                     OwnedObjectPath,
                     String,
                     u64,
-                    HashMap<String, OwnedValue>,
+                    HashMap<String, OwnedVariant>,
                 )>() else {
                     continue;
                 };
@@ -259,8 +259,8 @@ impl Session {
         shortcuts: &[ShortcutId],
     ) -> Result<Vec<Bound>, BindError> {
         let token = next_handle_token();
-        let mut options = HashMap::<&str, Value<'_>>::new();
-        options.insert("handle_token", Value::from(token.as_str()));
+        let mut options = HashMap::<&str, Variant<'_>>::new();
+        options.insert("handle_token", Variant::from(token.as_str()));
         let (code, results) = portal_request(
             &self.conn,
             portal,
@@ -300,8 +300,8 @@ impl Session {
         let portal =
             zbus::Proxy::new(&self.conn, PORTAL_BUS, PORTAL_PATH, GLOBAL_SHORTCUTS_IFACE).await?;
         let token = next_handle_token();
-        let mut options = HashMap::<&str, Value<'_>>::new();
-        options.insert("handle_token", Value::from(token.as_str()));
+        let mut options = HashMap::<&str, Variant<'_>>::new();
+        options.insert("handle_token", Variant::from(token.as_str()));
         let (code, results) = portal_request(
             &self.conn,
             &portal,
@@ -562,9 +562,12 @@ async fn create_session(
 ) -> Result<OwnedObjectPath> {
     let token = next_handle_token();
     let session_token = next_session_token();
-    let mut options = HashMap::<&str, Value<'_>>::new();
-    options.insert("handle_token", Value::from(token.as_str()));
-    options.insert("session_handle_token", Value::from(session_token.as_str()));
+    let mut options = HashMap::<&str, Variant<'_>>::new();
+    options.insert("handle_token", Variant::from(token.as_str()));
+    options.insert(
+        "session_handle_token",
+        Variant::from(session_token.as_str()),
+    );
     let (code, results) = portal_request(
         conn,
         portal,
@@ -623,13 +626,13 @@ fn preferred_trigger(id: ShortcutId) -> String {
 /// asks for.
 fn bind_args(
     shortcuts: &[ShortcutId],
-) -> Vec<(&'static str, HashMap<&'static str, Value<'static>>)> {
+) -> Vec<(&'static str, HashMap<&'static str, Variant<'static>>)> {
     shortcuts
         .iter()
         .map(|&id| {
             let mut properties = HashMap::new();
-            properties.insert("description", Value::from(description(id)));
-            properties.insert("preferred_trigger", Value::from(preferred_trigger(id)));
+            properties.insert("description", Variant::from(description(id)));
+            properties.insert("preferred_trigger", Variant::from(preferred_trigger(id)));
             (id.as_wire_str(), properties)
         })
         .collect()
@@ -637,11 +640,11 @@ fn bind_args(
 
 /// The bound shortcuts in a `BindShortcuts` or `ListShortcuts` response.
 /// A shortcut that is not Super Voice's is skipped.
-fn bound_from(results: &HashMap<String, OwnedValue>) -> Vec<Bound> {
+fn bound_from(results: &HashMap<String, OwnedVariant>) -> Vec<Bound> {
     let Some(shortcuts) = results.get("shortcuts").and_then(|v| v.try_clone().ok()) else {
         return Vec::new();
     };
-    let Ok(shortcuts) = Vec::<(String, HashMap<String, OwnedValue>)>::try_from(shortcuts) else {
+    let Ok(shortcuts) = Vec::<(String, HashMap<String, OwnedVariant>)>::try_from(shortcuts) else {
         warn!("GlobalShortcuts portal: shortcuts not in the expected form");
         return Vec::new();
     };
@@ -679,7 +682,7 @@ mod tests {
         assert_eq!(ids, ["dictate", "read_aloud"]);
         assert_eq!(
             args[1].1.get("description"),
-            Some(&Value::from("Read aloud"))
+            Some(&Variant::from("Read aloud"))
         );
     }
 

@@ -801,9 +801,10 @@ impl From<portal::BindError> for Error {
 /// and `held` hears of it and of each release first, for the take it starts.
 #[cfg(target_os = "linux")]
 async fn open_session(held: std::sync::Arc<held::Held>) -> Result<portal::Session, Error> {
-    let conn = async { zbus::connection::Builder::session()?.build().await }
+    let conn = zbus::connection::Builder::session()
+        .build()
         .await
-        .map_err(|e: zbus::Error| Error::Write(e.to_string()))?;
+        .map_err(|e| Error::Write(e.to_string()))?;
     let up = std::sync::Arc::clone(&held);
     portal::Session::open(
         conn,

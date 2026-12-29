@@ -781,9 +781,8 @@ codesign-macos bin identifier:
 #
 # On Linux that union is what ships: the release workflow builds every binary
 # in one invocation. Narrowing it there changes the binary, not just the
-# build. The daemon built with `-p` gets zbus without its tokio executor and
-# a different Wayland client backend. So Linux keeps `--bin` alone, and a
-# binary built here is the one that ships.
+# build: the daemon built with `-p` gets a different Wayland client backend.
+# So Linux keeps `--bin` alone, and a binary built here is the one that ships.
 app_select := if os() == "macos" { "-p super-voice-gpui --bin " + app_name } else { "--bin " + app_name }
 daemon_select := if os() == "macos" { "-p " + daemon_bin_name + " --bin " + daemon_bin_name } else { "--bin " + daemon_bin_name }
 cli_select := if os() == "macos" { "-p " + cli_name + " --bin " + cli_name } else { "--bin " + cli_name }

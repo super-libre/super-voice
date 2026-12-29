@@ -14,7 +14,7 @@ use futures::StreamExt;
 use log::{debug, warn};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 /// The portal frontend's bus name.
 pub(crate) const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
@@ -41,7 +41,7 @@ pub(crate) async fn register(conn: &zbus::Connection) -> zbus::Result<()> {
         registry
             .call::<_, _, ()>(
                 "Register",
-                &(APP_ID, HashMap::<&str, zbus::zvariant::Value<'_>>::new()),
+                &(APP_ID, HashMap::<&str, zbus::Variant<'_>>::new()),
             )
             .await
     };
@@ -89,9 +89,9 @@ pub(crate) async fn portal_call(
     portal: &zbus::Proxy<'_>,
     method: &str,
     handle_token: &str,
-    body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+    body: &(impl serde::Serialize + zbus::DynamicType),
     timeout_secs: u64,
-) -> Result<HashMap<String, OwnedValue>> {
+) -> Result<HashMap<String, OwnedVariant>> {
     let (code, results) =
         portal_request(conn, portal, method, handle_token, body, timeout_secs).await?;
     if code != 0 {
@@ -118,9 +118,9 @@ pub(crate) async fn portal_request(
     portal: &zbus::Proxy<'_>,
     method: &str,
     handle_token: &str,
-    body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+    body: &(impl serde::Serialize + zbus::DynamicType),
     timeout_secs: u64,
-) -> Result<(u32, HashMap<String, OwnedValue>)> {
+) -> Result<(u32, HashMap<String, OwnedVariant>)> {
     let unique_name = conn
         .unique_name()
         .context("Session bus connection has no unique name")?;
@@ -148,7 +148,7 @@ pub(crate) async fn portal_request(
         .context("Signal stream ended without Response")?;
 
     let body = signal.body();
-    let (code, results): (u32, HashMap<String, OwnedValue>) = body
+    let (code, results): (u32, HashMap<String, OwnedVariant>) = body
         .deserialize()
         .context("Failed to deserialize portal Response")?;
 
