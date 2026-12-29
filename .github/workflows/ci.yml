@@ -289,6 +289,10 @@ jobs:
       - name: Run tests
         run: just test --verbose
 
+      # install.sh's counterpart, which no Cargo target covers either.
+      - name: Run install.ps1 tests
+        run: just test-install-windows
+
       - name: Run doctests
         run: just doctest --verbose
 

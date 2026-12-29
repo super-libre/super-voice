@@ -3,6 +3,11 @@
 # Documented entry point, in PowerShell:
 #
 #   irm https://raw.githubusercontent.com/super-libre/super-voice/main/install.ps1 | iex
+#
+# It takes the latest stable release, or the latest beta while no stable one
+# is out for Windows. `iex` passes no flags on, so naming a channel or a
+# version takes the longer form:
+#
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/super-libre/super-voice/main/install.ps1))) --beta
 #
 # Windows' counterpart of install.sh. Like it on Linux, it is deliberately
@@ -92,6 +97,15 @@ function Get-Asset($Release, [string]$Name) {
     $Release.assets | Where-Object { $_.name -eq $Name } | Select-Object -First 1
 }
 
+# Whether a stable release has a Windows installer yet.
+function Test-StableForWindows($Releases) {
+    foreach ($release in $Releases) {
+        if ($release.draft -or $release.prerelease) { continue }
+        if (Get-Asset $release $Installer) { return $true }
+    }
+    return $false
+}
+
 function Install-SuperVoice([string[]]$Arguments) {
     $channel = 'stable'
     $named = ''
@@ -125,6 +139,15 @@ function Install-SuperVoice([string[]]$Arguments) {
         return 1
     }
     $release = Select-Release @($releases) $channel $version
+    # Windows' first releases are betas. The installer is not passed `--beta`
+    # for one taken here: it would save that the user asked for betas.
+    if (-not $named -and -not $version -and -not (Test-StableForWindows @($releases))) {
+        $beta = Select-Release @($releases) 'beta' ''
+        if (Get-Asset $beta $Installer) {
+            Write-Info "There is no stable release for Windows yet. Installing the latest beta, $($beta.tag_name)."
+            $release = $beta
+        }
+    }
     if (-not $release) {
         if ($version) { Write-Failure "There is no release $version." }
         else { Write-Failure "Could not resolve a $channel release for $Repo." }

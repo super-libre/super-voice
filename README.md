@@ -48,10 +48,10 @@ To build from source, see [CONTRIBUTING.md](./CONTRIBUTING.md).
 You need Windows 11 on x86_64. In PowerShell:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/super-libre/super-voice/main/install.ps1))) --beta
+irm https://raw.githubusercontent.com/super-libre/super-voice/main/install.ps1 | iex
 ```
 
-This installs the app, the daemon and the `voice` command for your user only, with no admin rights.
+This installs the app, the daemon and the `voice` command for your user only, with no admin rights. Until there is a stable release for Windows, you get the latest beta.
 
 Not every local backend has a Windows version yet. The Library shows the ones that do.
 
