@@ -256,6 +256,12 @@ test-gui *args: linux-only-gui
 test-install:
     bash scripts/test-install.sh
 
+# Test which release install.ps1 picks, against made-up releases, in the
+# PowerShell every Windows has.
+[windows]
+test-install-windows:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-install.ps1
+
 # Test scripts/release-notes.sh, which writes a release's notes with Claude,
 # against a stub `gh` and a mock Messages API on localhost (needs python3 and
 # jq). No network, no API key.
