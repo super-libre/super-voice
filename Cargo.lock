@@ -10372,7 +10372,6 @@ dependencies = [
  "parking_lot",
  "reqwest",
  "ring",
- "rustls",
  "semver",
  "serde",
  "serde_json",

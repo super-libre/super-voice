@@ -62,11 +62,6 @@
     reqwest.workspace = true
     # Hashing for content-addressed blobs
     ring = "0.17"
-    rustls = {
-        version = "0.23",
-        default-features = false,
-        features = ["ring", "std", "tls12"]
-    }
     serde.workspace = true
     # `preserve_order` keeps the keys of a JSON file in the order they were
     # written, so an assistant's config that `assistants::configs` rewrites
