@@ -44,6 +44,7 @@ use super_voice_shared::tts::models::voices::VoiceInfo;
 use crate::effects::{self, CorePage, Runner, runner};
 use crate::pages::{Page, PageView, PaletteCommand, SidebarMark};
 use crate::shared::Shared;
+use crate::ui::main_button::MainButton;
 use crate::ui::page_header::PageHeader;
 use crate::ui::settings_row::SettingsRow;
 use crate::ui::toast::{self, Toast};
@@ -650,8 +651,7 @@ impl VoicesPage {
                     .items_center()
                     .flex_wrap()
                     .child(
-                        Button::new("record-voice")
-                            .primary()
+                        MainButton::new("record-voice")
                             .icon(Lucide::Mic)
                             .label(t("record"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -823,8 +823,7 @@ impl VoicesPage {
                 h_flex()
                     .gap_2()
                     .child(
-                        Button::new("save-voice")
-                            .primary()
+                        MainButton::new("save-voice")
                             .label(t("save-voice"))
                             .loading(self.state.saving)
                             .disabled(!self.state.can_save())
@@ -921,8 +920,7 @@ impl VoicesPage {
                             .child(Input::new(&self.rename).aria_label(t("name"))),
                     )
                     .child(
-                        Button::new("save-rename")
-                            .primary()
+                        MainButton::new("save-rename")
                             .label(t("save"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.send(In::Voices(page::Input::CommitRename), window, cx);

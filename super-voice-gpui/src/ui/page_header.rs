@@ -396,12 +396,14 @@ mod tests {
             open,
             backs: backs.clone(),
         };
-        let (window, _) = cx
-            .update(|cx| {
-                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {
-                    cx.new(|_| header)
-                })
+        let opened = cx.update(|cx| {
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |_, cx| {
+                cx.new(|_| header)
             })
+        });
+        let (window, _) = cx
+            .foreground_executor
+            .block_test(opened)
             .expect("the window opens");
         let mut cx = VisualTestContext::from_window(window, cx);
         cx.update(|window, cx| window.render_frame(cx));

@@ -12,6 +12,8 @@
 //! - [`settings_row::SettingsRow`]: title, description and control.
 //! - [`card::Card`]: a bordered surface with a header.
 //! - [`empty_state::EmptyState`]: nothing here yet, and what to do.
+//! - [`fact_list::FactList`]: labels beside their values, in a bordered box.
+//! - [`main_button::MainButton`]: the main button of a page, a card or a dialog.
 //! - [`notice::Notice`]: an icon, a title and a sentence, in a page.
 //! - [`page_header::PageHeader`]: where the page is, its title and actions.
 //! - [`toast`]: the core's notices, as toasts.
@@ -26,8 +28,10 @@
 
 pub mod card;
 pub mod empty_state;
+pub mod fact_list;
 pub mod key_list;
 pub mod list_detail;
+pub mod main_button;
 pub mod microphone;
 pub mod notice;
 pub mod page_header;

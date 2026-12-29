@@ -12,7 +12,6 @@
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::description_list::DescriptionList;
 use gpui_kit::component::link::Link;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
@@ -38,6 +37,8 @@ use super_voice_app_core::state::registry::UninstallError;
 
 use super::table::{kind_icon, state_cell, tiles};
 use super::{LibraryPage, Msg, kind_words, phase_words};
+use crate::ui::fact_list::FactList;
+use crate::ui::main_button::MainButton;
 use crate::ui::notice::Notice;
 use crate::ui::status::{Dot, StatusPill};
 use crate::{t, t_with};
@@ -133,8 +134,7 @@ pub fn actions(row: &Row, more_open: bool, this: &WeakEntity<LibraryPage>, cx: &
     if !row.installed {
         return bar
             .child(
-                Button::new("install")
-                    .primary()
+                MainButton::new("install")
                     .icon(Lucide::Download)
                     .label(t_with("install-backend", &[("value0", &row.name)]))
                     .disabled(!row.installable())
@@ -155,8 +155,7 @@ pub fn actions(row: &Row, more_open: bool, this: &WeakEntity<LibraryPage>, cx: &
     };
     bar.when_some(row.update_to.clone(), |bar, version| {
         bar.child(
-            Button::new("update")
-                .primary()
+            MainButton::new("update")
                 .icon(Lucide::Download)
                 .label(t_with("update-to-version", &[("version", &version)]))
                 .on_click(LibraryPage::press(
@@ -591,44 +590,37 @@ fn facts(row: &Row, cx: &App) -> AnyElement {
         RunsAs::Subprocess => t("native-subprocess"),
         RunsAs::Other(kind) => kind.clone().into(),
     };
-    let mut list = DescriptionList::new()
-        .small()
-        .bordered(true)
-        .columns(1)
-        .label_width(px(136.))
-        .item(t("runs-as"), runs_as, 1);
+    let mut list = FactList::new(px(136.)).fact(t("runs-as"), runs_as);
     if !needs.is_empty() {
-        list = list.item(t("needs"), needs.join(", "), 1);
+        list = list.fact(t("needs"), needs.join(", "));
     }
     // Always, empty too: "nothing, runs offline" is what someone installing
     // a microphone reader looks for.
     list = if reaches.is_empty() {
-        list.item(
+        list.fact(
             t("reaches"),
             div()
                 .text_color(theme.success)
                 .child(t("nothing-runs-offline"))
                 .into_any_element(),
-            1,
         )
     } else {
-        list.item(t("reaches"), mono(reaches.join(", ")), 1)
+        list.fact(t("reaches"), mono(reaches.join(", ")))
     };
     if !license.is_empty() {
-        list = list.item(t("license"), license.clone(), 1);
+        list = list.fact(t("license"), license.clone());
     }
     if let Some(folder) = &row.local_path {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        list = list.item(t("source"), mono(shown_folder(folder, home.as_deref())), 1);
+        list = list.fact(t("source"), mono(shown_folder(folder, home.as_deref())));
     }
     let address = row.repository.clone();
-    list = list.item(
+    list = list.fact(
         t("library-repository"),
         Link::new(SharedString::from(format!("source-{}", row.source)))
             .href(address)
             .child(div().truncate().child(row.source.clone()))
             .into_any_element(),
-        1,
     );
     div().text_sm().child(list).into_any_element()
 }

@@ -44,6 +44,7 @@ use crate::shared::Shared;
 use crate::ui::empty_state::EmptyState;
 use crate::ui::key_list::{self, KeyList, KeyListState};
 use crate::ui::list_detail::ListDetail;
+use crate::ui::main_button::MainButton;
 use crate::ui::toast::{self, Toast};
 use crate::ui::waveform::{Levels, Waveform};
 use crate::ui::width;
@@ -529,14 +530,13 @@ impl Render for NotesPage {
 
 // The list.
 impl NotesPage {
-    fn record_button(&self, cx: &mut Context<Self>) -> Button {
+    fn record_button(&self, cx: &mut Context<Self>) -> MainButton {
         let blocked = self.record_blocked(cx);
-        Button::new("record")
-            .primary()
+        MainButton::new("record")
             .icon(IconName::Mic)
             .label(t("record"))
             .disabled(blocked.is_some())
-            .when_some(blocked, Button::tooltip)
+            .when_some(blocked, MainButton::tooltip)
             .on_click(Self::press(Input::Record, cx))
     }
 
@@ -964,8 +964,7 @@ impl NotesPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
-        let stop = Button::new("stop-take")
-            .primary()
+        let stop = MainButton::new("stop-take")
             .icon(IconName::Square)
             .label(if take.stopping {
                 t("stopping")

@@ -10,7 +10,6 @@
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::description_list::DescriptionList;
 use gpui_kit::component::link::Link;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
@@ -27,6 +26,7 @@ use crate::effects::{self, CorePage, Runner, runner};
 use crate::pages::{Page, PageView};
 use crate::shared::Shared;
 use crate::ui::card::Card;
+use crate::ui::fact_list::FactList;
 use crate::ui::page_header::PageHeader;
 use crate::ui::toast::{self, Toast};
 use crate::ui::width;
@@ -153,14 +153,9 @@ impl AboutPage {
                 .into_any_element()
         });
         let system = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
-        let mut list = DescriptionList::new()
-            .small()
-            .bordered(true)
-            .columns(1)
-            .label_width(px(120.))
-            .item(t("about-app"), version(), 1);
+        let mut list = FactList::new(px(120.)).fact(t("about-app"), version());
         if let Some(commit) = commit {
-            list = list.item(t("about-commit"), commit, 1);
+            list = list.fact(t("about-commit"), commit);
         }
         Card::new()
             .title(t("version"))
@@ -174,13 +169,10 @@ impl AboutPage {
             // The values in the labels' size, which the list leaves to its
             // parent.
             .child(
-                div()
-                    .text_sm()
-                    .child(list.item(t("about-daemon"), daemon, 1).item(
-                        t("about-system"),
-                        system,
-                        1,
-                    )),
+                div().text_sm().child(
+                    list.fact(t("about-daemon"), daemon)
+                        .fact(t("about-system"), system),
+                ),
             )
     }
 

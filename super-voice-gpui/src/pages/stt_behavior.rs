@@ -40,6 +40,7 @@ use crate::effects::{self, CorePage, Runner, runner};
 use crate::pages::word_rules::WordRulesEditor;
 use crate::pages::{Page, PageView, PaletteCommand, take};
 use crate::shared::Shared;
+use crate::ui::main_button::MainButton;
 use crate::ui::page_header::PageHeader;
 use crate::ui::settings_row::SettingsRow;
 use crate::ui::toast::{self, Toast};
@@ -773,14 +774,15 @@ impl BehaviorPage {
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.send_test(test::Input::Stop, window, cx);
                 }))
+                .into_any_element()
         } else {
-            Button::new("test-recording")
-                .primary()
+            MainButton::new("test-recording")
                 .icon(IconName::Mic)
                 .label(t("test-recording"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.send_test(test::Input::Start, window, cx);
                 }))
+                .into_any_element()
         };
         let live =
             (!self.test.preview.is_empty()).then(|| {

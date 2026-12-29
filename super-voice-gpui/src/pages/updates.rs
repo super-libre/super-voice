@@ -34,6 +34,7 @@ use crate::pages::{Page, PageView, PaletteCommand, SidebarMark};
 use crate::runtime;
 use crate::shared::{Navigator, Shared};
 use crate::ui::card::Card;
+use crate::ui::main_button::MainButton;
 use crate::ui::page_header::PageHeader;
 use crate::ui::settings_row::SettingsRow;
 use crate::ui::toast::{self, Toast};
@@ -420,8 +421,7 @@ impl UpdatesPage {
     fn offered(&self, tag: &str, cx: &mut Context<Self>) -> AnyElement {
         let can_start = self.state.can_start_update();
         let row = SettingsRow::new(t_with("update-ready-to-install", &[("tag", tag)])).control(
-            Button::new("start-update")
-                .primary()
+            MainButton::new("start-update")
                 .icon(IconName::ArrowDown)
                 .label(t_with("update-to-tag", &[("tag", tag)]))
                 .disabled(!can_start)
@@ -493,8 +493,7 @@ impl UpdatesPage {
             .when(restart, |body| {
                 body.child(
                     SettingsRow::new(t("restart-super-voice-to-finish-the-update")).control(
-                        Button::new("restart")
-                            .primary()
+                        MainButton::new("restart")
                             .icon(IconName::RotateCw)
                             .label(t("restart"))
                             .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),

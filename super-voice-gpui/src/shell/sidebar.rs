@@ -1111,14 +1111,16 @@ mod tests {
             cx: &mut TestAppContext,
         ) -> (VisualTestContext, Entity<Pages>) {
             cx.update(gpui_kit::init);
-            let (window, pages) = cx
-                .update(|cx| {
-                    let mut nav = nav(cx);
-                    change(&mut nav);
-                    gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {
-                        cx.new(|_| Pages { nav, size })
-                    })
+            let opened = cx.update(|cx| {
+                let mut nav = nav(cx);
+                change(&mut nav);
+                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |_, cx| {
+                    cx.new(|_| Pages { nav, size })
                 })
+            });
+            let (window, pages) = cx
+                .foreground_executor
+                .block_test(opened)
                 .expect("the window opens");
             let mut cx = VisualTestContext::from_window(window, cx);
             draw(&mut cx);

@@ -81,6 +81,7 @@ use crate::ui::card::Card;
 use crate::ui::code_line;
 use crate::ui::empty_state::EmptyState;
 use crate::ui::key_list::{self, KeyList, KeyListState};
+use crate::ui::main_button::MainButton;
 use crate::ui::page_header::PageHeader;
 use crate::ui::settings_row::SettingsRow;
 use crate::ui::status::{Chip, Dot, StatusPill, UpdatePill};
@@ -501,8 +502,12 @@ impl AssistantsPage {
                 opener.focus(window, cx);
             }
             match wanted {
-                Some(Open::Connect) => window.open_dialog(cx, connect_dialog(this)),
-                Some(Open::Key) => window.open_dialog(cx, key_dialog(this)),
+                Some(Open::Connect) => {
+                    window.open_dialog(cx, connect_dialog(this));
+                }
+                Some(Open::Key) => {
+                    window.open_dialog(cx, key_dialog(this));
+                }
                 None => {}
             }
             opening.set(false);
@@ -851,14 +856,13 @@ impl AssistantsPage {
 
     /// The Update button of an assistant's page, while its plugin is out of
     /// date or updating: no question first, as nothing is taken away.
-    fn update_button(&self, assistant: &Assistant, cx: &mut Context<Self>) -> Option<Button> {
+    fn update_button(&self, assistant: &Assistant, cx: &mut Context<Self>) -> Option<MainButton> {
         let id = assistant.id;
         let updating = self.state.updating.contains(&id);
         if !updating && !page::plugin_out_of_date(assistant) {
             return None;
         }
-        let button = Button::new(element_id("update-plugin", assistant_key(id)))
-            .primary()
+        let button = MainButton::new(element_id("update-plugin", assistant_key(id)))
             .label(if updating {
                 t("updating-plugin")
             } else {
@@ -1493,8 +1497,7 @@ fn connect_dialog(
                             .on_click(send(Input::CancelConnect)),
                     )
                     .child(
-                        Button::new("connect")
-                            .primary()
+                        MainButton::new("connect")
                             .label(if connecting {
                                 t("connecting-assistant")
                             } else {
@@ -1567,8 +1570,7 @@ fn key_dialog(
                                     .on_click(send(Input::CloseKey)),
                             )
                             .child(
-                                Button::new("create-key")
-                                    .primary()
+                                MainButton::new("create-key")
                                     .label(if creating {
                                         t("creating-key")
                                     } else {
@@ -1587,8 +1589,7 @@ fn key_dialog(
                 .child(made_key(&made, cx))
                 .footer(
                     DialogFooter::new().child(
-                        Button::new("done-key")
-                            .primary()
+                        MainButton::new("done-key")
                             .label(t("done"))
                             .on_click(send(Input::CloseKey)),
                     ),
@@ -1854,19 +1855,21 @@ mod tests {
             plugin: None,
         };
         cx.update(gpui_kit::init);
-        let (window, page) = cx
-            .update(|cx| {
-                let down = DaemonStatus::Error("down".into());
-                let shared = Shared {
-                    connection: cx.new(|_| Connection::fixed(down)),
-                    readiness: cx.new(|_| Readiness::new()),
-                    setup: cx.new(|_| Setup::fixed(SetupState::new(Pane::DeviceControl))),
-                    nav: Navigator(WeakEntity::new_invalid()),
-                };
-                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| AssistantsPage::new(Page::Assistants, &shared, window, cx))
-                })
+        let opened = cx.update(|cx| {
+            let down = DaemonStatus::Error("down".into());
+            let shared = Shared {
+                connection: cx.new(|_| Connection::fixed(down)),
+                readiness: cx.new(|_| Readiness::new()),
+                setup: cx.new(|_| Setup::fixed(SetupState::new(Pane::DeviceControl))),
+                nav: Navigator(WeakEntity::new_invalid()),
+            };
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| AssistantsPage::new(Page::Assistants, &shared, window, cx))
             })
+        });
+        let (window, page) = cx
+            .foreground_executor
+            .block_test(opened)
             .expect("the window opens");
         let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
         cx.update(|window, cx| {

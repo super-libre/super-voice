@@ -8,7 +8,6 @@
 //! v_flex().child(microphone::why(cx)).child(microphone::allow(&shared.setup, compact)).child(microphone::footer(card, cx))
 //! ```
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, App, Entity, IntoElement, ParentElement as _, Styled as _, div};
@@ -16,6 +15,7 @@ use super_voice_app_core::pages::setup::{Input, TypedCard};
 
 use crate::setup::Setup;
 use crate::t;
+use crate::ui::main_button::MainButton;
 use crate::ui::typing;
 
 /// Why the daemon hears nothing.
@@ -33,8 +33,7 @@ pub fn allow(setup: &Entity<Setup>, compact: bool) -> AnyElement {
     let setup = setup.clone();
     h_flex()
         .child(
-            Button::new("allow-microphone")
-                .primary()
+            MainButton::new("allow-microphone")
                 .icon(IconName::Mic)
                 .label(t("allow-microphone"))
                 .when(compact, Sizable::small)

@@ -198,7 +198,7 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
     } else {
         crate::WINDOW_SIZE.1
     };
-    let (handle, shell) = cx.update(|cx| {
+    let opened = cx.update(|cx| {
         let services = Services {
             connection: cx.new(|_| Connection::fixed(status)),
             readiness: cx.new(|_| {
@@ -233,10 +233,12 @@ fn shoot(shot: &Shot) -> anyhow::Result<()> {
             focus: false,
             ..crate::window_options(cx)
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| Shell::new(shot.page, services, false, window, cx))
+        let page = shot.page;
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| Shell::new(page, services, false, window, cx))
         })
-    })?;
+    });
+    let (handle, shell) = cx.foreground_executor().block_test(opened)?;
     // A first frame, so what the scenes open knows the window's size.
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
     cx.update_window(handle, |_, window, cx| {

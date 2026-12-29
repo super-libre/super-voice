@@ -37,6 +37,7 @@ use crate::shared::Shared;
 use crate::ui::empty_state::EmptyState;
 use crate::ui::key_list::{self, KeyList, KeyListState};
 use crate::ui::list_detail::ListDetail;
+use crate::ui::main_button::MainButton;
 use crate::ui::page_header::PageHeader;
 use crate::ui::status::{Dot, StatusPill};
 use crate::ui::toast::{self, Toast};
@@ -411,8 +412,7 @@ impl Render for ContextsPage {
             // Alone, the editor's Save sits on the back button's row too, in
             // reach without scrolling.
             panes = panes.back_actions(
-                Button::new("save-context-top")
-                    .primary()
+                MainButton::new("save-context-top")
                     .small()
                     .label(t("save"))
                     .loading(draft.saving)
@@ -592,8 +592,7 @@ impl ContextsPage {
             EmptyState::new(Lucide::BookOpenText, t("no-contexts-yet"))
                 .description(t("contexts-add-one"))
                 .action(
-                    Button::new("new-context-empty")
-                        .primary()
+                    MainButton::new("new-context-empty")
                         .small()
                         .icon(IconName::Plus)
                         .label(t("new-context"))
@@ -725,8 +724,7 @@ impl ContextsPage {
                     .on_click(Self::press(Input::CancelEdit, cx)),
             )
             .child(
-                Button::new("save-context")
-                    .primary()
+                MainButton::new("save-context")
                     .label(if saving {
                         t("saving-progress")
                     } else {

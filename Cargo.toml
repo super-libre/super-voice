@@ -223,12 +223,12 @@
 # and its text shaping and layout; the app and everything else stay quick to
 # rebuild. A profile only takes effect in the workspace's root manifest.
 [profile.dev.package]
+  gpui              = { opt-level = 3 }
   gpui-base         = { opt-level = 3 }
   gpui-component    = { opt-level = 3 }
   gpui-kit          = { opt-level = 3 }
   gpui-kit-assets   = { opt-level = 3 }
-  gpui-pre          = { opt-level = 3 }
-  gpui-pre-platform = { opt-level = 3 }
+  gpui_platform     = { opt-level = 3 }
   rustybuzz         = { opt-level = 3 }
   taffy             = { opt-level = 3 }
   ttf-parser        = { opt-level = 3 }
