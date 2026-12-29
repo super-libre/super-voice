@@ -3,10 +3,11 @@
 //!
 //! The kit draws one look of window buttons for Windows and Linux: squares as
 //! tall as the bar, with a red close button that fills the window's rounded
-//! corner. It has no way to style them or leave them out, so this bar does
-//! what the kit's does on Linux, with round buttons, all filled the same when
-//! hovered, as COSMIC and GNOME draw theirs. GNOME has the app draw its own
-//! buttons whatever the app asks for, so they are drawn here on every desktop.
+//! corner. It can leave them out (`window_controls(false)`) but not style
+//! them, so this bar does what the kit's does on Linux, with round buttons,
+//! all filled the same when hovered, as COSMIC and GNOME draw theirs. GNOME
+//! has the app draw its own buttons whatever the app asks for, so they are
+//! drawn here on every desktop.
 //!
 //! It has the part of the kit's API that [`super::title_bar`] uses, so that
 //! file reads the same on every platform.
@@ -426,12 +427,14 @@ mod tests {
         let page = Page {
             closes: closes.clone(),
         };
-        let (window, _) = cx
-            .update(|cx| {
-                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {
-                    cx.new(|_| page)
-                })
+        let opened = cx.update(|cx| {
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| page)
             })
+        });
+        let (window, _) = cx
+            .foreground_executor
+            .block_test(opened)
             .expect("the window opens");
         cx.simulate_window_decorations_change(window, decorations);
         let mut cx = VisualTestContext::from_window(window, cx);

@@ -43,6 +43,7 @@ use crate::shared::Shared;
 use crate::ui::empty_state::EmptyState;
 use crate::ui::key_list::{self, KeyList, KeyListState};
 use crate::ui::list_detail::ListDetail;
+use crate::ui::main_button::MainButton;
 use crate::ui::page_header::PageHeader;
 use crate::ui::toast::{self, Toast};
 use crate::ui::width;
@@ -784,8 +785,7 @@ impl ClipsPage {
         let playing = self.state.playing.as_ref().filter(|p| p.id == clip.id);
         let position = playing.and_then(Playing::position).unwrap_or_default();
         let play = if playing.is_some_and(|p| p.paused) {
-            Button::new("resume-clip")
-                .primary()
+            MainButton::new("resume-clip")
                 .icon(IconName::Play)
                 .accessibility_label(t("play"))
                 .tooltip(t("play"))
@@ -793,8 +793,7 @@ impl ClipsPage {
                     this.send(In::Clips(page::Input::Resume), window, cx);
                 }))
         } else if playing.is_some() {
-            Button::new("pause-clip")
-                .primary()
+            MainButton::new("pause-clip")
                 .icon(IconName::Pause)
                 .accessibility_label(t("pause"))
                 .tooltip(t("pause"))
@@ -805,8 +804,7 @@ impl ClipsPage {
                 }))
         } else {
             let id = clip.id.clone();
-            Button::new("play-clip")
-                .primary()
+            MainButton::new("play-clip")
                 .icon(IconName::Play)
                 .accessibility_label(t("play"))
                 .tooltip(t("play"))
@@ -911,8 +909,7 @@ impl ClipsPage {
                             ),
                     )
                     .child(
-                        Button::new("make-clip")
-                            .primary()
+                        MainButton::new("make-clip")
                             .label(t("make-clip"))
                             .disabled(!ready || words == 0)
                             .on_click(cx.listener(|this, _, window, cx| this.make(window, cx))),

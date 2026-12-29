@@ -27,15 +27,22 @@
 [dependencies]
     # The UI: GPUI, which gpui-kit re-exports, and the kit's components.
     #
-    # 0.11.0 (2026-11-23) is the newest release, and it pins GPUI exactly:
-    # `gpui-pre =0.3.14`, Longbridge's weekly snapshot of Zed's crates/gpui
-    # (Zed publishes none). Pinned exactly here too, since most of the kit's
-    # weekly releases break something small: bump on purpose, with its
-    # release notes, never by `cargo update`. It needs Rust 1.92 or newer.
+    # 1.2.0 (2026-12-28) is on Zed's own GPUI releases: the official `gpui
+    # 0.3.0`, the newest there is, and its platform crates, pinned exactly by
+    # the kit. Only `gpui-pre-macros` is left of the snapshots the kit used
+    # before; its `gpui-pre` feature, on by default, keeps its name and picks
+    # the official crates. The kit's `gpui-fast` feature, which we leave off,
+    # draws with Longbridge's own fork of GPUI instead.
+    #
+    # Pinned exactly here too. The kit's own API is stable from 1.0, but a
+    # minor release of it may bring a new GPUI, whose API is not, and may
+    # change how a component looks: bump on purpose, with its release notes
+    # and the pages' pictures before and after (`just app-shot`), never by
+    # `cargo update`. It needs Rust 1.100 or newer.
     #
     # Default features: components, the default Lucide icons, and X11 beside
     # Wayland on Linux, which the app before this one had too.
-    gpui-kit = "=0.11.0"
+    gpui-kit = "=1.2.0"
     # When a clip was made, and today, for its row.
     chrono.workspace = true
     # The user's home folder, which a session's folder is shown under as `~`.
@@ -71,7 +78,7 @@
 # Clicks on the Linux title bar in tests, in a window that is never shown
 # (src/shell/linux_title_bar.rs).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-    gpui-kit = { version = "=0.11.0", features = ["test-support"] }
+    gpui-kit = { version = "=1.2.0", features = ["test-support"] }
 
 # `--notify`: posting the daemon's banners as Super Voice
 # (src/macos/notifier.rs), and answering the quit Apple event

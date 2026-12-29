@@ -1,0 +1,5 @@
+# The app's main buttons are `ui::main_button::MainButton`, which is pale while
+# it is disabled. The kit's own is not.
+disallowed-methods = [
+    { path = "gpui_component::button::ButtonVariants::primary", reason = "use `ui::main_button::MainButton`" },
+]

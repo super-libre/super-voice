@@ -20,7 +20,7 @@
         "progress_bar.background": "#4f46e5",
         "scrollbar.background": "#ffffff00",
         "chart.1": "#4f46e5",
-        "selection.background": "#a5b4fc",
+        "selection.background": "#a5b4fc4d",
         "link.foreground": "#4f46e5",
         "link.hover.foreground": "#4338ca",
         "link.active.foreground": "#3730a3"
@@ -42,7 +42,7 @@
         "progress_bar.background": "#818cf8",
         "scrollbar.background": "#0a0a0a00",
         "chart.1": "#818cf8",
-        "selection.background": "#4338ca",
+        "selection.background": "#4338ca4d",
         "link.foreground": "#a5b4fc",
         "link.hover.foreground": "#c7d2fe",
         "link.active.foreground": "#818cf8"

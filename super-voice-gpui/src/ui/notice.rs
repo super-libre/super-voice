@@ -111,12 +111,14 @@ mod tests {
     /// How tall the notice is.
     fn height(title: &'static str, width: Pixels, cx: &mut TestAppContext) -> Pixels {
         cx.update(gpui_kit::init);
-        let (window, _) = cx
-            .update(|cx| {
-                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {
-                    cx.new(|_| Page { title, width })
-                })
+        let opened = cx.update(|cx| {
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |_, cx| {
+                cx.new(|_| Page { title, width })
             })
+        });
+        let (window, _) = cx
+            .foreground_executor
+            .block_test(opened)
             .expect("the window opens");
         let mut cx = VisualTestContext::from_window(window, cx);
         cx.update(|window, cx| window.render_frame(cx));

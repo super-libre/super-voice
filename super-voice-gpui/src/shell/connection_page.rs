@@ -8,10 +8,9 @@
 //! About) stay open in the sidebar.
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::description_list::DescriptionList;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -27,6 +26,8 @@ use crate::connection::Connection;
 use crate::t;
 use crate::ui::code_line;
 use crate::ui::empty_state::EmptyState;
+use crate::ui::fact_list::FactList;
+use crate::ui::main_button::MainButton;
 use crate::ui::width::{self, WindowSize};
 
 /// The column's width, when the content leaves room for it.
@@ -60,13 +61,9 @@ pub fn render(
             .pt_2()
             .text_sm()
             .child(
-                DescriptionList::new()
-                    .small()
-                    .bordered(true)
-                    .columns(1)
-                    .label_width(px(if narrow { 72. } else { 120. }))
-                    .item(t("status"), status, 1)
-                    .item(t(ADDRESS_LABEL), socket, 1),
+                FactList::new(px(if narrow { 72. } else { 120. }))
+                    .fact(t("status"), status)
+                    .fact(t(ADDRESS_LABEL), socket),
             )
             .into_any_element(),
     );
@@ -112,8 +109,7 @@ fn steps(fix: Fix, connection: &Entity<Connection>, narrow: bool, cx: &App) -> V
             body.push(step(
                 2,
                 "connection-ask-again",
-                Button::new("retry-authorization")
-                    .primary()
+                MainButton::new("retry-authorization")
                     .icon(IconName::RefreshCw)
                     .label(t("retry-authorization"))
                     .on_click(send(Input::RetryAuthorization))
@@ -149,8 +145,7 @@ fn steps(fix: Fix, connection: &Entity<Connection>, narrow: bool, cx: &App) -> V
                 EmptyState::new(Lucide::ServerOff, t("connection-switched-off-title"))
                     .description(t("super-voice-s-background-service-is-switched"))
                     .action(
-                        Button::new("open-login-items")
-                            .primary()
+                        MainButton::new("open-login-items")
                             .label(t("open-login-items"))
                             .on_click(send(Input::OpenLoginItems)),
                     )
@@ -162,8 +157,7 @@ fn steps(fix: Fix, connection: &Entity<Connection>, narrow: bool, cx: &App) -> V
                 EmptyState::new(Lucide::ServerOff, t("connection-not-registered-title"))
                     .description(t("super-voice-s-background-service-is-not"))
                     .action(
-                        Button::new("register")
-                            .primary()
+                        MainButton::new("register")
                             .label(t("register"))
                             .on_click(send(Input::Register)),
                     )

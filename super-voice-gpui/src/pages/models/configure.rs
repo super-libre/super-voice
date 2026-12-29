@@ -35,6 +35,7 @@ use super_voice_shared::models::contexts::DictationContext;
 use super::pickers::{Choice, PickerKey};
 use super::{In, ModelsPage};
 use crate::effects::{CorePage as _, Runner, runner};
+use crate::ui::main_button::MainButton;
 use crate::ui::settings_row::SettingsRow;
 use crate::ui::width::{self, WindowSize};
 use crate::{t, t_with};
@@ -128,18 +129,14 @@ impl ModelsPage {
                 .size(sheet_width(window))
                 .title(title)
                 .child(view.clone())
-                .footer(
-                    h_flex().w_full().justify_end().child(
-                        Button::new("configure-done")
-                            .primary()
-                            .label(t("done"))
-                            .on_click(move |_, window, cx| {
-                                window.close_sheet(cx);
-                                _ = on_done
-                                    .update(cx, |page, cx| page.configure_closed(window, cx));
-                            }),
+                .footer(h_flex().w_full().justify_end().child(
+                    MainButton::new("configure-done").label(t("done")).on_click(
+                        move |_, window, cx| {
+                            window.close_sheet(cx);
+                            _ = on_done.update(cx, |page, cx| page.configure_closed(window, cx));
+                        },
                     ),
-                )
+                ))
                 .on_close(move |_, window, cx| {
                     _ = on_close.update(cx, |page, cx| page.configure_closed(window, cx));
                 })
@@ -548,8 +545,7 @@ impl ModelsPage {
                 .gap_2()
                 .child(Input::new(&state).mask_toggle().flex_1())
                 .child(
-                    Button::new(SharedString::from(format!("save-{}", secret.name)))
-                        .primary()
+                    MainButton::new(SharedString::from(format!("save-{}", secret.name)))
                         .label(t("save"))
                         .disabled(typed.is_empty())
                         .on_click(save),

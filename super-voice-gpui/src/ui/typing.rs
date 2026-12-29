@@ -8,7 +8,6 @@
 //! v_flex().child(typing::why(cx)).child(typing::steps(&shared.setup, compact, cx)).child(typing::footer(card, cx))
 //! ```
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -18,6 +17,7 @@ use gpui_kit::{
 use super_voice_app_core::pages::setup::{Input, TypedCard};
 
 use crate::setup::Setup;
+use crate::ui::main_button::MainButton;
 use crate::{t, t_with};
 
 /// Why the daemon can't type, and where the words go meanwhile.
@@ -35,8 +35,7 @@ pub fn steps(setup: &Entity<Setup>, compact: bool, cx: &App) -> AnyElement {
     let pane = t(state.pane.key());
     let open = {
         let setup = setup.clone();
-        Button::new("open-typing-pane")
-            .primary()
+        MainButton::new("open-typing-pane")
             .icon(IconName::ExternalLink)
             .label(t_with("typing-open-pane-button", &[("pane", &pane)]))
             .when(compact, Sizable::small)

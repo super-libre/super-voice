@@ -18,7 +18,7 @@ use gpui_kit::component::progress::Progress;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -42,6 +42,7 @@ use super::{In, ModelsPage};
 use crate::effects::CorePage as _;
 use crate::pages::Page;
 use crate::ui::card::Card;
+use crate::ui::main_button::MainButton;
 use crate::ui::status::StatusPill;
 use crate::ui::width;
 use crate::{t, t_with};
@@ -583,15 +584,18 @@ impl ModelsPage {
                 .disabled(card.busy)
                 .on_click(cx.listener(move |page, _, window, cx| {
                     page.send(In::Models(page::Input::Unload(stage)), window, cx);
-                })),
-            _ => Button::new(SharedString::from(format!("load-{stage}")))
-                .primary()
+                }))
+                .when(compact, Sizable::small)
+                .into_any_element(),
+            _ => MainButton::new(SharedString::from(format!("load-{stage}")))
                 .icon(IconName::Play)
                 .label(t("load-model"))
                 .disabled(!card.can_load)
                 .on_click(cx.listener(move |page, _, window, cx| {
                     page.send(In::Models(page::Input::Load(stage)), window, cx);
-                })),
+                }))
+                .when(compact, Sizable::small)
+                .into_any_element(),
         };
         section(cx)
             .child(
@@ -612,7 +616,7 @@ impl ModelsPage {
                             })
                             .children(lines),
                     )
-                    .child(if compact { button.small() } else { button }),
+                    .child(button),
             )
             .into_any_element()
     }

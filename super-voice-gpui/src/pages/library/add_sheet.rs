@@ -25,6 +25,7 @@ use super_voice_app_core::state::registry::{AddSource, PreviewState};
 
 use super::{LibraryPage, Msg, Sheet, inspector, phase_words};
 use crate::effects::CorePage as _;
+use crate::ui::main_button::MainButton;
 use crate::ui::width::{self, WindowSize};
 use crate::{t, t_with};
 
@@ -266,8 +267,7 @@ fn footer(page: &LibraryPage, this: &WeakEntity<LibraryPage>, cx: &App) -> AnyEl
                 .on_click(|_, window, cx| window.close_sheet(cx)),
         )
         .child(
-            Button::new("add-install")
-                .primary()
+            MainButton::new("add-install")
                 .icon(Lucide::Download)
                 .label(label)
                 .loading(running)

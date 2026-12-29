@@ -33,6 +33,7 @@ use crate::pages::word_rules::WordRulesEditor;
 use crate::pages::{Page, PageView, PaletteCommand};
 use crate::shared::Shared;
 use crate::ui::card::Card;
+use crate::ui::main_button::MainButton;
 use crate::ui::page_header::PageHeader;
 use crate::ui::settings_row::SettingsRow;
 use crate::ui::status::{Dot, StatusPill};
@@ -378,14 +379,14 @@ impl TtsBehaviorPage {
         // Speak is off on empty text rather than sending it: the daemon
         // refuses an empty utterance. While anything speaks, Stop.
         let action = if saying == Saying::Nothing {
-            Button::new("speak")
-                .primary()
+            MainButton::new("speak")
                 .icon(IconName::Play)
                 .label(t("speak"))
                 .disabled(!speech::can_speak(&self.speech))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.send(In::Speech(speech::Input::Speak), window, cx);
                 }))
+                .into_any_element()
         } else {
             Button::new("stop-speaking")
                 .danger()
@@ -394,6 +395,7 @@ impl TtsBehaviorPage {
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.send(In::Speech(speech::Input::Stop), window, cx);
                 }))
+                .into_any_element()
         };
         // A floor under any sound at all, so quiet speech still moves it.
         let level = self.speech.level;

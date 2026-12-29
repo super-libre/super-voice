@@ -100,10 +100,13 @@ fn run() {
             let opened = gpui_kit::open_window(window_options(cx), cx, |window, cx| {
                 cx.new(|cx| Shell::new(Page::SttModels, services, true, window, cx))
             });
-            if let Err(e) = opened {
-                log::error!("could not open the window: {e:#}");
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(e) = opened.await {
+                    log::error!("could not open the window: {e:#}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
 }
 
