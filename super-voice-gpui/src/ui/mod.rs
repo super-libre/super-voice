@@ -12,6 +12,7 @@
 //! - [`settings_row::SettingsRow`]: title, description and control.
 //! - [`card::Card`]: a bordered surface with a header.
 //! - [`empty_state::EmptyState`]: nothing here yet, and what to do.
+//! - [`notice::Notice`]: an icon, a title and a sentence, in a page.
 //! - [`page_header::PageHeader`]: where the page is, its title and actions.
 //! - [`toast`]: the core's notices, as toasts.
 //! - [`code_line`]: a command to copy, in the monospace font.
@@ -28,6 +29,7 @@ pub mod empty_state;
 pub mod key_list;
 pub mod list_detail;
 pub mod microphone;
+pub mod notice;
 pub mod page_header;
 pub mod settings_row;
 pub mod status;

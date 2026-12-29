@@ -11,7 +11,6 @@
 //! The same parts beside the table, in a sheet, and on a page of their own.
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::description_list::DescriptionList;
 use gpui_kit::component::link::Link;
@@ -39,6 +38,7 @@ use super_voice_app_core::state::registry::UninstallError;
 
 use super::table::{kind_icon, state_cell, tiles};
 use super::{LibraryPage, Msg, kind_words, phase_words};
+use crate::ui::notice::Notice;
 use crate::ui::status::{Dot, StatusPill};
 use crate::{t, t_with};
 
@@ -300,36 +300,38 @@ fn notice(row: &Row, cx: &App) -> Option<AnyElement> {
     let id = SharedString::from(format!("notice-{}", row.source));
     let warning = |icon: Icon| icon.text_color(theme.warning);
     let error = || Icon::new(IconName::CircleX).text_color(theme.danger);
-    let alert = match &row.state {
-        RowState::CannotRun(reason) => match reason {
-            Some(reason) => {
-                Alert::new(id, reason.clone()).title(t("this-backend-cannot-run-on-this-computer"))
+    let notice = match &row.state {
+        RowState::CannotRun(reason) => {
+            let icon = warning(IconName::TriangleAlert.into());
+            let title = t("this-backend-cannot-run-on-this-computer");
+            match reason {
+                Some(reason) => Notice::new(id, icon, reason.clone()).title(title),
+                None => Notice::new(id, icon, title),
             }
-            None => Alert::new(id, t("this-backend-cannot-run-on-this-computer")),
         }
-        .icon(warning(IconName::TriangleAlert.into())),
-        RowState::NeedsNewerApp(version) => Alert::new(
+        RowState::NeedsNewerApp(version) => Notice::new(
             id,
+            warning(IconName::TriangleAlert.into()),
             match version {
                 Some(version) => format!("{} ({version})", t("needs-a-newer-super-voice")).into(),
                 None => t("needs-a-newer-super-voice"),
             },
+        ),
+        RowState::NeedsKey => Notice::new(
+            id,
+            warning(Lucide::KeyRound.into()),
+            t_with("library-key-notice", &[("backend", &row.name)]),
         )
-        .icon(warning(IconName::TriangleAlert.into())),
-        RowState::NeedsKey => {
-            Alert::new(id, t_with("library-key-notice", &[("backend", &row.name)]))
-                .icon(warning(Lucide::KeyRound.into()))
-                .title(t("api-key-required"))
-        }
+        .title(t("api-key-required")),
         RowState::Failed(message) => {
-            Alert::new(id, t_with("failed-detail", &[("err", message)])).icon(error())
+            Notice::new(id, error(), t_with("failed-detail", &[("err", message)]))
         }
         _ => {
             let failed = row.uninstall_error.as_ref()?;
-            Alert::new(id, not_uninstalled(failed, &row.name)).icon(error())
+            Notice::new(id, error(), not_uninstalled(failed, &row.name))
         }
     };
-    Some(alert.into_any_element())
+    Some(notice.into_any_element())
 }
 
 /// Why `backend` is still installed after Uninstall was pressed.
