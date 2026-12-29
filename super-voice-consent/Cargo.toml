@@ -34,7 +34,7 @@
 [target.'cfg(windows)'.dependencies]
     log.workspace = true
     super-voice-shared = { path = "../super-voice-shared" }
-    windows-sys = { version = "0.61", features = [
+    windows-sys = { version = "0.101", features = [
         "Win32_Foundation",
         "Win32_System_LibraryLoader",
         "Win32_UI_Controls",

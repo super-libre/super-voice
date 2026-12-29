@@ -10370,7 +10370,7 @@ dependencies = [
  "libcosmic",
  "log",
  "super-voice-shared",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winresource",
 ]
 
@@ -10435,7 +10435,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
- "windows-sys 0.59.0",
+ "windows-sys 0.101.0",
  "winresource",
  "wiremock",
  "wl-clipboard-rs",
@@ -10563,7 +10563,7 @@ dependencies = [
  "tokio",
  "utoipa",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
