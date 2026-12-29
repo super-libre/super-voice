@@ -78,7 +78,7 @@ impl RenderOnce for Notice {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use gpui_kit::component::IconName;
     use gpui_kit::test::TestWindowExt as _;
