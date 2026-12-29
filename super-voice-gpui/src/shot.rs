@@ -475,8 +475,8 @@ fn pretend_can_type(scenes: &[&str]) -> Option<bool> {
 /// The shell's made-up state: speech to text ready on Whisper's
 /// `large-v3-turbo`, text to speech downloading `kokoro-82m` (ready with it
 /// in the scene `tts-ready`), an RTX 3090
-/// with 6.1 of its 24 GiB in use; whether the daemon may type as the scenes
-/// say.
+/// with 6.1 of its 24 GiB in use (no GPU in the Library's scene
+/// `library-no-gpu`); whether the daemon may type as the scenes say.
 fn pretend_readiness(scenes: &[&str]) -> ReadinessState {
     let tts_ready = scenes.contains(&"tts-ready");
     // Its model asleep, the last load of it failed.
@@ -548,17 +548,19 @@ fn pretend_readiness(scenes: &[&str]) -> ReadinessState {
             },
         );
     }
-    update(
-        &mut state,
-        Input::GpusRead(vec![GpuInfo {
-            name: "NVIDIA GeForce RTX 3090".into(),
-            vendor: "nvidia".into(),
-            total_bytes: 25_769_803_776,
-            free_bytes: Some(19_220_840_653),
-            used_bytes: Some(6_548_963_123),
-            arch_target: Some("sm_86".into()),
-        }]),
-    );
+    if !scenes.contains(&"library-no-gpu") {
+        update(
+            &mut state,
+            Input::GpusRead(vec![GpuInfo {
+                name: "NVIDIA GeForce RTX 3090".into(),
+                vendor: "nvidia".into(),
+                total_bytes: 25_769_803_776,
+                free_bytes: Some(19_220_840_653),
+                used_bytes: Some(6_548_963_123),
+                arch_target: Some("sm_86".into()),
+            }]),
+        );
+    }
     state
 }
 

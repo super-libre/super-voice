@@ -106,6 +106,9 @@ pub fn update(registry: &mut RegistryState, input: Input) -> Vec<Effect> {
         }
         Input::Check => check(registry),
         Input::Previewed(Ok(preview)) => {
+            if let Some(line) = super::library::log_line(&preview.backend) {
+                log::debug!("{line}");
+            }
             registry.add_preview = PreviewState::Ready(preview);
             Vec::new()
         }

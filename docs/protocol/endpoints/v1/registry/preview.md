@@ -82,9 +82,9 @@ backend, or a daemon older than the field.
 
 **An incompatible host is not an error here.** `/registry/backend/install`
 answers `422 incompatible` because there is nothing it can do; a preview
-answers `200` with `compatibility.compatible = false` and a `reason`, because
-"this machine cannot run it" is the most useful thing a preview can say and
-saying it needs the entry.
+answers `200` with `compatibility.compatible = false`, a `reason` and the
+`cause` the [listing](backends.md) gives, because "this machine cannot run it"
+is the most useful thing a preview can say and saying it needs the entry.
 
 **Nothing is written.** No inflight marker, no background pipeline, nothing on
 disk. Two calls in a row are the same as one, and a preview never conflicts

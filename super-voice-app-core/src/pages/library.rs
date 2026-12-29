@@ -12,6 +12,11 @@
 //! Models page asked for installs like a backend, and its end is that page's
 //! to act on.
 
+mod cannot_run;
+
+pub use cannot_run::CannotRun;
+pub(crate) use cannot_run::log_line;
+
 use super_voice_shared::daemon::http_client::HttpError;
 use super_voice_shared::registry::RegistryListResponse;
 use super_voice_shared::registry::events::{InstallPhase, RegistryEvent};
@@ -225,6 +230,9 @@ pub fn update(
         Input::CatalogLoaded(result) => {
             match result {
                 Ok((list, refresh_error)) => {
+                    for line in list.backends.iter().filter_map(log_line) {
+                        log::debug!("{line}");
+                    }
                     registry.backends = list.backends;
                     registry.generated_at = Some(list.generated_at);
                     registry.last_refresh = Some(match refresh_error {
@@ -832,9 +840,8 @@ pub enum RowState {
     /// From the catalog, and it needs a newer Super Voice: this version,
     /// when the catalog says.
     NeedsNewerApp(Option<String>),
-    /// From the catalog, and this computer can't run it: why, when the
-    /// daemon says.
-    CannotRun(Option<String>),
+    /// From the catalog, and this computer can't run it: why.
+    CannotRun(CannotRun),
 }
 
 /// One framework a backend runs on, or can be installed for.
@@ -1203,7 +1210,7 @@ fn catalog_row(registry: &RegistryState, entry: &RegistryBackend) -> Row {
             RowState::NeedsNewerApp(entry.min_client.clone())
         }
         Installing::Idle if !compatibility.compatible => {
-            RowState::CannotRun(compatibility.reason.clone().filter(|r| !r.is_empty()))
+            RowState::CannotRun(CannotRun::new(compatibility.cause, registry.system))
         }
         Installing::Idle => RowState::Available,
     };
@@ -1343,7 +1350,10 @@ pub fn installing(registry: &RegistryState, source: &str) -> Installing {
 
 #[cfg(test)]
 mod tests {
+    use super_voice_shared::registry::IncompatibleCause;
+
     use super::*;
+    use crate::state::registry::System;
 
     /// An install the daemon took on reads as downloading; its progress, end
     /// and failure follow its id.
@@ -1921,6 +1931,51 @@ mod tests {
         let row = preview_row(&registry, &preview(&["cuda", "vulkan"]));
         assert_eq!(row.local_path, None);
         assert_eq!(named(&row), ["cuda", "vulkan"]);
+    }
+
+    /// A backend this computer can't run says why as the daemon does, in the
+    /// table and in the preview of a repository, and can't be installed.
+    #[test]
+    fn a_backend_that_cannot_run_here_says_why() {
+        let mut voxtral = entry("github.com/x/voxtral", "Voxtral", "transcription", "0.2.1");
+        voxtral.builds.clear();
+        voxtral.compatibility.compatible = false;
+        voxtral.compatibility.reason = Some("no asset for target `x86_64-pc-windows-msvc`".into());
+        voxtral.compatibility.cause = Some(IncompatibleCause::NoBuildForSystem);
+        let registry = RegistryState {
+            system: System::Windows,
+            backends: vec![voxtral.clone()],
+            ..RegistryState::default()
+        };
+        let cannot = RowState::CannotRun(CannotRun::System(System::Windows));
+
+        let listed = row(&registry, &LibraryState::default(), "github.com/x/voxtral");
+        let listed = listed.expect("listed");
+        assert_eq!(listed.state, cannot);
+        assert!(!listed.installable());
+
+        let previewed = PreviewResponse {
+            backend: voxtral,
+            warning: None,
+            runs_on: Vec::new(),
+        };
+        assert_eq!(preview_row(&registry, &previewed).state, cannot);
+    }
+
+    /// The daemon's technical reason goes to the log, naming the backend it is
+    /// about: the page never shows it.
+    #[test]
+    fn the_technical_reason_is_for_the_log() {
+        let mut voxtral = entry("github.com/x/voxtral", "Voxtral", "transcription", "0.2.1");
+        assert_eq!(log_line(&voxtral), None, "it runs here");
+        voxtral.compatibility.compatible = false;
+        voxtral.compatibility.reason = Some("no asset for target `x86_64-pc-windows-msvc`".into());
+        let line = log_line(&voxtral).expect("a line for the log");
+        assert!(line.contains("github.com/x/voxtral"), "{line}");
+        assert!(
+            line.contains("no asset for target `x86_64-pc-windows-msvc`"),
+            "{line}"
+        );
     }
 
     /// The published version is there to switch to only for a folder install

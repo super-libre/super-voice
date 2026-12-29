@@ -7,8 +7,44 @@ use super_voice_shared::daemon::http_client::HttpError;
 use super_voice_shared::registry::events::{InstallError, InstallPhase};
 use super_voice_shared::registry::{Build, RegistryBackend};
 
+/// An operating system the daemon runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum System {
+    Linux,
+    MacOs,
+    Windows,
+}
+
+impl System {
+    /// Its name, the same in every language.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Linux => "Linux",
+            Self::MacOs => "macOS",
+            Self::Windows => "Windows",
+        }
+    }
+}
+
+impl Default for System {
+    /// This computer's.
+    fn default() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::Linux
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RegistryState {
+    /// The system backends run on here: the daemon is on the same computer
+    /// as the app.
+    pub system: System,
     pub backends: Vec<RegistryBackend>,
     pub generated_at: Option<String>,
     pub filters: Filters,

@@ -16,8 +16,11 @@ use super_voice_shared::registry::RegistryListResponse;
 Every backend published to the registry, with the models each serves and whether this \
 machine can run it. `compatibility.compatible` is decided against the host's actual \
 accelerators and this Super Voice's version, so the list reflects what is installable here \
-rather than what exists in general; pass `include_incompatible=true` to see the rest, each \
-with a `compatibility.reason` worth showing the user.
+rather than what exists in general; pass `include_incompatible=true` to see the rest. \
+`compatibility.cause` names what stops each one, for a client to say in the user's \
+language: no build for this system, none for this type of processor, or no GPU here its \
+builds can use. It is absent when it is something else. `compatibility.reason` is the \
+technical detail behind it, for a log.
 
 `needs_client_update` separates the two ways a backend can be blocked: a host that lacks \
 the right GPU will never run it, but a Super Voice one version behind is something the user \

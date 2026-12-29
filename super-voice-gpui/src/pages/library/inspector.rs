@@ -301,14 +301,12 @@ fn notice(row: &Row, cx: &App) -> Option<AnyElement> {
     let warning = |icon: Icon| icon.text_color(theme.warning);
     let error = || Icon::new(IconName::CircleX).text_color(theme.danger);
     let notice = match &row.state {
-        RowState::CannotRun(reason) => {
-            let icon = warning(IconName::TriangleAlert.into());
-            let title = t("this-backend-cannot-run-on-this-computer");
-            match reason {
-                Some(reason) => Notice::new(id, icon, reason.clone()).title(title),
-                None => Notice::new(id, icon, title),
-            }
-        }
+        RowState::CannotRun(why) => Notice::new(
+            id,
+            warning(IconName::TriangleAlert.into()),
+            why.words(&row.name),
+        )
+        .title(t("library-cannot-run-title")),
         RowState::NeedsNewerApp(version) => Notice::new(
             id,
             warning(IconName::TriangleAlert.into()),
