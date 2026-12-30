@@ -476,6 +476,34 @@ fn two_presses_before_a_frame_go_back_two_places(cx: &mut TestAppContext) {
     assert_eq!(place(&shell, &mut cx), LIBRARY);
 }
 
+/// The press reaches the window before it has drawn the page it just went
+/// to. That page is the one Back leaves all the same, and Forward returns to.
+#[gpui_kit::test]
+fn back_right_after_going_to_a_page_returns_to_the_page_before(cx: &mut TestAppContext) {
+    let (shell, mut cx) = connected(cx);
+    go(&shell, Page::Notes, &mut cx);
+    let at = on_the_page(&mut cx);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.go(Page::Library, window, cx));
+        let press = MouseDownEvent {
+            button: MouseButton::Navigate(NavigationDirection::Back),
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        window.dispatch_event(PlatformInput::MouseDown(press), cx);
+    });
+    draw(&mut cx);
+
+    assert_eq!(place(&shell, &mut cx), NOTES);
+    mouse_forward(&mut cx);
+    assert_eq!(place(&shell, &mut cx), LIBRARY);
+    mouse_back(&mut cx);
+    mouse_back(&mut cx);
+    assert_eq!(place(&shell, &mut cx), ABOUT);
+}
+
 #[gpui_kit::test]
 fn a_press_over_the_title_bar_or_the_sidebar_moves_like_anywhere_else(cx: &mut TestAppContext) {
     let (shell, mut cx) = connected(cx);

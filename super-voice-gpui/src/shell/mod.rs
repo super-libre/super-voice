@@ -829,6 +829,9 @@ impl Shell {
     /// that can still be shown, and show it. Nothing happens when there is
     /// none.
     fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The place shown may not be drawn yet, when the press comes right
+        // after the window went there: it is the place the step leaves.
+        self.history.visit(self.place(cx));
         // Out of `self` for the step, which asks the shell what exists.
         let mut history = std::mem::take(&mut self.history);
         let exists = |place: &sidebar::Row| self.place_exists(*place, cx);
@@ -929,10 +932,11 @@ impl Shell {
         self.fit_overlays(size, window, cx);
         self.keep_focus(size, window, cx);
         self.follow_sub_page(cx);
-        // The one place the history is written: whatever changed the place
-        // (a row, the palette, a page opening one of its own), the window
-        // draws it next. After a step back or forward the history is at
-        // this place already, and nothing is written.
+        // The history is written here, as the window draws, and before a
+        // step ([`Self::step`]): whatever changed the place (a row, the
+        // palette, a page opening one of its own), the window draws it
+        // next. After a step back or forward the history is at this place
+        // already, and nothing is written.
         self.history.visit(self.place(cx));
         let content = if self.shows_connection(cx) {
             connection_page::render(&self.shared.connection, window, cx).into_any_element()
