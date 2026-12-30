@@ -34,6 +34,12 @@ impl WordField {
         self.row
     }
 
+    /// The field itself, for a page's tests to read and type in.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn input(&self) -> &Entity<InputState> {
+        &self.input
+    }
+
     /// Put the cursor in it.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
