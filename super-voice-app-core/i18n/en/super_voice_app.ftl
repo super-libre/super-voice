@@ -1074,7 +1074,6 @@ speech-starting = Starting
 speech-not-speaking = Not speaking
 speech-output-level = Output level
 tts-behavior-description = Choose what Read aloud reads, and hear how speech sounds.
-tts-behavior-description-test-only = Type something to hear how speech sounds.
 clip-actions = More for this clip
 delete-clip-ellipsis = Delete…
 delete-clip-named = Delete “{ $name }”?

@@ -18,9 +18,10 @@ still down is dropped, and one typed while Super is still down makes the
 shortcut again. When the shortcut is the daemon's own through the
 `GlobalShortcuts` portal (see [shortcuts](../shortcuts.md)), the portal says
 when it comes up, and the space is typed 150 ms after that, so Super, which
-GNOME does not wait for, is up too. When the shortcut is still down 2 seconds
-after its press, or the portal says it was pressed again before it came up, no
-space is typed, and the dictation is for the session that holds the focus, as
+GNOME does not wait for, is up too. On Windows the daemon sees the keys come up
+itself, and the space is typed 150 ms after the last of them. When the shortcut
+is still down 2 seconds after its press, or the portal says it was pressed again
+before it came up, no space is typed, and the dictation is for the session that holds the focus, as
 with this off. A dictation started any other way, such as
 by COSMIC's shortcut, which runs `voice`, is not told when the keys come up,
 and types the space 300 ms after it starts. A desktop's portal that has not

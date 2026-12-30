@@ -13,8 +13,9 @@
 
 use anyhow::{Result, bail};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyExW, SendInput, VK_SHIFT, VkKeyScanExW,
+    GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyExW, SendInput, VK_CONTROL,
+    VK_INSERT, VK_SHIFT, VkKeyScanExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -22,7 +23,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindow
 ///
 /// # Errors
 /// When Windows takes none or only part of the batch, as when another
-/// program's window that this process may not send to has the focus.
+/// program's window that this process may not send to has the focus, or when
+/// the user held a key such as Win all along ([`super::held_keys`]).
 pub fn type_character(c: char) -> Result<()> {
     let layout = focused_layout();
     let mut units = [0u16; 2];
@@ -48,6 +50,19 @@ pub fn type_character(c: char) -> Result<()> {
         }
     }
     send(&batch).map_err(|e| anyhow::anyhow!("Failed to type {c:?}: {e}"))
+}
+
+/// Press Ctrl+Insert in the app in front, which copies its selection, once the
+/// user holds no key that would make it another. Not Ctrl+C, which in a
+/// terminal with nothing selected interrupts the program running there.
+///
+/// # Errors
+/// When the user held such a key all along, or as [`type_character`].
+pub fn press_copy() -> Result<()> {
+    let [ctrl_down, ctrl_up] = key(VK_CONTROL, focused_layout());
+    // The Insert key itself: without the flag it is the number pad's 0.
+    let insert = |flags| event(VK_INSERT, 0x52, KEYEVENTF_EXTENDEDKEY | flags);
+    send(&[ctrl_down, insert(0), insert(KEYEVENTF_KEYUP), ctrl_up])
 }
 
 /// The keyboard layout of the window that has the focus: the one its keys
@@ -100,10 +115,13 @@ fn event(vk: u16, scan: u16, flags: u32) -> INPUT {
     }
 }
 
-/// Send `batch` in one `SendInput` call.
+/// Send `batch` in one `SendInput` call, once the user holds no key that would
+/// change it. Looked at here, right before the call, since a key that goes
+/// down in between still changes the batch.
 fn send(batch: &[INPUT]) -> Result<()> {
     let count = u32::try_from(batch.len())?;
     let size = i32::try_from(std::mem::size_of::<INPUT>())?;
+    super::held_keys::wait()?;
     // SAFETY: `batch` is `count` initialized events of `size` bytes each.
     let sent = unsafe { SendInput(count, batch.as_ptr(), size) };
     if sent != count {

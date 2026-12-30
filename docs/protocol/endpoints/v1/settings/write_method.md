@@ -21,6 +21,12 @@ needs it fails rather than falling back. Only `auto` walks the chain. Asking
 for a Linux-only method on macOS is rejected outright rather than reported as
 temporarily unavailable.
 
+On Windows the daemon's keys and the user's are one stream, so with Win and Alt
+still down from the shortcut a typed letter would be a Win+Alt combination. So
+each key waits until the user holds no modifier and no Space, up to 10 seconds.
+After that the words of a dictation go to the clipboard, as any that could not
+be typed do (`typing_failed` on [`/events`](../events.md)).
+
 The new method takes effect on the next `/stt/transcribe` request. To
 check that the configured method can actually type — and, for `auto`,
 to learn which backend it resolves to — use

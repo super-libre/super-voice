@@ -58,7 +58,9 @@ Windows has no setting that runs a command on a key, so the daemon registers the
 keys itself, with `RegisterHotKey`, and runs `command` when they are pressed:
 Win+Alt+Space dictates and Win+Alt+Shift+Space reads aloud. Windows keeps
 Win+Space and Win+Shift+Space for switching the input language. The keys are
-registered with `MOD_NOREPEAT`, so a shortcut held down is one press.
+registered with `MOD_NOREPEAT`, so a shortcut held down is one press. What the
+daemon types waits until the user lets go of the keys, so its spaces are never
+the shortcut again (see [`/settings/write_method`](./settings/write_method.md)).
 
 Only one program holds a key combination. When another program holds a
 shortcut's keys, its state is `taken`, and `POST /shortcuts/{id}` answers

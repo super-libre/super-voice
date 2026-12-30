@@ -428,3 +428,141 @@ async fn an_empty_take_with_no_keyboard_is_not_a_failure() {
         .await
         .expect("nothing to type");
 }
+
+// ---------------------------------------------------------------------------
+// The user still holds the shortcut's keys
+// ---------------------------------------------------------------------------
+
+/// How long a key waits in a test whose user lets go: long enough for the
+/// slowest machine, so it is always them who end the wait.
+const THEY_LET_GO: std::time::Duration = std::time::Duration::from_secs(60);
+/// And in one whose user doesn't: not at all, as the wait can only run out.
+const THEY_NEVER_DO: std::time::Duration = std::time::Duration::ZERO;
+
+/// A user who presses the shortcut's keys once `after` is typed, and holds
+/// them for `looks` of the keyboard's looks at them. Every look while they are
+/// down says what is typed by then.
+fn holds_after(
+    after: &'static str,
+    looks: usize,
+) -> (
+    impl Fn(&str) -> bool + Send + Sync + 'static,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_while_held = std::sync::Arc::clone(&seen);
+    let user = move |typed: &str| {
+        let mut seen = seen.lock().expect("looks");
+        let held = typed.chars().count() >= after.chars().count() && seen.len() < looks;
+        if held {
+            seen.push(typed.to_string());
+        }
+        held
+    };
+    (user, seen_while_held)
+}
+
+/// No key is typed while the shortcut's keys are down, whether they were down
+/// from the start or went down in the middle: a space among them would be the
+/// shortcut again. The words arrive whole once they are up.
+#[tokio::test]
+async fn words_wait_until_the_shortcuts_keys_are_up() {
+    for after in ["", "Call the"] {
+        let (user, seen) = holds_after(after, 5);
+        let (sim, screen) = Simulator::capture_while(user, THEY_LET_GO);
+        let mut typer = Typer::new(sim);
+
+        typer
+            .process_final_text("call the landlord")
+            .await
+            .expect("typed once the keys are up");
+
+        assert_eq!(*screen.lock().unwrap(), "Call the landlord. ");
+        assert_eq!(*seen.lock().unwrap(), vec![after.to_string(); 5]);
+    }
+}
+
+/// A notice waits too: its spaces made the shortcut again, which failed again
+/// and typed the notice again.
+#[tokio::test(start_paused = true)]
+async fn a_notice_waits_until_the_shortcuts_keys_are_up() {
+    let (user, seen) = holds_after("", 5);
+    let (sim, screen) = Simulator::capture_while(user, THEY_LET_GO);
+    let mut typer = Typer::new(sim);
+
+    typer.type_notice(notice::NO_MODEL_LOADED).await;
+
+    assert_eq!(*screen.lock().unwrap(), "[Super Voice: no model loaded]");
+    assert_eq!(*seen.lock().unwrap(), vec![String::new(); 5]);
+}
+
+/// Words whose keys never come up are handed back for the clipboard, with
+/// nothing typed.
+#[tokio::test]
+async fn words_that_waited_too_long_are_handed_back() {
+    let (sim, screen) = Simulator::capture_while(|_| true, THEY_NEVER_DO);
+    let mut typer = Typer::new(sim);
+
+    let not_typed = typer
+        .process_final_text("call the landlord")
+        .await
+        .expect_err("the keys never came up");
+
+    assert!(
+        matches!(not_typed.why, super::Untyped::Failed(_)),
+        "{:?}",
+        not_typed.why
+    );
+    assert_eq!(not_typed.text, "Call the landlord.");
+    assert_eq!(*screen.lock().unwrap(), "");
+}
+
+/// A preview that comes while the keys are down is left to the next one: the
+/// take doesn't wait on it, and the mirror still is what is on screen.
+#[tokio::test]
+async fn a_preview_is_not_typed_while_the_shortcuts_keys_are_down() {
+    let (user, _) = holds_after("", 1);
+    let (sim, screen) = Simulator::capture_while(user, THEY_LET_GO);
+    let mut typer = Typer::new(sim);
+    let mut typed = String::new();
+
+    typer
+        .update_preview("hello", PreviewSource::Window, &mut typed)
+        .await;
+    assert_eq!((screen.lock().unwrap().as_str(), typed.as_str()), ("", ""));
+
+    // The same words again, as when the user has not spoken since.
+    typer
+        .update_preview("hello", PreviewSource::Window, &mut typed)
+        .await;
+    assert_eq!(*screen.lock().unwrap(), "Hello");
+    assert_eq!(typed, "Hello");
+}
+
+/// A preview the keyboard refused halfway is never taken for typed whole:
+/// clearing it would erase what the user wrote before it.
+#[tokio::test]
+async fn clearing_a_refused_preview_erases_nothing_of_the_users() {
+    let refuses = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let held = std::sync::Arc::clone(&refuses);
+    let (sim, screen) = Simulator::capture_while(
+        move |typed| typed == "Dear Bob, Hel" && held.load(std::sync::atomic::Ordering::Relaxed),
+        THEY_NEVER_DO,
+    );
+    screen.lock().unwrap().push_str("Dear Bob, ");
+    let mut typer = Typer::new(sim);
+    let mut typed = String::new();
+
+    typer
+        .update_preview("hello there", PreviewSource::Window, &mut typed)
+        .await;
+    assert_eq!(*screen.lock().unwrap(), "Dear Bob, Hel");
+    refuses.store(false, std::sync::atomic::Ordering::Relaxed);
+    typer.clear_preview(&mut typed).await;
+
+    assert!(
+        screen.lock().unwrap().starts_with("Dear Bob, "),
+        "{:?}",
+        screen.lock().unwrap()
+    );
+}

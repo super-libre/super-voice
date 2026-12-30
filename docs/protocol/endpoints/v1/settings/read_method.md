@@ -17,8 +17,8 @@ highlighted, in any app, with nothing copied. Most apps keep that text after the
 highlight is cleared, so it is the last text highlighted rather than what is
 highlighted now. On a Mac it is what is highlighted now in the frontmost app,
 asked of Accessibility or else copied, with the clipboard put back after (see
-[`POST /tts/speak/read`](../tts/speak/read.md)). `clipboard` reads only what was
-copied on purpose.
+[`POST /tts/speak/read`](../tts/speak/read.md)). On Windows it is the same, asked
+of UI Automation. `clipboard` reads only what was copied on purpose.
 
 ## Auth
 

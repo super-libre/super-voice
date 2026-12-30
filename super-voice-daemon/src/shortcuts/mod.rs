@@ -92,8 +92,8 @@ pub struct Shortcuts {
     /// Whether the macOS shortcut listener is paused while a client records
     /// new keys. See [`pause`].
     pub pause: pause::Pause,
-    /// When the portal said each shortcut went down and came up. See
-    /// [`held`].
+    /// When each shortcut went down and came up, as the portal said, or on
+    /// Windows as the daemon saw. See [`held`].
     pub held: std::sync::Arc<held::Held>,
     /// On Windows, the thread that registers the keys, once started, or why
     /// it could not be.
@@ -406,7 +406,11 @@ impl Shortcuts {
     /// it is needed. `None` when it could not be.
     fn keys(&self) -> Option<&windows::Keys> {
         let keys = self.keys.get_or_init(|| {
-            windows::Keys::start(tokio::runtime::Handle::current()).inspect_err(|e| {
+            windows::Keys::start(
+                tokio::runtime::Handle::current(),
+                std::sync::Arc::clone(&self.held),
+            )
+            .inspect_err(|e| {
                 warn!("Shortcuts: {e}");
             })
         });

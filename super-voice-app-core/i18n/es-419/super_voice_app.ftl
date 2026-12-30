@@ -1074,7 +1074,6 @@ speech-starting = Iniciando
 speech-not-speaking = En silencio
 speech-output-level = Nivel de salida
 tts-behavior-description = Elige qué lee Leer en voz alta y escucha cómo suena la lectura.
-tts-behavior-description-test-only = Escribe algo para oír cómo suena la lectura.
 clip-actions = Más para este clip
 delete-clip-ellipsis = Eliminar…
 delete-clip-named = ¿Eliminar “{ $name }”?

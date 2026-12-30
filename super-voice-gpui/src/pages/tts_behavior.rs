@@ -41,14 +41,9 @@ use crate::ui::toast::{self, Toast};
 use crate::ui::width;
 use crate::{t, t_with};
 
-/// Whether this platform reads aloud: the daemon reads the selection or the
-/// clipboard (Wayland's on Linux, the Mac's through Accessibility and the
-/// pasteboard).
-const READS_ALOUD: bool = cfg!(any(target_os = "linux", target_os = "macos"));
-
-/// Whether the page can test Read aloud from its own button. Not on a Mac:
-/// pressing it puts Super Voice in front, so the daemon would read the app's
-/// own selection rather than the text in the app the user came from.
+/// Whether the page can test Read aloud from its own button. Not on a Mac or
+/// on Windows: pressing it puts Super Voice in front, so the daemon would read
+/// the app's own selection rather than the text in the app the user came from.
 const READ_TEST: bool = cfg!(target_os = "linux");
 
 /// What happened on the page: the speech test's or Read aloud's.
@@ -152,9 +147,7 @@ impl PageView for TtsBehaviorPage {
     }
 
     fn reached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if READS_ALOUD {
-            self.send(In::Read(read_aloud::Input::Load), window, cx);
-        }
+        self.send(In::Read(read_aloud::Input::Load), window, cx);
         self.pronunciations
             .update(cx, |editor, cx| editor.reached(window, cx));
     }
@@ -185,7 +178,7 @@ impl PageView for TtsBehaviorPage {
                 cx,
             ),
             // Another client changed what the shortcut reads.
-            _ if READS_ALOUD && events::setting_changed(event) == Some("read_method") => {
+            _ if events::setting_changed(event) == Some("read_method") => {
                 self.send(In::Read(read_aloud::Input::Load), window, cx);
             }
             _ => {}
@@ -456,14 +449,9 @@ impl TtsBehaviorPage {
 impl Render for TtsBehaviorPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let padding = width::page_padding(window);
-        let description = if READS_ALOUD {
-            t("tts-behavior-description")
-        } else {
-            t("tts-behavior-description-test-only")
-        };
         v_flex()
             .size_full()
-            .child(PageHeader::new(Page::TtsBehavior).description(description))
+            .child(PageHeader::new(Page::TtsBehavior).description(t("tts-behavior-description")))
             .child(
                 div()
                     .id("tts-behavior")
@@ -478,7 +466,7 @@ impl Render for TtsBehaviorPage {
                             .pt_2()
                             .pb_6()
                             .gap_4()
-                            .children(READS_ALOUD.then(|| self.read_aloud()))
+                            .child(self.read_aloud())
                             .child(self.pronunciation())
                             .child(self.test(cx)),
                     ),
@@ -524,7 +512,6 @@ mod tests {
             "text",
             "text-to-speech",
             "tts-behavior-description",
-            "tts-behavior-description-test-only",
             "type-something-to-hear-it",
         ] {
             assert!(
