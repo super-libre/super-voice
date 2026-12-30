@@ -109,9 +109,14 @@ impl<B> ContextsState<B> {
 /// allowed to differ.
 #[derive(Debug, Clone)]
 pub struct ContextDraft<B = String> {
-    /// The id being edited. Fixed for the life of the draft — a rename edits
-    /// [`name`](Self::name), never this, because the id is what the active
-    /// selection and every per-backend pin point at.
+    /// An id no other draft has had, not even one of the same context. The app
+    /// fills its fields again when this changes, so that they always show the
+    /// draft that Save stores.
+    pub key: RowId,
+    /// The id being edited. A rename edits [`name`](Self::name), never this,
+    /// because the id is what the active selection and every per-backend pin
+    /// point at. Only a new context's can change, until it is stored: when
+    /// another client took it first.
     pub id: String,
     /// Whether this id is new, so the editor can say "New context" and the
     /// cancel path knows there is nothing to go back to.
@@ -135,6 +140,9 @@ pub struct ContextDraft<B = String> {
     /// Whether a save is in flight, so the button can say so and not be pressed
     /// twice.
     pub saving: bool,
+    /// Whether something was typed that no save has taken: it is then kept,
+    /// rather than replaced by what the daemon has.
+    pub typed: bool,
 }
 
 impl<B: TextBuffer> ContextDraft<B> {
@@ -142,6 +150,7 @@ impl<B: TextBuffer> ContextDraft<B> {
     #[must_use]
     pub fn editing(context: &DictationContext) -> Self {
         Self {
+            key: RowId::unique(),
             id: context.id.clone(),
             is_new: false,
             name: context.name.clone(),
@@ -149,6 +158,7 @@ impl<B: TextBuffer> ContextDraft<B> {
             terms: Self::rows(&context.vocabulary),
             error: None,
             saving: false,
+            typed: false,
         }
     }
 
@@ -156,6 +166,7 @@ impl<B: TextBuffer> ContextDraft<B> {
     #[must_use]
     pub fn creating(id: String) -> Self {
         Self {
+            key: RowId::unique(),
             id,
             is_new: true,
             name: String::new(),
@@ -163,6 +174,30 @@ impl<B: TextBuffer> ContextDraft<B> {
             terms: Self::rows(&[]),
             error: None,
             saving: false,
+            typed: false,
+        }
+    }
+
+    /// Whether this is the editor of the listed context `id`. A new one's is
+    /// not until it is saved: a context listed with its id is another
+    /// client's.
+    #[must_use]
+    pub fn is_of(&self, id: &str) -> bool {
+        self.id == id && (self.saving || !self.is_new)
+    }
+
+    /// Show what the daemon stored of this. Each word keeps its row, and the
+    /// last, empty one its own, so that a cursor there stays.
+    pub fn store(&mut self, stored: &DictationContext) {
+        let old = std::mem::replace(self, Self::editing(stored));
+        let last = old.terms.len().saturating_sub(1);
+        let kept = old
+            .terms
+            .into_iter()
+            .enumerate()
+            .filter(|(index, (_, term))| *index == last || !term.trim().is_empty());
+        for (row, (_, (id, _))) in self.terms.iter_mut().zip(kept) {
+            row.0 = id;
         }
     }
 

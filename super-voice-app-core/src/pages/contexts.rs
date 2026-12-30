@@ -166,13 +166,23 @@ fn editor<B: TextBuffer>(state: &mut ContextsState<B>, input: Input, out: &mut O
     match input {
         Input::Edit(id) => {
             state.confirming_delete = None;
-            if let Some(context) = state.get(&id) {
+            // The open context's own row only shows its editor again, over
+            // what was typed there.
+            if state
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.is_of(&id) && (d.typed || d.saving))
+            {
+                out.effects.push(Effect::OpenEditor);
+            } else if let Some(context) = state.get(&id) {
                 state.draft = Some(ContextDraft::editing(context));
                 out.effects.push(Effect::OpenEditor);
             }
         }
         Input::Create => {
-            state.draft = Some(ContextDraft::creating(state.next_id()));
+            if !state.draft.as_ref().is_some_and(|d| d.is_new) {
+                state.draft = Some(ContextDraft::creating(state.next_id()));
+            }
             out.effects.push(Effect::OpenEditor);
         }
         Input::CancelEdit => {
@@ -181,17 +191,26 @@ fn editor<B: TextBuffer>(state: &mut ContextsState<B>, input: Input, out: &mut O
         }
         Input::Save => save(state, out),
         // The context saved stays open, and selected, over what the daemon
-        // stored: a new one is now one to edit. Its row changes at once,
-        // rather than after the list is read again; reading it again picks
-        // up anything else the save moved.
+        // stored: a new one is now one to edit. What was typed since Save
+        // stays, for the next one, and so does another editor opened since.
+        // Its row changes at once, rather than after the list is read again;
+        // reading it again picks up anything else the save moved.
         Input::Saved(Ok(stored)) => {
-            state.draft = Some(ContextDraft::editing(&stored));
+            if let Some(draft) = state.draft.as_mut().filter(|d| d.is_of(&stored.id)) {
+                if draft.typed {
+                    draft.is_new = false;
+                    draft.saving = false;
+                } else {
+                    draft.store(&stored);
+                }
+            }
             state.upsert(stored);
             reload(state, out);
         }
         Input::Saved(Err(e)) => match state.draft.as_mut() {
             Some(draft) => {
                 draft.saving = false;
+                draft.typed = true;
                 draft.error = Some(e);
             }
             // The editor was closed under the save: the page is the only
@@ -202,6 +221,7 @@ fn editor<B: TextBuffer>(state: &mut ContextsState<B>, input: Input, out: &mut O
             let Some(draft) = state.draft.as_mut() else {
                 return;
             };
+            draft.typed = true;
             match typing {
                 Input::NameChanged(name) => {
                     draft.name = name;
@@ -231,10 +251,23 @@ fn editor<B: TextBuffer>(state: &mut ContextsState<B>, input: Input, out: &mut O
 
 /// Store what the editor holds, once it has a name.
 fn save<B: TextBuffer>(state: &mut ContextsState<B>, out: &mut Outcome) {
+    let free = state.next_id();
     let Some(draft) = state.draft.as_mut() else {
         return;
     };
-    let context = draft.to_context();
+    let mut context = draft.to_context();
+    // Another client can have taken a new context's id since it was opened,
+    // and saving under it would replace theirs. The same context listed is
+    // this one, from a save whose answer was lost.
+    if draft.is_new
+        && state
+            .items
+            .iter()
+            .any(|c| c.id == context.id && *c != context)
+    {
+        draft.id.clone_from(&free);
+        context.id = free;
+    }
     // Checked here as well as by the daemon, so an empty name is answered by
     // the form rather than a round trip.
     if let Err(e) = context.check() {
@@ -242,6 +275,7 @@ fn save<B: TextBuffer>(state: &mut ContextsState<B>, out: &mut Outcome) {
         return;
     }
     draft.saving = true;
+    draft.typed = false;
     draft.error = None;
     out.effects.push(Effect::Save(context));
 }
@@ -605,6 +639,212 @@ mod tests {
             (draft.id.as_str(), draft.name.as_str()),
             ("context-1", "Another")
         );
+    }
+
+    /// What Save sends the daemon.
+    fn save(state: &mut ContextsState) -> DictationContext {
+        let out = update(state, Input::Save);
+        let [Effect::Save(context)] = out.effects.as_slice() else {
+            panic!("a save, got {:?}", out.effects);
+        };
+        context.clone()
+    }
+
+    /// A new context in the editor, with a name and a word typed.
+    fn typing_a_new_one(contexts: &[&str]) -> ContextsState {
+        let mut state = ContextsState::<String>::default();
+        update(&mut state, Input::Loaded(Ok(catalog(contexts, None))));
+        update(&mut state, Input::Create);
+        type_in(&mut state, "Coding", 0, "rebase");
+        state
+    }
+
+    /// Type a name, and a word in the row at `index`.
+    fn type_in(state: &mut ContextsState, name: &str, index: usize, word: &str) {
+        update(state, Input::NameChanged(name.into()));
+        let value = word.into();
+        update(state, Input::TermChanged { index, value });
+    }
+
+    #[test]
+    fn the_open_contexts_row_keeps_what_was_typed() {
+        let mut state = typing_in_a();
+        let out = update(&mut state, Input::Edit("a".into()));
+        assert_eq!(out.effects, [Effect::OpenEditor], "still shown");
+        assert!(still_typing_in_a(&state));
+        assert_eq!(save(&mut state).name, "Half typed");
+    }
+
+    /// With nothing typed there is nothing to keep, and another client can
+    /// have changed the context since it was opened.
+    #[test]
+    fn the_open_contexts_row_shows_it_as_it_is_now() {
+        let mut state = ContextsState::<String>::default();
+        update(&mut state, Input::Loaded(Ok(catalog(&["a"], None))));
+        update(&mut state, Input::Edit("a".into()));
+        let mut changed = catalog(&["a"], None);
+        changed.contexts[0].name = "Renamed".into();
+        update(&mut state, Input::Loaded(Ok(changed)));
+        update(&mut state, Input::Edit("a".into()));
+        assert!(state.draft.is_some_and(|d| d.name == "Renamed"));
+    }
+
+    #[test]
+    fn new_context_pressed_again_keeps_what_was_typed() {
+        let mut state = typing_a_new_one(&["a"]);
+        let out = update(&mut state, Input::Create);
+        assert_eq!(out.effects, [Effect::OpenEditor], "still shown");
+        let saved = save(&mut state);
+        assert_eq!(saved.name, "Coding");
+        assert_eq!(saved.vocabulary, ["rebase"]);
+    }
+
+    #[test]
+    fn another_context_or_a_new_one_opens_as_stored() {
+        let mut state = typing_in_a();
+        update(&mut state, Input::Edit("b".into()));
+        let draft = state.draft.as_ref().expect("open");
+        assert_eq!(draft.to_context(), catalog(&["b"], None).contexts[0]);
+
+        let mut state = typing_in_a();
+        update(&mut state, Input::Create);
+        let draft = state.draft.as_ref().expect("open");
+        assert!(draft.is_new && draft.name.is_empty());
+        assert!(draft.to_context().vocabulary.is_empty());
+    }
+
+    #[test]
+    fn what_is_typed_during_a_save_is_kept() {
+        let mut state = typing_a_new_one(&[]);
+        let sent = save(&mut state);
+        update(&mut state, Input::TermSubmitted(0));
+        type_in(&mut state, "Coding in Rust", 1, "cargo");
+        update(&mut state, Input::Saved(Ok(sent.clone())));
+        let draft = state.draft.as_ref().expect("still open");
+        assert!(!draft.is_new && !draft.saving, "saved, and can be again");
+        let again = save(&mut state);
+        assert_eq!(again.id, sent.id);
+        assert_eq!(again.name, "Coding in Rust");
+        assert_eq!(again.vocabulary, ["rebase", "cargo"]);
+    }
+
+    #[test]
+    fn the_open_contexts_row_keeps_what_a_save_has_not_stored() {
+        let mut state = typing_in_a();
+        save(&mut state);
+        update(&mut state, Input::Edit("a".into()));
+        assert!(still_typing_in_a(&state), "the save is on its way");
+        assert!(state.draft.as_ref().is_some_and(|d| d.saving));
+        update(&mut state, Input::Saved(Err("down".into())));
+        update(&mut state, Input::Edit("a".into()));
+        assert!(still_typing_in_a(&state), "the save failed");
+    }
+
+    #[test]
+    fn a_save_shows_what_the_daemon_stored() {
+        let mut state = typing_in_a();
+        let mut stored = save(&mut state);
+        stored.name = "Tidied".into();
+        update(&mut state, Input::Saved(Ok(stored.clone())));
+        let draft = state.draft.as_ref().expect("still open");
+        assert_eq!(draft.to_context(), stored);
+    }
+
+    /// Save leaves the cursor in the field it is in, so the row has to stay for
+    /// the user to go on typing. Blank rows go, but for the last.
+    #[test]
+    fn a_save_keeps_the_rows_of_the_words() {
+        let mut state = typing_in_a();
+        update(&mut state, Input::TermSubmitted(1));
+        update(&mut state, Input::TermSubmitted(0));
+        let rows = |state: &ContextsState| state.draft.as_ref().expect("open").terms.clone();
+        let before = rows(&state);
+        assert!(before[1].1.is_empty(), "a blank one between the words");
+        let sent = save(&mut state);
+        update(&mut state, Input::Saved(Ok(sent)));
+        let kept = [&before[0], &before[2], &before[3]].map(Clone::clone);
+        assert_eq!(rows(&state), kept);
+    }
+
+    /// The answer to a save is about the context saved, whatever the editor
+    /// has turned to since.
+    #[test]
+    fn a_save_leaves_another_context_in_the_editor_alone() {
+        let mut state = typing_in_a();
+        let sent = save(&mut state);
+        update(&mut state, Input::Edit("b".into()));
+        type_in(&mut state, "Also typed", 1, "cargo");
+        update(&mut state, Input::Saved(Ok(sent)));
+        assert_eq!(state.get("a").expect("listed").name, "Half typed");
+        let typed = save(&mut state);
+        assert_eq!(
+            (typed.id.as_str(), typed.name.as_str()),
+            ("b", "Also typed")
+        );
+    }
+
+    #[test]
+    fn an_editor_closed_during_a_save_stays_closed() {
+        let mut state = typing_in_a();
+        let sent = save(&mut state);
+        update(&mut state, Input::CancelEdit);
+        update(&mut state, Input::Saved(Ok(sent)));
+        assert!(state.draft.is_none());
+    }
+
+    /// Another client can create a context while a new one is typed here, and
+    /// both take the first free id.
+    #[test]
+    fn a_new_context_does_not_replace_one_that_took_its_id() {
+        let mut state = typing_a_new_one(&[]);
+        update(&mut state, Input::Loaded(Ok(catalog(&["context-1"], None))));
+        let saved = save(&mut state);
+        assert_eq!(saved.id, "context-2");
+        assert_eq!(saved.name, "Coding");
+        update(&mut state, Input::Saved(Ok(saved)));
+        assert_eq!(state.items.len(), 2);
+        assert!(state.draft.as_ref().is_some_and(|d| d.id == "context-2"));
+    }
+
+    /// Nor does the next new one, opened while the last is being saved and
+    /// not listed yet.
+    #[test]
+    fn a_new_context_opened_during_a_save_stays_new() {
+        let mut state = typing_a_new_one(&[]);
+        let first = save(&mut state);
+        update(&mut state, Input::CancelEdit);
+        update(&mut state, Input::Create);
+        type_in(&mut state, "Email", 0, "regards");
+        update(&mut state, Input::Saved(Ok(first.clone())));
+        let second = save(&mut state);
+        assert_eq!(second.name, "Email");
+        assert_ne!(second.id, first.id);
+    }
+
+    /// The row with a new context's id is still another context's.
+    #[test]
+    fn a_context_that_took_a_new_ones_id_can_be_opened() {
+        let mut state = typing_a_new_one(&[]);
+        update(&mut state, Input::Loaded(Ok(catalog(&["context-1"], None))));
+        update(&mut state, Input::Edit("context-1".into()));
+        let draft = state.draft.as_ref().expect("open");
+        assert!(!draft.is_new);
+        assert_eq!(draft.name, "CONTEXT-1");
+    }
+
+    /// A save can be stored and its answer lost: the context listed is then
+    /// this one, and saving it again must not make two.
+    #[test]
+    fn saving_a_new_context_again_makes_no_second_one() {
+        let mut state = typing_a_new_one(&[]);
+        let sent = save(&mut state);
+        update(&mut state, Input::Saved(Err("timed out".into())));
+        let stored = ContextCatalog {
+            active: None,
+            contexts: vec![sent.clone()],
+        };
+        update(&mut state, Input::Loaded(Ok(stored)));
+        assert_eq!(save(&mut state), sent);
     }
 
     #[test]

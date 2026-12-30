@@ -65,8 +65,8 @@ pub struct ContextsPage {
     prompt: Entity<TextareaState>,
     /// One field per vocabulary row of the draft, in its order.
     terms: Vec<WordField>,
-    /// The context the editor's fields hold.
-    editing: Option<String>,
+    /// The key of the draft the editor's fields were filled from.
+    filled: Option<RowId>,
     /// The list, as the keyboard reaches it.
     keys: KeyListState,
     shared: Shared,
@@ -112,7 +112,7 @@ impl PageView for ContextsPage {
             name,
             prompt,
             terms: Vec::new(),
-            editing: None,
+            filled: None,
             keys: KeyListState::new(cx),
             shared: shared.clone(),
             _subscriptions: subscriptions,
@@ -289,22 +289,26 @@ impl ContextsPage {
         .detach();
     }
 
-    /// Keep the editor's fields in step with the core's draft: another
-    /// context opened, or rows the core added, split or removed.
+    /// Keep the editor's fields in step with the core's draft: another draft,
+    /// also one of the same context, or rows the core added, split or removed.
     fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(draft) = self.state.draft.as_ref() else {
-            self.editing = None;
+            self.filled = None;
             self.terms.clear();
             return;
         };
-        if self.editing.as_deref() != Some(draft.id.as_str()) {
-            self.editing = Some(draft.id.clone());
-            self.terms.clear();
+        if self.filled != Some(draft.key) {
+            self.filled = Some(draft.key);
+            // A field that shows its text already keeps its cursor.
             let (name, prompt) = (draft.name.clone(), draft.prompt.clone());
-            self.name
-                .update(cx, |input, cx| input.set_value(name, window, cx));
-            self.prompt
-                .update(cx, |input, cx| input.set_value(prompt, window, cx));
+            if self.name.read(cx).value() != name {
+                self.name
+                    .update(cx, |input, cx| input.set_value(name, window, cx));
+            }
+            if self.prompt.read(cx).value() != prompt {
+                self.prompt
+                    .update(cx, |input, cx| input.set_value(prompt, window, cx));
+            }
         }
         let rows: Vec<(RowId, String)> = draft.terms.clone();
         word_list::sync(
@@ -739,6 +743,221 @@ impl ContextsPage {
 
 #[cfg(feature = "screenshot")]
 mod pretend;
+
+#[cfg(all(test, target_os = "linux"))]
+mod field_tests {
+    use gpui_kit::{TestAppContext, VisualTestContext, WeakEntity};
+    use super_voice_app_core::daemon::client::v1::contexts::ContextCatalog;
+    use super_voice_app_core::pages::setup::{Pane, SetupState};
+    use super_voice_app_core::state::connection::DaemonStatus;
+
+    use super::*;
+    use crate::connection::Connection;
+    use crate::readiness::Readiness;
+    use crate::setup::Setup;
+    use crate::shared::Navigator;
+
+    fn context(id: &str, name: &str, prompt: &str) -> DictationContext {
+        DictationContext {
+            id: id.into(),
+            name: name.into(),
+            prompt: prompt.into(),
+            vocabulary: vec!["kubectl".into()],
+        }
+    }
+
+    /// The page, with the contexts Coding and Email.
+    fn open(cx: &mut TestAppContext) -> (Entity<ContextsPage>, VisualTestContext) {
+        cx.update(gpui_kit::init);
+        let opened = cx.update(|cx| {
+            let down = DaemonStatus::Error("down".into());
+            let shared = Shared {
+                connection: cx.new(|_| Connection::fixed(down)),
+                readiness: cx.new(|_| Readiness::new()),
+                setup: cx.new(|_| Setup::fixed(SetupState::new(Pane::DeviceControl))),
+                nav: Navigator(WeakEntity::new_invalid()),
+            };
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| ContextsPage::new(Page::Contexts, &shared, window, cx))
+            })
+        });
+        let (window, page) = cx
+            .foreground_executor
+            .block_test(opened)
+            .expect("the window opens");
+        let mut cx = VisualTestContext::from_window(window, cx);
+        listed(
+            &page,
+            vec![
+                context("coding", "Coding", "About Rust."),
+                context("email", "Email", ""),
+            ],
+            &mut cx,
+        );
+        (page, cx)
+    }
+
+    /// Take in `input` without doing its effects: nothing here may ask a
+    /// daemon for anything, least of all to store a context.
+    fn take(page: &Entity<ContextsPage>, input: Input, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                page::update(&mut page.state, input);
+                page.sync_editor(window, cx);
+            });
+        });
+    }
+
+    fn listed(
+        page: &Entity<ContextsPage>,
+        contexts: Vec<DictationContext>,
+        cx: &mut VisualTestContext,
+    ) {
+        let catalog = ContextCatalog {
+            active: None,
+            contexts,
+        };
+        take(page, Input::Loaded(Ok(catalog)), cx);
+    }
+
+    /// Type a name and a prompt in the fields themselves, and a word.
+    fn type_in(page: &Entity<ContextsPage>, name: &str, prompt: &str, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            let (names, prompts) = {
+                let page = page.read(cx);
+                (page.name.clone(), page.prompt.clone())
+            };
+            names.update(cx, |field, cx| {
+                field.replace_all(name.to_string(), window, cx)
+            });
+            // Inserted, as typing is, which leaves the cursor after it.
+            prompts.update(cx, |field, cx| {
+                field.replace_all("", window, cx);
+                field.insert(prompt.to_string(), window, cx);
+            });
+        });
+        let (index, value) = (0, "rebase".to_string());
+        take(page, Input::TermChanged { index, value }, cx);
+    }
+
+    /// What the fields show, once it is checked that Save would store it: the
+    /// name, the prompt and the words.
+    fn shown(
+        page: &Entity<ContextsPage>,
+        cx: &mut VisualTestContext,
+    ) -> (String, String, Vec<String>) {
+        page.update(cx, |page, cx| {
+            let words = page.terms.iter().map(|term| {
+                let field = term.input().read(cx);
+                field.value().to_string()
+            });
+            let shown = (
+                page.name.read(cx).value().to_string(),
+                page.prompt.read(cx).value().to_string(),
+                words.filter(|word| !word.is_empty()).collect::<Vec<_>>(),
+            );
+            let draft = page.state.draft.as_ref().expect("the editor is open");
+            let saved = draft.to_context();
+            assert_eq!(shown, (saved.name, saved.prompt, saved.vocabulary));
+            shown
+        })
+    }
+
+    fn texts(name: &str, prompt: &str, word: &str) -> (String, String, Vec<String>) {
+        (name.into(), prompt.into(), vec![word.into()])
+    }
+
+    #[gpui_kit::test]
+    fn the_open_contexts_row_leaves_the_fields_as_typed(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        type_in(&page, "Half typed", "About Go.", &mut cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        let typed = texts("Half typed", "About Go.", "rebase");
+        assert_eq!(shown(&page, &mut cx), typed);
+    }
+
+    #[gpui_kit::test]
+    fn new_context_again_leaves_the_fields_as_typed(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        take(&page, Input::Create, &mut cx);
+        type_in(&page, "Half typed", "About Go.", &mut cx);
+        take(&page, Input::Create, &mut cx);
+        let typed = texts("Half typed", "About Go.", "rebase");
+        assert_eq!(shown(&page, &mut cx), typed);
+    }
+
+    #[gpui_kit::test]
+    fn another_context_fills_the_fields(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        type_in(&page, "Half typed", "About Go.", &mut cx);
+        take(&page, Input::Edit("email".into()), &mut cx);
+        assert_eq!(shown(&page, &mut cx), texts("Email", "", "kubectl"));
+    }
+
+    /// The draft can be another one of the same context: the fields follow it.
+    #[gpui_kit::test]
+    fn the_fields_show_a_context_another_client_changed(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        let changed = context("coding", "Renamed", "About Zig.");
+        listed(&page, vec![changed], &mut cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        let now = texts("Renamed", "About Zig.", "kubectl");
+        assert_eq!(shown(&page, &mut cx), now);
+    }
+
+    /// Save leaves the cursor in the prompt, so more of it can be typed.
+    #[gpui_kit::test]
+    fn a_save_leaves_the_cursor_where_it_was(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        // A space the daemon doesn't store: the name is filled again.
+        type_in(&page, "Coding ", "About Go.", &mut cx);
+        take(&page, Input::Save, &mut cx);
+        let mut stored = context("coding", "Coding", "About Go.");
+        stored.vocabulary = vec!["rebase".into()];
+        take(&page, Input::Saved(Ok(stored)), &mut cx);
+        let prompt = page.update(&mut cx, |page, _| page.prompt.clone());
+        cx.update(|window, cx| {
+            prompt.update(cx, |field, cx| field.insert(" And Zig.", window, cx));
+        });
+        let now = texts("Coding", "About Go. And Zig.", "rebase");
+        assert_eq!(shown(&page, &mut cx), now);
+    }
+
+    /// And in a word: it keeps its field, and so the cursor there.
+    #[gpui_kit::test]
+    fn a_save_leaves_the_cursor_in_its_word(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        type_in(&page, "Coding", "About Go.", &mut cx);
+        let word = page.update(&mut cx, |page, _| page.terms[0].input().clone());
+        take(&page, Input::Save, &mut cx);
+        let mut stored = context("coding", "Coding", "About Go.");
+        stored.vocabulary = vec!["rebase".into()];
+        take(&page, Input::Saved(Ok(stored)), &mut cx);
+        cx.update(|window, cx| {
+            word.update(cx, |field, cx| field.insert("d", window, cx));
+        });
+        let now = texts("Coding", "About Go.", "rebased");
+        assert_eq!(shown(&page, &mut cx), now);
+    }
+
+    #[gpui_kit::test]
+    fn the_fields_show_what_the_daemon_stored(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        type_in(&page, "  Spaced  ", "About Go.", &mut cx);
+        take(&page, Input::Save, &mut cx);
+        let mut stored = context("coding", "Spaced", "About Go.");
+        stored.vocabulary = vec!["rebase".into()];
+        take(&page, Input::Saved(Ok(stored)), &mut cx);
+        let now = texts("Spaced", "About Go.", "rebase");
+        assert_eq!(shown(&page, &mut cx), now);
+    }
+}
 
 #[cfg(test)]
 mod tests {
