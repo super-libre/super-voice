@@ -171,7 +171,7 @@ fn editor<B: TextBuffer>(state: &mut ContextsState<B>, input: Input, out: &mut O
             if state
                 .draft
                 .as_ref()
-                .is_some_and(|d| d.is_of(&id) && (d.typed || d.saving))
+                .is_some_and(|d| d.is_of(&id) && d.unsaved())
             {
                 out.effects.push(Effect::OpenEditor);
             } else if let Some(context) = state.get(&id) {
