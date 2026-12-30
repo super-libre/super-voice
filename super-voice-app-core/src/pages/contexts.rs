@@ -39,7 +39,10 @@ pub enum Input {
     /// Delete was pressed again: delete it.
     DeleteConfirmed(String),
     /// It was deleted, or why not.
-    Deleted(Result<(), String>),
+    Deleted {
+        id: String,
+        result: Result<(), String>,
+    },
 
     /// Open the editor over a context.
     Edit(String),
@@ -110,11 +113,24 @@ pub struct Outcome {
 pub fn update<B: TextBuffer>(state: &mut ContextsState<B>, input: Input) -> Outcome {
     let mut out = Outcome::default();
     match input {
-        Input::Reload | Input::Activated(Ok(())) | Input::Deleted(Ok(())) => {
+        Input::Reload | Input::Activated(Ok(())) => reload(state, &mut out),
+        // Its editor goes with it: a Save there would store it again. Not a
+        // new context's editor, which can have taken the id that came free.
+        Input::Deleted { id, result: Ok(()) } => {
+            if state
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.id == id && !d.is_new)
+            {
+                state.draft = None;
+                out.effects.push(Effect::CloseEditor);
+            }
             reload(state, &mut out);
         }
         Input::Loaded(Ok(catalog)) => state.replace(catalog.contexts, catalog.active),
-        Input::Loaded(Err(e)) | Input::Activated(Err(e)) | Input::Deleted(Err(e)) => {
+        Input::Loaded(Err(e))
+        | Input::Activated(Err(e))
+        | Input::Deleted { result: Err(e), .. } => {
             log::warn!("contexts: {e}");
             state.loading = false;
             // Read, if only to fail: the page shows the notice rather than a
@@ -362,7 +378,8 @@ pub async fn run_activate(id: Option<String>) -> Input {
 
 /// Delete `id`.
 pub async fn run_delete(id: String) -> Input {
-    Input::Deleted(delete_context(id).await.map_err(|e| e.to_string()))
+    let result = delete_context(id.clone()).await.map_err(|e| e.to_string());
+    Input::Deleted { id, result }
 }
 
 /// Store `context`.
@@ -496,6 +513,98 @@ mod tests {
         let out = update(&mut state, Input::DeleteConfirmed("a".into()));
         assert_eq!(out.effects, [Effect::Delete("a".into())]);
         assert!(state.confirming_delete.is_none());
+    }
+
+    /// The page with the contexts `a` and `b`, and `a` in the editor with a
+    /// name and a word typed and not saved.
+    fn typing_in_a() -> ContextsState {
+        let mut state = ContextsState::<String>::default();
+        update(&mut state, Input::Loaded(Ok(catalog(&["a", "b"], None))));
+        update(&mut state, Input::Edit("a".into()));
+        update(&mut state, Input::NameChanged("Half typed".into()));
+        update(
+            &mut state,
+            Input::TermChanged {
+                index: 1,
+                value: "rebase".into(),
+            },
+        );
+        state
+    }
+
+    /// Whether the editor still holds what [`typing_in_a`] typed.
+    fn still_typing_in_a(state: &ContextsState) -> bool {
+        state.draft.as_ref().is_some_and(|draft| {
+            let typed = draft.to_context();
+            typed.id == "a"
+                && typed.name == "Half typed"
+                && typed.vocabulary == ["kubectl", "rebase"]
+        })
+    }
+
+    /// Delete `id`, which the daemon answers with `result`.
+    fn delete(state: &mut ContextsState, id: &str, result: Result<(), String>) -> Outcome {
+        update(state, Input::DeleteRequested(id.into()));
+        let out = update(state, Input::DeleteConfirmed(id.into()));
+        assert_eq!(out.effects, [Effect::Delete(id.into())]);
+        let id = id.into();
+        update(state, Input::Deleted { id, result })
+    }
+
+    #[test]
+    fn deleting_the_open_context_closes_its_editor() {
+        let mut state = typing_in_a();
+        let out = delete(&mut state, "a", Ok(()));
+        assert!(state.draft.is_none(), "closed");
+        assert_eq!(out.effects, [Effect::CloseEditor, Effect::List]);
+    }
+
+    /// The daemon stores a context it doesn't have as a new one, so a Save
+    /// after the delete would bring the deleted context back.
+    #[test]
+    fn save_does_not_bring_a_deleted_context_back() {
+        let mut state = typing_in_a();
+        delete(&mut state, "a", Ok(()));
+        update(&mut state, Input::Loaded(Ok(catalog(&["b"], None))));
+        assert_eq!(update(&mut state, Input::Save).effects, []);
+    }
+
+    #[test]
+    fn deleting_another_context_keeps_the_editor_and_what_was_typed() {
+        let mut state = typing_in_a();
+        let out = delete(&mut state, "b", Ok(()));
+        assert_eq!(out.effects, [Effect::List]);
+        update(&mut state, Input::Loaded(Ok(catalog(&["a"], None))));
+        assert!(still_typing_in_a(&state));
+    }
+
+    #[test]
+    fn a_failed_delete_keeps_the_editor_and_what_was_typed() {
+        let mut state = typing_in_a();
+        let out = delete(&mut state, "a", Err("down".into()));
+        assert_eq!(out.effects, []);
+        assert_eq!(out.notice, Some(Notice::CouldNotLoad("down".into())));
+        assert!(still_typing_in_a(&state));
+    }
+
+    /// The list can be read again before the delete is answered, and a new
+    /// context then takes the id that is free.
+    #[test]
+    fn a_new_context_with_the_deleted_ones_id_stays_open() {
+        let mut state = ContextsState::<String>::default();
+        update(&mut state, Input::Loaded(Ok(catalog(&["context-1"], None))));
+        update(&mut state, Input::Edit("context-1".into()));
+        update(&mut state, Input::DeleteConfirmed("context-1".into()));
+        update(&mut state, Input::Loaded(Ok(catalog(&[], None))));
+        update(&mut state, Input::Create);
+        update(&mut state, Input::NameChanged("Another".into()));
+        let id = "context-1".to_string();
+        update(&mut state, Input::Deleted { id, result: Ok(()) });
+        let draft = state.draft.as_ref().expect("still open");
+        assert_eq!(
+            (draft.id.as_str(), draft.name.as_str()),
+            ("context-1", "Another")
+        );
     }
 
     #[test]
