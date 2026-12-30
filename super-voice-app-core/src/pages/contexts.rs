@@ -740,6 +740,28 @@ mod tests {
         assert!(still_typing_in_a(&state), "the save failed");
     }
 
+    /// What the app asks before it closes the editor without being told to.
+    #[test]
+    fn a_draft_is_unsaved_from_the_first_thing_typed_until_the_daemon_stored_it() {
+        let unsaved = |state: &ContextsState| state.draft.as_ref().is_some_and(|d| d.unsaved());
+        let mut state = ContextsState::<String>::default();
+        update(&mut state, Input::Loaded(Ok(catalog(&["a", "b"], None))));
+        update(&mut state, Input::Edit("a".into()));
+        assert!(!unsaved(&state), "as stored");
+        update(&mut state, Input::NameChanged("Half typed".into()));
+        assert!(unsaved(&state), "typed");
+        let sent = save(&mut state);
+        assert!(unsaved(&state), "the save is on its way, and can fail");
+        update(&mut state, Input::Saved(Err("down".into())));
+        assert!(unsaved(&state), "the save failed");
+        save(&mut state);
+        update(&mut state, Input::Saved(Ok(sent)));
+        assert!(!unsaved(&state), "stored");
+
+        update(&mut state, Input::Create);
+        assert!(!unsaved(&state), "a new one, with nothing typed");
+    }
+
     #[test]
     fn a_save_shows_what_the_daemon_stored() {
         let mut state = typing_in_a();

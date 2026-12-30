@@ -107,9 +107,13 @@ pub trait PageView: Render + Sized + 'static {
     /// The page is shown, or shown again.
     fn shown(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 
-    /// Alt+Left (Cmd+[ too on macOS), or the back button: go back from a
-    /// detail shown alone to its list. `false` when there is nowhere to go
-    /// back to.
+    /// Back was pressed, its keys or the mouse's button, and the window asks
+    /// the page first: close a detail shown alone, back to its list. `true`
+    /// when that used the press up. `false` when the page shows no detail
+    /// alone: the window then goes to the place it showed before.
+    ///
+    /// It never drops what was typed. A detail whose closing would is kept,
+    /// and the press is used up all the same, so the window stays on it.
     fn back(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
         false
     }

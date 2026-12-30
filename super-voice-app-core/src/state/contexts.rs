@@ -186,6 +186,14 @@ impl<B: TextBuffer> ContextDraft<B> {
         self.id == id && (self.saving || !self.is_new)
     }
 
+    /// Whether closing the editor now could lose what was typed: something
+    /// was typed that no save has taken, or the save that took it has yet to
+    /// be answered, and can still fail.
+    #[must_use]
+    pub const fn unsaved(&self) -> bool {
+        self.typed || self.saving
+    }
+
     /// Show what the daemon stored of this. Each word keeps its row, and the
     /// last, empty one its own, so that a cursor there stays.
     pub fn store(&mut self, stored: &DictationContext) {
