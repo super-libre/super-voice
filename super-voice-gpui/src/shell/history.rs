@@ -12,16 +12,22 @@ pub struct History<P> {
     at: usize,
 }
 
+impl<P> Default for History<P> {
+    fn default() -> Self {
+        Self {
+            places: Vec::new(),
+            at: 0,
+        }
+    }
+}
+
 impl<P: PartialEq + Clone> History<P> {
     /// How many places it keeps: the oldest goes when one more is recorded.
     pub const LIMIT: usize = 50;
 
     #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            places: Vec::new(),
-            at: 0,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// The window shows `place`: record it, unless the history is at it

@@ -363,6 +363,14 @@ impl PageHandle {
     pub fn pretend(&self, scenes: &[&str], window: &mut Window, cx: &mut App) {
         self.calls.pretend(scenes, window, cx);
     }
+
+    /// The page as the `T` it is, for a test of the window that gives it
+    /// made-up state: the page's own module does, in a method it adds here.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn page<T: PageView>(&self) -> Entity<T> {
+        let page = self.view.clone().downcast();
+        page.unwrap_or_else(|_| panic!("the page is not a {}", std::any::type_name::<T>()))
+    }
 }
 
 /// [`PageView`]'s calls on an `Entity<T>`, without `T`.

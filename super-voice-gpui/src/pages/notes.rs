@@ -1008,6 +1008,56 @@ mod pretend;
 
 #[cfg(test)]
 mod tests {
+    /// Made-up state for the window's tests, which never reach the daemon.
+    #[cfg(target_os = "linux")]
+    impl crate::pages::PageHandle {
+        /// The Notes page with one note, open as its row opens it. Nothing is
+        /// read from the notes' folder, and nothing is written to it: the
+        /// note has no edits.
+        pub fn open_a_note(&self, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+            use super::*;
+
+            self.page::<NotesPage>().update(cx, |page, cx| {
+                let created = page::today().and_hms_opt(8, 2, 0).expect("a time of day");
+                let note = Note {
+                    id: created.format("%Y-%m-%d_%H-%M-%S").to_string(),
+                    created,
+                    text: "Call the landlord about the heater before Friday.".into(),
+                };
+                let id = note.id.clone();
+                page::update(&mut page.state, Input::Loaded(Ok(vec![note])));
+                page::update(&mut page.state, Input::Open(id));
+                page.sync_editor(window, cx);
+                cx.notify();
+            });
+        }
+
+        /// Whether the Notes page has a note open.
+        pub fn has_a_note_open(&self, cx: &gpui_kit::App) -> bool {
+            let page = self.page::<super::NotesPage>();
+            page.read(cx).state.open.is_some()
+        }
+
+        /// Put the keyboard in the Notes page's search field: a text field
+        /// whose text only narrows the list.
+        pub fn focus_the_notes_search(
+            &self,
+            window: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::App,
+        ) {
+            use gpui_kit::Focusable as _;
+
+            let search = self.page::<super::NotesPage>().read(cx).search.clone();
+            search.read(cx).focus_handle(cx).focus(window, cx);
+        }
+
+        /// What the Notes page's search field holds.
+        pub fn notes_searched_for(&self, cx: &gpui_kit::App) -> String {
+            let search = self.page::<super::NotesPage>().read(cx).search.clone();
+            search.read(cx).value().to_string()
+        }
+    }
+
     /// Every word the page shows is in the English catalog.
     #[test]
     fn every_word_is_in_the_catalog() {
