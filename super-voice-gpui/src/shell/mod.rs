@@ -10,6 +10,9 @@
 //! pages that need it.
 
 mod connection_page;
+// The window moves through it once Back and Forward do.
+#[allow(dead_code)]
+mod history;
 #[cfg(target_os = "linux")]
 mod linux_title_bar;
 mod palette;
