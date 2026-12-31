@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-30T23:13:17Z",
+  "generated_at": "2026-12-31T04:47:41Z",
   "min_client": "0.1.0",
   "backends": [
     {
@@ -694,12 +694,6 @@
             "sha256": "8519c717ea0863760d1dd1886028ac998492f1b70f590d85ec6ee9568b370361"
           }
         ]
-      },
-      "index_stale": {
-        "latest_attempted": "0.2.0",
-        "tag": "v0.2.0",
-        "error": "error decoding response body: request or response body error: error reading a body from connection: end of file before message length reached",
-        "since": "2026-12-30T23:13:17Z"
       },
       "manifest": {
         "url": "https://github.com/super-libre/super-voice-qwen-tts/releases/download/v0.2.0/backend.toml",
