@@ -4,17 +4,21 @@
 //!
 //! The shell owns what the pages share: the connection, each feature's
 //! readiness, the daemon's events, which it hands to every page; the command
-//! palette (Ctrl+K, Cmd+K on macOS); Alt+Left (and Cmd+[ on macOS), which goes
-//! back from a detail.
+//! palette (Ctrl+K, Cmd+K on macOS); and the history of the places it showed
+//! ([`history`]), which Back and Forward move through: the mouse's two side
+//! buttons, Alt+Left and Alt+Right, and Cmd+[ and Cmd+] too on macOS.
 //! While the daemon is down, the Connection page takes the place of the
 //! pages that need it.
 
 mod connection_page;
+mod history;
 #[cfg(target_os = "linux")]
 mod linux_title_bar;
 mod palette;
 mod sidebar;
 mod status_bar;
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
 mod title_bar;
 
 use std::time::Instant;
@@ -23,8 +27,8 @@ use gpui_kit::component::{ActiveTheme as _, Placement, Theme, WindowExt as _, h_
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Global,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Styled as _,
-    Subscription, WeakEntity, Window, actions, div, px,
+    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, NavigationDirection,
+    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, actions, div, px,
 };
 use super_voice_app_core::events::Event;
 use super_voice_app_core::pages::connection::Input as ConnectionInput;
@@ -44,8 +48,11 @@ actions!(
     [
         /// Open the command palette.
         OpenPalette,
-        /// Go back from a detail shown alone to its list.
+        /// Close a detail shown alone, back to its list. With none to
+        /// close, go to the place the window showed before this one.
         Back,
+        /// Go to the place Back left.
+        Forward,
         /// Record a new note, from anywhere in the window.
         NewNote,
     ]
@@ -66,20 +73,25 @@ pub const NEW_NOTE_KEYS: &str = if cfg!(target_os = "macos") {
 };
 
 /// The shell's keys: Ctrl+K (Cmd+K on macOS) for the palette, Ctrl+R
-/// (Cmd+R) for a new note, Alt+Left for back, and Cmd+[ too on macOS, as
-/// its apps go back.
+/// (Cmd+R) for a new note, Alt+Left for back and Alt+Right for forward, and
+/// Cmd+[ and Cmd+] too on macOS, as its apps go back and forward.
 ///
-/// Back's keys are bound in the shell's own context, not everywhere: GPUI
-/// ranks a binding with no context as deep as the focus goes, so it would
-/// beat a text field's own use of the same keys (a word left, outdent).
+/// Back's keys and Forward's are bound in the shell's own context, not
+/// everywhere: GPUI ranks a binding with no context as deep as the focus
+/// goes, so it would beat a text field's own use of the same keys (a word
+/// left or right, outdent or indent).
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(PALETTE_KEYS, OpenPalette, None),
         KeyBinding::new(NEW_NOTE_KEYS, NewNote, None),
         KeyBinding::new("alt-left", Back, Some(SHELL_CONTEXT)),
+        KeyBinding::new("alt-right", Forward, Some(SHELL_CONTEXT)),
     ]);
     if cfg!(target_os = "macos") {
-        cx.bind_keys([KeyBinding::new("cmd-[", Back, Some(SHELL_CONTEXT))]);
+        cx.bind_keys([
+            KeyBinding::new("cmd-[", Back, Some(SHELL_CONTEXT)),
+            KeyBinding::new("cmd-]", Forward, Some(SHELL_CONTEXT)),
+        ]);
     }
 }
 
@@ -215,6 +227,8 @@ pub struct Shell {
     page: Page,
     /// Every page, built when the window opens.
     pages: Vec<(Page, PageHandle)>,
+    /// The places the window showed, which Back and Forward move through.
+    history: history::History<sidebar::Row>,
     shared: Shared,
     events: Entity<DaemonEvents>,
     /// What each loaded backend uses, read while a Models page is shown.
@@ -314,6 +328,7 @@ impl Shell {
         Self {
             page,
             pages,
+            history: history::History::new(),
             shared,
             events,
             memory,
@@ -570,6 +585,30 @@ impl Shell {
         (!self.shows_connection(cx)).then_some(self.page)
     }
 
+    /// The place the window shows: the page picked, or the page of its own
+    /// that it has open. The same while the Connection page shows in its
+    /// place.
+    fn place(&self, cx: &App) -> sidebar::Row {
+        let own = self.handle(self.page).sub_pages(cx);
+        match own.iter().find(|own| own.open) {
+            Some(open) => sidebar::Row::sub(self.page, open.id),
+            None => sidebar::Row::page(self.page),
+        }
+    }
+
+    /// Whether `place` can still be shown: Finish setup only while it is in
+    /// the sidebar, a page's own page only while the page lists it (an
+    /// assistant, while it is connected), and every other page always.
+    fn place_exists(&self, place: sidebar::Row, cx: &App) -> bool {
+        match place.sub {
+            Some(id) => {
+                let own = self.handle(place.page).sub_pages(cx);
+                own.iter().any(|own| own.id == id)
+            }
+            None => place.page != Page::FinishSetup || self.setup_row_shown(cx),
+        }
+    }
+
     fn on_connection(
         &mut self,
         _: &Entity<Connection>,
@@ -738,19 +777,77 @@ impl Shell {
         self.go_and_run(Page::Notes, pages::NEW_NOTE, window, cx);
     }
 
+    /// Back's keys.
     fn on_back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
-        // Never from a text field: going back there would throw away what
-        // was typed. Where the field has no use for the keys (Alt+Left on
-        // Linux), they do nothing.
-        if window
+        if !Self::in_text_field(window) {
+            self.go_back(window, cx);
+        }
+    }
+
+    /// Forward's keys.
+    fn on_forward(&mut self, _: &Forward, window: &mut Window, cx: &mut Context<Self>) {
+        if !Self::in_text_field(window) {
+            self.go_forward(window, cx);
+        }
+    }
+
+    /// Whether the keyboard is in a text field. Back's keys and Forward's
+    /// do nothing there: keys pressed while typing must not take the field
+    /// away, even where it has no use for them (Alt+Left on Linux). The
+    /// mouse's buttons work all the same.
+    fn in_text_field(window: &Window) -> bool {
+        window
             .context_stack()
             .iter()
             .any(|context| context.contains(TEXT_FIELD_CONTEXT))
+    }
+
+    /// Back, from its keys or the mouse's button: the page shown closes a
+    /// detail it shows alone, or keeps it (see
+    /// [`PageView::back`](crate::pages::PageView::back)). With none, the
+    /// window goes to the place it showed before this one.
+    ///
+    /// A page's own page is a place, not a detail: Back leaves an
+    /// assistant's page for the place before it, which is the list of
+    /// assistants only if the window showed it.
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.place(cx).sub.is_none()
+            && let Some(page) = self.page_shown(cx)
+            && self.handle(page).clone().back(window, cx)
         {
             return;
         }
-        if let Some(page) = self.page_shown(cx) {
-            self.handle(page).clone().back(window, cx);
+        self.step(false, window, cx);
+    }
+
+    /// Forward, from its keys or the mouse's button: to the place Back left.
+    fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.step(true, window, cx);
+    }
+
+    /// Step through the history, `forward` or back, to the nearest place
+    /// that can still be shown, and show it. Nothing happens when there is
+    /// none.
+    fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The place shown may not be drawn yet, when the press comes right
+        // after the window went there: it is the place the step leaves.
+        self.history.visit(self.place(cx));
+        // Out of `self` for the step, which asks the shell what exists.
+        let mut history = std::mem::take(&mut self.history);
+        let exists = |place: &sidebar::Row| self.place_exists(*place, cx);
+        let to = if forward {
+            history.forward(exists)
+        } else {
+            history.back(exists)
+        };
+        self.history = history;
+        if let Some(place) = to {
+            log::debug!(
+                "went {} to {}",
+                if forward { "forward" } else { "back" },
+                place.slug()
+            );
+            self.go_to_row(place, window, cx);
         }
     }
 
@@ -835,6 +932,12 @@ impl Shell {
         self.fit_overlays(size, window, cx);
         self.keep_focus(size, window, cx);
         self.follow_sub_page(cx);
+        // The history is written here, as the window draws, and before a
+        // step ([`Self::step`]): whatever changed the place (a row, the
+        // palette, a page opening one of its own), the window draws it
+        // next. After a step back or forward the history is at this place
+        // already, and nothing is written.
+        self.history.visit(self.place(cx));
         let content = if self.shows_connection(cx) {
             connection_page::render(&self.shared.connection, window, cx).into_any_element()
         } else {
@@ -846,7 +949,18 @@ impl Shell {
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::on_open_palette))
             .on_action(cx.listener(Self::on_back))
+            .on_action(cx.listener(Self::on_forward))
             .on_action(cx.listener(Self::on_new_note))
+            // The mouse's two side buttons, anywhere in the window that no
+            // dialog, sheet or menu covers, whatever has the keyboard.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|shell, _, window, cx| shell.go_back(window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|shell, _, window, cx| shell.go_forward(window, cx)),
+            )
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

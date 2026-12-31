@@ -1147,6 +1147,58 @@ mod pretend {
 
 #[cfg(test)]
 mod tests {
+    /// Back closes the composer and drops nothing typed in it: the page
+    /// keeps the words, and the composer shows them when it opens again. On
+    /// a daemon that is down, so that nothing here asks one for anything.
+    #[cfg(target_os = "linux")]
+    #[gpui_kit::test]
+    fn back_from_the_composer_keeps_its_words(cx: &mut gpui_kit::TestAppContext) {
+        use super_voice_app_core::pages::setup::{self, SetupState};
+        use super_voice_app_core::state::connection::DaemonStatus;
+
+        use super::*;
+        use crate::connection::Connection;
+        use crate::readiness::Readiness;
+        use crate::setup::Setup;
+        use crate::shared::Navigator;
+
+        cx.update(gpui_kit::init);
+        let opened = cx.update(|cx| {
+            let down = DaemonStatus::Error("down".into());
+            let shared = Shared {
+                connection: cx.new(|_| Connection::fixed(down)),
+                readiness: cx.new(|_| Readiness::new()),
+                setup: cx.new(|_| Setup::fixed(SetupState::new(setup::Pane::DeviceControl))),
+                nav: Navigator(gpui_kit::WeakEntity::new_invalid()),
+            };
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| ClipsPage::new(Page::Clips, &shared, window, cx))
+            })
+        });
+        let (window, page) = cx
+            .foreground_executor
+            .block_test(opened)
+            .expect("the window opens");
+        let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                page.compose(window, cx);
+                let draft = page.draft.clone();
+                draft.update(cx, |draft, cx| draft.insert("Good morning.", window, cx));
+            });
+        });
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                assert_eq!(page.state.draft, "Good morning.", "typed");
+                assert!(page.back(window, cx));
+                assert_eq!(page.pane, Pane::Nothing);
+                assert_eq!(page.state.draft, "Good morning.");
+                page.compose(window, cx);
+                assert_eq!(page.draft.read(cx).value().as_ref(), "Good morning.");
+            });
+        });
+    }
+
     /// Every word the page shows is in the English catalog: a missing key
     /// would show as the key itself.
     #[test]

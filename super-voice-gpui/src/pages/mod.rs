@@ -107,9 +107,13 @@ pub trait PageView: Render + Sized + 'static {
     /// The page is shown, or shown again.
     fn shown(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 
-    /// Alt+Left (Cmd+[ too on macOS), or the back button: go back from a
-    /// detail shown alone to its list. `false` when there is nowhere to go
-    /// back to.
+    /// Back was pressed, its keys or the mouse's button, and the window asks
+    /// the page first: close a detail shown alone, back to its list. `true`
+    /// when that used the press up. `false` when the page shows no detail
+    /// alone: the window then goes to the place it showed before.
+    ///
+    /// It never drops what was typed. A detail whose closing would is kept,
+    /// and the press is used up all the same, so the window stays on it.
     fn back(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
         false
     }
@@ -362,6 +366,14 @@ impl PageHandle {
     #[cfg(feature = "screenshot")]
     pub fn pretend(&self, scenes: &[&str], window: &mut Window, cx: &mut App) {
         self.calls.pretend(scenes, window, cx);
+    }
+
+    /// The page as the `T` it is, for a test of the window that gives it
+    /// made-up state: the page's own module does, in a method it adds here.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn page<T: PageView>(&self) -> Entity<T> {
+        let page = self.view.clone().downcast();
+        page.unwrap_or_else(|_| panic!("the page is not a {}", std::any::type_name::<T>()))
     }
 }
 

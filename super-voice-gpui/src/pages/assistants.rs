@@ -1828,6 +1828,47 @@ const fn flag_key(flag: Flag) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    /// The daemon's list with `connected` connected, and no other assistant.
+    #[cfg(target_os = "linux")]
+    fn list_of(connected: &[super::AssistantId]) -> super::AssistantList {
+        use super::*;
+
+        let assistant = |id: &AssistantId| Assistant {
+            id: *id,
+            state: AssistantState::Connected,
+            announce_when_needed: true,
+            conversation_context: true,
+            show_talk: true,
+            autosend_dictated_prompts: false,
+            speaks_aloud: true,
+            sessions: Vec::new(),
+            plugin: None,
+        };
+        AssistantList {
+            assistants: connected.iter().map(assistant).collect(),
+            custom_keys: Vec::new(),
+            address: String::new(),
+            focus: None,
+            muted: false,
+        }
+    }
+
+    /// Made-up state for the window's tests, which never reach the daemon.
+    #[cfg(target_os = "linux")]
+    impl crate::pages::PageHandle {
+        /// The Assistants page, once the daemon lists `connected` as the
+        /// assistants connected: each has a page of its own. One that is
+        /// open and no longer listed closes. No timings are read for them.
+        pub fn list_assistants(&self, connected: &[super::AssistantId], cx: &mut gpui_kit::App) {
+            use super::*;
+
+            self.page::<AssistantsPage>().update(cx, |page, cx| {
+                page::update(&mut page.state, Input::Loaded(Ok(list_of(connected))));
+                cx.notify();
+            });
+        }
+    }
+
     /// The sidebar's rows for the assistants open their pages, and
     /// Assistants' own shows the list again, whichever was open. On a daemon
     /// that is down, so that nothing here asks one for anything.
@@ -1843,17 +1884,6 @@ mod tests {
         use crate::setup::Setup;
         use crate::shared::Navigator;
 
-        let connected = |id| Assistant {
-            id,
-            state: AssistantState::Connected,
-            announce_when_needed: true,
-            conversation_context: true,
-            show_talk: true,
-            autosend_dictated_prompts: false,
-            speaks_aloud: true,
-            sessions: Vec::new(),
-            plugin: None,
-        };
         cx.update(gpui_kit::init);
         let opened = cx.update(|cx| {
             let down = DaemonStatus::Error("down".into());
@@ -1874,16 +1904,7 @@ mod tests {
         let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
         cx.update(|window, cx| {
             page.update(cx, |page, cx| {
-                page.state.list = Some(AssistantList {
-                    assistants: vec![
-                        connected(AssistantId::ClaudeCode),
-                        connected(AssistantId::Codex),
-                    ],
-                    custom_keys: Vec::new(),
-                    address: String::new(),
-                    focus: None,
-                    muted: false,
-                });
+                page.state.list = Some(list_of(&[AssistantId::ClaudeCode, AssistantId::Codex]));
                 let open = |page: &AssistantsPage, cx: &App| -> Vec<(&'static str, bool)> {
                     page.sub_pages(cx)
                         .iter()

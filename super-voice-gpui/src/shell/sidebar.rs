@@ -55,22 +55,24 @@ use crate::theme::feature_panel;
 use crate::ui::status::{Dot, StatusDot, StatusPill, dot_color};
 use crate::ui::width::WindowSize;
 
-/// A row of the list.
+/// A row of the list: a page, or one of a page's own pages. Each is a place
+/// the window shows, which Back and Forward move through
+/// ([`super::history`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Row {
-    page: Page,
+    pub(super) page: Page,
     /// The page's own page the row is, by its id; `None` for the page itself.
-    sub: Option<&'static str>,
+    pub(super) sub: Option<&'static str>,
 }
 
 impl Row {
     /// The page itself.
-    const fn page(page: Page) -> Self {
+    pub(super) const fn page(page: Page) -> Self {
         Self { page, sub: None }
     }
 
     /// The page of `page`'s own named `sub`.
-    const fn sub(page: Page, sub: &'static str) -> Self {
+    pub(super) const fn sub(page: Page, sub: &'static str) -> Self {
         Self {
             page,
             sub: Some(sub),
@@ -79,7 +81,7 @@ impl Row {
 
     /// A name for the row, the same in every language: `assistants`,
     /// `assistants-claude-code`.
-    fn slug(self) -> String {
+    pub(super) fn slug(self) -> String {
         match self.sub {
             None => self.page.slug().to_string(),
             Some(sub) => format!("{}-{sub}", self.page.slug()),
@@ -191,7 +193,7 @@ impl Shell {
     }
 
     /// Show what `row` is: a page, or one of a page's own.
-    fn go_to_row(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go_to_row(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
         match row.sub {
             None => self.go(row.page, window, cx),
             Some(id) => self.go_to_sub_page(row.page, id, window, cx),

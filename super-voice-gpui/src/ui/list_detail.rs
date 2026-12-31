@@ -3,9 +3,10 @@
 //! content is at least 640 px wide; below, one at a time, the detail with a
 //! back button (a ghost `Button` named after the list) over it.
 //!
-//! The page owns what is picked. Back, and Alt+Left (the shell calls the
-//! page's `PageView::back`), drop the pick, which shows the list again; the
-//! list keeps its scroll position because the page keeps its list's state.
+//! The page owns what is picked. The back button, and Back's keys or the
+//! mouse's button (the shell calls the page's `PageView::back`), drop the
+//! pick, which shows the list again; the list keeps its scroll position
+//! because the page keeps its list's state.
 //!
 //! ```ignore
 //! ListDetail::new("notes", list).detail(note).back(t("notes"), cx.listener(|this, _, _, cx| this.unpick(cx)))

@@ -145,11 +145,20 @@ impl PageView for ContextsPage {
         }
     }
 
+    /// From the editor shown alone, back to the list. Not while it holds
+    /// what was typed and not saved: Back cannot ask first, so the editor
+    /// stays, and the press does nothing. Cancel and the editor's own back
+    /// button still close it.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if width::content(window) >= width::TWO_PANES || self.state.draft.is_none() {
+        if width::content(window) >= width::TWO_PANES {
             return false;
         }
-        self.send(Input::CancelEdit, window, cx);
+        let Some(draft) = self.state.draft.as_ref() else {
+            return false;
+        };
+        if !draft.unsaved() {
+            self.send(Input::CancelEdit, window, cx);
+        }
         true
     }
 
@@ -956,6 +965,112 @@ mod field_tests {
         take(&page, Input::Saved(Ok(stored)), &mut cx);
         let now = texts("Spaced", "About Go.", "rebase");
         assert_eq!(shown(&page, &mut cx), now);
+    }
+
+    /// Make the window too narrow for the list beside the editor: the
+    /// editor shows alone, in the list's place.
+    fn narrow(page: &Entity<ContextsPage>, cx: &mut VisualTestContext) {
+        cx.simulate_resize(gpui_kit::size(px(480.), px(700.)));
+        draw(page, cx);
+    }
+
+    fn draw(page: &Entity<ContextsPage>, cx: &mut VisualTestContext) {
+        use gpui_kit::test::TestWindowExt as _;
+
+        page.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+
+    /// Back, as the window asks the page for it: whether the press was used
+    /// up.
+    fn back(page: &Entity<ContextsPage>, cx: &mut VisualTestContext) -> bool {
+        let used = cx.update(|window, cx| page.update(cx, |page, cx| page.back(window, cx)));
+        draw(page, cx);
+        used
+    }
+
+    fn editor_is_open(page: &Entity<ContextsPage>, cx: &mut VisualTestContext) -> bool {
+        page.update(cx, |page, _| page.state.draft.is_some())
+    }
+
+    #[gpui_kit::test]
+    fn back_keeps_an_editor_with_unsaved_text(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        narrow(&page, &mut cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        type_in(&page, "Half typed", "About Go.", &mut cx);
+        assert!(back(&page, &mut cx), "used up: the window stays here");
+        let typed = texts("Half typed", "About Go.", "rebase");
+        assert_eq!(shown(&page, &mut cx), typed);
+    }
+
+    #[gpui_kit::test]
+    fn back_closes_a_clean_editor(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        narrow(&page, &mut cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        assert!(back(&page, &mut cx));
+        assert!(!editor_is_open(&page, &mut cx));
+        // With the list showing, the press is the window's.
+        assert!(!back(&page, &mut cx));
+    }
+
+    /// A new context with nothing typed in it yet is clean too.
+    #[gpui_kit::test]
+    fn back_closes_a_new_context_with_nothing_typed(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        narrow(&page, &mut cx);
+        take(&page, Input::Create, &mut cx);
+        assert!(back(&page, &mut cx));
+        assert!(!editor_is_open(&page, &mut cx));
+    }
+
+    /// A save can still fail, and the editor is where it says so and keeps
+    /// the text: it stays until the daemon has stored it.
+    #[gpui_kit::test]
+    fn back_keeps_an_editor_while_its_save_is_in_flight(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        narrow(&page, &mut cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        type_in(&page, "Coding", "About Go.", &mut cx);
+        take(&page, Input::Save, &mut cx);
+        assert!(back(&page, &mut cx));
+        assert!(editor_is_open(&page, &mut cx), "saving");
+
+        let mut stored = context("coding", "Coding", "About Go.");
+        stored.vocabulary = vec!["rebase".into()];
+        take(&page, Input::Saved(Ok(stored)), &mut cx);
+        assert!(back(&page, &mut cx));
+        assert!(!editor_is_open(&page, &mut cx), "saved");
+    }
+
+    /// The page's own back button is pressed on purpose, as Cancel is: it
+    /// closes the editor whatever it holds.
+    #[gpui_kit::test]
+    fn the_back_button_closes_an_editor_with_unsaved_text(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+
+        let (page, mut cx) = open(cx);
+        narrow(&page, &mut cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        type_in(&page, "Half typed", "About Go.", &mut cx);
+        draw(&page, &mut cx);
+        cx.update(|window, cx| window.click("back", cx));
+        assert!(!editor_is_open(&page, &mut cx));
+    }
+
+    /// Beside its list the editor is no detail shown alone: the press is the
+    /// window's, and the editor stays as it is.
+    #[gpui_kit::test]
+    fn back_leaves_an_editor_beside_its_list(cx: &mut TestAppContext) {
+        let (page, mut cx) = open(cx);
+        cx.simulate_resize(gpui_kit::size(px(1200.), px(760.)));
+        draw(&page, &mut cx);
+        take(&page, Input::Edit("coding".into()), &mut cx);
+        type_in(&page, "Half typed", "About Go.", &mut cx);
+        assert!(!back(&page, &mut cx));
+        let typed = texts("Half typed", "About Go.", "rebase");
+        assert_eq!(shown(&page, &mut cx), typed);
     }
 }
 
