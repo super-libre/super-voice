@@ -1,0 +1,1385 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-30T23:13:17Z",
+  "min_client": "0.1.0",
+  "backends": [
+    {
+      "id": "deepgram",
+      "backend_id": "app.super-voice.deepgram",
+      "source": "github.com/jorge-menjivar/super-stt-deepgram",
+      "version": "0.3.0",
+      "tag": "v0.3.0",
+      "name": "Deepgram",
+      "description": "Cloud speech-to-text via the Deepgram API.",
+      "license": "GPL-3.0-only",
+      "kind": "wasm",
+      "contract": "v1",
+      "min_client": "0.2.0",
+      "entrypoint": "deepgram.wasm",
+      "allowed_hosts": [
+        "api.deepgram.com"
+      ],
+      "online": true,
+      "supports_gpu": false,
+      "supports_cpu": false,
+      "supports": [
+        "online",
+        "dictation_context"
+      ],
+      "models": [
+        {
+          "name": "nova-3",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "nova-3-realtime",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        }
+      ],
+      "secrets": [
+        {
+          "name": "deepgram_api_key",
+          "label": "Deepgram API key",
+          "required": true
+        }
+      ],
+      "options": [],
+      "assets": {
+        "wasm": {
+          "url": "https://github.com/super-libre/super-voice-deepgram/releases/download/v0.3.0/deepgram.wasm",
+          "size": 335053,
+          "sha256": "5357a4c1c356cad3dd61aafb1f954f8f108622d2f21e6bdc60bedcf3db61cea0"
+        }
+      },
+      "manifest": {
+        "url": "https://github.com/super-libre/super-voice-deepgram/releases/download/v0.3.0/backend.toml",
+        "size": 4548,
+        "sha256": "6d42af382a4cf06c9459d24b91ddeb8bc72903bde0c469194fc2dd792937524f"
+      }
+    },
+    {
+      "id": "kokoro",
+      "backend_id": "app.super-voice.kokoro",
+      "source": "github.com/super-libre/super-voice-kokoro",
+      "version": "0.2.1",
+      "tag": "v0.2.1",
+      "name": "Kokoro",
+      "description": "Kokoro-82M local text-to-speech, 24 kHz, 54 preset voices.",
+      "license": "GPL-3.0-only",
+      "kind": "subprocess",
+      "contract": "v4",
+      "min_client": "0.3.0",
+      "entrypoint": "super-voice-backend-kokoro",
+      "allowed_hosts": [],
+      "online": false,
+      "supports_gpu": false,
+      "supports_cpu": true,
+      "supports": [
+        "cpu"
+      ],
+      "models": [
+        {
+          "name": "kokoro-82m",
+          "provider": "",
+          "supported_devices": [
+            "cpu"
+          ],
+          "role": "synthesis",
+          "accepts_context": false,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        }
+      ],
+      "secrets": [],
+      "options": [],
+      "assets": {
+        "subprocess": [
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.1/kokoro-x86_64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 20585110,
+            "sha256": "1bcfb469d12af33df9ce770236484b424980a52f6c75fba4e5274b5b6b8b64b4"
+          },
+          {
+            "target": "aarch64-unknown-linux-gnu",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.1/kokoro-aarch64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 21523499,
+            "sha256": "3a7c4640c63339e9c5cda9f07785eafed789b894a21a755bc07de4269fe09965"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.1/kokoro-aarch64-apple-darwin-cpu.tar.gz",
+            "size": 19200390,
+            "sha256": "1e1b6e6b70af11d193f161b482b2d9db1fd1b99e354f21ca56b55d2f3182f67a"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.1/kokoro-x86_64-pc-windows-msvc-cpu.tar.gz",
+            "size": 18463580,
+            "sha256": "1c93737db45561172d2d0b336e393871fc88c38ac4d6d5858eb9c27445911e98"
+          }
+        ]
+      },
+      "manifest": {
+        "url": "https://github.com/super-libre/super-voice-kokoro/releases/download/v0.2.1/backend.toml",
+        "size": 26027,
+        "sha256": "722827f830830b53da56f65cb3dfc95f25d2cfd840fc221f1c4b01aa10dc1d35"
+      }
+    },
+    {
+      "id": "mistral",
+      "backend_id": "app.super-voice.mistral",
+      "source": "github.com/jorge-menjivar/super-stt-mistral",
+      "version": "0.3.1",
+      "tag": "v0.3.1",
+      "name": "Mistral",
+      "description": "Cloud speech-to-text and text-to-speech via the Mistral (Voxtral) API.",
+      "license": "GPL-3.0-only",
+      "kind": "wasm",
+      "contract": "v4",
+      "min_client": "0.3.0",
+      "entrypoint": "mistral.wasm",
+      "allowed_hosts": [
+        "api.mistral.ai"
+      ],
+      "online": true,
+      "supports_gpu": false,
+      "supports_cpu": false,
+      "supports": [
+        "online",
+        "dictation_context",
+        "voice_cloning"
+      ],
+      "models": [
+        {
+          "name": "voxtral-mini-transcribe-3",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "voxtral-small-transcribe-3",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "voxtral-mini-transcribe-realtime-3",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "voxtral-mini-tts-3",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "synthesis",
+          "accepts_context": false,
+          "clones_voices": true,
+          "reports_word_confidence": false
+        }
+      ],
+      "secrets": [
+        {
+          "name": "mistral_api_key",
+          "label": "Mistral API key",
+          "required": true
+        }
+      ],
+      "options": [],
+      "assets": {
+        "wasm": {
+          "url": "https://github.com/super-libre/super-voice-mistral/releases/download/v0.3.1/mistral.wasm",
+          "size": 435398,
+          "sha256": "7c8803d9874fe2e6b520ec27b49ee66e4cfb026bbafdf6f1d929473c7248472e"
+        }
+      },
+      "manifest": {
+        "url": "https://github.com/super-libre/super-voice-mistral/releases/download/v0.3.1/backend.toml",
+        "size": 10056,
+        "sha256": "8985f098a405379e319f3882b49227f91eea1b2c97777c016c48fd44b8d4ed35"
+      }
+    },
+    {
+      "id": "openai",
+      "backend_id": "app.super-voice.openai",
+      "source": "github.com/jorge-menjivar/super-stt-openai",
+      "version": "0.2.1",
+      "tag": "v0.2.1",
+      "name": "OpenAI",
+      "description": "Cloud speech-to-text via the OpenAI API.",
+      "license": "GPL-3.0-only",
+      "kind": "wasm",
+      "contract": "v2",
+      "min_client": "0.2.4-beta.1",
+      "entrypoint": "openai.wasm",
+      "allowed_hosts": [
+        "api.openai.com"
+      ],
+      "online": true,
+      "supports_gpu": false,
+      "supports_cpu": false,
+      "supports": [
+        "online",
+        "dictation_context"
+      ],
+      "models": [
+        {
+          "name": "whisper-1",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "gpt-4o-transcribe",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "gpt-4o-mini-transcribe",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "other",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "gpt-live-transcribe",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "other-realtime",
+          "provider": "",
+          "supported_devices": [
+            "none"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        }
+      ],
+      "secrets": [
+        {
+          "name": "openai_api_key",
+          "label": "OpenAI API key",
+          "required": false
+        }
+      ],
+      "options": [
+        {
+          "name": "base_url",
+          "label": "API base URL",
+          "type": "string"
+        },
+        {
+          "name": "custom_model",
+          "label": "Custom model name",
+          "type": "string"
+        }
+      ],
+      "assets": {
+        "wasm": {
+          "url": "https://github.com/super-libre/super-voice-openai/releases/download/v0.2.1/openai.wasm",
+          "size": 386917,
+          "sha256": "37b9c1b5a49e7f4a57e9fa4ed6c24783a3eaa70e22e0a7be41524f9d9799c490"
+        }
+      },
+      "manifest": {
+        "url": "https://github.com/super-libre/super-voice-openai/releases/download/v0.2.1/backend.toml",
+        "size": 8618,
+        "sha256": "64515fd6a10935d2e1378c3334e8ce92c073e8cc6c2b2d5e50246123a454a0c8"
+      }
+    },
+    {
+      "id": "qwen",
+      "backend_id": "app.super-voice.qwen-asr",
+      "source": "github.com/super-libre/super-stt-qwen",
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "name": "Qwen ASR",
+      "description": "Local Qwen3-ASR speech-to-text.",
+      "license": "GPL-3.0-only",
+      "kind": "subprocess",
+      "contract": "v4",
+      "min_client": "0.3.0",
+      "entrypoint": "super-voice-backend-qwen-asr",
+      "allowed_hosts": [],
+      "online": false,
+      "supports_gpu": true,
+      "supports_cpu": true,
+      "supports": [
+        "gpu",
+        "cpu",
+        "dictation_context"
+      ],
+      "models": [
+        {
+          "name": "qwen3-asr-0.6b",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "qwen3-asr-1.7b",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        }
+      ],
+      "secrets": [],
+      "options": [],
+      "assets": {
+        "subprocess": [
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 10899825,
+            "sha256": "06f27db821ab788e8db4c6bfc68d52ee448b551f84ef48900976dbe351a8f061"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cuda",
+            "cuda_major": 12,
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-unknown-linux-gnu-cuda12.tar.gz",
+            "size": 65038884,
+            "sha256": "269fb38690dc917de3c5e1e3fedea82e9ab45ac3555934740a4c3b62a77d9ce3"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cuda",
+            "cuda_major": 13,
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-unknown-linux-gnu-cuda13.tar.gz",
+            "size": 65039928,
+            "sha256": "29dbf508b0aaf439d8ef3201255aa6042d88ca4062235357bed13afeefcae5a0"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "rocm",
+            "gfx": [
+              "gfx908",
+              "gfx90a",
+              "gfx942",
+              "gfx1013",
+              "gfx1030",
+              "gfx1100",
+              "gfx1101",
+              "gfx1102",
+              "gfx1150",
+              "gfx1151",
+              "gfx1152",
+              "gfx1200",
+              "gfx1201"
+            ],
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-unknown-linux-gnu-rocm.tar.gz",
+            "size": 73026049,
+            "sha256": "8a7c9e47b8d68d0a41eb8ddb6732fc94d9cb46d06707e745adeadb415c33c169"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 41351335,
+            "sha256": "d27267c015b996cd2a3f0789b650e74c97bd3b20424b26e57a742d0364a09872"
+          },
+          {
+            "target": "aarch64-unknown-linux-gnu",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-aarch64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 11045499,
+            "sha256": "6fd03e11ee9dec701fb5f28ca801ff1d097cd8dc507c4a0798d1bc2bc2425e0e"
+          },
+          {
+            "target": "aarch64-unknown-linux-gnu",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-aarch64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 46965700,
+            "sha256": "86a12ed33201aef8936a9b8dd562acd7bf0d0697c78cda3693c2be21badca5b5"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": "metal",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-aarch64-apple-darwin-metal.tar.gz",
+            "size": 32398103,
+            "sha256": "6f9a9da2d301ed827f42927318d12a3973d7500b53a06ff5e7e439050e7fb633"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-aarch64-apple-darwin-cpu.tar.gz",
+            "size": 9230053,
+            "sha256": "f995df095cb3f1df4256bf4ed9059cf0229d75d955e245228917bea818e332da"
+          },
+          {
+            "target": "x86_64-apple-darwin",
+            "accel": "metal",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-apple-darwin-metal.tar.gz",
+            "size": 33012041,
+            "sha256": "77676726d73f71d38da9e550a52b35655e267590f3b83bb0a927279d024c4794"
+          },
+          {
+            "target": "x86_64-apple-darwin",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-apple-darwin-cpu.tar.gz",
+            "size": 9901051,
+            "sha256": "7159f4ac12672761508d6418cfee11d15f6bad5f8823c0b55e0b9ce443a2212d"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-pc-windows-msvc-vulkan.tar.gz",
+            "size": 34342020,
+            "sha256": "f00fef9060c259545c57387381d1ed8adfc9fe59ba09937154f7ebb7ef7ab2a2"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/qwen3-asr-x86_64-pc-windows-msvc-cpu.tar.gz",
+            "size": 9050464,
+            "sha256": "d31eaeb8b8a8f31463198d1e47d2b0b6dd587816d0549363cda1950034bad73f"
+          }
+        ]
+      },
+      "manifest": {
+        "url": "https://github.com/super-libre/super-voice-qwen-asr/releases/download/v0.2.0/backend.toml",
+        "size": 12839,
+        "sha256": "8e63d135d0dda80fb35b6a2345e95146554c88064e0e9f1ee7a7bc31af8389a8"
+      }
+    },
+    {
+      "id": "qwen_tts",
+      "backend_id": "app.super-voice.qwen-tts",
+      "source": "github.com/super-libre/super-voice-qwen-tts",
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "name": "Qwen TTS",
+      "description": "Qwen local text-to-speech, 24 kHz, 10 languages. Serves the Qwen3-TTS checkpoints: nine preset voices, or a voice built from a description.",
+      "license": "GPL-3.0-only",
+      "kind": "subprocess",
+      "contract": "v4",
+      "min_client": "0.3.0",
+      "entrypoint": "super-voice-backend-qwen-tts",
+      "allowed_hosts": [],
+      "online": false,
+      "supports_gpu": true,
+      "supports_cpu": false,
+      "supports": [
+        "gpu",
+        "voice_cloning"
+      ],
+      "models": [
+        {
+          "name": "qwen3-tts-0.6b-custom-voice",
+          "provider": "",
+          "supported_devices": [
+            "gpu"
+          ],
+          "role": "synthesis",
+          "accepts_context": false,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "qwen3-tts-1.7b-custom-voice",
+          "provider": "",
+          "supported_devices": [
+            "gpu"
+          ],
+          "role": "synthesis",
+          "accepts_context": false,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "qwen3-tts-1.7b-voice-design",
+          "provider": "",
+          "supported_devices": [
+            "gpu"
+          ],
+          "role": "synthesis",
+          "accepts_context": false,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "qwen3-tts-0.6b-base",
+          "provider": "",
+          "supported_devices": [
+            "gpu"
+          ],
+          "role": "synthesis",
+          "accepts_context": false,
+          "clones_voices": true,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "qwen3-tts-1.7b-base",
+          "provider": "",
+          "supported_devices": [
+            "gpu"
+          ],
+          "role": "synthesis",
+          "accepts_context": false,
+          "clones_voices": true,
+          "reports_word_confidence": false
+        }
+      ],
+      "secrets": [],
+      "options": [
+        {
+          "name": "voice_design_description",
+          "label": "Custom voice description",
+          "type": "string"
+        },
+        {
+          "name": "speaking_style",
+          "label": "How the voice speaks",
+          "type": "string",
+          "default": "Speak in a clear voice at a medium pace, friendly and even, like telling a colleague something in passing. No strong emotion."
+        },
+        {
+          "name": "temperature",
+          "label": "Temperature",
+          "type": "float",
+          "default": 0.7
+        }
+      ],
+      "assets": {
+        "subprocess": [
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cuda",
+            "cuda_major": 12,
+            "url": "https://github.com/super-libre/super-voice-qwen-tts/releases/download/v0.2.0/qwen-x86_64-unknown-linux-gnu-cuda12.tar.gz",
+            "size": 64070831,
+            "sha256": "df3e509578bb0d11ed6dff22bdec4e835e6197386f523fba620be9894e186aa5"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cuda",
+            "cuda_major": 13,
+            "url": "https://github.com/super-libre/super-voice-qwen-tts/releases/download/v0.2.0/qwen-x86_64-unknown-linux-gnu-cuda13.tar.gz",
+            "size": 64066324,
+            "sha256": "5b4460008ed5ef7dad5c0f3524f48c2807f447c59ab32f85e5b6b90c9dcd5567"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "rocm",
+            "gfx": [
+              "gfx90a",
+              "gfx942",
+              "gfx1030",
+              "gfx1100",
+              "gfx1101",
+              "gfx1102",
+              "gfx1200",
+              "gfx1201"
+            ],
+            "url": "https://github.com/super-libre/super-voice-qwen-tts/releases/download/v0.2.0/qwen-x86_64-unknown-linux-gnu-rocm.tar.gz",
+            "size": 72039478,
+            "sha256": "66bdd2d8a3b76ded6cf69d6c95484f7b2ec0ece44bc9f061beee4400124a910f"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-qwen-tts/releases/download/v0.2.0/qwen-x86_64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 40335229,
+            "sha256": "5676b7c32f8626c3b50fbbf7cc914976497cc257b287c6d03bd69338bc12ae73"
+          },
+          {
+            "target": "aarch64-unknown-linux-gnu",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-qwen-tts/releases/download/v0.2.0/qwen-aarch64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 45976796,
+            "sha256": "3159bdd64490af07a2993bc079d15143c70cd6046a3b861580ae1c53f92011ff"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": "metal",
+            "url": "https://github.com/super-libre/super-voice-qwen-tts/releases/download/v0.2.0/qwen-aarch64-apple-darwin-metal.tar.gz",
+            "size": 31559875,
+            "sha256": "99115486ca63bda75c14c1898355ab95ae40e767378533834f50eec11f229e13"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-qwen-tts/releases/download/v0.2.0/qwen-x86_64-pc-windows-msvc-vulkan.tar.gz",
+            "size": 33446383,
+            "sha256": "8519c717ea0863760d1dd1886028ac998492f1b70f590d85ec6ee9568b370361"
+          }
+        ]
+      },
+      "index_stale": {
+        "latest_attempted": "0.2.0",
+        "tag": "v0.2.0",
+        "error": "error decoding response body: request or response body error: error reading a body from connection: end of file before message length reached",
+        "since": "2026-12-30T23:13:17Z"
+      },
+      "manifest": {
+        "url": "https://github.com/super-libre/super-voice-qwen-tts/releases/download/v0.2.0/backend.toml",
+        "size": 31393,
+        "sha256": "a3d2fb770e728514d298217a45ce44374500fcc1c251068c2b543f80de10f410"
+      }
+    },
+    {
+      "id": "s1_mini",
+      "backend_id": "app.super-voice.s1-mini",
+      "source": "github.com/jorge-menjivar/super-stt-s1-mini",
+      "version": "0.3.0",
+      "tag": "v0.3.0",
+      "name": "S1-mini",
+      "description": "S1-mini by Superwhisper, a small local model that cleans up dictated text. Removes fillers, resolves corrections, fixes punctuation and casing, and writes out numbers and dates. English only.",
+      "license": "GPL-3.0-only",
+      "kind": "subprocess",
+      "contract": "v4",
+      "min_client": "0.3.0",
+      "entrypoint": "super-voice-backend-s1-mini",
+      "allowed_hosts": [],
+      "online": false,
+      "supports_gpu": true,
+      "supports_cpu": true,
+      "supports": [
+        "gpu",
+        "cpu",
+        "dictation_context"
+      ],
+      "models": [
+        {
+          "name": "s1-mini",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "post_processor",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        }
+      ],
+      "secrets": [],
+      "options": [
+        {
+          "name": "styling",
+          "label": "Styling",
+          "type": "string",
+          "default": "semi-formal"
+        },
+        {
+          "name": "structure",
+          "label": "Structure",
+          "type": "string",
+          "default": "prose"
+        },
+        {
+          "name": "context",
+          "label": "Context",
+          "type": "string",
+          "default": "general"
+        },
+        {
+          "name": "safety_check",
+          "label": "Safety check",
+          "type": "bool",
+          "default": true
+        }
+      ],
+      "assets": {
+        "subprocess": [
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 9312850,
+            "sha256": "108cc119b22245f85ab115327a9f14304a5af495c108d12fc0200b638bb7d4bb"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cuda",
+            "cuda_major": 12,
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-unknown-linux-gnu-cuda12.tar.gz",
+            "size": 61237888,
+            "sha256": "bb1837ead058983145f67406d8a5eb45a32a8cf7e98eb0b622945fb28f258001"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cuda",
+            "cuda_major": 13,
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-unknown-linux-gnu-cuda13.tar.gz",
+            "size": 61238552,
+            "sha256": "ed9a23b0c02d74a38cf0523a66abd18aa0893f978c1d24b905bd0f3012a99312"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "rocm",
+            "gfx": [
+              "gfx908",
+              "gfx90a",
+              "gfx942",
+              "gfx1013",
+              "gfx1030",
+              "gfx1100",
+              "gfx1101",
+              "gfx1102",
+              "gfx1150",
+              "gfx1151",
+              "gfx1152",
+              "gfx1200",
+              "gfx1201"
+            ],
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-unknown-linux-gnu-rocm.tar.gz",
+            "size": 69256872,
+            "sha256": "23e108f59f0816a8ca58e15adec6f113d078333ce524ed4255fbda6db75e3503"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 37538265,
+            "sha256": "dc7fe1de8fddf8d1b81aa491a76a3d8c2b76b5857955c4e2b7e14a2314feb014"
+          },
+          {
+            "target": "aarch64-unknown-linux-gnu",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-aarch64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 9549449,
+            "sha256": "8516fe99b172f684c3a0450fb99b51f821853806f5254316c15510b916451830"
+          },
+          {
+            "target": "aarch64-unknown-linux-gnu",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-aarch64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 42778075,
+            "sha256": "6a2227b8d11939e441cee270f1b5eebd7f8d0fddb8864fbeae169f318aa4cb02"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": "metal",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-aarch64-apple-darwin-metal.tar.gz",
+            "size": 28795020,
+            "sha256": "be0294ae919000279362199c181d8f167d919bacbbeab16d7f129ee91b57d44e"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-aarch64-apple-darwin-cpu.tar.gz",
+            "size": 7994643,
+            "sha256": "cd9cca03fb50331a3bce8648fc2253188c8924a82dae7a85533a015d9f312d30"
+          },
+          {
+            "target": "x86_64-apple-darwin",
+            "accel": "metal",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-apple-darwin-metal.tar.gz",
+            "size": 29244566,
+            "sha256": "3bd54e3fa5cb7cef5fcc81fd9fd1d81d0e33b478048e9dc0f7c78b6804556adb"
+          },
+          {
+            "target": "x86_64-apple-darwin",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-apple-darwin-cpu.tar.gz",
+            "size": 8374023,
+            "sha256": "39aeb45958f807736ba5d850c1b71c995cca97cc3ea37616eebbab1c4d8f7589"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-pc-windows-msvc-vulkan.tar.gz",
+            "size": 30769411,
+            "sha256": "e7bdf1b0eefef18e0e579c1c3dd0e3eee0f441f2dbfc2b244de2e4d067aacf12"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/s1-mini-x86_64-pc-windows-msvc-cpu.tar.gz",
+            "size": 7527513,
+            "sha256": "2d9aa91ccf8e5218a510a24debaeaa87d52c0e67538349bcaa3c065184ee07c9"
+          }
+        ]
+      },
+      "manifest": {
+        "url": "https://github.com/super-libre/super-voice-s1-mini/releases/download/v0.3.0/backend.toml",
+        "size": 9851,
+        "sha256": "c60c98206fabb8738c1d49288fe12ff421e5c3d10d3913d98ebbeffc681ec265"
+      }
+    },
+    {
+      "id": "tidy",
+      "backend_id": "app.super-voice.tidy",
+      "source": "github.com/jorge-menjivar/super-stt-tidy",
+      "version": "0.2.1",
+      "tag": "v0.2.1",
+      "name": "Tidy",
+      "description": "Tidies up dictated text before it is typed. Removes filler sounds, collapses stutters, repairs punctuation and spacing, fixes sentence casing, and spells your vocabulary your way.",
+      "license": "GPL-3.0-only",
+      "kind": "wasm",
+      "contract": "v2",
+      "min_client": "0.2.4-beta.1",
+      "entrypoint": "tidy.wasm",
+      "allowed_hosts": [],
+      "online": false,
+      "supports_gpu": false,
+      "supports_cpu": true,
+      "supports": [
+        "cpu",
+        "dictation_context"
+      ],
+      "models": [
+        {
+          "name": "rules-v1",
+          "provider": "",
+          "supported_devices": [
+            "cpu"
+          ],
+          "role": "post_processor",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        }
+      ],
+      "secrets": [],
+      "options": [
+        {
+          "name": "normalize_unicode",
+          "label": "Normalize punctuation",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "remove_fillers",
+          "label": "Remove filler sounds",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "dedupe_words",
+          "label": "Collapse stutters",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "fix_punctuation",
+          "label": "Repair punctuation spacing",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "collapse_whitespace",
+          "label": "Collapse whitespace",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "sentence_case",
+          "label": "Fix sentence casing",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "vocabulary_spelling",
+          "label": "Spell your vocabulary",
+          "type": "bool",
+          "default": true
+        }
+      ],
+      "assets": {
+        "wasm": {
+          "url": "https://github.com/super-libre/super-voice-tidy/releases/download/v0.2.1/tidy.wasm",
+          "size": 239722,
+          "sha256": "cec252fa6d71a0f725136fa7c04f04dff50806a976c15aedd307551479ba6f4d"
+        }
+      },
+      "manifest": {
+        "url": "https://github.com/super-libre/super-voice-tidy/releases/download/v0.2.1/backend.toml",
+        "size": 4600,
+        "sha256": "eee98059824721a7a3065c14b3526c79357c9906914638dfc41262fe633a37e4"
+      }
+    },
+    {
+      "id": "voxtral",
+      "backend_id": "app.super-voice.voxtral",
+      "source": "github.com/jorge-menjivar/super-stt-voxtral",
+      "version": "0.2.1",
+      "tag": "v0.2.1",
+      "name": "Voxtral",
+      "description": "Local Voxtral speech-to-text.",
+      "license": "GPL-3.0-only",
+      "kind": "subprocess",
+      "contract": "v4",
+      "min_client": "0.3.0",
+      "entrypoint": "super-voice-backend-voxtral",
+      "allowed_hosts": [],
+      "online": false,
+      "supports_gpu": true,
+      "supports_cpu": false,
+      "supports": [
+        "gpu",
+        "dictation_context"
+      ],
+      "models": [
+        {
+          "name": "voxtral-mini-3b-2507",
+          "provider": "",
+          "supported_devices": [
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "voxtral-small-24b-2507",
+          "provider": "",
+          "supported_devices": [
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        }
+      ],
+      "secrets": [],
+      "options": [],
+      "assets": {
+        "subprocess": [
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cuda",
+            "cuda_major": 12,
+            "url": "https://github.com/super-libre/super-voice-voxtral/releases/download/v0.2.1/voxtral-x86_64-unknown-linux-gnu-cuda12.tar.gz",
+            "size": 55206494,
+            "sha256": "39129c2d92aa9c12726398c8dd5b7684b1d837e4c1b5cc34518e35110fe5a763"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cuda",
+            "cuda_major": 13,
+            "url": "https://github.com/super-libre/super-voice-voxtral/releases/download/v0.2.1/voxtral-x86_64-unknown-linux-gnu-cuda13.tar.gz",
+            "size": 55204450,
+            "sha256": "fe8478695867c424569b1eed9be1c64685406baafcee9fb4038b8ba3e68caffc"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "rocm",
+            "gfx": [
+              "gfx908",
+              "gfx90a",
+              "gfx942",
+              "gfx1013",
+              "gfx1030",
+              "gfx1100",
+              "gfx1101",
+              "gfx1102",
+              "gfx1150",
+              "gfx1151",
+              "gfx1152",
+              "gfx1200",
+              "gfx1201"
+            ],
+            "url": "https://github.com/super-libre/super-voice-voxtral/releases/download/v0.2.1/voxtral-x86_64-unknown-linux-gnu-rocm.tar.gz",
+            "size": 63400107,
+            "sha256": "b9cc732f506b8fe83a95781a3c36b31b203d82258346c4b6a917196cb7c2b66d"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-voxtral/releases/download/v0.2.1/voxtral-x86_64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 31917638,
+            "sha256": "f34e431916fb3c72c3a2ea0a5a6e20b1e9fda3e0624f7bfb982c54b48a09b65c"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": "metal",
+            "url": "https://github.com/super-libre/super-voice-voxtral/releases/download/v0.2.1/voxtral-aarch64-apple-darwin-metal.tar.gz",
+            "size": 26709066,
+            "sha256": "d48cae4fe8d3634ee5c0f61c9cbd564571b9670110f4069cc9e99c9c6b28261c"
+          }
+        ]
+      },
+      "manifest": {
+        "url": "https://github.com/super-libre/super-voice-voxtral/releases/download/v0.2.1/backend.toml",
+        "size": 7231,
+        "sha256": "118dcd50d4167fb46c864f7873230aac868a469fcc66a23ae6f787049d2c0504"
+      }
+    },
+    {
+      "id": "whisper",
+      "backend_id": "app.super-voice.whisper",
+      "source": "github.com/jorge-menjivar/super-stt-whisper",
+      "version": "0.4.0",
+      "tag": "v0.4.0",
+      "name": "Whisper",
+      "description": "Local Whisper speech-to-text.",
+      "license": "GPL-3.0-only",
+      "kind": "subprocess",
+      "contract": "v3",
+      "min_client": "0.3.0",
+      "entrypoint": "super-voice-backend-whisper",
+      "allowed_hosts": [],
+      "online": false,
+      "supports_gpu": true,
+      "supports_cpu": true,
+      "supports": [
+        "gpu",
+        "cpu",
+        "dictation_context"
+      ],
+      "models": [
+        {
+          "name": "whisper-tiny",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "whisper-tiny.en",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "whisper-base",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "whisper-base.en",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "whisper-small",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "whisper-small.en",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "whisper-medium",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "whisper-medium.en",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "whisper-large",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        },
+        {
+          "name": "whisper-large-v3-turbo",
+          "provider": "",
+          "supported_devices": [
+            "cpu",
+            "gpu"
+          ],
+          "role": "transcription",
+          "accepts_context": true,
+          "clones_voices": false,
+          "reports_word_confidence": false
+        }
+      ],
+      "secrets": [],
+      "options": [],
+      "assets": {
+        "subprocess": [
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-x86_64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 10075784,
+            "sha256": "e0ad0244f7c621cbe23440eab7e8990dc6a542d54d097acfc04f5bca3f4491d9"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": [
+              "cuda",
+              "cpu"
+            ],
+            "cuda_major": 12,
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-x86_64-unknown-linux-gnu-cuda12.tar.gz",
+            "size": 64564206,
+            "sha256": "6617383995cee036ab58109e1b0ac744038bebb3bf050965d647a0e5d9fc1315"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": [
+              "cuda",
+              "cpu"
+            ],
+            "cuda_major": 13,
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-x86_64-unknown-linux-gnu-cuda13.tar.gz",
+            "size": 64564714,
+            "sha256": "a8b4b3c136a47544915ac17f98f0de60f901dc021155afc0b5bb49f556b4a5b5"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": [
+              "rocm",
+              "cpu"
+            ],
+            "gfx": [
+              "gfx908",
+              "gfx90a",
+              "gfx942",
+              "gfx1013",
+              "gfx1030",
+              "gfx1100",
+              "gfx1101",
+              "gfx1102",
+              "gfx1150",
+              "gfx1151",
+              "gfx1152",
+              "gfx1200",
+              "gfx1201"
+            ],
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-x86_64-unknown-linux-gnu-rocm.tar.gz",
+            "size": 72561100,
+            "sha256": "e2fe36dc68a58b3bb73a8faeb4f6d114a3ef78358cba28289e1cdc1b20d69b04"
+          },
+          {
+            "target": "x86_64-unknown-linux-gnu",
+            "accel": [
+              "vulkan",
+              "cpu"
+            ],
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-x86_64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 40904646,
+            "sha256": "f3d6b45558c9365c8256c299737f4abf50541f2af00cbf09cd2d3a977fe6cd4a"
+          },
+          {
+            "target": "aarch64-unknown-linux-gnu",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-aarch64-unknown-linux-gnu-cpu.tar.gz",
+            "size": 10322477,
+            "sha256": "bd71600cec2fe73259c83ad49b3c9b1ab35fc4a56f1b414a3538769c4b838151"
+          },
+          {
+            "target": "aarch64-unknown-linux-gnu",
+            "accel": [
+              "vulkan",
+              "cpu"
+            ],
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-aarch64-unknown-linux-gnu-vulkan.tar.gz",
+            "size": 46594271,
+            "sha256": "84c442a60e3adb39147b86d72162da43ffbd4d8a32812d0804e9dce554824a00"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": [
+              "metal",
+              "cpu"
+            ],
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-aarch64-apple-darwin-metal.tar.gz",
+            "size": 31597936,
+            "sha256": "04ddcd0486e5a4ab990811d55d1071d43e2793ed2b74f1f5fea8b09d3abe4d13"
+          },
+          {
+            "target": "aarch64-apple-darwin",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-aarch64-apple-darwin-cpu.tar.gz",
+            "size": 8581862,
+            "sha256": "5395f88422aeec11112116b799d897db6c61c19527400873e108b8b346e59136"
+          },
+          {
+            "target": "x86_64-apple-darwin",
+            "accel": [
+              "metal",
+              "cpu"
+            ],
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-x86_64-apple-darwin-metal.tar.gz",
+            "size": 32429852,
+            "sha256": "76a62f47bacfd01d5ed32dd57d102f3d5c728328a9073ad16b9765cf3c41df04"
+          },
+          {
+            "target": "x86_64-apple-darwin",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-x86_64-apple-darwin-cpu.tar.gz",
+            "size": 9081252,
+            "sha256": "8d50619277fb0c550c4e2792d196f52c467b1363565a45488f33d07ff43543ae"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "cpu",
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-x86_64-pc-windows-msvc-cpu.tar.gz",
+            "size": 8397684,
+            "sha256": "d4770935f1a8c31427b2828c05a17912efc1a9a07b74c5ffe92becf4c7f14018"
+          },
+          {
+            "target": "x86_64-pc-windows-msvc",
+            "accel": "vulkan",
+            "vulkan_api": "1.2",
+            "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/whisper-x86_64-pc-windows-msvc-vulkan.tar.gz",
+            "size": 34143573,
+            "sha256": "259c4108f024d4c0dc0b03d1c4632c5f2f8b26ba1b9fa3500522de56ed800d75"
+          }
+        ]
+      },
+      "manifest": {
+        "url": "https://github.com/super-libre/super-voice-whisper/releases/download/v0.4.0/backend.toml",
+        "size": 27612,
+        "sha256": "f8c70ce1085f22916227c26407fe8ca908a353b140e982ab6b97b5aefdce5e2b"
+      }
+    }
+  ]
+}
